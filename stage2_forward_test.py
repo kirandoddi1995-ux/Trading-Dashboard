@@ -33,7 +33,7 @@ from typing import Any
 
 LOGGER = logging.getLogger("stage2_forward_test")
 
-VERSION = "prereg3-v1.3"
+VERSION = "prereg3-v2"
 LOOKS = (("L1", 20), ("L2", 40), ("L3", 60), ("L4", 125), ("L5", 250))
 VERDICT_LOOKS = ("L3", "L4", "L5")
 DESCRIBE_BLOCKS = (3, 5, 10)                 # L1 / L2: intervals reported, no verdict
@@ -339,14 +339,19 @@ def q2(days: Sequence[str], rows: Sequence[Mapping[str, Any]]) -> dict:
 # ---------- description ----------
 
 def _terciles(rows: Sequence[Mapping[str, Any]]) -> dict | None:
-    """Labelled decisions by traded value: equal low / high thirds (n // 3 each), the rest mid."""
+    """Labelled decisions that have a traded value, by traded value: equal low / high thirds (n // 3 each),
+    the rest mid. PREREG3 v2: a labelled decision without one (a new listing has no 20-day average volume)
+    is left out and counted in `without_traded_value`, instead of hiding the whole table."""
     labelled = [r for r in rows if r["excess"] is not None]
-    if not labelled or any(r["traded_value"] is None for r in labelled):
+    known = [r for r in labelled if r["traded_value"] is not None]
+    if not known:
         return None
-    ordered = sorted(labelled, key=lambda r: (r["traded_value"], r["id"]))
+    ordered = sorted(known, key=lambda r: (r["traded_value"], r["id"]))
     k = len(ordered) // 3
     parts = {"low": ordered[:k], "mid": ordered[k:len(ordered) - k], "high": ordered[len(ordered) - k:]}
-    return {name: _stats([r["excess"] for r in part]) for name, part in parts.items()}
+    thirds: dict[str, Any] = {name: _stats([r["excess"] for r in part]) for name, part in parts.items()}
+    thirds["without_traded_value"] = len(labelled) - len(known)
+    return thirds
 
 
 def describe(days: Sequence[str], rows: Sequence[Mapping[str, Any]]) -> dict:

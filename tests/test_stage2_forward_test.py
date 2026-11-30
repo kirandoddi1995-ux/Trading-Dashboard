@@ -332,7 +332,8 @@ def test_describe_reports_every_prereg3_split():
     assert set(out["by_action"]) == {"Buy", "Watch", "unknown"}
     assert out["score_70_plus"]["n"] == 1 and out["exits"] == {"horizon": 1, "stop": 1, "target": 1}
     assert out["atr15_excess_pct"]["n"] == 2 and out["worst_decile"] == -1.0
-    assert out["liquidity_thirds"] == {"low": f._stats([2.0]), "mid": f._stats([-1.0]), "high": f._stats([0.0])}
+    assert out["liquidity_thirds"] == {"low": f._stats([2.0]), "mid": f._stats([-1.0]), "high": f._stats([0.0]),
+                                       "without_traded_value": 0}
 
 
 def test_day_equal_mean_weights_each_day_once():
@@ -343,13 +344,25 @@ def test_day_equal_mean_weights_each_day_once():
     assert out["day_equal_mean"] == 1.0 and out["excess_pct"]["mean"] == 0.0
 
 
-def test_liquidity_thirds_need_every_traded_value():
-    """Equal low / high thirds; one missing traded value -> not reported."""
+def test_liquidity_thirds_leave_out_and_count_a_missing_traded_value():
+    """Equal low / high thirds; a labelled decision without a traded value is left out and counted (PREREG3 v2)."""
     rows = _parse([_row(i, "2026-11-12", 0.01, tv=float(i)) for i in range(7)])
     thirds = f._terciles(rows)
-    assert [thirds[k]["n"] for k in ("low", "mid", "high")] == [2, 3, 2]
+    assert [thirds[k]["n"] for k in ("low", "mid", "high")] == [2, 3, 2] and thirds["without_traded_value"] == 0
     rows[3]["traded_value"] = None
+    thirds = f._terciles(rows)
+    assert [thirds[k]["n"] for k in ("low", "mid", "high")] == [2, 2, 2] and thirds["without_traded_value"] == 1
+    assert sum(thirds[k]["n"] for k in ("low", "mid", "high")) == 6
+    six = _parse([_row(i, "2026-11-12", 0.01, tv=float(i)) for i in range(6)])
+    six[0]["traded_value"] = None   # 5 left -> thirds of 5 (1 / 3 / 1), not of the 6 labelled
+    assert [f._terciles(six)[k]["n"] for k in ("low", "mid", "high")] == [1, 3, 1]
+
+
+def test_liquidity_thirds_absent_only_when_no_labelled_decision_has_a_traded_value():
+    """No labelled decision with a traded value -> None (nothing to split)."""
+    rows = _parse([_row(i, "2026-11-12", 0.01, tv=None) for i in range(3)] + [_row(9, "2026-11-12", None, tv=5.0)])
     assert f._terciles(rows) is None
+    assert f._terciles(_parse([_row(9, "2026-11-12", None, tv=5.0)])) is None
 
 
 # ---------- CLI ----------
@@ -525,6 +538,7 @@ def test_liquidity_thirds_only_need_the_labelled_decisions_traded_value():
     rows = _parse([_row(i, "2026-11-12", 0.01, tv=float(i)) for i in range(6)]
                         + [_row(99, "2026-11-12", None, tv=None)])
     assert [f._terciles(rows)[k]["n"] for k in ("low", "mid", "high")] == [2, 2, 2]
+    assert f._terciles(rows)["without_traded_value"] == 0   # a no-outcome decision is not "left out"
 
 
 def test_months_without_a_decision_day_are_left_out_but_unlabelled_months_count_against():
