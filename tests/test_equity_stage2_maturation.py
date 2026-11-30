@@ -1768,13 +1768,14 @@ def _report(db):
 def test_report_scores_both_policies_on_the_same_first_scan_of_each_stock_day(db):
     """A1 (earliest scan) is the decision for stock A even though only A2 has a challenger label."""
     day = _ist_today() - dt.timedelta(days=30)
+    full = day + dt.timedelta(days=21)   # full-window end, relative to `day` (a fixed date expired on 30 Nov 2026)
     a1 = _seed(db, run="r1", symbol="A", day=day, observed=f"{day}T04:37:57Z", score=70.0, action="Buy")
     a2 = _seed(db, run="r2", symbol="A", day=day, observed=f"{day}T09:07:57Z", score=70.0, action="Buy")
     b = _seed(db, run="r1", symbol="B", day=day, score=55.0, action="Watch")
-    _label(db, a1, m.INCUMBENT, "horizon", 0.01)
-    _label(db, a2, m.CHALLENGER, "stop", -0.03)      # later scan of the same stock-day: not the decision
-    _label(db, b, m.CHALLENGER, "target", 0.04, 0.02)
-    _label(db, b, m.INCUMBENT, "stop", -0.02, -0.01)
+    _label(db, a1, m.INCUMBENT, "horizon", 0.01, end=full)
+    _label(db, a2, m.CHALLENGER, "stop", -0.03, end=full)      # later scan of the same stock-day: not the decision
+    _label(db, b, m.CHALLENGER, "target", 0.04, 0.02, end=full)
+    _label(db, b, m.INCUMBENT, "stop", -0.02, -0.01, end=full)
     _label(db, b, TARGET_VERSION, "target", 0.5)     # production label: ignored
     _label(db, a1, m.CHALLENGER, "target", 0.9, horizon=10)   # another horizon: ignored
     table = _report(db)
