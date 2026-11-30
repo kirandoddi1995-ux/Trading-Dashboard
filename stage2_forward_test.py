@@ -341,7 +341,7 @@ def q2(days: Sequence[str], rows: Sequence[Mapping[str, Any]]) -> dict:
 def _terciles(rows: Sequence[Mapping[str, Any]]) -> dict | None:
     """Labelled decisions that have a traded value, by traded value: equal low / high thirds (n // 3 each),
     the rest mid. PREREG3 v2: a labelled decision without one (a new listing has no 20-day average volume)
-    is left out and counted in `without_traded_value`, instead of hiding the whole table."""
+    is left out and described in `without_traded_value` (n, mean, ...), instead of hiding the whole table."""
     labelled = [r for r in rows if r["excess"] is not None]
     known = [r for r in labelled if r["traded_value"] is not None]
     if not known:
@@ -350,7 +350,7 @@ def _terciles(rows: Sequence[Mapping[str, Any]]) -> dict | None:
     k = len(ordered) // 3
     parts = {"low": ordered[:k], "mid": ordered[k:len(ordered) - k], "high": ordered[len(ordered) - k:]}
     thirds: dict[str, Any] = {name: _stats([r["excess"] for r in part]) for name, part in parts.items()}
-    thirds["without_traded_value"] = len(labelled) - len(known)
+    thirds["without_traded_value"] = _stats([r["excess"] for r in labelled if r["traded_value"] is None])
     return thirds
 
 
