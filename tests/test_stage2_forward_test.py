@@ -344,7 +344,7 @@ def test_day_equal_mean_weights_each_day_once():
     assert out["day_equal_mean"] == 1.0 and out["excess_pct"]["mean"] == 0.0
 
 
-def test_liquidity_thirds_leave_out_and_count_a_missing_traded_value():
+def test_liquidity_thirds_leave_out_and_describe_a_missing_traded_value():
     """Equal low / high thirds; a labelled decision without a traded value is left out and described (PREREG3 v2)."""
     rows = _parse([_row(i, "2026-11-12", 0.01, tv=float(i)) for i in range(7)])
     thirds = f._terciles(rows)
