@@ -1,4 +1,4 @@
-"""Tests for stage2_forward_test (PREREG3 v1.3: claude/PREREG_2026-11-24_live_pipeline_forward.md).
+"""Tests for stage2_forward_test (PREREG3 v2: claude/PREREG_2026-11-24_live_pipeline_forward.md).
 
 The SQL itself runs on the PGlite harness in tests/test_equity_stage2_maturation.py
 (test_forward_rows_query_*); here: row validation, looks, the bootstrap, Q1 / Q2 verdicts, the
@@ -363,6 +363,20 @@ def test_liquidity_thirds_absent_only_when_no_labelled_decision_has_a_traded_val
     rows = _parse([_row(i, "2026-11-12", 0.01, tv=None) for i in range(3)] + [_row(9, "2026-11-12", None, tv=5.0)])
     assert f._terciles(rows) is None
     assert f._terciles(_parse([_row(9, "2026-11-12", None, tv=5.0)])) is None
+    for known in (1, 2):   # too few for a low / high third, but the table is still shown
+        some = _parse([_row(i, "2026-11-12", 0.01, tv=float(i) if i < known else None) for i in range(7)])
+        thirds = f._terciles(some)
+        assert [thirds[k]["n"] for k in ("low", "mid", "high")] == [0, known, 0]
+        assert thirds["without_traded_value"] == 7 - known
+
+
+def test_liquidity_thirds_sort_by_traded_value_not_by_id():
+    """Id order is the reverse of traded-value order here: the least liquid rows (highest ids) are the low third."""
+    rows = _parse([_row(i, "2026-11-12", i / 100, tv=float(10 - i)) for i in range(6)])
+    excess = {r["id"]: r["excess"] for r in rows}
+    thirds = f._terciles(rows)
+    assert thirds["low"] == f._stats([excess["o5"], excess["o4"]])
+    assert thirds["high"] == f._stats([excess["o1"], excess["o0"]])
 
 
 # ---------- CLI ----------
@@ -415,7 +429,8 @@ def test_rows_sql_reads_the_outcomes_report_population_byte_for_byte():
 # ---------- boundaries and pinned pre-registered values ----------
 
 def test_the_pre_registered_values_are_pinned():
-    """PREREG3 v1.3 numbers: a change here is a v2 and must be written before the look it affects."""
+    """PREREG3 numbers (v1.3, unchanged in v2): a change here is a new version, written before the look it affects."""
+    assert f.VERSION == "prereg3-v2"
     assert (f.LOOKS, f.VERDICT_LOOKS) == ((("L1", 20), ("L2", 40), ("L3", 60), ("L4", 125), ("L5", 250)),
                                           ("L3", "L4", "L5"))
     assert (f.DESCRIBE_BLOCKS, f.VERDICT_BLOCKS, f.DRAWS, f.SEED) == ((3, 5, 10), (5, 10, 15), 10_000, 20261125)

@@ -1,4 +1,4 @@
-"""PREREG3 forward test of the live pipeline (claude/PREREG_2026-11-24_live_pipeline_forward.md, v1.3).
+"""PREREG3 forward test of the live pipeline (claude/PREREG_2026-11-24_live_pipeline_forward.md, v2).
 
 Question: if you bought every pass the live pipeline produces (Stage-1 top-150 shortlist + Stage-2 pass;
 first scan of each stock-day; incumbent levels; label net-excess-app-contract-v2, net of the decision's own
