@@ -256,7 +256,7 @@ def test_f1_passes_at_24_fails_at_23_and_explains_each_miss():
     f1 = report["variant_A"]["f1"]
     assert (f1["overlap"], f1["pass"]) == (23, False)
     assert f1["missed"] == {"S00": 48, "S01": 47, "S02": 46, "S03": "short history", "S04": 45,
-                            "S49": "not an eligible F&O member", "ZZZ": "not an eligible F&O member"}
+                            "S49": "not in the F&O list", "ZZZ": "not in the Nifty 200 list"}
     m.fidelity(report, strong[:24] + ["S00", "S01", "S02", "S04", "S05", "S06"], "u")
     assert report["variant_A"]["f1"]["pass"] is True and report["variant_B"]["f1"]["overlap"] >= 0
 
@@ -298,6 +298,7 @@ def test_main_ranks_runs_f1_and_writes_the_report(monkeypatch, tmp_path, capsys)
     assert m.main(["--cutoff", "2026-11-30", "--official-url", "https://x/y.csv", "--out", str(out)]) == 0
     report = json.loads(out.read_text())
     assert report["status"] == "COMPLETE" and report["variant_A"]["f1"]["pass"] is True
+    assert report["window"][1] == "2026-11-30"          # the window ends on C's own session
     assert '"status": "COMPLETE"' in capsys.readouterr().out
 
 
@@ -312,7 +313,8 @@ def test_main_reports_an_unusable_official_list_without_hiding_the_ranking(monke
 
 @pytest.mark.parametrize("args, today, message", [
     (["--cutoff", "2026-12-31"], dt.date(2026, 12, 4), "in the future"),
-    (["--cutoff", "2026-11-30", "--official-url", "u"], dt.date(2026, 12, 30), "run on or after 2026-12-31"),
+    (["--cutoff", "2026-11-30", "--official-url", "u"], dt.date(2026, 12, 30), "from 2026-12-31 until before 2027-06-01"),
+    (["--cutoff", "2026-11-30", "--official-url", "u"], dt.date(2027, 6, 1), "from 2026-12-31 until before 2027-06-01"),
 ])
 def test_main_refuses_a_future_cutoff_and_an_early_f1(monkeypatch, capsys, args, today, message):
     """Exit 2 before any request."""
@@ -378,3 +380,44 @@ def test_workflow_is_manual_read_only_and_loud():
     assert "default: ''" in WORKFLOW.split("official_url:")[1].split("permissions:")[0]
     assert "|| true" not in WORKFLOW and "continue-on-error" not in WORKFLOW
     assert "${{ inputs." not in WORKFLOW.split("run: python momentum_list.py")[1].split("\n")[0]
+
+
+@pytest.mark.parametrize("today", [dt.date(2026, 12, 31), dt.date(2027, 5, 31)])
+def test_f1_runs_on_the_first_and_last_allowed_day(monkeypatch, today):
+    """C + 31 and C + 182 are inside the F1 dates."""
+    members, _fo, frames = _universe(n=50, fo_out=())
+    _fake_network(monkeypatch, members, frames, [(f"S{i:02d}", "k") for i in range(49, 19, -1)], today=today)
+    assert m.main(["--cutoff", "2026-11-30", "--official-url", "u"]) == 0
+
+
+def test_a_cutoff_of_today_is_allowed(monkeypatch):
+    """C == today is not in the future."""
+    members, _fo, frames = _universe(n=50, fo_out=())
+    _fake_network(monkeypatch, members, frames, [], today=CUTOFF)
+    assert m.main(["--cutoff", "2026-11-30"]) == 0
+
+
+@pytest.mark.parametrize("gap_days, refused", [(7, False), (8, True)])
+def test_nifty_bars_may_end_up_to_7_days_before_the_cutoff(monkeypatch, gap_days, refused):
+    """Last NIFTY bar C - 7 is accepted, C - 8 refused (C = Thu 26 Nov: both are weekdays)."""
+    members, _fo, frames = _universe(n=50, fo_out=())
+    _fake_network(monkeypatch, members, frames, [])
+    cutoff = dt.date(2026, 11, 26)
+    last = pd.Timestamp(cutoff - dt.timedelta(days=gap_days))
+    nifty = _frame(pd.Series(1.0, index=pd.bdate_range(end=last, periods=m.MIN_CLOSES + 5)))
+    shifted = {k: _frame(_closes(0.0001 * i, n=m.MIN_CLOSES + 5, end=last.date())) for i, k in enumerate(frames)}
+    monkeypatch.setattr(replay, "load_bars", lambda _c, _t, key, *, today, days: nifty if key == replay.NIFTY_KEY
+                        else shifted[key])
+    if refused:
+        with pytest.raises(RuntimeError, match="NIFTY bars end"):
+            m.main(["--cutoff", cutoff.isoformat()])
+    else:
+        assert m.main(["--cutoff", cutoff.isoformat()]) == 0
+
+
+def test_a_history_starting_on_the_first_window_session_is_eligible():
+    """Exactly 274 closes ending at C: ranked, not short."""
+    members, fo, frames = _universe()
+    frames["NSE_EQ|K10"] = _frame(_closes(0.001, n=m.MIN_CLOSES))
+    report = _build(members, fo, frames)
+    assert report["short_history"] == [] and "S10" in report["variant_A"]["rank"]

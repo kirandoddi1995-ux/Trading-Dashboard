@@ -12,8 +12,8 @@ NSE's Nifty200 Momentum 30 index describes, and prints the top 30 for two varian
   z      z-score of r6 / sigma and of r12 / sigma across the eligible set (population sd), each winsorised at
          +-3; Z = 0.5 z6 + 0.5 z12; score = 1 + Z if Z >= 0 else 1 / (1 - Z)
 
-F1 (fidelity): with --official-url (NSE's list for THIS review: refused before C + 31 days, and it must hold
-exactly 30 symbols), each variant's top 30 is compared with it; PASS needs an overlap >= 24. Every stock must
+F1 (fidelity): with --official-url (NSE's list for THIS review: refused before C + 31 days and from C + 183 days,
+and it must hold exactly 30 symbols), each variant's top 30 is compared with it; PASS needs an overlap >= 24. Every stock must
 have a close on each of NIFTY's last 274 sessions up to C (a gap or stale feed is a failure, not a shift). A stock with a one-day move beyond the jump guard inside its window is left out
 (unadjusted split / bonus risk) and counted; more than 5% of the eligible stocks left out or failed to load
 makes the run INCOMPLETE (counts only, no list). Fail closed, loudly.
@@ -49,6 +49,7 @@ MAX_LEFT_OUT = 0.05
 WINSOR = 3.0
 HISTORY_DAYS = 450               # calendar days requested: > MIN_CLOSES sessions
 F1_WAIT_DAYS = 31                # NSE's review takes effect ~4 weeks after the cut-off: F1 before that reads the old list
+F1_LAST_DAYS = 183               # from the next cut-off on, NSE's list may already be the next review's
 STALE_DAYS = 7                   # NIFTY's last bar this long before C: the data are not there yet
 VARIANTS = {"A": 0, "B": MONTH}  # variant -> sessions skipped at the end
 
@@ -150,7 +151,8 @@ def build(members: Sequence[tuple[str, str]], fo: set[str], cutoff: dt.date,
         "version": VERSION, "cutoff": cutoff.isoformat(), "window": [window[0].date().isoformat(),
                                                                        window[-1].date().isoformat()],
         "members": len(members), "members_sha256": _digest(sorted(members)), "fo_sha256": _digest(sorted(fo)),
-        "fo_eligible": len(eligible), "ranked": len(stock_inputs), "failed": dict(sorted(failed.items())),
+        "fo_eligible": len(eligible), "not_fo": sorted(s for s, _k in members if s not in fo),
+        "ranked": len(stock_inputs), "failed": dict(sorted(failed.items())),
         "short_history": sorted(short), "jump_guarded": sorted(jumped)}
     left_out = len(failed) + len(jumped)
     if not eligible or left_out > MAX_LEFT_OUT * len(eligible) or len(stock_inputs) < SHOWN:
@@ -185,12 +187,13 @@ def fidelity(report: dict[str, Any], official: Sequence[str], url: str) -> None:
     report["official"] = {"url": url, "symbols_sha256": _digest(sorted(official))}
     why = {s: "failed: " + r for s, r in report["failed"].items()}
     why |= {s: "short history" for s in report["short_history"]} | {s: "jump guard" for s in report["jump_guarded"]}
+    why |= {s: "not in the F&O list" for s in report["not_fo"]}
     for variant in VARIANTS:
         section = report[f"variant_{variant}"]
         top = set(section["top"])
         missed = sorted(set(official) - top)
         section["f1"] = {"overlap": len(top & set(official)), "pass": len(top & set(official)) >= PASS_OVERLAP,
-                         "missed": {s: section["rank"].get(s, why.get(s, "not an eligible F&O member"))
+                         "missed": {s: section["rank"].get(s, why.get(s, "not in the Nifty 200 list"))
                                     for s in missed},
                          "extra": sorted(top - set(official))}
 
@@ -208,7 +211,7 @@ def _today() -> dt.date:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI: rank at --cutoff, and F1 with --official-url. Exit 0 COMPLETE (F1 result in the report),
-    1 INCOMPLETE or F1 not computable, 2 refused (no token, cut-off in the future, F1 asked too early)."""
+    1 INCOMPLETE or F1 not computable, 2 refused (no token, cut-off in the future, F1 outside its dates)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cutoff", required=True, type=dt.date.fromisoformat, help="cut-off date C (YYYY-MM-DD)")
     parser.add_argument("--official-url", default="", help="NSE's constituent CSV for this review (F1); empty: none")
@@ -223,9 +226,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.cutoff > today:
         print(f"cut-off {args.cutoff} is in the future", file=sys.stderr)
         return 2
-    if args.official_url and today < args.cutoff + dt.timedelta(days=F1_WAIT_DAYS):
-        print(f"F1 needs NSE's list effective after this review: run on or after "
-              f"{args.cutoff + dt.timedelta(days=F1_WAIT_DAYS)}", file=sys.stderr)
+    first, last = args.cutoff + dt.timedelta(days=F1_WAIT_DAYS), args.cutoff + dt.timedelta(days=F1_LAST_DAYS)
+    if args.official_url and not first <= today < last:
+        print(f"F1 for this review reads NSE's list only from {first} until before {last}", file=sys.stderr)
         return 2
     import stage2_rule_replay as replay   # the replay's NSE list parser and its retrying Upstox loader
 
