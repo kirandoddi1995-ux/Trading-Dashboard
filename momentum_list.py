@@ -12,8 +12,9 @@ NSE's Nifty200 Momentum 30 index describes, and prints the top 30 for two varian
   z      z-score of r6 / sigma and of r12 / sigma across the eligible set (population sd), each winsorised at
          +-3; Z = 0.5 z6 + 0.5 z12; score = 1 + Z if Z >= 0 else 1 / (1 - Z)
 
-F1 (fidelity): with --official-url, each variant's top 30 is compared with NSE's published constituent list;
-PASS needs an overlap >= 24. A stock with a one-day move beyond the jump guard inside its window is left out
+F1 (fidelity): with --official-url (NSE's list for THIS review: refused before C + 31 days, and it must hold
+exactly 30 symbols), each variant's top 30 is compared with it; PASS needs an overlap >= 24. Every stock must
+have a close on each of NIFTY's last 274 sessions up to C (a gap or stale feed is a failure, not a shift). A stock with a one-day move beyond the jump guard inside its window is left out
 (unadjusted split / bonus risk) and counted; more than 5% of the eligible stocks left out or failed to load
 makes the run INCOMPLETE (counts only, no list). Fail closed, loudly.
 """
@@ -38,7 +39,6 @@ LOGGER = logging.getLogger("momentum_list")
 VERSION = "prereg4-momentum-list-v1"
 NIFTY200_URL = "https://nsearchives.nseindia.com/content/indices/ind_nifty200list.csv"
 FO_LOTS_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"
-OFFICIAL_URL = "https://www.niftyindices.com/IndexConstituent/ind_nifty200Momentum30_list.csv"
 TOP = 30
 SHOWN = 45                       # ranks 31-45 printed too (buffer context)
 PASS_OVERLAP = 24
@@ -48,6 +48,8 @@ JUMP = math.log(1.35)            # |one-day log return| above this: left out (co
 MAX_LEFT_OUT = 0.05
 WINSOR = 3.0
 HISTORY_DAYS = 450               # calendar days requested: > MIN_CLOSES sessions
+F1_WAIT_DAYS = 31                # NSE's review takes effect ~4 weeks after the cut-off: F1 before that reads the old list
+STALE_DAYS = 7                   # NIFTY's last bar this long before C: the data are not there yet
 VARIANTS = {"A": 0, "B": MONTH}  # variant -> sessions skipped at the end
 
 
@@ -108,31 +110,47 @@ def fo_symbols(text: str) -> set[str]:
 
 
 def build(members: Sequence[tuple[str, str]], fo: set[str], cutoff: dt.date,
-          load: Callable[[str], pd.DataFrame], official: Sequence[str] | None = None) -> dict[str, Any]:
-    """The run's report: counts, both variants' lists and (with `official`) F1 overlaps."""
+          load: Callable[[str], pd.DataFrame], sessions: Sequence[pd.Timestamp]) -> dict[str, Any]:
+    """The run's report: counts and both variants' lists. `sessions` are NIFTY's trading days up to C: a
+    stock must have a close on every one of the last MIN_CLOSES of them (a gap, a stale feed or a bad
+    price is a failure, never a silent shift of t-126 / t-252); one whose history starts later is short."""
+    if len(sessions) < MIN_CLOSES:
+        raise ValueError(f"only {len(sessions)} NIFTY sessions up to the cut-off")
+    window = pd.DatetimeIndex(sessions[-MIN_CLOSES:])
     eligible = sorted((s, k) for s, k in members if s in fo)
-    failed, short, jumped, stock_inputs = [], [], [], {}
+    failed: dict[str, str] = {}
+    short, jumped, stock_inputs = [], [], {}
     for symbol, key in eligible:
         try:
             frame = load(key)
-            closes = frame.loc[frame.index <= pd.Timestamp(cutoff), "Close"]
+            closes = frame["Close"].dropna()   # cut at C by the reindex to NIFTY sessions below
         except PermissionError:
             raise
         except Exception as exc:   # counted, and the run is INCOMPLETE past MAX_LEFT_OUT
             LOGGER.warning("history for %s failed: %s", symbol, type(exc).__name__)
-            failed.append(symbol)
+            failed[symbol] = f"load: {type(exc).__name__}"
             continue
-        got = inputs(closes)
-        if got is None:
+        if closes.empty or closes.index[0] > window[0]:
             short.append(symbol)
-        elif got["jump"]:
-            jumped.append(symbol)
+            continue
+        aligned = closes.reindex(window)
+        if aligned.isna().any():
+            failed[symbol] = f"missing {int(aligned.isna().sum())} of the last {MIN_CLOSES} sessions"
+        elif (aligned <= 0).any():
+            failed[symbol] = "non-positive close"
         else:
-            stock_inputs[symbol] = got
-    digest = hashlib.sha256(json.dumps(sorted(members)).encode()).hexdigest()
+            got = inputs(aligned)
+            if got["sigma"] <= 0:
+                failed[symbol] = "zero volatility"
+            elif got["jump"]:
+                jumped.append(symbol)
+            else:
+                stock_inputs[symbol] = got
     report: dict[str, Any] = {
-        "version": VERSION, "cutoff": cutoff.isoformat(), "members": len(members), "members_sha256": digest,
-        "fo_eligible": len(eligible), "ranked": len(stock_inputs), "failed": sorted(failed),
+        "version": VERSION, "cutoff": cutoff.isoformat(), "window": [window[0].date().isoformat(),
+                                                                       window[-1].date().isoformat()],
+        "members": len(members), "members_sha256": _digest(sorted(members)), "fo_sha256": _digest(sorted(fo)),
+        "fo_eligible": len(eligible), "ranked": len(stock_inputs), "failed": dict(sorted(failed.items())),
         "short_history": sorted(short), "jump_guarded": sorted(jumped)}
     left_out = len(failed) + len(jumped)
     if not eligible or left_out > MAX_LEFT_OUT * len(eligible) or len(stock_inputs) < SHOWN:
@@ -140,36 +158,74 @@ def build(members: Sequence[tuple[str, str]], fo: set[str], cutoff: dt.date,
         return report
     report["status"] = "COMPLETE"
     for variant in VARIANTS:
-        rows = rank(stock_inputs, variant)[:SHOWN]
-        section: dict[str, Any] = {"top": [r["symbol"] for r in rows[:TOP]],
-                                   "next": [r["symbol"] for r in rows[TOP:SHOWN]],
-                                   "rows": [{k: (round(v, 6) if isinstance(v, float) else v) for k, v in r.items()}
-                                            for r in rows]}
-        if official is not None:
-            overlap = sorted(set(section["top"]) & set(official))
-            section["f1"] = {"overlap": len(overlap), "pass": len(overlap) >= PASS_OVERLAP,
-                             "missed": sorted(set(official) - set(section["top"])),
-                             "extra": sorted(set(section["top"]) - set(official))}
-        report[f"variant_{variant}"] = section
+        rows = rank(stock_inputs, variant)
+        report[f"variant_{variant}"] = {
+            "top": [r["symbol"] for r in rows[:TOP]], "next": [r["symbol"] for r in rows[TOP:SHOWN]],
+            "rank": {r["symbol"]: position for position, r in enumerate(rows, 1)},
+            "rows": [{k: (round(v, 6) if isinstance(v, float) else v) for k, v in r.items()} for r in rows[:SHOWN]]}
     return report
 
 
+def _digest(value: Any) -> str:
+    """sha256 of the JSON form (lists sorted by the caller)."""
+    return hashlib.sha256(json.dumps(value).encode()).hexdigest()
+
+
+def official_symbols(rows: Sequence[tuple[str, str]]) -> list[str]:
+    """NSE's published list for F1: exactly TOP distinct symbols, or the wrong list was read."""
+    symbols = [s for s, _k in rows]
+    if len(symbols) != TOP or len(set(symbols)) != TOP:
+        raise ValueError(f"official list has {len(symbols)} rows / {len(set(symbols))} symbols, not {TOP}")
+    return sorted(symbols)
+
+
+def fidelity(report: dict[str, Any], official: Sequence[str], url: str) -> None:
+    """F1 into each variant: overlap with NSE's list (PASS >= PASS_OVERLAP), each miss with our rank or why
+    it was not ranked."""
+    report["official"] = {"url": url, "symbols_sha256": _digest(sorted(official))}
+    why = {s: "failed: " + r for s, r in report["failed"].items()}
+    why |= {s: "short history" for s in report["short_history"]} | {s: "jump guard" for s in report["jump_guarded"]}
+    for variant in VARIANTS:
+        section = report[f"variant_{variant}"]
+        top = set(section["top"])
+        missed = sorted(set(official) - top)
+        section["f1"] = {"overlap": len(top & set(official)), "pass": len(top & set(official)) >= PASS_OVERLAP,
+                         "missed": {s: section["rank"].get(s, why.get(s, "not an eligible F&O member"))
+                                    for s in missed},
+                         "extra": sorted(top - set(official))}
+
+
 def _client():
+    """The network client: a plain requests session."""
     import requests   # imported here so the pure functions above need no network library
     return requests.Session()
 
 
+def _today() -> dt.date:
+    """Today in IST (the cut-off and F1 checks)."""
+    return dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI: rank at --cutoff (and F1 with --official-url); exit 0 COMPLETE, 1 INCOMPLETE, 2 no token."""
+    """CLI: rank at --cutoff, and F1 with --official-url. Exit 0 COMPLETE (F1 result in the report),
+    1 INCOMPLETE or F1 not computable, 2 refused (no token, cut-off in the future, F1 asked too early)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cutoff", required=True, type=dt.date.fromisoformat, help="cut-off date C (YYYY-MM-DD)")
-    parser.add_argument("--official-url", default="", help="NSE constituent CSV to compare with (F1); empty: none")
+    parser.add_argument("--official-url", default="", help="NSE's constituent CSV for this review (F1); empty: none")
     parser.add_argument("--out", default="", help="also write the report (JSON) here")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     token = os.environ.get("UPSTOX_ANALYTICS_TOKEN", "")
     if not token:
         print("UPSTOX_ANALYTICS_TOKEN is not set", file=sys.stderr)
+        return 2
+    today = _today()
+    if args.cutoff > today:
+        print(f"cut-off {args.cutoff} is in the future", file=sys.stderr)
+        return 2
+    if args.official_url and today < args.cutoff + dt.timedelta(days=F1_WAIT_DAYS):
+        print(f"F1 needs NSE's list effective after this review: run on or after "
+              f"{args.cutoff + dt.timedelta(days=F1_WAIT_DAYS)}", file=sys.stderr)
         return 2
     import stage2_rule_replay as replay   # the replay's NSE list parser and its retrying Upstox loader
 
@@ -180,18 +236,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     fo = fo_symbols(response.text)
     if len(fo) < 100:
         raise RuntimeError(f"F&O list looks wrong: {len(fo)} symbols")
-    official = None
-    if args.official_url:
-        official = [s for s, _k in replay.index_members(client, args.official_url, minimum=TOP, name="official")]
-    report = build(members, fo, args.cutoff,
-                   lambda key: replay.load_bars(client, token, key, today=args.cutoff, days=HISTORY_DAYS),
-                   official)
+    load = lambda key: replay.load_bars(client, token, key, today=args.cutoff, days=HISTORY_DAYS)  # noqa: E731
+    sessions = [d for d in load(replay.NIFTY_KEY).index if d <= pd.Timestamp(args.cutoff)]
+    if not sessions or sessions[-1] < pd.Timestamp(args.cutoff - dt.timedelta(days=STALE_DAYS)):
+        raise RuntimeError(f"NIFTY bars end {sessions[-1].date() if sessions else 'nowhere'}, before the cut-off")
+    report = build(members, fo, args.cutoff, load, sessions)
+    code = 0 if report["status"] == "COMPLETE" else 1
+    if args.official_url and code == 0:
+        try:
+            official = official_symbols(replay.index_members(client, args.official_url, minimum=1, name="official"))
+            fidelity(report, official, args.official_url)
+        except Exception as exc:   # the list is still printed; F1 is reported as not computable
+            report["f1_error"] = f"{type(exc).__name__}: {exc}"
+            code = 1
     text = json.dumps(report, indent=1, sort_keys=True)
     print(text)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
             handle.write(text)
-    return 0 if report["status"] == "COMPLETE" else 1
+    return code
 
 
 if __name__ == "__main__":

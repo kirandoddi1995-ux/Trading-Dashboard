@@ -12,9 +12,9 @@ on:
         description: Cut-off date C, YYYY-MM-DD (NSE reviews use 31 May and 30 Nov)
         required: true
       official_url:
-        description: NSE constituent CSV for F1 (empty = no comparison)
+        description: NSE's Nifty200 Momentum 30 CSV for THIS review, only after it takes effect (C + 31 days); empty = no F1
         required: false
-        default: https://www.niftyindices.com/IndexConstituent/ind_nifty200Momentum30_list.csv
+        default: ''
 
 permissions:
   contents: read
