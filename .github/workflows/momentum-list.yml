@@ -1,0 +1,51 @@
+name: Momentum factor list (research)
+
+# Manual only. PREREG4 (claude/PREREG4_2026-12-04_momentum_list.md): ranks the eligible Nifty 200 stocks by
+# the Normalised Momentum Score of NSE's Nifty200 Momentum 30 method at a cut-off date and prints both
+# variants' top 30 (momentum_list.py). With official_url it also runs F1: overlap with NSE's published
+# constituent list (PASS >= 24 of 30). Reads only NSE's public lists and Upstox daily candles: no
+# database, no orders. Run it outside the 10:07 / 14:37 IST scans (the loader waits through them).
+on:
+  workflow_dispatch:
+    inputs:
+      cutoff:
+        description: Cut-off date C, YYYY-MM-DD (NSE reviews use 31 May and 30 Nov)
+        required: true
+      official_url:
+        description: NSE constituent CSV for F1 (empty = no comparison)
+        required: false
+        default: https://www.niftyindices.com/IndexConstituent/ind_nifty200Momentum30_list.csv
+
+permissions:
+  contents: read
+
+concurrency:
+  group: momentum-list-${{ inputs.cutoff }}
+  cancel-in-progress: false
+
+jobs:
+  rank:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90   # ~200 histories; the loader sleeps through a 45-min scan window
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Rank the list (and F1 when official_url is set); the report is printed to the log
+        env:
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          CUTOFF: ${{ inputs.cutoff }}
+          OFFICIAL_URL: ${{ inputs.official_url }}
+        run: python momentum_list.py --cutoff "$CUTOFF" --official-url "$OFFICIAL_URL" --out momentum-list.json
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: momentum-list-${{ inputs.cutoff }}
+          path: momentum-list.json
+          if-no-files-found: warn
+          retention-days: 90
