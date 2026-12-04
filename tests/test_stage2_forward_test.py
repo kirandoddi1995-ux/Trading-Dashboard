@@ -1,4 +1,4 @@
-"""Tests for stage2_forward_test (PREREG3 v1.3: claude/PREREG_2026-11-24_live_pipeline_forward.md).
+"""Tests for stage2_forward_test (PREREG3 v2: claude/PREREG_2026-11-24_live_pipeline_forward.md).
 
 The SQL itself runs on the PGlite harness in tests/test_equity_stage2_maturation.py
 (test_forward_rows_query_*); here: row validation, looks, the bootstrap, Q1 / Q2 verdicts, the
@@ -332,7 +332,8 @@ def test_describe_reports_every_prereg3_split():
     assert set(out["by_action"]) == {"Buy", "Watch", "unknown"}
     assert out["score_70_plus"]["n"] == 1 and out["exits"] == {"horizon": 1, "stop": 1, "target": 1}
     assert out["atr15_excess_pct"]["n"] == 2 and out["worst_decile"] == -1.0
-    assert out["liquidity_thirds"] == {"low": f._stats([2.0]), "mid": f._stats([-1.0]), "high": f._stats([0.0])}
+    assert out["liquidity_thirds"] == {"low": f._stats([2.0]), "mid": f._stats([-1.0]), "high": f._stats([0.0]),
+                                       "without_traded_value": {"n": 0}}
 
 
 def test_day_equal_mean_weights_each_day_once():
@@ -343,13 +344,39 @@ def test_day_equal_mean_weights_each_day_once():
     assert out["day_equal_mean"] == 1.0 and out["excess_pct"]["mean"] == 0.0
 
 
-def test_liquidity_thirds_need_every_traded_value():
-    """Equal low / high thirds; one missing traded value -> not reported."""
+def test_liquidity_thirds_leave_out_and_describe_a_missing_traded_value():
+    """Equal low / high thirds; a labelled decision without a traded value is left out and described (PREREG3 v2)."""
     rows = _parse([_row(i, "2026-11-12", 0.01, tv=float(i)) for i in range(7)])
     thirds = f._terciles(rows)
-    assert [thirds[k]["n"] for k in ("low", "mid", "high")] == [2, 3, 2]
-    rows[3]["traded_value"] = None
+    assert [thirds[k]["n"] for k in ("low", "mid", "high")] == [2, 3, 2] and thirds["without_traded_value"] == {"n": 0}
+    rows[3]["traded_value"], rows[3]["excess"] = None, 5.0   # the left-out decision is described on its own
+    thirds = f._terciles(rows)
+    assert [thirds[k]["n"] for k in ("low", "mid", "high")] == [2, 2, 2] and thirds["without_traded_value"] == f._stats([5.0])
+    assert sum(thirds[k]["n"] for k in ("low", "mid", "high")) == 6
+    six = _parse([_row(i, "2026-11-12", 0.01, tv=float(i)) for i in range(6)])
+    six[0]["traded_value"] = None   # 5 left -> thirds of 5 (1 / 3 / 1), not of the 6 labelled
+    assert [f._terciles(six)[k]["n"] for k in ("low", "mid", "high")] == [1, 3, 1]
+
+
+def test_liquidity_thirds_absent_only_when_no_labelled_decision_has_a_traded_value():
+    """No labelled decision with a traded value -> None (nothing to split)."""
+    rows = _parse([_row(i, "2026-11-12", 0.01, tv=None) for i in range(3)] + [_row(9, "2026-11-12", None, tv=5.0)])
     assert f._terciles(rows) is None
+    assert f._terciles(_parse([_row(9, "2026-11-12", None, tv=5.0)])) is None
+    for known in (1, 2):   # too few for a low / high third, but the table is still shown
+        some = _parse([_row(i, "2026-11-12", 0.01, tv=float(i) if i < known else None) for i in range(7)])
+        thirds = f._terciles(some)
+        assert [thirds[k]["n"] for k in ("low", "mid", "high")] == [0, known, 0]
+        assert thirds["without_traded_value"]["n"] == 7 - known
+
+
+def test_liquidity_thirds_sort_by_traded_value_not_by_id():
+    """Id order is the reverse of traded-value order here: the least liquid rows (highest ids) are the low third."""
+    rows = _parse([_row(i, "2026-11-12", i / 100, tv=float(10 - i)) for i in range(6)])
+    excess = {r["id"]: r["excess"] for r in rows}
+    thirds = f._terciles(rows)
+    assert thirds["low"] == f._stats([excess["o5"], excess["o4"]])
+    assert thirds["high"] == f._stats([excess["o1"], excess["o0"]])
 
 
 # ---------- CLI ----------
@@ -402,7 +429,8 @@ def test_rows_sql_reads_the_outcomes_report_population_byte_for_byte():
 # ---------- boundaries and pinned pre-registered values ----------
 
 def test_the_pre_registered_values_are_pinned():
-    """PREREG3 v1.3 numbers: a change here is a v2 and must be written before the look it affects."""
+    """PREREG3 numbers (v1.3, unchanged in v2): a change here is a new version, written before the look it affects."""
+    assert f.VERSION == "prereg3-v2"
     assert (f.LOOKS, f.VERDICT_LOOKS) == ((("L1", 20), ("L2", 40), ("L3", 60), ("L4", 125), ("L5", 250)),
                                           ("L3", "L4", "L5"))
     assert (f.DESCRIBE_BLOCKS, f.VERDICT_BLOCKS, f.DRAWS, f.SEED) == ((3, 5, 10), (5, 10, 15), 10_000, 20261125)
@@ -525,6 +553,7 @@ def test_liquidity_thirds_only_need_the_labelled_decisions_traded_value():
     rows = _parse([_row(i, "2026-11-12", 0.01, tv=float(i)) for i in range(6)]
                         + [_row(99, "2026-11-12", None, tv=None)])
     assert [f._terciles(rows)[k]["n"] for k in ("low", "mid", "high")] == [2, 2, 2]
+    assert f._terciles(rows)["without_traded_value"] == {"n": 0}   # a no-outcome decision is not "left out"
 
 
 def test_months_without_a_decision_day_are_left_out_but_unlabelled_months_count_against():
