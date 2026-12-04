@@ -1,0 +1,2033 @@
+{
+ "cutoff": "2026-11-30",
+ "failed": {},
+ "fo_eligible": 182,
+ "fo_sha256": "077b0215b547b9e17e30e91297cc691b7617750cb56e4f168128d6cd742bda5f",
+ "jump_guarded": [
+  "POLICYBZR",
+  "VEDL"
+ ],
+ "lists_downloaded": "2026-12-04",
+ "members": 200,
+ "members_list": [
+  [
+   "360ONE",
+   "NSE_EQ|INE466L01038"
+  ],
+  [
+   "ABB",
+   "NSE_EQ|INE117A01022"
+  ],
+  [
+   "ABCAPITAL",
+   "NSE_EQ|INE674K01013"
+  ],
+  [
+   "ADANIENSOL",
+   "NSE_EQ|INE931S01010"
+  ],
+  [
+   "ADANIENT",
+   "NSE_EQ|INE423A01024"
+  ],
+  [
+   "ADANIGREEN",
+   "NSE_EQ|INE364U01010"
+  ],
+  [
+   "ADANIPORTS",
+   "NSE_EQ|INE742F01042"
+  ],
+  [
+   "ADANIPOWER",
+   "NSE_EQ|INE814H01029"
+  ],
+  [
+   "AMBUJACEM",
+   "NSE_EQ|INE079A01024"
+  ],
+  [
+   "APARINDS",
+   "NSE_EQ|INE372A01015"
+  ],
+  [
+   "APLAPOLLO",
+   "NSE_EQ|INE702C01027"
+  ],
+  [
+   "APOLLOHOSP",
+   "NSE_EQ|INE437A01024"
+  ],
+  [
+   "ASHOKLEY",
+   "NSE_EQ|INE208A01029"
+  ],
+  [
+   "ASIANPAINT",
+   "NSE_EQ|INE021A01026"
+  ],
+  [
+   "ASTRAL",
+   "NSE_EQ|INE006I01046"
+  ],
+  [
+   "ATGL",
+   "NSE_EQ|INE399L01023"
+  ],
+  [
+   "AUBANK",
+   "NSE_EQ|INE949L01017"
+  ],
+  [
+   "AUROPHARMA",
+   "NSE_EQ|INE406A01037"
+  ],
+  [
+   "AXISBANK",
+   "NSE_EQ|INE238A01034"
+  ],
+  [
+   "BAJAJ-AUTO",
+   "NSE_EQ|INE917I01010"
+  ],
+  [
+   "BAJAJFINSV",
+   "NSE_EQ|INE918I01026"
+  ],
+  [
+   "BAJAJHLDNG",
+   "NSE_EQ|INE118A01012"
+  ],
+  [
+   "BAJFINANCE",
+   "NSE_EQ|INE296A01032"
+  ],
+  [
+   "BANKBARODA",
+   "NSE_EQ|INE028A01039"
+  ],
+  [
+   "BANKINDIA",
+   "NSE_EQ|INE084A01016"
+  ],
+  [
+   "BDL",
+   "NSE_EQ|INE171Z01026"
+  ],
+  [
+   "BEL",
+   "NSE_EQ|INE263A01024"
+  ],
+  [
+   "BHARATFORG",
+   "NSE_EQ|INE465A01025"
+  ],
+  [
+   "BHARTIARTL",
+   "NSE_EQ|INE397D01024"
+  ],
+  [
+   "BHEL",
+   "NSE_EQ|INE257A01026"
+  ],
+  [
+   "BIOCON",
+   "NSE_EQ|INE376G01013"
+  ],
+  [
+   "BLUESTARCO",
+   "NSE_EQ|INE472A01039"
+  ],
+  [
+   "BOSCHLTD",
+   "NSE_EQ|INE323A01026"
+  ],
+  [
+   "BPCL",
+   "NSE_EQ|INE029A01011"
+  ],
+  [
+   "BRITANNIA",
+   "NSE_EQ|INE216A01030"
+  ],
+  [
+   "BSE",
+   "NSE_EQ|INE118H01025"
+  ],
+  [
+   "CANBK",
+   "NSE_EQ|INE476A01022"
+  ],
+  [
+   "CGPOWER",
+   "NSE_EQ|INE067A01029"
+  ],
+  [
+   "CHOLAFIN",
+   "NSE_EQ|INE121A01024"
+  ],
+  [
+   "CIPLA",
+   "NSE_EQ|INE059A01026"
+  ],
+  [
+   "COALINDIA",
+   "NSE_EQ|INE522F01014"
+  ],
+  [
+   "COCHINSHIP",
+   "NSE_EQ|INE704P01025"
+  ],
+  [
+   "COFORGE",
+   "NSE_EQ|INE591G01025"
+  ],
+  [
+   "COLPAL",
+   "NSE_EQ|INE259A01022"
+  ],
+  [
+   "CONCOR",
+   "NSE_EQ|INE111A01025"
+  ],
+  [
+   "CUMMINSIND",
+   "NSE_EQ|INE298A01020"
+  ],
+  [
+   "DABUR",
+   "NSE_EQ|INE016A01026"
+  ],
+  [
+   "DIVISLAB",
+   "NSE_EQ|INE361B01024"
+  ],
+  [
+   "DIXON",
+   "NSE_EQ|INE935N01020"
+  ],
+  [
+   "DLF",
+   "NSE_EQ|INE271C01023"
+  ],
+  [
+   "DMART",
+   "NSE_EQ|INE192R01011"
+  ],
+  [
+   "DRREDDY",
+   "NSE_EQ|INE089A01031"
+  ],
+  [
+   "EICHERMOT",
+   "NSE_EQ|INE066A01021"
+  ],
+  [
+   "ENRIN",
+   "NSE_EQ|INE1NPP01017"
+  ],
+  [
+   "ETERNAL",
+   "NSE_EQ|INE758T01015"
+  ],
+  [
+   "EXIDEIND",
+   "NSE_EQ|INE302A01020"
+  ],
+  [
+   "FEDERALBNK",
+   "NSE_EQ|INE171A01029"
+  ],
+  [
+   "FORTIS",
+   "NSE_EQ|INE061F01013"
+  ],
+  [
+   "GAIL",
+   "NSE_EQ|INE129A01019"
+  ],
+  [
+   "GLENMARK",
+   "NSE_EQ|INE935A01035"
+  ],
+  [
+   "GMRAIRPORT",
+   "NSE_EQ|INE776C01039"
+  ],
+  [
+   "GODFRYPHLP",
+   "NSE_EQ|INE260B01028"
+  ],
+  [
+   "GODREJCP",
+   "NSE_EQ|INE102D01028"
+  ],
+  [
+   "GODREJPROP",
+   "NSE_EQ|INE484J01027"
+  ],
+  [
+   "GRASIM",
+   "NSE_EQ|INE047A01021"
+  ],
+  [
+   "GROWW",
+   "NSE_EQ|INE0HOQ01053"
+  ],
+  [
+   "GVT&D",
+   "NSE_EQ|INE200A01026"
+  ],
+  [
+   "HAL",
+   "NSE_EQ|INE066F01020"
+  ],
+  [
+   "HAVELLS",
+   "NSE_EQ|INE176B01034"
+  ],
+  [
+   "HCLTECH",
+   "NSE_EQ|INE860A01027"
+  ],
+  [
+   "HDFCAMC",
+   "NSE_EQ|INE127D01025"
+  ],
+  [
+   "HDFCBANK",
+   "NSE_EQ|INE040A01034"
+  ],
+  [
+   "HDFCLIFE",
+   "NSE_EQ|INE795G01014"
+  ],
+  [
+   "HEROMOTOCO",
+   "NSE_EQ|INE158A01026"
+  ],
+  [
+   "HINDALCO",
+   "NSE_EQ|INE038A01020"
+  ],
+  [
+   "HINDCOPPER",
+   "NSE_EQ|INE531E01026"
+  ],
+  [
+   "HINDPETRO",
+   "NSE_EQ|INE094A01015"
+  ],
+  [
+   "HINDUNILVR",
+   "NSE_EQ|INE030A01027"
+  ],
+  [
+   "HINDZINC",
+   "NSE_EQ|INE267A01025"
+  ],
+  [
+   "HYUNDAI",
+   "NSE_EQ|INE0V6F01027"
+  ],
+  [
+   "ICICIAMC",
+   "NSE_EQ|INE346A01027"
+  ],
+  [
+   "ICICIBANK",
+   "NSE_EQ|INE090A01021"
+  ],
+  [
+   "ICICIGI",
+   "NSE_EQ|INE765G01017"
+  ],
+  [
+   "IDEA",
+   "NSE_EQ|INE669E01016"
+  ],
+  [
+   "IDFCFIRSTB",
+   "NSE_EQ|INE092T01019"
+  ],
+  [
+   "INDHOTEL",
+   "NSE_EQ|INE053A01029"
+  ],
+  [
+   "INDIANB",
+   "NSE_EQ|INE562A01011"
+  ],
+  [
+   "INDIGO",
+   "NSE_EQ|INE646L01027"
+  ],
+  [
+   "INDUSINDBK",
+   "NSE_EQ|INE095A01012"
+  ],
+  [
+   "INDUSTOWER",
+   "NSE_EQ|INE121J01017"
+  ],
+  [
+   "INFY",
+   "NSE_EQ|INE009A01021"
+  ],
+  [
+   "IOC",
+   "NSE_EQ|INE242A01010"
+  ],
+  [
+   "IRCTC",
+   "NSE_EQ|INE335Y01020"
+  ],
+  [
+   "IREDA",
+   "NSE_EQ|INE202E01016"
+  ],
+  [
+   "IRFC",
+   "NSE_EQ|INE053F01010"
+  ],
+  [
+   "ITC",
+   "NSE_EQ|INE154A01025"
+  ],
+  [
+   "JINDALSTEL",
+   "NSE_EQ|INE749A01030"
+  ],
+  [
+   "JIOFIN",
+   "NSE_EQ|INE758E01017"
+  ],
+  [
+   "JSWENERGY",
+   "NSE_EQ|INE121E01018"
+  ],
+  [
+   "JSWSTEEL",
+   "NSE_EQ|INE019A01038"
+  ],
+  [
+   "JUBLFOOD",
+   "NSE_EQ|INE797F01020"
+  ],
+  [
+   "KALYANKJIL",
+   "NSE_EQ|INE303R01014"
+  ],
+  [
+   "KEI",
+   "NSE_EQ|INE878B01027"
+  ],
+  [
+   "KOTAKBANK",
+   "NSE_EQ|INE237A01036"
+  ],
+  [
+   "LAURUSLABS",
+   "NSE_EQ|INE947Q01028"
+  ],
+  [
+   "LENSKART",
+   "NSE_EQ|INE956O01016"
+  ],
+  [
+   "LGEINDIA",
+   "NSE_EQ|INE324D01010"
+  ],
+  [
+   "LICHSGFIN",
+   "NSE_EQ|INE115A01026"
+  ],
+  [
+   "LICI",
+   "NSE_EQ|INE0J1Y01017"
+  ],
+  [
+   "LODHA",
+   "NSE_EQ|INE670K01029"
+  ],
+  [
+   "LT",
+   "NSE_EQ|INE018A01030"
+  ],
+  [
+   "LTF",
+   "NSE_EQ|INE498L01015"
+  ],
+  [
+   "LTM",
+   "NSE_EQ|INE214T01019"
+  ],
+  [
+   "LUPIN",
+   "NSE_EQ|INE326A01037"
+  ],
+  [
+   "M&M",
+   "NSE_EQ|INE101A01026"
+  ],
+  [
+   "M&MFIN",
+   "NSE_EQ|INE774D01024"
+  ],
+  [
+   "MAHABANK",
+   "NSE_EQ|INE457A01014"
+  ],
+  [
+   "MANKIND",
+   "NSE_EQ|INE634S01028"
+  ],
+  [
+   "MARICO",
+   "NSE_EQ|INE196A01026"
+  ],
+  [
+   "MARUTI",
+   "NSE_EQ|INE585B01010"
+  ],
+  [
+   "MAXHEALTH",
+   "NSE_EQ|INE027H01010"
+  ],
+  [
+   "MAZDOCK",
+   "NSE_EQ|INE249Z01020"
+  ],
+  [
+   "MCX",
+   "NSE_EQ|INE745G01043"
+  ],
+  [
+   "MEESHO",
+   "NSE_EQ|INE0VDM01015"
+  ],
+  [
+   "MFSL",
+   "NSE_EQ|INE180A01020"
+  ],
+  [
+   "MOTHERSON",
+   "NSE_EQ|INE775A01035"
+  ],
+  [
+   "MOTILALOFS",
+   "NSE_EQ|INE338I01027"
+  ],
+  [
+   "MPHASIS",
+   "NSE_EQ|INE356A01018"
+  ],
+  [
+   "MRF",
+   "NSE_EQ|INE883A01011"
+  ],
+  [
+   "MUTHOOTFIN",
+   "NSE_EQ|INE414G01012"
+  ],
+  [
+   "NATIONALUM",
+   "NSE_EQ|INE139A01034"
+  ],
+  [
+   "NAUKRI",
+   "NSE_EQ|INE663F01032"
+  ],
+  [
+   "NESTLEIND",
+   "NSE_EQ|INE239A01024"
+  ],
+  [
+   "NHPC",
+   "NSE_EQ|INE848E01016"
+  ],
+  [
+   "NLCINDIA",
+   "NSE_EQ|INE589A01014"
+  ],
+  [
+   "NMDC",
+   "NSE_EQ|INE584A01023"
+  ],
+  [
+   "NTPC",
+   "NSE_EQ|INE733E01010"
+  ],
+  [
+   "NYKAA",
+   "NSE_EQ|INE388Y01029"
+  ],
+  [
+   "OBEROIRLTY",
+   "NSE_EQ|INE093I01010"
+  ],
+  [
+   "OFSS",
+   "NSE_EQ|INE881D01027"
+  ],
+  [
+   "OIL",
+   "NSE_EQ|INE274J01014"
+  ],
+  [
+   "ONGC",
+   "NSE_EQ|INE213A01029"
+  ],
+  [
+   "PAGEIND",
+   "NSE_EQ|INE761H01022"
+  ],
+  [
+   "PATANJALI",
+   "NSE_EQ|INE619A01035"
+  ],
+  [
+   "PAYTM",
+   "NSE_EQ|INE982J01020"
+  ],
+  [
+   "PERSISTENT",
+   "NSE_EQ|INE262H01021"
+  ],
+  [
+   "PFC",
+   "NSE_EQ|INE134E01011"
+  ],
+  [
+   "PHOENIXLTD",
+   "NSE_EQ|INE211B01039"
+  ],
+  [
+   "PIDILITIND",
+   "NSE_EQ|INE318A01026"
+  ],
+  [
+   "PIIND",
+   "NSE_EQ|INE603J01030"
+  ],
+  [
+   "PNB",
+   "NSE_EQ|INE160A01022"
+  ],
+  [
+   "POLICYBZR",
+   "NSE_EQ|INE417T01026"
+  ],
+  [
+   "POLYCAB",
+   "NSE_EQ|INE455K01017"
+  ],
+  [
+   "POWERGRID",
+   "NSE_EQ|INE752E01010"
+  ],
+  [
+   "POWERINDIA",
+   "NSE_EQ|INE07Y701011"
+  ],
+  [
+   "PREMIERENE",
+   "NSE_EQ|INE0BS701011"
+  ],
+  [
+   "PRESTIGE",
+   "NSE_EQ|INE811K01011"
+  ],
+  [
+   "RADICO",
+   "NSE_EQ|INE944F01028"
+  ],
+  [
+   "RECLTD",
+   "NSE_EQ|INE020B01018"
+  ],
+  [
+   "RELIANCE",
+   "NSE_EQ|INE002A01018"
+  ],
+  [
+   "RVNL",
+   "NSE_EQ|INE415G01027"
+  ],
+  [
+   "SAIL",
+   "NSE_EQ|INE114A01011"
+  ],
+  [
+   "SBICARD",
+   "NSE_EQ|INE018E01016"
+  ],
+  [
+   "SBILIFE",
+   "NSE_EQ|INE123W01016"
+  ],
+  [
+   "SBIN",
+   "NSE_EQ|INE062A01020"
+  ],
+  [
+   "SHRIRAMFIN",
+   "NSE_EQ|INE721A01047"
+  ],
+  [
+   "SIEMENS",
+   "NSE_EQ|INE003A01024"
+  ],
+  [
+   "SOLARINDS",
+   "NSE_EQ|INE343H01029"
+  ],
+  [
+   "SRF",
+   "NSE_EQ|INE647A01010"
+  ],
+  [
+   "SUNPHARMA",
+   "NSE_EQ|INE044A01036"
+  ],
+  [
+   "SUPREMEIND",
+   "NSE_EQ|INE195A01028"
+  ],
+  [
+   "SUZLON",
+   "NSE_EQ|INE040H01021"
+  ],
+  [
+   "SWIGGY",
+   "NSE_EQ|INE00H001014"
+  ],
+  [
+   "TATACAP",
+   "NSE_EQ|INE976I01016"
+  ],
+  [
+   "TATACOMM",
+   "NSE_EQ|INE151A01013"
+  ],
+  [
+   "TATACONSUM",
+   "NSE_EQ|INE192A01025"
+  ],
+  [
+   "TATAPOWER",
+   "NSE_EQ|INE245A01021"
+  ],
+  [
+   "TATASTEEL",
+   "NSE_EQ|INE081A01020"
+  ],
+  [
+   "TCS",
+   "NSE_EQ|INE467B01029"
+  ],
+  [
+   "TECHM",
+   "NSE_EQ|INE669C01036"
+  ],
+  [
+   "TIINDIA",
+   "NSE_EQ|INE974X01010"
+  ],
+  [
+   "TITAN",
+   "NSE_EQ|INE280A01028"
+  ],
+  [
+   "TMCV",
+   "NSE_EQ|INE1TAE01010"
+  ],
+  [
+   "TMPV",
+   "NSE_EQ|INE155A01022"
+  ],
+  [
+   "TORNTPHARM",
+   "NSE_EQ|INE685A01028"
+  ],
+  [
+   "TRENT",
+   "NSE_EQ|INE849A01020"
+  ],
+  [
+   "TVSMOTOR",
+   "NSE_EQ|INE494B01023"
+  ],
+  [
+   "ULTRACEMCO",
+   "NSE_EQ|INE481G01011"
+  ],
+  [
+   "UNIONBANK",
+   "NSE_EQ|INE692A01016"
+  ],
+  [
+   "UNITDSPR",
+   "NSE_EQ|INE854D01024"
+  ],
+  [
+   "UPL",
+   "NSE_EQ|INE628A01036"
+  ],
+  [
+   "VAML",
+   "NSE_EQ|INE1CDF01017"
+  ],
+  [
+   "VBL",
+   "NSE_EQ|INE200M01039"
+  ],
+  [
+   "VEDL",
+   "NSE_EQ|INE205A01025"
+  ],
+  [
+   "VMM",
+   "NSE_EQ|INE01EA01019"
+  ],
+  [
+   "VOLTAS",
+   "NSE_EQ|INE226A01021"
+  ],
+  [
+   "WAAREEENER",
+   "NSE_EQ|INE377N01017"
+  ],
+  [
+   "WIPRO",
+   "NSE_EQ|INE075A01022"
+  ],
+  [
+   "YESBANK",
+   "NSE_EQ|INE528G01035"
+  ],
+  [
+   "ZYDUSLIFE",
+   "NSE_EQ|INE010B01027"
+  ]
+ ],
+ "members_sha256": "04bb2ebc650c23f404aababd177a0067bcda58551d0fc25e64c4ecd0880741f8",
+ "not_fo": [
+  "ATGL",
+  "BAJAJHLDNG",
+  "EXIDEIND",
+  "GROWW",
+  "HINDCOPPER",
+  "ICICIAMC",
+  "IRCTC",
+  "IREDA",
+  "LENSKART",
+  "LGEINDIA",
+  "M&MFIN",
+  "MEESHO",
+  "MRF",
+  "NLCINDIA",
+  "TATACAP",
+  "TATACOMM",
+  "TMCV",
+  "VAML"
+ ],
+ "ranked": 180,
+ "short_history": [],
+ "status": "COMPLETE",
+ "variant_A": {
+  "next": [
+   "TITAN",
+   "ABCAPITAL",
+   "ZYDUSLIFE",
+   "SOLARINDS",
+   "BHEL",
+   "HAL",
+   "OBEROIRLTY",
+   "MANKIND",
+   "LODHA",
+   "IDFCFIRSTB",
+   "ABB",
+   "APARINDS",
+   "BAJFINANCE",
+   "SUNPHARMA",
+   "EICHERMOT"
+  ],
+  "rank": {
+   "360ONE": 59,
+   "ABB": 41,
+   "ABCAPITAL": 32,
+   "ADANIENSOL": 74,
+   "ADANIENT": 100,
+   "ADANIGREEN": 84,
+   "ADANIPORTS": 55,
+   "ADANIPOWER": 79,
+   "AMBUJACEM": 166,
+   "APARINDS": 42,
+   "APLAPOLLO": 125,
+   "APOLLOHOSP": 29,
+   "ASHOKLEY": 91,
+   "ASIANPAINT": 131,
+   "ASTRAL": 155,
+   "AUBANK": 72,
+   "AUROPHARMA": 5,
+   "AXISBANK": 64,
+   "BAJAJ-AUTO": 62,
+   "BAJAJFINSV": 96,
+   "BAJFINANCE": 43,
+   "BANKBARODA": 83,
+   "BANKINDIA": 48,
+   "BDL": 143,
+   "BEL": 99,
+   "BHARATFORG": 65,
+   "BHARTIARTL": 50,
+   "BHEL": 35,
+   "BIOCON": 147,
+   "BLUESTARCO": 80,
+   "BOSCHLTD": 6,
+   "BPCL": 114,
+   "BRITANNIA": 140,
+   "BSE": 47,
+   "CANBK": 105,
+   "CGPOWER": 94,
+   "CHOLAFIN": 58,
+   "CIPLA": 92,
+   "COALINDIA": 127,
+   "COCHINSHIP": 170,
+   "COFORGE": 24,
+   "COLPAL": 154,
+   "CONCOR": 145,
+   "CUMMINSIND": 148,
+   "DABUR": 162,
+   "DIVISLAB": 1,
+   "DIXON": 87,
+   "DLF": 26,
+   "DMART": 142,
+   "DRREDDY": 66,
+   "EICHERMOT": 45,
+   "ENRIN": 119,
+   "ETERNAL": 17,
+   "FEDERALBNK": 4,
+   "FORTIS": 135,
+   "GAIL": 54,
+   "GLENMARK": 16,
+   "GMRAIRPORT": 90,
+   "GODFRYPHLP": 153,
+   "GODREJCP": 158,
+   "GODREJPROP": 86,
+   "GRASIM": 51,
+   "GVT&D": 63,
+   "HAL": 36,
+   "HAVELLS": 152,
+   "HCLTECH": 73,
+   "HDFCAMC": 112,
+   "HDFCBANK": 78,
+   "HDFCLIFE": 136,
+   "HEROMOTOCO": 67,
+   "HINDALCO": 102,
+   "HINDPETRO": 126,
+   "HINDUNILVR": 122,
+   "HINDZINC": 95,
+   "HYUNDAI": 116,
+   "ICICIBANK": 9,
+   "ICICIGI": 129,
+   "IDEA": 101,
+   "IDFCFIRSTB": 40,
+   "INDHOTEL": 19,
+   "INDIANB": 49,
+   "INDIGO": 56,
+   "INDUSINDBK": 71,
+   "INDUSTOWER": 139,
+   "INFY": 128,
+   "IOC": 120,
+   "IRFC": 172,
+   "ITC": 124,
+   "JINDALSTEL": 85,
+   "JIOFIN": 156,
+   "JSWENERGY": 138,
+   "JSWSTEEL": 60,
+   "JUBLFOOD": 137,
+   "KALYANKJIL": 13,
+   "KEI": 157,
+   "KOTAKBANK": 10,
+   "LAURUSLABS": 2,
+   "LICHSGFIN": 61,
+   "LICI": 115,
+   "LODHA": 39,
+   "LT": 82,
+   "LTF": 111,
+   "LTM": 121,
+   "LUPIN": 113,
+   "M&M": 75,
+   "MAHABANK": 18,
+   "MANKIND": 38,
+   "MARICO": 28,
+   "MARUTI": 109,
+   "MAXHEALTH": 88,
+   "MAZDOCK": 173,
+   "MCX": 3,
+   "MFSL": 149,
+   "MOTHERSON": 22,
+   "MOTILALOFS": 25,
+   "MPHASIS": 97,
+   "MUTHOOTFIN": 171,
+   "NATIONALUM": 108,
+   "NAUKRI": 70,
+   "NESTLEIND": 110,
+   "NHPC": 89,
+   "NMDC": 151,
+   "NTPC": 130,
+   "NYKAA": 8,
+   "OBEROIRLTY": 37,
+   "OFSS": 77,
+   "OIL": 98,
+   "ONGC": 160,
+   "PAGEIND": 174,
+   "PATANJALI": 169,
+   "PAYTM": 7,
+   "PERSISTENT": 53,
+   "PFC": 159,
+   "PHOENIXLTD": 15,
+   "PIDILITIND": 69,
+   "PIIND": 180,
+   "PNB": 20,
+   "POLYCAB": 133,
+   "POWERGRID": 106,
+   "POWERINDIA": 68,
+   "PREMIERENE": 161,
+   "PRESTIGE": 30,
+   "RADICO": 14,
+   "RECLTD": 141,
+   "RELIANCE": 107,
+   "RVNL": 175,
+   "SAIL": 104,
+   "SBICARD": 168,
+   "SBILIFE": 103,
+   "SBIN": 27,
+   "SHRIRAMFIN": 81,
+   "SIEMENS": 76,
+   "SOLARINDS": 34,
+   "SRF": 118,
+   "SUNPHARMA": 44,
+   "SUPREMEIND": 117,
+   "SUZLON": 179,
+   "SWIGGY": 178,
+   "TATACONSUM": 123,
+   "TATAPOWER": 176,
+   "TATASTEEL": 144,
+   "TCS": 93,
+   "TECHM": 23,
+   "TIINDIA": 164,
+   "TITAN": 31,
+   "TMPV": 177,
+   "TORNTPHARM": 12,
+   "TRENT": 46,
+   "TVSMOTOR": 11,
+   "ULTRACEMCO": 52,
+   "UNIONBANK": 21,
+   "UNITDSPR": 57,
+   "UPL": 150,
+   "VBL": 134,
+   "VMM": 165,
+   "VOLTAS": 132,
+   "WAAREEENER": 163,
+   "WIPRO": 146,
+   "YESBANK": 167,
+   "ZYDUSLIFE": 33
+  },
+  "rows": [
+   {
+    "r12": 0.907814,
+    "r6": 0.823684,
+    "score": 4.0,
+    "sigma": 0.258593,
+    "symbol": "DIVISLAB",
+    "z": 3.0
+   },
+   {
+    "r12": 1.631057,
+    "r6": 0.889648,
+    "score": 4.0,
+    "sigma": 0.324008,
+    "symbol": "LAURUSLABS",
+    "z": 3.0
+   },
+   {
+    "r12": 1.117037,
+    "r6": 0.387951,
+    "score": 3.032194,
+    "sigma": 0.413834,
+    "symbol": "MCX",
+    "z": 2.032194
+   },
+   {
+    "r12": 0.540847,
+    "r6": 0.3068,
+    "score": 2.810301,
+    "sigma": 0.265724,
+    "symbol": "FEDERALBNK",
+    "z": 1.810301
+   },
+   {
+    "r12": 0.540758,
+    "r6": 0.30258,
+    "score": 2.79821,
+    "sigma": 0.265761,
+    "symbol": "AUROPHARMA",
+    "z": 1.79821
+   },
+   {
+    "r12": 0.454795,
+    "r6": 0.449829,
+    "score": 2.710861,
+    "sigma": 0.308442,
+    "symbol": "BOSCHLTD",
+    "z": 1.710861
+   },
+   {
+    "r12": 0.452599,
+    "r6": 0.643457,
+    "score": 2.545444,
+    "sigma": 0.418002,
+    "symbol": "PAYTM",
+    "z": 1.545444
+   },
+   {
+    "r12": 0.347944,
+    "r6": 0.379909,
+    "score": 2.542696,
+    "sigma": 0.273727,
+    "symbol": "NYKAA",
+    "z": 1.542696
+   },
+   {
+    "r12": 0.230449,
+    "r6": 0.341213,
+    "score": 2.515494,
+    "sigma": 0.222334,
+    "symbol": "ICICIBANK",
+    "z": 1.515494
+   },
+   {
+    "r12": 0.224976,
+    "r6": 0.331468,
+    "score": 2.45497,
+    "sigma": 0.22426,
+    "symbol": "KOTAKBANK",
+    "z": 1.45497
+   },
+   {
+    "r12": 0.34051,
+    "r6": 0.374944,
+    "score": 2.45225,
+    "sigma": 0.283925,
+    "symbol": "TVSMOTOR",
+    "z": 1.45225
+   },
+   {
+    "r12": 0.404205,
+    "r6": 0.173619,
+    "score": 2.438771,
+    "sigma": 0.218752,
+    "symbol": "TORNTPHARM",
+    "z": 1.438771
+   },
+   {
+    "r12": 0.330748,
+    "r6": 0.860724,
+    "score": 2.437619,
+    "sigma": 0.499823,
+    "symbol": "KALYANKJIL",
+    "z": 1.437619
+   },
+   {
+    "r12": 0.469127,
+    "r6": 0.366623,
+    "score": 2.401091,
+    "sigma": 0.33522,
+    "symbol": "RADICO",
+    "z": 1.401091
+   },
+   {
+    "r12": 0.373145,
+    "r6": 0.316396,
+    "score": 2.394606,
+    "sigma": 0.279076,
+    "symbol": "PHOENIXLTD",
+    "z": 1.394606
+   },
+   {
+    "r12": 0.506886,
+    "r6": 0.221592,
+    "score": 2.387717,
+    "sigma": 0.284916,
+    "symbol": "GLENMARK",
+    "z": 1.387717
+   },
+   {
+    "r12": 0.264448,
+    "r6": 0.523665,
+    "score": 2.374685,
+    "sigma": 0.339239,
+    "symbol": "ETERNAL",
+    "z": 1.374685
+   },
+   {
+    "r12": 0.685412,
+    "r6": 0.247635,
+    "score": 2.365297,
+    "sigma": 0.3665,
+    "symbol": "MAHABANK",
+    "z": 1.365297
+   },
+   {
+    "r12": 0.219722,
+    "r6": 0.366909,
+    "score": 2.341345,
+    "sigma": 0.255627,
+    "symbol": "INDHOTEL",
+    "z": 1.341345
+   },
+   {
+    "r12": 0.221705,
+    "r6": 0.409712,
+    "score": 2.281016,
+    "sigma": 0.287917,
+    "symbol": "PNB",
+    "z": 1.281016
+   },
+   {
+    "r12": 0.417258,
+    "r6": 0.273827,
+    "score": 2.085068,
+    "sigma": 0.341691,
+    "symbol": "UNIONBANK",
+    "z": 1.085068
+   },
+   {
+    "r12": 0.574954,
+    "r6": 0.186565,
+    "score": 2.082211,
+    "sigma": 0.363184,
+    "symbol": "MOTHERSON",
+    "z": 1.082211
+   },
+   {
+    "r12": 0.300629,
+    "r6": 0.280997,
+    "score": 2.052698,
+    "sigma": 0.30136,
+    "symbol": "TECHM",
+    "z": 1.052698
+   },
+   {
+    "r12": 0.168234,
+    "r6": 0.476931,
+    "score": 1.935553,
+    "sigma": 0.391679,
+    "symbol": "COFORGE",
+    "z": 0.935553
+   },
+   {
+    "r12": 0.286347,
+    "r6": 0.386242,
+    "score": 1.891811,
+    "sigma": 0.408638,
+    "symbol": "MOTILALOFS",
+    "z": 0.891811
+   },
+   {
+    "r12": 0.116702,
+    "r6": 0.371487,
+    "score": 1.890134,
+    "sigma": 0.310246,
+    "symbol": "DLF",
+    "z": 0.890134
+   },
+   {
+    "r12": 0.197306,
+    "r6": 0.207487,
+    "score": 1.854896,
+    "sigma": 0.250797,
+    "symbol": "SBIN",
+    "z": 0.854896
+   },
+   {
+    "r12": 0.2376,
+    "r6": 0.114397,
+    "score": 1.829067,
+    "sigma": 0.213434,
+    "symbol": "MARICO",
+    "z": 0.829067
+   },
+   {
+    "r12": 0.230415,
+    "r6": 0.112212,
+    "score": 1.778081,
+    "sigma": 0.218707,
+    "symbol": "APOLLOHOSP",
+    "z": 0.778081
+   },
+   {
+    "r12": 0.120462,
+    "r6": 0.381756,
+    "score": 1.76792,
+    "sigma": 0.359339,
+    "symbol": "PRESTIGE",
+    "z": 0.76792
+   },
+   {
+    "r12": 0.207674,
+    "r6": 0.157084,
+    "score": 1.743393,
+    "sigma": 0.247671,
+    "symbol": "TITAN",
+    "z": 0.743393
+   },
+   {
+    "r12": 0.311684,
+    "r6": 0.17575,
+    "score": 1.72856,
+    "sigma": 0.330447,
+    "symbol": "ABCAPITAL",
+    "z": 0.72856
+   },
+   {
+    "r12": 0.273829,
+    "r6": 0.092512,
+    "score": 1.7026,
+    "sigma": 0.248572,
+    "symbol": "ZYDUSLIFE",
+    "z": 0.7026
+   },
+   {
+    "r12": 0.460968,
+    "r6": 0.101551,
+    "score": 1.699969,
+    "sigma": 0.375702,
+    "symbol": "SOLARINDS",
+    "z": 0.699969
+   },
+   {
+    "r12": 0.538053,
+    "r6": 0.042591,
+    "score": 1.67925,
+    "sigma": 0.385772,
+    "symbol": "BHEL",
+    "z": 0.67925
+   },
+   {
+    "r12": 0.147813,
+    "r6": 0.225475,
+    "score": 1.671913,
+    "sigma": 0.285915,
+    "symbol": "HAL",
+    "z": 0.671913
+   },
+   {
+    "r12": 0.19965,
+    "r6": 0.163318,
+    "score": 1.619839,
+    "sigma": 0.284886,
+    "symbol": "OBEROIRLTY",
+    "z": 0.619839
+   },
+   {
+    "r12": 0.217608,
+    "r6": 0.149183,
+    "score": 1.616342,
+    "sigma": 0.286057,
+    "symbol": "MANKIND",
+    "z": 0.616342
+   },
+   {
+    "r12": 0.097723,
+    "r6": 0.377039,
+    "score": 1.612465,
+    "sigma": 0.40772,
+    "symbol": "LODHA",
+    "z": 0.612465
+   },
+   {
+    "r12": 0.135836,
+    "r6": 0.247476,
+    "score": 1.584006,
+    "sigma": 0.329664,
+    "symbol": "IDFCFIRSTB",
+    "z": 0.584006
+   },
+   {
+    "r12": 0.436174,
+    "r6": 0.008272,
+    "score": 1.583787,
+    "sigma": 0.326295,
+    "symbol": "ABB",
+    "z": 0.583787
+   },
+   {
+    "r12": 0.527993,
+    "r6": 0.067312,
+    "score": 1.541564,
+    "sigma": 0.473843,
+    "symbol": "APARINDS",
+    "z": 0.541564
+   },
+   {
+    "r12": 0.092969,
+    "r6": 0.208313,
+    "score": 1.451066,
+    "sigma": 0.315255,
+    "symbol": "BAJFINANCE",
+    "z": 0.451066
+   },
+   {
+    "r12": 0.106928,
+    "r6": 0.094931,
+    "score": 1.449446,
+    "sigma": 0.200915,
+    "symbol": "SUNPHARMA",
+    "z": 0.449446
+   },
+   {
+    "r12": 0.131123,
+    "r6": 0.124425,
+    "score": 1.392705,
+    "sigma": 0.279778,
+    "symbol": "EICHERMOT",
+    "z": 0.392705
+   }
+  ],
+  "top": [
+   "DIVISLAB",
+   "LAURUSLABS",
+   "MCX",
+   "FEDERALBNK",
+   "AUROPHARMA",
+   "BOSCHLTD",
+   "PAYTM",
+   "NYKAA",
+   "ICICIBANK",
+   "KOTAKBANK",
+   "TVSMOTOR",
+   "TORNTPHARM",
+   "KALYANKJIL",
+   "RADICO",
+   "PHOENIXLTD",
+   "GLENMARK",
+   "ETERNAL",
+   "MAHABANK",
+   "INDHOTEL",
+   "PNB",
+   "UNIONBANK",
+   "MOTHERSON",
+   "TECHM",
+   "COFORGE",
+   "MOTILALOFS",
+   "DLF",
+   "SBIN",
+   "MARICO",
+   "APOLLOHOSP",
+   "PRESTIGE"
+  ]
+ },
+ "variant_B": {
+  "next": [
+   "POWERINDIA",
+   "ADANIENSOL",
+   "PERSISTENT",
+   "GLENMARK",
+   "TITAN",
+   "ABCAPITAL",
+   "KALYANKJIL",
+   "MOTILALOFS",
+   "ADANIGREEN",
+   "PNB",
+   "MARICO",
+   "OFSS",
+   "HAL",
+   "HCLTECH",
+   "GVT&D"
+  ],
+  "rank": {
+   "360ONE": 92,
+   "ABB": 56,
+   "ABCAPITAL": 36,
+   "ADANIENSOL": 32,
+   "ADANIENT": 53,
+   "ADANIGREEN": 39,
+   "ADANIPORTS": 21,
+   "ADANIPOWER": 75,
+   "AMBUJACEM": 173,
+   "APARINDS": 6,
+   "APLAPOLLO": 29,
+   "APOLLOHOSP": 47,
+   "ASHOKLEY": 80,
+   "ASIANPAINT": 107,
+   "ASTRAL": 106,
+   "AUBANK": 95,
+   "AUROPHARMA": 5,
+   "AXISBANK": 78,
+   "BAJAJ-AUTO": 28,
+   "BAJAJFINSV": 133,
+   "BAJFINANCE": 87,
+   "BANKBARODA": 112,
+   "BANKINDIA": 70,
+   "BDL": 151,
+   "BEL": 131,
+   "BHARATFORG": 27,
+   "BHARTIARTL": 58,
+   "BHEL": 10,
+   "BIOCON": 83,
+   "BLUESTARCO": 114,
+   "BOSCHLTD": 14,
+   "BPCL": 110,
+   "BRITANNIA": 166,
+   "BSE": 30,
+   "CANBK": 109,
+   "CGPOWER": 55,
+   "CHOLAFIN": 67,
+   "CIPLA": 101,
+   "COALINDIA": 113,
+   "COCHINSHIP": 159,
+   "COFORGE": 7,
+   "COLPAL": 167,
+   "CONCOR": 141,
+   "CUMMINSIND": 73,
+   "DABUR": 157,
+   "DIVISLAB": 2,
+   "DIXON": 102,
+   "DLF": 46,
+   "DMART": 178,
+   "DRREDDY": 65,
+   "EICHERMOT": 61,
+   "ENRIN": 105,
+   "ETERNAL": 23,
+   "FEDERALBNK": 3,
+   "FORTIS": 165,
+   "GAIL": 79,
+   "GLENMARK": 34,
+   "GMRAIRPORT": 98,
+   "GODFRYPHLP": 138,
+   "GODREJCP": 161,
+   "GODREJPROP": 132,
+   "GRASIM": 50,
+   "GVT&D": 45,
+   "HAL": 43,
+   "HAVELLS": 163,
+   "HCLTECH": 44,
+   "HDFCAMC": 129,
+   "HDFCBANK": 158,
+   "HDFCLIFE": 148,
+   "HEROMOTOCO": 84,
+   "HINDALCO": 88,
+   "HINDPETRO": 122,
+   "HINDUNILVR": 171,
+   "HINDZINC": 89,
+   "HYUNDAI": 90,
+   "ICICIBANK": 49,
+   "ICICIGI": 137,
+   "IDEA": 20,
+   "IDFCFIRSTB": 63,
+   "INDHOTEL": 19,
+   "INDIANB": 68,
+   "INDIGO": 91,
+   "INDUSINDBK": 51,
+   "INDUSTOWER": 71,
+   "INFY": 108,
+   "IOC": 124,
+   "IRFC": 177,
+   "ITC": 169,
+   "JINDALSTEL": 97,
+   "JIOFIN": 154,
+   "JSWENERGY": 99,
+   "JSWSTEEL": 60,
+   "JUBLFOOD": 135,
+   "KALYANKJIL": 37,
+   "KEI": 118,
+   "KOTAKBANK": 22,
+   "LAURUSLABS": 1,
+   "LICHSGFIN": 103,
+   "LICI": 96,
+   "LODHA": 57,
+   "LT": 81,
+   "LTF": 100,
+   "LTM": 119,
+   "LUPIN": 111,
+   "M&M": 117,
+   "MAHABANK": 26,
+   "MANKIND": 48,
+   "MARICO": 41,
+   "MARUTI": 145,
+   "MAXHEALTH": 149,
+   "MAZDOCK": 175,
+   "MCX": 12,
+   "MFSL": 147,
+   "MOTHERSON": 8,
+   "MOTILALOFS": 38,
+   "MPHASIS": 54,
+   "MUTHOOTFIN": 142,
+   "NATIONALUM": 64,
+   "NAUKRI": 52,
+   "NESTLEIND": 134,
+   "NHPC": 115,
+   "NMDC": 139,
+   "NTPC": 155,
+   "NYKAA": 4,
+   "OBEROIRLTY": 85,
+   "OFSS": 42,
+   "OIL": 69,
+   "ONGC": 146,
+   "PAGEIND": 120,
+   "PATANJALI": 153,
+   "PAYTM": 11,
+   "PERSISTENT": 33,
+   "PFC": 168,
+   "PHOENIXLTD": 25,
+   "PIDILITIND": 72,
+   "PIIND": 172,
+   "PNB": 40,
+   "POLYCAB": 74,
+   "POWERGRID": 140,
+   "POWERINDIA": 31,
+   "PREMIERENE": 127,
+   "PRESTIGE": 86,
+   "RADICO": 17,
+   "RECLTD": 143,
+   "RELIANCE": 144,
+   "RVNL": 180,
+   "SAIL": 62,
+   "SBICARD": 170,
+   "SBILIFE": 116,
+   "SBIN": 82,
+   "SHRIRAMFIN": 66,
+   "SIEMENS": 76,
+   "SOLARINDS": 13,
+   "SRF": 126,
+   "SUNPHARMA": 59,
+   "SUPREMEIND": 136,
+   "SUZLON": 174,
+   "SWIGGY": 176,
+   "TATACONSUM": 125,
+   "TATAPOWER": 162,
+   "TATASTEEL": 123,
+   "TCS": 93,
+   "TECHM": 15,
+   "TIINDIA": 150,
+   "TITAN": 35,
+   "TMPV": 156,
+   "TORNTPHARM": 16,
+   "TRENT": 77,
+   "TVSMOTOR": 18,
+   "ULTRACEMCO": 104,
+   "UNIONBANK": 24,
+   "UNITDSPR": 94,
+   "UPL": 128,
+   "VBL": 130,
+   "VMM": 179,
+   "VOLTAS": 160,
+   "WAAREEENER": 164,
+   "WIPRO": 121,
+   "YESBANK": 152,
+   "ZYDUSLIFE": 9
+  },
+  "rows": [
+   {
+    "r12": 1.428834,
+    "r6": 1.057866,
+    "score": 4.0,
+    "sigma": 0.324008,
+    "symbol": "LAURUSLABS",
+    "z": 3.0
+   },
+   {
+    "r12": 0.467132,
+    "r6": 0.502371,
+    "score": 3.64683,
+    "sigma": 0.258593,
+    "symbol": "DIVISLAB",
+    "z": 2.64683
+   },
+   {
+    "r12": 0.528975,
+    "r6": 0.196662,
+    "score": 2.970217,
+    "sigma": 0.265724,
+    "symbol": "FEDERALBNK",
+    "z": 1.970217
+   },
+   {
+    "r12": 0.3739,
+    "r6": 0.306505,
+    "score": 2.902895,
+    "sigma": 0.273727,
+    "symbol": "NYKAA",
+    "z": 1.902895
+   },
+   {
+    "r12": 0.508314,
+    "r6": 0.166807,
+    "score": 2.83241,
+    "sigma": 0.265761,
+    "symbol": "AUROPHARMA",
+    "z": 1.83241
+   },
+   {
+    "r12": 0.845993,
+    "r6": 0.335862,
+    "score": 2.821765,
+    "sigma": 0.473843,
+    "symbol": "APARINDS",
+    "z": 1.821765
+   },
+   {
+    "r12": 0.126615,
+    "r6": 0.633775,
+    "score": 2.681018,
+    "sigma": 0.391679,
+    "symbol": "COFORGE",
+    "z": 1.681018
+   },
+   {
+    "r12": 0.518459,
+    "r6": 0.277751,
+    "score": 2.652469,
+    "sigma": 0.363184,
+    "symbol": "MOTHERSON",
+    "z": 1.652469
+   },
+   {
+    "r12": 0.184992,
+    "r6": 0.299682,
+    "score": 2.59956,
+    "sigma": 0.248572,
+    "symbol": "ZYDUSLIFE",
+    "z": 1.59956
+   },
+   {
+    "r12": 0.713342,
+    "r6": 0.133179,
+    "score": 2.56568,
+    "sigma": 0.385772,
+    "symbol": "BHEL",
+    "z": 1.56568
+   },
+   {
+    "r12": 0.289176,
+    "r6": 0.493601,
+    "score": 2.548085,
+    "sigma": 0.418002,
+    "symbol": "PAYTM",
+    "z": 1.548085
+   },
+   {
+    "r12": 0.758846,
+    "r6": 0.114907,
+    "score": 2.501733,
+    "sigma": 0.413834,
+    "symbol": "MCX",
+    "z": 1.501733
+   },
+   {
+    "r12": 0.37733,
+    "r6": 0.269603,
+    "score": 2.3605,
+    "sigma": 0.375702,
+    "symbol": "SOLARINDS",
+    "z": 1.3605
+   },
+   {
+    "r12": 0.213393,
+    "r6": 0.274518,
+    "score": 2.312674,
+    "sigma": 0.308442,
+    "symbol": "BOSCHLTD",
+    "z": 1.312674
+   },
+   {
+    "r12": 0.221425,
+    "r6": 0.256818,
+    "score": 2.307792,
+    "sigma": 0.30136,
+    "symbol": "TECHM",
+    "z": 1.307792
+   },
+   {
+    "r12": 0.275446,
+    "r6": 0.094934,
+    "score": 2.283738,
+    "sigma": 0.218752,
+    "symbol": "TORNTPHARM",
+    "z": 1.283738
+   },
+   {
+    "r12": 0.282517,
+    "r6": 0.245881,
+    "score": 2.276486,
+    "sigma": 0.33522,
+    "symbol": "RADICO",
+    "z": 1.276486
+   },
+   {
+    "r12": 0.169942,
+    "r6": 0.224291,
+    "score": 2.175737,
+    "sigma": 0.283925,
+    "symbol": "TVSMOTOR",
+    "z": 1.175737
+   },
+   {
+    "r12": 0.088344,
+    "r6": 0.241474,
+    "score": 2.149251,
+    "sigma": 0.255627,
+    "symbol": "INDHOTEL",
+    "z": 1.149251
+   },
+   {
+    "r12": 0.346667,
+    "r6": 0.21809,
+    "score": 2.10703,
+    "sigma": 0.413501,
+    "symbol": "IDEA",
+    "z": 1.10703
+   },
+   {
+    "r12": 0.270445,
+    "r6": 0.143136,
+    "score": 2.07171,
+    "sigma": 0.310884,
+    "symbol": "ADANIPORTS",
+    "z": 1.07171
+   },
+   {
+    "r12": 0.044606,
+    "r6": 0.214446,
+    "score": 2.070675,
+    "sigma": 0.22426,
+    "symbol": "KOTAKBANK",
+    "z": 1.070675
+   },
+   {
+    "r12": -0.000739,
+    "r6": 0.335006,
+    "score": 1.975411,
+    "sigma": 0.339239,
+    "symbol": "ETERNAL",
+    "z": 0.975411
+   },
+   {
+    "r12": 0.316533,
+    "r6": 0.09397,
+    "score": 1.955481,
+    "sigma": 0.341691,
+    "symbol": "UNIONBANK",
+    "z": 0.955481
+   },
+   {
+    "r12": 0.192578,
+    "r6": 0.118054,
+    "score": 1.933575,
+    "sigma": 0.279076,
+    "symbol": "PHOENIXLTD",
+    "z": 0.933575
+   },
+   {
+    "r12": 0.349325,
+    "r6": 0.041935,
+    "score": 1.841533,
+    "sigma": 0.3665,
+    "symbol": "MAHABANK",
+    "z": 0.841533
+   },
+   {
+    "r12": 0.42054,
+    "r6": -0.067817,
+    "score": 1.83072,
+    "sigma": 0.301954,
+    "symbol": "BHARATFORG",
+    "z": 0.83072
+   },
+   {
+    "r12": 0.138737,
+    "r6": 0.093465,
+    "score": 1.810348,
+    "sigma": 0.250952,
+    "symbol": "BAJAJ-AUTO",
+    "z": 0.810348
+   },
+   {
+    "r12": 0.252782,
+    "r6": 0.11083,
+    "score": 1.771849,
+    "sigma": 0.405883,
+    "symbol": "APLAPOLLO",
+    "z": 0.771849
+   },
+   {
+    "r12": 0.407669,
+    "r6": -0.034224,
+    "score": 1.748364,
+    "sigma": 0.379607,
+    "symbol": "BSE",
+    "z": 0.748364
+   },
+   {
+    "r12": 0.610179,
+    "r6": -0.142661,
+    "score": 1.739987,
+    "sigma": 0.445087,
+    "symbol": "POWERINDIA",
+    "z": 0.739987
+   },
+   {
+    "r12": 0.457633,
+    "r6": -0.049079,
+    "score": 1.739629,
+    "sigma": 0.417404,
+    "symbol": "ADANIENSOL",
+    "z": 0.739629
+   },
+   {
+    "r12": 0.013776,
+    "r6": 0.224107,
+    "score": 1.723572,
+    "sigma": 0.347234,
+    "symbol": "PERSISTENT",
+    "z": 0.723572
+   },
+   {
+    "r12": 0.260645,
+    "r6": -0.026917,
+    "score": 1.649453,
+    "sigma": 0.284916,
+    "symbol": "GLENMARK",
+    "z": 0.649453
+   },
+   {
+    "r12": 0.189059,
+    "r6": 0.003849,
+    "score": 1.647675,
+    "sigma": 0.247671,
+    "symbol": "TITAN",
+    "z": 0.647675
+   },
+   {
+    "r12": 0.175496,
+    "r6": 0.059267,
+    "score": 1.641,
+    "sigma": 0.330447,
+    "symbol": "ABCAPITAL",
+    "z": 0.641
+   },
+   {
+    "r12": 0.046535,
+    "r6": 0.248031,
+    "score": 1.634863,
+    "sigma": 0.499823,
+    "symbol": "KALYANKJIL",
+    "z": 0.634863
+   },
+   {
+    "r12": -0.039123,
+    "r6": 0.25987,
+    "score": 1.634705,
+    "sigma": 0.408638,
+    "symbol": "MOTILALOFS",
+    "z": 0.634705
+   },
+   {
+    "r12": 0.256731,
+    "r6": 0.045642,
+    "score": 1.620161,
+    "sigma": 0.431099,
+    "symbol": "ADANIGREEN",
+    "z": 0.620161
+   },
+   {
+    "r12": 0.052945,
+    "r6": 0.112308,
+    "score": 1.603364,
+    "sigma": 0.287917,
+    "symbol": "PNB",
+    "z": 0.603364
+   },
+   {
+    "r12": 0.111973,
+    "r6": 0.028238,
+    "score": 1.59904,
+    "sigma": 0.213434,
+    "symbol": "MARICO",
+    "z": 0.59904
+   },
+   {
+    "r12": 0.152949,
+    "r6": 0.038558,
+    "score": 1.5451,
+    "sigma": 0.334268,
+    "symbol": "OFSS",
+    "z": 0.5451
+   },
+   {
+    "r12": 0.002408,
+    "r6": 0.121735,
+    "score": 1.527041,
+    "sigma": 0.285915,
+    "symbol": "HAL",
+    "z": 0.527041
+   },
+   {
+    "r12": -0.055249,
+    "r6": 0.173829,
+    "score": 1.520809,
+    "sigma": 0.313212,
+    "symbol": "HCLTECH",
+    "z": 0.520809
+   },
+   {
+    "r12": 0.382281,
+    "r6": -0.095072,
+    "score": 1.514699,
+    "sigma": 0.451401,
+    "symbol": "GVT&D",
+    "z": 0.514699
+   }
+  ],
+  "top": [
+   "LAURUSLABS",
+   "DIVISLAB",
+   "FEDERALBNK",
+   "NYKAA",
+   "AUROPHARMA",
+   "APARINDS",
+   "COFORGE",
+   "MOTHERSON",
+   "ZYDUSLIFE",
+   "BHEL",
+   "PAYTM",
+   "MCX",
+   "SOLARINDS",
+   "BOSCHLTD",
+   "TECHM",
+   "TORNTPHARM",
+   "RADICO",
+   "TVSMOTOR",
+   "INDHOTEL",
+   "IDEA",
+   "ADANIPORTS",
+   "KOTAKBANK",
+   "ETERNAL",
+   "UNIONBANK",
+   "PHOENIXLTD",
+   "MAHABANK",
+   "BHARATFORG",
+   "BAJAJ-AUTO",
+   "APLAPOLLO",
+   "BSE"
+  ]
+ },
+ "version": "prereg4-momentum-list-v1",
+ "window": [
+  "2025-10-21",
+  "2026-11-30"
+ ]
+}
