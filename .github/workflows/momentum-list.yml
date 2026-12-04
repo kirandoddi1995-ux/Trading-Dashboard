@@ -39,8 +39,8 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: momentum-list
+concurrency:   # one group per run: a manual dispatch never cancels a queued scheduled run
+  group: momentum-list-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:

@@ -493,17 +493,59 @@ def test_month_record_without_the_official_index_still_stands():
     assert record["status"] == "COMPLETE" and record["official_index_return"] is None
 
 
-def test_the_list_in_force_needs_an_f1_pass_and_its_effective_date(tmp_path):
-    """Latest frozen report with F1 PASS and C + 31 days on or before the month's first day."""
-    for cutoff, passed in [("2026-05-31", True), ("2026-11-30", True), ("2027-05-31", False)]:
-        (tmp_path / f"{cutoff}.json").write_text(json.dumps({"cutoff": cutoff, "variant_A": {"f1": {"pass": passed}}}))
+@pytest.mark.parametrize("month, review", [("2026-12", "2026-05-31"), ("2027-01", "2026-11-30"),
+                                           ("2027-06", "2026-11-30"), ("2027-07", "2027-05-31")])
+def test_review_in_force_is_the_latest_cutoff_31_days_before_the_month(month, review):
+    """31 May + 31 = 1 Jul; 30 Nov + 31 = 31 Dec."""
+    assert m.review_in_force(month).isoformat() == review
+
+
+def _saved(folder, cutoff, f1=None):
+    """Write a frozen report for `cutoff` (with an F1 result when given)."""
+    report = {"cutoff": cutoff, "variant_A": {"top": []} | ({"f1": {"pass": f1}} if f1 is not None else {})}
+    (folder / f"{cutoff}.json").write_text(json.dumps(report))
+
+
+def test_only_the_review_in_force_counts_never_an_older_list(tmp_path):
+    """Missing or un-run newer review: exit 1 (commit it); failed F1: withdrawn (0); nothing frozen yet: 0."""
+    assert m.current_list([], "2027-01")[1:] == ("no frozen list yet (review 2026-11-30 not frozen): nothing to record", 0)
+    _saved(tmp_path, "2027-05-31", True)
+    assert m.current_list(m.frozen_reports(str(tmp_path)), "2027-01")[2] == 0          # only later reports
+    _saved(tmp_path, "2026-05-31", True)
     reports = m.frozen_reports(str(tmp_path))
-    assert [r["cutoff"] for r in reports] == ["2026-05-31", "2026-11-30", "2027-05-31"]
-    assert m.current_list(reports, "2026-12")["cutoff"] == "2026-05-31"      # Nov list not in effect yet
-    assert m.current_list(reports, "2027-01")["cutoff"] == "2026-11-30"
-    assert m.current_list(reports, "2027-08")["cutoff"] == "2026-11-30"      # May 2027 list failed F1
-    assert m.current_list(reports, "2026-06") is None
+    assert [r["cutoff"] for r in reports] == ["2026-05-31", "2027-05-31"]
+    assert m.current_list(reports, "2026-12")[0]["cutoff"] == "2026-05-31"
+    report, reason, code = m.current_list(reports, "2027-01")                          # Nov review not committed
+    assert report is None and code == 1 and "2026-11-30 review is missing" in reason
+    _saved(tmp_path, "2026-11-30")
+    assert m.current_list(m.frozen_reports(str(tmp_path)), "2027-01")[2] == 1           # F1 not run yet
+    _saved(tmp_path, "2026-11-30", False)
+    report, reason, code = m.current_list(m.frozen_reports(str(tmp_path)), "2027-03")
+    assert report is None and code == 0 and "withdrawn" in reason
+    _saved(tmp_path, "2026-11-30", True)
+    assert m.current_list(m.frozen_reports(str(tmp_path)), "2027-03")[0]["cutoff"] == "2026-11-30"
     assert m.frozen_reports(str(tmp_path / "none")) == []
+
+
+def test_a_mislabelled_frozen_report_is_refused(tmp_path):
+    """The file name must be the report's own cut-off."""
+    (tmp_path / "2026-11-30.json").write_text(json.dumps({"cutoff": "2026-05-31"}))
+    with pytest.raises(ValueError, match="2026-05-31"):
+        m.frozen_reports(str(tmp_path))
+
+
+def test_month_record_lists_early_ends_and_fails_a_jump_inside_the_month():
+    """A stock whose last close is before the month's end is listed; a > ln 1.35 move makes it INCOMPLETE."""
+    members = [(f"S{i:02d}", f"K{i:02d}") for i in range(30)]
+    frames, days = _month_frames(members, dt.date(2026, 11, 30), stop=("S05",))
+    record = m.month_record(_report_for(members, [s for s, _ in members]), "2026-12", frames.__getitem__, days)
+    assert record["ended_early"] == ["S05"] and record["jump_guarded"] == [] and record["status"] == "COMPLETE"
+    frames, days = _month_frames(members, dt.date(2026, 11, 30), drift=0.0)
+    cut = frames["K03"]["Close"].copy()
+    cut[cut.index > pd.Timestamp("2026-12-10")] = 50.0
+    frames["K03"] = _frame(cut)
+    record = m.month_record(_report_for(members, [s for s, _ in members]), "2026-12", frames.__getitem__, days)
+    assert record["jump_guarded"] == ["S03"] and record["status"] == "INCOMPLETE" and "list_return" not in record
 
 
 def test_f2_cli_records_last_month_from_the_folder_and_refuses_an_unfinished_month(monkeypatch, tmp_path, capsys):
@@ -517,8 +559,10 @@ def test_f2_cli_records_last_month_from_the_folder_and_refuses_an_unfinished_mon
     folder = tmp_path / "lists"
     folder.mkdir()
     monkeypatch.setattr(m, "_today", lambda: dt.date(2027, 1, 1))
+    monkeypatch.setattr(replay, "load_bars", lambda *_a, **_k: pytest.fail("nothing in force: no prices loaded"))
     assert m.main(["--mode", "f2", "--report-folder", str(folder)]) == 0
     assert "nothing to record" in capsys.readouterr().out
+    monkeypatch.setattr(replay, "load_bars", lambda _c, _t, key, *, today, days: frames[key])
     report = _report_for(members, [s for s, _ in members]) | {"cutoff": "2026-05-31",
                                                                "variant_A": {"top": [s for s, _ in members],
                                                                              "f1": {"pass": True}}}
@@ -541,8 +585,12 @@ def test_f2_cli_with_a_report_and_an_incomplete_month_exits_1(monkeypatch, tmp_p
     monkeypatch.setattr(m, "_today", lambda: dt.date(2027, 1, 1))
     monkeypatch.setattr(replay, "load_bars", lambda _c, _t, key, *, today, days: frames[key])
     path = tmp_path / "r.json"
-    path.write_text(json.dumps(_report_for(members, [s for s, _ in members])))
+    report = _report_for(members, [s for s, _ in members])
+    report |= {"cutoff": "2026-05-31", "variant_A": {"top": [s for s, _ in members], "f1": {"pass": True}}}
+    path.write_text(json.dumps(report))
     assert m.main(["--mode", "f2", "--report", str(path), "--month", "2026-12"]) == 1
+    path.write_text(json.dumps(report | {"variant_A": {"top": report["variant_A"]["top"]}}))
+    assert m.main(["--mode", "f2", "--report", str(path), "--month", "2026-12"]) == 1   # no F1: refused, loud
 
 
 def test_helpers_today_and_client():
@@ -563,6 +611,7 @@ def test_workflow_runs_rank_and_f2_on_schedule_and_is_read_only():
     assert "${{" not in run and "set -euo pipefail" in run and 'python momentum_list.py "${args[@]}"' in run
     assert "^momentum_lists/[0-9]{4}-[0-9]{2}-[0-9]{2}\\.json$" in run and "--report-folder momentum_lists" in run
     assert "|| true" not in WORKFLOW and "continue-on-error" not in WORKFLOW
+    assert "group: momentum-list-${{ github.run_id }}" in WORKFLOW
     assert (ROOT / "momentum_lists" / "README.md").is_file()
 
 
@@ -578,7 +627,9 @@ def test_month_record_ignores_bars_after_the_month_and_uses_the_mean():
     jan = pd.bdate_range("2027-01-01", "2027-01-08")
     frames = {k: _frame(pd.concat([f["Close"], pd.Series(500.0, index=jan)])) for k, f in frames.items()}
     big = frames["K00"]["Close"].copy()
-    big[(big.index > pd.Timestamp("2026-11-30")) & (big.index <= pd.Timestamp("2026-12-31"))] = 400.0
+    december = (big.index > pd.Timestamp("2026-11-30")) & (big.index <= pd.Timestamp("2026-12-31"))
+    steps = int(december.sum())
+    big[december] = [100.0 * 4 ** ((k + 1) / steps) for k in range(steps)]   # 4x, no single-day jump
     frames["K00"] = _frame(big)
     record = m.month_record(_report_for(members, [s for s, _ in members]), "2026-12", frames.__getitem__, days)
     assert record["returns"]["S01"] == pytest.approx(0.0) and record["list_return"] == pytest.approx(3.0 / 30)

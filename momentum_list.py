@@ -233,7 +233,8 @@ def month_record(report: Mapping[str, Any], month: str, load: Callable[[str], pd
                  sessions: Sequence[pd.Timestamp]) -> dict[str, Any]:
     """F2: equal-weight price return of the frozen list (variant A top 30) over one calendar month, minus Nifty
     200's over the same sessions (start = last session before the month, end = its last session). A stock with no
-    close on the start session is a failure (INCOMPLETE); one that stops trading counts from its last close."""
+    close on the start session, or a one-day move beyond the jump guard inside the month (a missed corporate-action
+    adjustment), makes the record INCOMPLETE; one that stops trading counts from its last close (listed)."""
     first = dt.date.fromisoformat(month + "-01")
     before = [d for d in sessions if d < pd.Timestamp(first)]
     inside = [d for d in sessions if d >= pd.Timestamp(first)]
@@ -243,15 +244,21 @@ def month_record(report: Mapping[str, Any], month: str, load: Callable[[str], pd
     keys = dict(report["members_list"])
     symbols = report["variant_A"]["top"]
 
-    def change(key: str) -> float | None:
+    ended_early, jumped = [], []
+
+    def change(key: str, symbol: str = "") -> float | None:
         """Close-to-close return from `start` to the last close on or before `end` (None: no start close)."""
         closes = load(key)["Close"].dropna()
         if start not in closes.index:
             return None
-        last = closes[(closes.index >= start) & (closes.index <= end)]
-        return float(last.iloc[-1] / closes[start] - 1.0)
+        window = closes[(closes.index >= start) & (closes.index <= end)]
+        if symbol and window.index[-1] < end:
+            ended_early.append(symbol)
+        if symbol and any(abs(math.log(b / a)) > JUMP for a, b in zip(window, window.iloc[1:])):
+            jumped.append(symbol)
+        return float(window.iloc[-1] / closes[start] - 1.0)
 
-    returns = {s: change(keys[s]) for s in symbols}
+    returns = {s: change(keys[s], s) for s in symbols}
     failed = sorted(s for s, r in returns.items() if r is None)
     benchmark = change(NIFTY200_KEY)
     if benchmark is None:
@@ -264,8 +271,9 @@ def month_record(report: Mapping[str, Any], month: str, load: Callable[[str], pd
     record: dict[str, Any] = {
         "version": VERSION, "month": month, "list_cutoff": report["cutoff"], "list": symbols,
         "list_sha256": _digest(symbols), "start_session": start.date().isoformat(),
-        "end_session": end.date().isoformat(), "failed": failed,
-        "status": "INCOMPLETE" if failed or len(symbols) != TOP else "COMPLETE"}
+        "end_session": end.date().isoformat(), "failed": failed, "ended_early": sorted(ended_early),
+        "jump_guarded": sorted(jumped),
+        "status": "INCOMPLETE" if failed or jumped or len(symbols) != TOP else "COMPLETE"}
     if record["status"] == "COMPLETE":
         mean = statistics.fmean(returns.values())
         record |= {"returns": {s: round(r, 6) for s, r in returns.items()}, "list_return": round(mean, 6),
@@ -276,22 +284,43 @@ def month_record(report: Mapping[str, Any], month: str, load: Callable[[str], pd
 
 
 def frozen_reports(folder: str) -> list[dict[str, Any]]:
-    """Every frozen rank report in `folder` (momentum_lists/<cut-off>.json), oldest cut-off first."""
+    """Every frozen rank report in `folder` (momentum_lists/<cut-off>.json), oldest cut-off first. A file whose name
+    is not its own cut-off is refused (a mislabelled list must never be read as another review's)."""
     import glob
     reports = []
     for path in sorted(glob.glob(os.path.join(folder, "*.json"))):
         with open(path, encoding="utf-8") as handle:
-            reports.append(json.load(handle) | {"_path": path})
+            report = json.load(handle)
+        if os.path.basename(path) != f"{report.get('cutoff')}.json":
+            raise ValueError(f"{path} holds the report for cut-off {report.get('cutoff')}")
+        reports.append(report)
     return sorted(reports, key=lambda r: r["cutoff"])
 
 
-def current_list(reports: Sequence[Mapping[str, Any]], month: str) -> Mapping[str, Any] | None:
-    """The list held in `month`: the latest frozen report with an F1 PASS whose effective date (C + F1_WAIT_DAYS)
-    is before the month starts. None: no list is in force yet (nothing to record)."""
+def review_in_force(month: str) -> dt.date:
+    """The NSE review whose list holds in `month`: the latest 31 May / 30 Nov cut-off with C + F1_WAIT_DAYS on or
+    before the month's first day."""
     first = dt.date.fromisoformat(month + "-01")
-    held = [r for r in reports if r.get("variant_A", {}).get("f1", {}).get("pass") is True
-            and dt.date.fromisoformat(r["cutoff"]) + dt.timedelta(days=F1_WAIT_DAYS) <= first]
-    return held[-1] if held else None
+    cutoffs = [dt.date(y, mo, d) for y in (first.year - 1, first.year) for mo, d in ((5, 31), (11, 30))]
+    return max(c for c in cutoffs if c + dt.timedelta(days=F1_WAIT_DAYS) <= first)
+
+
+def current_list(reports: Sequence[Mapping[str, Any]], month: str) -> tuple[Mapping[str, Any] | None, str, int]:
+    """(list, reason, exit code) for `month`. Only the review in force counts, never an older list: its frozen
+    report must exist with an F1 PASS. Before any frozen report: nothing yet (0). Review failed F1: the lane is
+    withdrawn (0). Report or F1 result missing although earlier reports exist: someone must commit it (1)."""
+    review = review_in_force(month).isoformat()
+    match = [r for r in reports if r["cutoff"] == review]
+    if not match:
+        if all(r["cutoff"] > review for r in reports):
+            return None, f"no frozen list yet (review {review} not frozen): nothing to record", 0
+        return None, f"the frozen report for the {review} review is missing: commit it, then run f2 for {month}", 1
+    f1 = match[0].get("variant_A", {}).get("f1")
+    if f1 is None:
+        return None, f"the {review} review has no F1 result yet: run f1, commit, then f2 for {month}", 1
+    if f1.get("pass") is not True:
+        return None, f"the {review} review failed F1: the lane is withdrawn, nothing to record", 0
+    return match[0], f"list of the {review} review", 0
 
 
 def _emit(report: Mapping[str, Any], out: str) -> None:
@@ -385,15 +414,16 @@ def _f2(args: argparse.Namespace, today: dt.date, client, token: str, replay) ->
         return 2
     if args.report:
         with open(args.report, encoding="utf-8") as handle:
-            report = json.load(handle)
+            reports = [json.load(handle)]
     elif args.report_folder:
-        report = current_list(frozen_reports(args.report_folder), month)
-        if report is None:
-            print(f"no list with an F1 PASS is in force in {month}: nothing to record")
-            return 0
+        reports = frozen_reports(args.report_folder)
     else:
         print("f2 needs --report or --report-folder", file=sys.stderr)
         return 2
+    report, reason, code = current_list(reports, month)
+    print(f"{month}: {reason}", file=sys.stderr if code else sys.stdout)
+    if report is None:
+        return code
     load = lambda key: replay.load_bars(client, token, key, today=month_end, days=F2_DAYS)  # noqa: E731
     record = month_record(report, month, load, _sessions(load, replay.NIFTY_KEY, month_end))
     _emit(record, args.out)
