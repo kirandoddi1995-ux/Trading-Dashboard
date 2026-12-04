@@ -12,11 +12,14 @@ NSE's Nifty200 Momentum 30 index describes, and prints the top 30 for two varian
   z      z-score of r6 / sigma and of r12 / sigma across the eligible set (population sd), each winsorised at
          +-3; Z = 0.5 z6 + 0.5 z12; score = 1 + Z if Z >= 0 else 1 / (1 - Z)
 
-F1 (fidelity): with --official-url (NSE's list for THIS review: refused before C + 31 days and from C + 183 days,
-and it must hold exactly 30 symbols), each variant's top 30 is compared with it; PASS needs an overlap >= 24. Every stock must
-have a close on each of NIFTY's last 274 sessions up to C (a gap or stale feed is a failure, not a shift). A stock with a one-day move beyond the jump guard inside its window is left out
-(unadjusted split / bonus risk) and counted; more than 5% of the eligible stocks left out or failed to load
-makes the run INCOMPLETE (counts only, no list). Fail closed, loudly.
+Modes: rank (above; the report is frozen: saved to the project and committed as momentum_lists/<C>.json),
+f1 (a frozen report vs NSE's list for THAT review: refused before C + 31 days and from C + 183 days; the list
+must hold exactly 30 symbols; PASS needs an overlap >= 24) and f2 (one finished month: equal-weight price return
+of the variant A top 30 in force minus Nifty 200's, plus the official index's for context). Every stock must have
+a close on each of NIFTY's last 274 sessions up to C (a gap or stale feed is a failure, not a shift). A stock
+with a one-day move beyond the jump guard inside its window is left out (missed corporate-action adjustment) and
+counted; more than 5% of the eligible stocks left out or failed to load makes the run INCOMPLETE (counts only, no
+list). Fail closed, loudly.
 """
 from __future__ import annotations
 
@@ -39,6 +42,8 @@ LOGGER = logging.getLogger("momentum_list")
 VERSION = "prereg4-momentum-list-v1"
 NIFTY200_URL = "https://nsearchives.nseindia.com/content/indices/ind_nifty200list.csv"
 FO_LOTS_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"
+NIFTY200_KEY = "NSE_INDEX|Nifty 200"                 # Upstox instrument master, checked 4 Dec 2026
+MOMENTUM_INDEX_KEY = "NSE_INDEX|Nifty200Momentm30"    # the official index (F2, descriptive)
 TOP = 30
 SHOWN = 45                       # ranks 31-45 printed too (buffer context)
 PASS_OVERLAP = 24
@@ -50,6 +55,7 @@ WINSOR = 3.0
 HISTORY_DAYS = 450               # calendar days requested: > MIN_CLOSES sessions
 F1_WAIT_DAYS = 31                # NSE's review takes effect ~4 weeks after the cut-off: F1 before that reads the old list
 F1_LAST_DAYS = 183               # from the next cut-off on, NSE's list may already be the next review's
+F2_DAYS = 70                     # calendar days of bars requested for one month
 STALE_DAYS = 7                   # NIFTY's last bar this long before C: the data are not there yet
 VARIANTS = {"A": 0, "B": MONTH}  # variant -> sessions skipped at the end
 
@@ -151,6 +157,7 @@ def build(members: Sequence[tuple[str, str]], fo: set[str], cutoff: dt.date,
         "version": VERSION, "cutoff": cutoff.isoformat(), "window": [window[0].date().isoformat(),
                                                                        window[-1].date().isoformat()],
         "members": len(members), "members_sha256": _digest(sorted(members)), "fo_sha256": _digest(sorted(fo)),
+        "members_list": [list(pair) for pair in sorted(members)],
         "fo_eligible": len(eligible), "not_fo": sorted(s for s, _k in members if s not in fo),
         "ranked": len(stock_inputs), "failed": dict(sorted(failed.items())),
         "short_history": sorted(short), "jump_guarded": sorted(jumped)}
@@ -209,55 +216,188 @@ def _today() -> dt.date:
     return dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
 
 
+def _previous_month_end(day: dt.date) -> dt.date:
+    """Last calendar day of the month before `day`'s month (the default cut-off / F2 month)."""
+    return day.replace(day=1) - dt.timedelta(days=1)
+
+
+def _sessions(load: Callable[[str], pd.DataFrame], nifty_key: str, until: dt.date) -> list[pd.Timestamp]:
+    """NIFTY's trading days up to `until`; refused when its bars end more than STALE_DAYS before it."""
+    sessions = [d for d in load(nifty_key).index if d <= pd.Timestamp(until)]
+    if not sessions or sessions[-1] < pd.Timestamp(until - dt.timedelta(days=STALE_DAYS)):
+        raise RuntimeError(f"NIFTY bars end {sessions[-1].date() if sessions else 'nowhere'}, before {until}")
+    return sessions
+
+
+def month_record(report: Mapping[str, Any], month: str, load: Callable[[str], pd.DataFrame],
+                 sessions: Sequence[pd.Timestamp]) -> dict[str, Any]:
+    """F2: equal-weight price return of the frozen list (variant A top 30) over one calendar month, minus Nifty
+    200's over the same sessions (start = last session before the month, end = its last session). A stock with no
+    close on the start session is a failure (INCOMPLETE); one that stops trading counts from its last close."""
+    first = dt.date.fromisoformat(month + "-01")
+    before = [d for d in sessions if d < pd.Timestamp(first)]
+    inside = [d for d in sessions if d >= pd.Timestamp(first)]
+    if not before or not inside:
+        raise ValueError(f"no NIFTY session before or inside {month}")
+    start, end = before[-1], inside[-1]
+    keys = dict(report["members_list"])
+    symbols = report["variant_A"]["top"]
+
+    def change(key: str) -> float | None:
+        """Close-to-close return from `start` to the last close on or before `end` (None: no start close)."""
+        closes = load(key)["Close"].dropna()
+        if start not in closes.index:
+            return None
+        last = closes[(closes.index >= start) & (closes.index <= end)]
+        return float(last.iloc[-1] / closes[start] - 1.0)
+
+    returns = {s: change(keys[s]) for s in symbols}
+    failed = sorted(s for s, r in returns.items() if r is None)
+    benchmark = change(NIFTY200_KEY)
+    if benchmark is None:
+        raise RuntimeError("Nifty 200 has no close on the start session")
+    try:
+        official = change(MOMENTUM_INDEX_KEY)
+    except Exception as exc:   # descriptive only: the record stands without it
+        LOGGER.warning("official index return unavailable: %s", type(exc).__name__)
+        official = None
+    record: dict[str, Any] = {
+        "version": VERSION, "month": month, "list_cutoff": report["cutoff"], "list": symbols,
+        "list_sha256": _digest(symbols), "start_session": start.date().isoformat(),
+        "end_session": end.date().isoformat(), "failed": failed,
+        "status": "INCOMPLETE" if failed or len(symbols) != TOP else "COMPLETE"}
+    if record["status"] == "COMPLETE":
+        mean = statistics.fmean(returns.values())
+        record |= {"returns": {s: round(r, 6) for s, r in returns.items()}, "list_return": round(mean, 6),
+                   "nifty200_return": round(benchmark, 6), "difference": round(mean - benchmark, 6),
+                   "official_index_return": None if official is None else round(official, 6),
+                   "minus_official_index": None if official is None else round(mean - official, 6)}
+    return record
+
+
+def frozen_reports(folder: str) -> list[dict[str, Any]]:
+    """Every frozen rank report in `folder` (momentum_lists/<cut-off>.json), oldest cut-off first."""
+    import glob
+    reports = []
+    for path in sorted(glob.glob(os.path.join(folder, "*.json"))):
+        with open(path, encoding="utf-8") as handle:
+            reports.append(json.load(handle) | {"_path": path})
+    return sorted(reports, key=lambda r: r["cutoff"])
+
+
+def current_list(reports: Sequence[Mapping[str, Any]], month: str) -> Mapping[str, Any] | None:
+    """The list held in `month`: the latest frozen report with an F1 PASS whose effective date (C + F1_WAIT_DAYS)
+    is before the month starts. None: no list is in force yet (nothing to record)."""
+    first = dt.date.fromisoformat(month + "-01")
+    held = [r for r in reports if r.get("variant_A", {}).get("f1", {}).get("pass") is True
+            and dt.date.fromisoformat(r["cutoff"]) + dt.timedelta(days=F1_WAIT_DAYS) <= first]
+    return held[-1] if held else None
+
+
+def _emit(report: Mapping[str, Any], out: str) -> None:
+    """Print the JSON report and, with --out, write it too."""
+    text = json.dumps(report, indent=1, sort_keys=True)
+    print(text)
+    if out:
+        with open(out, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI: rank at --cutoff, and F1 with --official-url. Exit 0 COMPLETE (F1 result in the report),
-    1 INCOMPLETE or F1 not computable, 2 refused (no token, cut-off in the future, F1 outside its dates)."""
+    """CLI, three modes. rank: rank at --cutoff (default: last day of the previous month) and print the report to
+    freeze. f1: compare a frozen --report with NSE's --official-url list. f2: one month's record (--month, default
+    the previous month) of the list in force, from a frozen --report or, with --report-folder, the latest frozen
+    report with an F1 PASS. Exit 0 done (F1 / F2 results inside), 1 INCOMPLETE / F1 not computable, 2 refused."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--cutoff", required=True, type=dt.date.fromisoformat, help="cut-off date C (YYYY-MM-DD)")
-    parser.add_argument("--official-url", default="", help="NSE's constituent CSV for this review (F1); empty: none")
-    parser.add_argument("--out", default="", help="also write the report (JSON) here")
+    parser.add_argument("--mode", choices=("rank", "f1", "f2"), default="rank")
+    parser.add_argument("--cutoff", type=dt.date.fromisoformat, help="rank: cut-off date C (YYYY-MM-DD)")
+    parser.add_argument("--report", default="", help="f1 / f2: a frozen rank report (JSON)")
+    parser.add_argument("--report-folder", default="", help="f2: folder of frozen reports; the list in force is used")
+    parser.add_argument("--official-url", default="", help="f1: NSE's constituent CSV for this review")
+    parser.add_argument("--month", default="", help="f2: YYYY-MM (default: the previous month)")
+    parser.add_argument("--out", default="", help="also write the result (JSON) here")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    today = _today()
+    if args.mode == "f1":
+        return _f1(args, today)
     token = os.environ.get("UPSTOX_ANALYTICS_TOKEN", "")
     if not token:
         print("UPSTOX_ANALYTICS_TOKEN is not set", file=sys.stderr)
         return 2
-    today = _today()
-    if args.cutoff > today:
-        print(f"cut-off {args.cutoff} is in the future", file=sys.stderr)
-        return 2
-    first, last = args.cutoff + dt.timedelta(days=F1_WAIT_DAYS), args.cutoff + dt.timedelta(days=F1_LAST_DAYS)
-    if args.official_url and not first <= today < last:
-        print(f"F1 for this review reads NSE's list only from {first} until before {last}", file=sys.stderr)
-        return 2
     import stage2_rule_replay as replay   # the replay's NSE list parser and its retrying Upstox loader
 
     client = _client()
+    if args.mode == "f2":
+        return _f2(args, today, client, token, replay)
+    cutoff = args.cutoff or _previous_month_end(today)
+    if cutoff > today:
+        print(f"cut-off {cutoff} is in the future", file=sys.stderr)
+        return 2
     members = replay.index_members(client, NIFTY200_URL, minimum=180, name="Nifty 200")
     response = client.get(FO_LOTS_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
     response.raise_for_status()
     fo = fo_symbols(response.text)
     if len(fo) < 100:
         raise RuntimeError(f"F&O list looks wrong: {len(fo)} symbols")
-    load = lambda key: replay.load_bars(client, token, key, today=args.cutoff, days=HISTORY_DAYS)  # noqa: E731
-    sessions = [d for d in load(replay.NIFTY_KEY).index if d <= pd.Timestamp(args.cutoff)]
-    if not sessions or sessions[-1] < pd.Timestamp(args.cutoff - dt.timedelta(days=STALE_DAYS)):
-        raise RuntimeError(f"NIFTY bars end {sessions[-1].date() if sessions else 'nowhere'}, before the cut-off")
-    report = build(members, fo, args.cutoff, load, sessions)
-    code = 0 if report["status"] == "COMPLETE" else 1
-    if args.official_url and code == 0:
-        try:
-            official = official_symbols(replay.index_members(client, args.official_url, minimum=1, name="official"))
-            fidelity(report, official, args.official_url)
-        except Exception as exc:   # the list is still printed; F1 is reported as not computable
-            report["f1_error"] = f"{type(exc).__name__}: {exc}"
-            code = 1
-    text = json.dumps(report, indent=1, sort_keys=True)
-    print(text)
-    if args.out:
-        with open(args.out, "w", encoding="utf-8") as handle:
-            handle.write(text)
+    load = lambda key: replay.load_bars(client, token, key, today=cutoff, days=HISTORY_DAYS)  # noqa: E731
+    report = build(members, fo, cutoff, load, _sessions(load, replay.NIFTY_KEY, cutoff))
+    report["lists_downloaded"] = today.isoformat()   # members / F&O lists are as of this day, not of C
+    _emit(report, args.out)
+    return 0 if report["status"] == "COMPLETE" else 1
+
+
+def _f1(args: argparse.Namespace, today: dt.date) -> int:
+    """F1 on a frozen report, only while NSE's list for that review is the one in force."""
+    if not args.report or not args.official_url:
+        print("f1 needs --report and --official-url", file=sys.stderr)
+        return 2
+    with open(args.report, encoding="utf-8") as handle:
+        report = json.load(handle)
+    cutoff = dt.date.fromisoformat(report["cutoff"])
+    first, last = cutoff + dt.timedelta(days=F1_WAIT_DAYS), cutoff + dt.timedelta(days=F1_LAST_DAYS)
+    if report.get("status") != "COMPLETE":
+        print("the frozen report is not COMPLETE", file=sys.stderr)
+        return 2
+    if not first <= today < last:
+        print(f"F1 for this review reads NSE's list only from {first} until before {last}", file=sys.stderr)
+        return 2
+    import stage2_rule_replay as replay
+
+    try:
+        official = official_symbols(replay.index_members(_client(), args.official_url, minimum=1, name="official"))
+        fidelity(report, official, args.official_url)
+        report["f1_run"] = today.isoformat()
+        code = 0
+    except Exception as exc:   # the frozen ranking is still printed; F1 is reported as not computable
+        report["f1_error"] = f"{type(exc).__name__}: {exc}"
+        code = 1
+    _emit(report, args.out)
     return code
+
+
+def _f2(args: argparse.Namespace, today: dt.date, client, token: str, replay) -> int:
+    """F2 for one finished month: the list in force against Nifty 200 (and the official index, descriptive)."""
+    month = args.month or _previous_month_end(today).strftime("%Y-%m")
+    month_end = _previous_month_end((dt.date.fromisoformat(month + "-01") + dt.timedelta(days=32)).replace(day=1))
+    if month_end >= today:
+        print(f"{month} is not over yet", file=sys.stderr)
+        return 2
+    if args.report:
+        with open(args.report, encoding="utf-8") as handle:
+            report = json.load(handle)
+    elif args.report_folder:
+        report = current_list(frozen_reports(args.report_folder), month)
+        if report is None:
+            print(f"no list with an F1 PASS is in force in {month}: nothing to record")
+            return 0
+    else:
+        print("f2 needs --report or --report-folder", file=sys.stderr)
+        return 2
+    load = lambda key: replay.load_bars(client, token, key, today=month_end, days=F2_DAYS)  # noqa: E731
+    record = month_record(report, month, load, _sessions(load, replay.NIFTY_KEY, month_end))
+    _emit(record, args.out)
+    return 0 if record["status"] == "COMPLETE" else 1
 
 
 if __name__ == "__main__":

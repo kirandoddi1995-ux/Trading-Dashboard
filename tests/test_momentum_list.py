@@ -261,11 +261,12 @@ def test_f1_passes_at_24_fails_at_23_and_explains_each_miss():
     assert report["variant_A"]["f1"]["pass"] is True and report["variant_B"]["f1"]["overlap"] >= 0
 
 
-# ---------- the CLI ----------
+# ---------- the CLI: rank ----------
 
-def _fake_network(monkeypatch, members, frames, official_rows, *, today=dt.date(2027, 1, 5), fo_extra=60):
+def _fake_network(monkeypatch, members, frames, official_rows, *, today=dt.date(2027, 1, 5), fo_extra=60,
+                  nifty=None):
     """NSE lists, the F&O CSV, NIFTY's sessions and the loader, all faked; today fixed."""
-    nifty = _frame(pd.Series(1.0, index=SESSIONS))
+    nifty = nifty if nifty is not None else _frame(pd.Series(1.0, index=SESSIONS))
 
     def index_members(_client, url, *, minimum, name):
         """The Nifty 200 list, or the official list for F1."""
@@ -290,51 +291,57 @@ def _fake_network(monkeypatch, members, frames, official_rows, *, today=dt.date(
     monkeypatch.setattr(replay, "load_bars", load_bars)
 
 
-def test_main_ranks_runs_f1_and_writes_the_report(monkeypatch, tmp_path, capsys):
-    """End to end: exit 0, F1 computed, report printed and written."""
-    members, _fo, frames = _universe(n=50, fo_out=())
-    _fake_network(monkeypatch, members, frames, [(f"S{i:02d}", "k") for i in range(49, 19, -1)])
-    out = tmp_path / "r.json"
-    assert m.main(["--cutoff", "2026-11-30", "--official-url", "https://x/y.csv", "--out", str(out)]) == 0
-    report = json.loads(out.read_text())
-    assert report["status"] == "COMPLETE" and report["variant_A"]["f1"]["pass"] is True
-    assert report["window"][1] == "2026-11-30"          # the window ends on C's own session
+def _rank_report(monkeypatch, tmp_path, n=50):
+    """A frozen rank report for C = 30 Nov 2026 written by main (rank mode), and the fixture behind it."""
+    members, _fo, frames = _universe(n=n, fo_out=())
+    _fake_network(monkeypatch, members, frames, [(f"S{i:02d}", "k") for i in range(n - 1, n - 31, -1)])
+    path = tmp_path / "2026-11-30.json"
+    assert m.main(["--cutoff", "2026-11-30", "--out", str(path)]) == 0
+    return path, members, frames
+
+
+def test_rank_writes_a_report_to_freeze_with_the_lists_it_used(monkeypatch, tmp_path, capsys):
+    """rank: exit 0, the members list kept for F2, the window ends on C, the list date recorded."""
+    path, members, _frames = _rank_report(monkeypatch, tmp_path)
+    report = json.loads(path.read_text())
+    assert report["status"] == "COMPLETE" and report["window"][1] == "2026-11-30"
+    assert report["members_list"] == [list(p) for p in sorted(members)] and report["lists_downloaded"] == "2027-01-05"
     assert '"status": "COMPLETE"' in capsys.readouterr().out
 
 
-def test_main_reports_an_unusable_official_list_without_hiding_the_ranking(monkeypatch, capsys):
-    """A wrong official list: exit 1, f1_error, the ranking still printed."""
+def test_rank_defaults_to_the_last_day_of_the_previous_month(monkeypatch, capsys):
+    """On 1 Dec the cut-off is 30 Nov."""
     members, _fo, frames = _universe(n=50, fo_out=())
-    _fake_network(monkeypatch, members, frames, [(s, k) for s, k in members])   # 50 rows: the wrong list
-    assert m.main(["--cutoff", "2026-11-30", "--official-url", "https://x/y.csv"]) == 1
-    printed = json.loads(capsys.readouterr().out)
-    assert "ValueError" in printed["f1_error"] and printed["variant_A"]["top"]
+    _fake_network(monkeypatch, members, frames, [], today=dt.date(2026, 12, 1))
+    assert m.main([]) == 0 and json.loads(capsys.readouterr().out)["cutoff"] == "2026-11-30"
+    assert m._previous_month_end(dt.date(2027, 3, 1)) == dt.date(2027, 2, 28)
 
 
-@pytest.mark.parametrize("args, today, message", [
-    (["--cutoff", "2026-12-31"], dt.date(2026, 12, 4), "in the future"),
-    (["--cutoff", "2026-11-30", "--official-url", "u"], dt.date(2026, 12, 30), "from 2026-12-31 until before 2027-06-01"),
-    (["--cutoff", "2026-11-30", "--official-url", "u"], dt.date(2027, 6, 1), "from 2026-12-31 until before 2027-06-01"),
-])
-def test_main_refuses_a_future_cutoff_and_an_early_f1(monkeypatch, capsys, args, today, message):
-    """Exit 2 before any request."""
-    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
-    monkeypatch.setattr(m, "_today", lambda: today)
-    monkeypatch.setattr(m, "_client", lambda: pytest.fail("no request may be made"))
-    assert m.main(args) == 2 and message in capsys.readouterr().err
-
-
-def test_main_refuses_stale_nifty_bars(monkeypatch):
-    """NIFTY's bars ending more than a week before C: the data are not there yet."""
+def test_rank_refuses_a_future_cutoff_and_allows_today(monkeypatch, capsys):
+    """C > today: exit 2 before any request; C == today runs."""
     members, _fo, frames = _universe(n=50, fo_out=())
-    _fake_network(monkeypatch, members, frames, [])
-    nifty = _frame(pd.Series(1.0, index=SESSIONS[:-10]))
-    monkeypatch.setattr(replay, "load_bars", lambda _c, _t, key, *, today, days: nifty)
-    with pytest.raises(RuntimeError, match="NIFTY bars end"):
-        m.main(["--cutoff", "2026-11-30"])
+    _fake_network(monkeypatch, members, frames, [], today=CUTOFF)
+    assert m.main(["--cutoff", "2026-12-01"]) == 2 and "in the future" in capsys.readouterr().err
+    assert m.main(["--cutoff", "2026-11-30"]) == 0
 
 
-def test_main_refuses_a_short_fo_list(monkeypatch):
+@pytest.mark.parametrize("gap_days, refused", [(7, False), (8, True)])
+def test_nifty_bars_may_end_up_to_7_days_before_the_cutoff(monkeypatch, gap_days, refused):
+    """Last NIFTY bar C - 7 is accepted, C - 8 refused (C = Thu 26 Nov: both are weekdays)."""
+    members, _fo, frames = _universe(n=50, fo_out=())
+    cutoff = dt.date(2026, 11, 26)
+    last = pd.Timestamp(cutoff - dt.timedelta(days=gap_days))
+    nifty = _frame(pd.Series(1.0, index=pd.bdate_range(end=last, periods=m.MIN_CLOSES + 5)))
+    shifted = {k: _frame(_closes(0.0001 * i, n=m.MIN_CLOSES + 5, end=last.date())) for i, k in enumerate(frames)}
+    _fake_network(monkeypatch, members, shifted, [], nifty=nifty)
+    if refused:
+        with pytest.raises(RuntimeError, match="NIFTY bars end"):
+            m.main(["--cutoff", cutoff.isoformat()])
+    else:
+        assert m.main(["--cutoff", cutoff.isoformat()]) == 0
+
+
+def test_rank_refuses_a_short_fo_list(monkeypatch):
     """Fewer than 100 F&O symbols: the list looks wrong."""
     members, _fo, frames = _universe(n=20, fo_out=())
     _fake_network(monkeypatch, members, frames, [], fo_extra=0)
@@ -342,10 +349,10 @@ def test_main_refuses_a_short_fo_list(monkeypatch):
         m.main(["--cutoff", "2026-11-30"])
 
 
-def test_main_exits_1_on_an_incomplete_run(monkeypatch):
+def test_rank_exits_1_on_an_incomplete_run(monkeypatch):
     """INCOMPLETE (every history fails) is a failed run, not a quiet success."""
-    members, _fo, frames = _universe(n=50, fo_out=())
-    _fake_network(monkeypatch, members, frames, [])
+    members, _fo, _frames = _universe(n=50, fo_out=())
+    _fake_network(monkeypatch, members, {}, [])
     nifty = _frame(pd.Series(1.0, index=SESSIONS))
 
     def load_bars(_c, _t, key, *, today, days):
@@ -357,67 +364,230 @@ def test_main_exits_1_on_an_incomplete_run(monkeypatch):
     assert m.main(["--cutoff", "2026-11-30"]) == 1
 
 
-def test_main_needs_the_token(monkeypatch, capsys):
+def test_rank_and_f2_need_the_token(monkeypatch, capsys):
     """No token: exit 2 before any request."""
     monkeypatch.delenv("UPSTOX_ANALYTICS_TOKEN", raising=False)
+    monkeypatch.setattr(m, "_client", lambda: pytest.fail("no request may be made"))
     assert m.main(["--cutoff", "2026-11-30"]) == 2
+    assert m.main(["--mode", "f2", "--report", "x.json"]) == 2
     assert "UPSTOX_ANALYTICS_TOKEN is not set" in capsys.readouterr().err
 
 
-def test_today_is_a_date_and_the_client_a_requests_session():
+# ---------- the CLI: f1 on a frozen report ----------
+
+def test_f1_on_the_frozen_report_inside_its_dates(monkeypatch, tmp_path, capsys):
+    """f1 reads the frozen file (no ranking again) and adds the F1 result."""
+    path, members, frames = _rank_report(monkeypatch, tmp_path)
+    monkeypatch.setattr(replay, "load_bars", lambda *_a, **_k: pytest.fail("f1 must not load prices"))
+    for today in (dt.date(2026, 12, 31), dt.date(2027, 5, 31)):
+        monkeypatch.setattr(m, "_today", lambda today=today: today)
+        out = tmp_path / "f1.json"
+        assert m.main(["--mode", "f1", "--report", str(path), "--official-url", "u", "--out", str(out)]) == 0
+        report = json.loads(out.read_text())
+        assert report["variant_A"]["f1"]["pass"] is True and report["f1_run"] == today.isoformat()
+        assert report["official"]["url"] == "u"
+
+
+@pytest.mark.parametrize("today", [dt.date(2026, 12, 30), dt.date(2027, 6, 1)])
+def test_f1_is_refused_outside_its_dates(monkeypatch, tmp_path, capsys, today):
+    """Before C + 31 the old list is in force; from C + 183 the next review's may be."""
+    path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "_today", lambda: today)
+    assert m.main(["--mode", "f1", "--report", str(path), "--official-url", "u"]) == 2
+    assert "from 2026-12-31 until before 2027-06-01" in capsys.readouterr().err
+
+
+def test_f1_needs_its_inputs_and_a_complete_report(monkeypatch, tmp_path, capsys):
+    """Missing --report / --official-url, or an INCOMPLETE frozen report: exit 2."""
+    assert m.main(["--mode", "f1", "--official-url", "u"]) == 2
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"cutoff": "2026-11-30", "status": "INCOMPLETE"}))
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2027, 1, 5))
+    assert m.main(["--mode", "f1", "--report", str(bad), "--official-url", "u"]) == 2
+    assert "not COMPLETE" in capsys.readouterr().err
+
+
+def test_f1_with_a_wrong_official_list_prints_the_ranking_and_exits_1(monkeypatch, tmp_path, capsys):
+    """50 official rows: f1_error, exit 1, the frozen ranking still printed."""
+    path, members, frames = _rank_report(monkeypatch, tmp_path)
+    monkeypatch.setattr(replay, "index_members", lambda *_a, **_k: members)
+    capsys.readouterr()
+    assert m.main(["--mode", "f1", "--report", str(path), "--official-url", "u"]) == 1
+    printed = json.loads(capsys.readouterr().out)
+    assert "ValueError" in printed["f1_error"] and printed["variant_A"]["top"]
+
+
+# ---------- F2 ----------
+
+def _month_frames(members, start, *, drift=0.01, missing=(), stop=()):
+    """Closes from Oct to Dec 2026: flat before `start`, then each stock i rises by drift x (i + 1) to 31 Dec."""
+    days = pd.bdate_range("2026-10-01", "2026-12-31")
+    start = pd.Timestamp(start)
+    frames = {}
+    for i, (s, k) in enumerate(members):
+        values = pd.Series([100.0 if d <= start else 100.0 * (1 + drift * (i + 1)) for d in days], index=days)
+        if s in missing:
+            values = values.drop(start)
+        if s in stop:
+            values = values[values.index <= pd.Timestamp("2026-12-15")]
+        frames[k] = _frame(values)
+    frames[m.NIFTY200_KEY] = _frame(pd.Series([100.0 if d <= start else 105.0 for d in days], index=days))
+    frames[m.MOMENTUM_INDEX_KEY] = _frame(pd.Series([100.0 if d <= start else 110.0 for d in days], index=days))
+    return frames, list(days)
+
+
+def _report_for(members, top):
+    """A minimal frozen report: members and a variant A top list."""
+    return {"cutoff": "2026-11-30", "members_list": [list(p) for p in members], "variant_A": {"top": top}}
+
+
+def test_month_record_is_equal_weight_minus_nifty200_from_the_last_session_before_the_month():
+    """Start = last session of November, end = last of December; official index reported beside it."""
+    members = [(f"S{i:02d}", f"K{i:02d}") for i in range(30)]
+    frames, days = _month_frames(members, dt.date(2026, 11, 30))
+    record = m.month_record(_report_for(members, [s for s, _ in members]), "2026-12", frames.__getitem__, days)
+    assert (record["start_session"], record["end_session"], record["status"]) == ("2026-11-30", "2026-12-31", "COMPLETE")
+    expected = sum(0.01 * (i + 1) for i in range(30)) / 30
+    assert record["list_return"] == pytest.approx(expected) and record["nifty200_return"] == pytest.approx(0.05)
+    assert record["difference"] == pytest.approx(expected - 0.05)
+    assert record["minus_official_index"] == pytest.approx(expected - 0.10)
+    assert record["list_sha256"] == m._digest([s for s, _ in members])
+
+
+def test_month_record_counts_a_stopped_stock_from_its_last_close_and_fails_a_missing_start():
+    """Stopped trading mid-month: its last close counts. No close on the start session: INCOMPLETE."""
+    members = [(f"S{i:02d}", f"K{i:02d}") for i in range(30)]
+    frames, days = _month_frames(members, dt.date(2026, 11, 30), stop=("S05",))
+    record = m.month_record(_report_for(members, [s for s, _ in members]), "2026-12", frames.__getitem__, days)
+    assert record["returns"]["S05"] == pytest.approx(0.06) and record["status"] == "COMPLETE"
+    frames, days = _month_frames(members, dt.date(2026, 11, 30), missing=("S07",))
+    record = m.month_record(_report_for(members, [s for s, _ in members]), "2026-12", frames.__getitem__, days)
+    assert record["status"] == "INCOMPLETE" and record["failed"] == ["S07"] and "list_return" not in record
+
+
+def test_month_record_needs_30_names_a_benchmark_and_sessions_around_the_month():
+    """A short list is INCOMPLETE; no Nifty 200 start close or no session in the month is an error."""
+    members = [(f"S{i:02d}", f"K{i:02d}") for i in range(30)]
+    frames, days = _month_frames(members, dt.date(2026, 11, 30))
+    assert m.month_record(_report_for(members, [s for s, _ in members][:29]), "2026-12", frames.__getitem__,
+                          days)["status"] == "INCOMPLETE"
+    broken = dict(frames)
+    broken[m.NIFTY200_KEY] = _frame(frames[m.NIFTY200_KEY]["Close"].drop(pd.Timestamp("2026-11-30")))
+    with pytest.raises(RuntimeError, match="Nifty 200"):
+        m.month_record(_report_for(members, [s for s, _ in members]), "2026-12", broken.__getitem__, days)
+    with pytest.raises(ValueError):
+        m.month_record(_report_for(members, [s for s, _ in members]), "2027-01", frames.__getitem__, days)
+
+
+def test_month_record_without_the_official_index_still_stands():
+    """The official index is context: missing, the record is still COMPLETE."""
+    members = [(f"S{i:02d}", f"K{i:02d}") for i in range(30)]
+    frames, days = _month_frames(members, dt.date(2026, 11, 30))
+
+    def load(key):
+        """The official index fails to load."""
+        if key == m.MOMENTUM_INDEX_KEY:
+            raise RuntimeError("HTTP 400")
+        return frames[key]
+    record = m.month_record(_report_for(members, [s for s, _ in members]), "2026-12", load, days)
+    assert record["status"] == "COMPLETE" and record["official_index_return"] is None
+
+
+def test_the_list_in_force_needs_an_f1_pass_and_its_effective_date(tmp_path):
+    """Latest frozen report with F1 PASS and C + 31 days on or before the month's first day."""
+    for cutoff, passed in [("2026-05-31", True), ("2026-11-30", True), ("2027-05-31", False)]:
+        (tmp_path / f"{cutoff}.json").write_text(json.dumps({"cutoff": cutoff, "variant_A": {"f1": {"pass": passed}}}))
+    reports = m.frozen_reports(str(tmp_path))
+    assert [r["cutoff"] for r in reports] == ["2026-05-31", "2026-11-30", "2027-05-31"]
+    assert m.current_list(reports, "2026-12")["cutoff"] == "2026-05-31"      # Nov list not in effect yet
+    assert m.current_list(reports, "2027-01")["cutoff"] == "2026-11-30"
+    assert m.current_list(reports, "2027-08")["cutoff"] == "2026-11-30"      # May 2027 list failed F1
+    assert m.current_list(reports, "2026-06") is None
+    assert m.frozen_reports(str(tmp_path / "none")) == []
+
+
+def test_f2_cli_records_last_month_from_the_folder_and_refuses_an_unfinished_month(monkeypatch, tmp_path, capsys):
+    """f2 with --report-folder: the list in force; nothing in force: exit 0, nothing recorded."""
+    members = [(f"S{i:02d}", f"K{i:02d}") for i in range(30)]
+    frames, days = _month_frames(members, dt.date(2026, 11, 30))
+    frames[replay.NIFTY_KEY] = _frame(pd.Series(1.0, index=days))
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
+    monkeypatch.setattr(m, "_client", lambda: object())
+    monkeypatch.setattr(replay, "load_bars", lambda _c, _t, key, *, today, days: frames[key])
+    folder = tmp_path / "lists"
+    folder.mkdir()
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2027, 1, 1))
+    assert m.main(["--mode", "f2", "--report-folder", str(folder)]) == 0
+    assert "nothing to record" in capsys.readouterr().out
+    report = _report_for(members, [s for s, _ in members]) | {"cutoff": "2026-05-31",
+                                                               "variant_A": {"top": [s for s, _ in members],
+                                                                             "f1": {"pass": True}}}
+    (folder / "2026-05-31.json").write_text(json.dumps(report))
+    out = tmp_path / "rec.json"
+    assert m.main(["--mode", "f2", "--report-folder", str(folder), "--out", str(out)]) == 0
+    assert json.loads(out.read_text())["month"] == "2026-12"
+    assert m.main(["--mode", "f2", "--report-folder", str(folder), "--month", "2027-01"]) == 2
+    assert "2027-01 is not over yet" in capsys.readouterr().err
+    assert m.main(["--mode", "f2"]) == 2
+
+
+def test_f2_cli_with_a_report_and_an_incomplete_month_exits_1(monkeypatch, tmp_path):
+    """A list stock without a start close: the record is INCOMPLETE and the run fails."""
+    members = [(f"S{i:02d}", f"K{i:02d}") for i in range(30)]
+    frames, days = _month_frames(members, dt.date(2026, 11, 30), missing=("S01",))
+    frames[replay.NIFTY_KEY] = _frame(pd.Series(1.0, index=days))
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
+    monkeypatch.setattr(m, "_client", lambda: object())
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2027, 1, 1))
+    monkeypatch.setattr(replay, "load_bars", lambda _c, _t, key, *, today, days: frames[key])
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps(_report_for(members, [s for s, _ in members])))
+    assert m.main(["--mode", "f2", "--report", str(path), "--month", "2026-12"]) == 1
+
+
+def test_helpers_today_and_client():
     """The two small helpers."""
     import requests
     assert isinstance(m._today(), dt.date) and isinstance(m._client(), requests.Session)
 
 
-def test_workflow_is_manual_read_only_and_loud():
-    """Manual, one secret, read-only, no default official list, no masking of a failed run."""
-    assert "workflow_dispatch:" in WORKFLOW and "schedule:" not in WORKFLOW
+# ---------- the workflow ----------
+
+def test_workflow_runs_rank_and_f2_on_schedule_and_is_read_only():
+    """Schedules: rank 1 Jun / 1 Dec, f2 monthly; one secret; read-only; inputs only through env; no masking."""
+    assert "- cron: '30 2 1 6,12 *'" in WORKFLOW and "- cron: '45 2 1 * *'" in WORKFLOW
+    assert """if [ "$SCHEDULE" = '45 2 1 * *' ]; then MODE=f2; elif [ -n "$SCHEDULE" ]; then MODE=rank; fi""" in WORKFLOW
     assert re.findall(r"secrets\.(\w+)", WORKFLOW) == ["UPSTOX_ANALYTICS_TOKEN"]
     assert "permissions:\n  contents: read" in WORKFLOW and "persist-credentials: false" in WORKFLOW
-    assert 'run: python momentum_list.py --cutoff "$CUTOFF" --official-url "$OFFICIAL_URL" --out momentum-list.json' \
-        in WORKFLOW
-    assert "default: ''" in WORKFLOW.split("official_url:")[1].split("permissions:")[0]
+    run = WORKFLOW.split("        run: |\n")[1].split("      - uses:")[0]
+    assert "${{" not in run and "set -euo pipefail" in run and 'python momentum_list.py "${args[@]}"' in run
+    assert "^momentum_lists/[0-9]{4}-[0-9]{2}-[0-9]{2}\\.json$" in run and "--report-folder momentum_lists" in run
     assert "|| true" not in WORKFLOW and "continue-on-error" not in WORKFLOW
-    assert "${{ inputs." not in WORKFLOW.split("run: python momentum_list.py")[1].split("\n")[0]
+    assert (ROOT / "momentum_lists" / "README.md").is_file()
 
 
-@pytest.mark.parametrize("today", [dt.date(2026, 12, 31), dt.date(2027, 5, 31)])
-def test_f1_runs_on_the_first_and_last_allowed_day(monkeypatch, today):
-    """C + 31 and C + 182 are inside the F1 dates."""
-    members, _fo, frames = _universe(n=50, fo_out=())
-    _fake_network(monkeypatch, members, frames, [(f"S{i:02d}", "k") for i in range(49, 19, -1)], today=today)
-    assert m.main(["--cutoff", "2026-11-30", "--official-url", "u"]) == 0
+def test_previous_month_end_from_any_day():
+    """Mid-month days map to the end of the previous month too."""
+    assert m._previous_month_end(dt.date(2027, 1, 15)) == dt.date(2026, 12, 31)
 
 
-def test_a_cutoff_of_today_is_allowed(monkeypatch):
-    """C == today is not in the future."""
-    members, _fo, frames = _universe(n=50, fo_out=())
-    _fake_network(monkeypatch, members, frames, [], today=CUTOFF)
-    assert m.main(["--cutoff", "2026-11-30"]) == 0
+def test_month_record_ignores_bars_after_the_month_and_uses_the_mean():
+    """January bars are not December's; one big winner moves the mean (not the median)."""
+    members = [(f"S{i:02d}", f"K{i:02d}") for i in range(30)]
+    frames, days = _month_frames(members, dt.date(2026, 11, 30), drift=0.0)
+    jan = pd.bdate_range("2027-01-01", "2027-01-08")
+    frames = {k: _frame(pd.concat([f["Close"], pd.Series(500.0, index=jan)])) for k, f in frames.items()}
+    big = frames["K00"]["Close"].copy()
+    big[(big.index > pd.Timestamp("2026-11-30")) & (big.index <= pd.Timestamp("2026-12-31"))] = 400.0
+    frames["K00"] = _frame(big)
+    record = m.month_record(_report_for(members, [s for s, _ in members]), "2026-12", frames.__getitem__, days)
+    assert record["returns"]["S01"] == pytest.approx(0.0) and record["list_return"] == pytest.approx(3.0 / 30)
 
 
-@pytest.mark.parametrize("gap_days, refused", [(7, False), (8, True)])
-def test_nifty_bars_may_end_up_to_7_days_before_the_cutoff(monkeypatch, gap_days, refused):
-    """Last NIFTY bar C - 7 is accepted, C - 8 refused (C = Thu 26 Nov: both are weekdays)."""
-    members, _fo, frames = _universe(n=50, fo_out=())
-    _fake_network(monkeypatch, members, frames, [])
-    cutoff = dt.date(2026, 11, 26)
-    last = pd.Timestamp(cutoff - dt.timedelta(days=gap_days))
-    nifty = _frame(pd.Series(1.0, index=pd.bdate_range(end=last, periods=m.MIN_CLOSES + 5)))
-    shifted = {k: _frame(_closes(0.0001 * i, n=m.MIN_CLOSES + 5, end=last.date())) for i, k in enumerate(frames)}
-    monkeypatch.setattr(replay, "load_bars", lambda _c, _t, key, *, today, days: nifty if key == replay.NIFTY_KEY
-                        else shifted[key])
-    if refused:
-        with pytest.raises(RuntimeError, match="NIFTY bars end"):
-            m.main(["--cutoff", cutoff.isoformat()])
-    else:
-        assert m.main(["--cutoff", cutoff.isoformat()]) == 0
-
-
-def test_a_history_starting_on_the_first_window_session_is_eligible():
-    """Exactly 274 closes ending at C: ranked, not short."""
-    members, fo, frames = _universe()
-    frames["NSE_EQ|K10"] = _frame(_closes(0.001, n=m.MIN_CLOSES))
-    report = _build(members, fo, frames)
-    assert report["short_history"] == [] and "S10" in report["variant_A"]["rank"]
+def test_f2_is_refused_on_the_months_last_day(monkeypatch, tmp_path, capsys):
+    """The month is over only after its last day."""
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
+    monkeypatch.setattr(m, "_client", lambda: object())
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 31))
+    assert m.main(["--mode", "f2", "--report", "x.json", "--month", "2026-12"]) == 2
+    assert "not over yet" in capsys.readouterr().err
