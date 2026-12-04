@@ -508,12 +508,11 @@ def _saved(folder, cutoff, f1=None):
 
 def test_only_the_review_in_force_counts_never_an_older_list(tmp_path):
     """Missing or un-run newer review: exit 1 (commit it); failed F1: withdrawn (0); nothing frozen yet: 0."""
-    assert m.current_list([], "2027-01")[1:] == ("no frozen list yet (review 2026-11-30 not frozen): nothing to record", 0)
-    _saved(tmp_path, "2027-05-31", True)
-    assert m.current_list(m.frozen_reports(str(tmp_path)), "2027-01")[2] == 0          # only later reports
+    assert m.current_list([], "2026-12")[2] == 0                                       # before the first review
+    assert m.current_list([], "2027-01")[2] == 1                                       # first review not committed
     _saved(tmp_path, "2026-05-31", True)
     reports = m.frozen_reports(str(tmp_path))
-    assert [r["cutoff"] for r in reports] == ["2026-05-31", "2027-05-31"]
+    assert [r["cutoff"] for r in reports] == ["2026-05-31"]
     assert m.current_list(reports, "2026-12")[0]["cutoff"] == "2026-05-31"
     report, reason, code = m.current_list(reports, "2027-01")                          # Nov review not committed
     assert report is None and code == 1 and "2026-11-30 review is missing" in reason
@@ -603,15 +602,15 @@ def test_helpers_today_and_client():
 
 def test_workflow_runs_rank_and_f2_on_schedule_and_is_read_only():
     """Schedules: rank 1 Jun / 1 Dec, f2 monthly; one secret; read-only; inputs only through env; no masking."""
-    assert "- cron: '30 2 1 6,12 *'" in WORKFLOW and "- cron: '45 2 1 * *'" in WORKFLOW
-    assert """if [ "$SCHEDULE" = '45 2 1 * *' ]; then MODE=f2; elif [ -n "$SCHEDULE" ]; then MODE=rank; fi""" in WORKFLOW
+    assert "- cron: '30 2 1 6,12 *'" in WORKFLOW and "- cron: '45 2 2 * *'" in WORKFLOW   # never the same day
+    assert """if [ "$SCHEDULE" = '45 2 2 * *' ]; then MODE=f2; elif [ -n "$SCHEDULE" ]; then MODE=rank; fi""" in WORKFLOW
     assert re.findall(r"secrets\.(\w+)", WORKFLOW) == ["UPSTOX_ANALYTICS_TOKEN"]
     assert "permissions:\n  contents: read" in WORKFLOW and "persist-credentials: false" in WORKFLOW
     run = WORKFLOW.split("        run: |\n")[1].split("      - uses:")[0]
     assert "${{" not in run and "set -euo pipefail" in run and 'python momentum_list.py "${args[@]}"' in run
     assert "^momentum_lists/[0-9]{4}-[0-9]{2}-[0-9]{2}\\.json$" in run and "--report-folder momentum_lists" in run
     assert "|| true" not in WORKFLOW and "continue-on-error" not in WORKFLOW
-    assert "group: momentum-list-${{ github.run_id }}" in WORKFLOW
+    assert "group: momentum-list\n  cancel-in-progress: false" in WORKFLOW
     assert (ROOT / "momentum_lists" / "README.md").is_file()
 
 
@@ -642,3 +641,14 @@ def test_f2_is_refused_on_the_months_last_day(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 31))
     assert m.main(["--mode", "f2", "--report", "x.json", "--month", "2026-12"]) == 2
     assert "not over yet" in capsys.readouterr().err
+
+
+def test_f2_refuses_a_report_that_is_not_the_list_in_force(monkeypatch, tmp_path, capsys):
+    """--report must be the review in force for the month: exit 2 otherwise."""
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
+    monkeypatch.setattr(m, "_client", lambda: object())
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2027, 1, 5))
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps({"cutoff": "2026-11-30", "variant_A": {"top": [], "f1": {"pass": True}}}))
+    assert m.main(["--mode", "f2", "--report", str(path), "--month", "2026-12"]) == 2
+    assert "not the list in force in 2026-12 (review 2026-05-31)" in capsys.readouterr().err

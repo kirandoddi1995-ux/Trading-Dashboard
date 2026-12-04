@@ -56,6 +56,7 @@ HISTORY_DAYS = 450               # calendar days requested: > MIN_CLOSES session
 F1_WAIT_DAYS = 31                # NSE's review takes effect ~4 weeks after the cut-off: F1 before that reads the old list
 F1_LAST_DAYS = 183               # from the next cut-off on, NSE's list may already be the next review's
 F2_DAYS = 70                     # calendar days of bars requested for one month
+FIRST_REVIEW = dt.date(2026, 11, 30)     # PREREG4's first cut-off: from its review on, a missing report is loud
 STALE_DAYS = 7                   # NIFTY's last bar this long before C: the data are not there yet
 VARIANTS = {"A": 0, "B": MONTH}  # variant -> sessions skipped at the end
 
@@ -284,7 +285,7 @@ def month_record(report: Mapping[str, Any], month: str, load: Callable[[str], pd
 
 
 def frozen_reports(folder: str) -> list[dict[str, Any]]:
-    """Every frozen rank report in `folder` (momentum_lists/<cut-off>.json), oldest cut-off first. A file whose name
+    """Every frozen rank report in `folder` (momentum_lists/<cut-off>.json), in file-name (= cut-off) order. A file whose name
     is not its own cut-off is refused (a mislabelled list must never be read as another review's)."""
     import glob
     reports = []
@@ -294,7 +295,7 @@ def frozen_reports(folder: str) -> list[dict[str, Any]]:
         if os.path.basename(path) != f"{report.get('cutoff')}.json":
             raise ValueError(f"{path} holds the report for cut-off {report.get('cutoff')}")
         reports.append(report)
-    return sorted(reports, key=lambda r: r["cutoff"])
+    return reports
 
 
 def review_in_force(month: str) -> dt.date:
@@ -308,12 +309,12 @@ def review_in_force(month: str) -> dt.date:
 def current_list(reports: Sequence[Mapping[str, Any]], month: str) -> tuple[Mapping[str, Any] | None, str, int]:
     """(list, reason, exit code) for `month`. Only the review in force counts, never an older list: its frozen
     report must exist with an F1 PASS. Before any frozen report: nothing yet (0). Review failed F1: the lane is
-    withdrawn (0). Report or F1 result missing although earlier reports exist: someone must commit it (1)."""
+    withdrawn (0). Report or F1 result missing for a review from FIRST_REVIEW on: someone must commit it (1)."""
     review = review_in_force(month).isoformat()
     match = [r for r in reports if r["cutoff"] == review]
     if not match:
-        if all(r["cutoff"] > review for r in reports):
-            return None, f"no frozen list yet (review {review} not frozen): nothing to record", 0
+        if review < FIRST_REVIEW.isoformat():
+            return None, f"no list before PREREG4's first review ({FIRST_REVIEW}): nothing to record", 0
         return None, f"the frozen report for the {review} review is missing: commit it, then run f2 for {month}", 1
     f1 = match[0].get("variant_A", {}).get("f1")
     if f1 is None:
@@ -415,6 +416,10 @@ def _f2(args: argparse.Namespace, today: dt.date, client, token: str, replay) ->
     if args.report:
         with open(args.report, encoding="utf-8") as handle:
             reports = [json.load(handle)]
+        if reports[0].get("cutoff") != review_in_force(month).isoformat():
+            print(f"{args.report} is not the list in force in {month} (review {review_in_force(month)})",
+                  file=sys.stderr)
+            return 2
     elif args.report_folder:
         reports = frozen_reports(args.report_folder)
     else:
