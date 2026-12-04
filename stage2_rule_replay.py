@@ -999,18 +999,24 @@ def _tests(rows: Sequence[Mapping[str, Any]], **kwargs: Any) -> dict:
 
 # --------------------------------------------------------------------- data fetch ---
 
-def nifty500(client) -> list[tuple[str, str]]:
-    """(symbol, Upstox instrument key) for the current NIFTY 500 list (survivorship: disclosed)."""
-    response = client.get(NIFTY500_URL, headers={"User-Agent": "Mozilla/5.0", "Accept": "text/csv"}, timeout=30)
+def index_members(client, url: str, *, minimum: int, name: str) -> list[tuple[str, str]]:
+    """(symbol, Upstox instrument key) for an NSE index constituent CSV (Symbol, ISIN Code columns), as
+    published today (survivorship: disclosed). Fewer than `minimum` valid rows: the list looks wrong."""
+    response = client.get(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "text/csv"}, timeout=30)
     response.raise_for_status()
     members = []
     for row in csv.DictReader(io.StringIO(response.text)):
         symbol, isin = (row.get("Symbol") or "").strip(), (row.get("ISIN Code") or "").strip()
         if SYMBOL.fullmatch(symbol) and ISIN.fullmatch(isin):
             members.append((symbol, f"NSE_EQ|{isin}"))
-    if len(members) < 400:
-        raise RuntimeError(f"NIFTY 500 list looks wrong: {len(members)} members")
+    if len(members) < minimum:
+        raise RuntimeError(f"{name} list looks wrong: {len(members)} members")
     return members
+
+
+def nifty500(client) -> list[tuple[str, str]]:
+    """(symbol, Upstox instrument key) for the current NIFTY 500 list (survivorship: disclosed)."""
+    return index_members(client, NIFTY500_URL, minimum=400, name="NIFTY 500")
 
 
 def holdout(client, nifty: Sequence[tuple[str, str]] | None = None) -> list[tuple[str, str]]:

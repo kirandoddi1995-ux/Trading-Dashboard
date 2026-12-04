@@ -1,0 +1,87 @@
+name: Momentum factor list (research)
+
+# PREREG4 (claude/PREREG4_2026-12-04_momentum_list.md), momentum_list.py. Reads only NSE's public lists and
+# Upstox daily candles: no database, no orders. Runs at 08:00 / 08:15 IST, outside the 10:07 / 14:37 scans.
+#   rank (1 Jun / 1 Dec 08:00 IST, or manual): ranks the eligible Nifty 200 stocks at the cut-off (default: the
+#        last day of the previous month) and prints the report to FREEZE (saved to the project and committed as
+#        momentum_lists/<cut-off>.json by a reviewed change).
+#   f1   (manual, from C + 31 days): compares a frozen report with NSE's list for that review (PASS >= 24 of 30).
+#   f2   (2nd of each month 08:15 IST, a day apart from rank, or manual): last month's record of the list in force (the latest frozen
+#        report with an F1 PASS) against Nifty 200; nothing to record before the first F1 PASS.
+on:
+  schedule:
+    - cron: '30 2 1 6,12 *'
+    - cron: '45 2 2 * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: rank, f1 or f2
+        type: choice
+        options: [rank, f1, f2]
+        default: rank
+      cutoff:
+        description: rank - cut-off date C, YYYY-MM-DD (empty = last day of the previous month)
+        required: false
+        default: ''
+      report:
+        description: f1 / f2 - frozen report in the repo, momentum_lists/<cut-off>.json (f2 empty = the list in force)
+        required: false
+        default: ''
+      official_url:
+        description: f1 - NSE's Nifty200 Momentum 30 CSV for THIS review (only from C + 31 days)
+        required: false
+        default: ''
+      month:
+        description: f2 - YYYY-MM (empty = the previous month)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: momentum-list
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90   # ~200 histories; the loader sleeps through a 45-min scan window
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Run (the result is printed to the log and kept as an artifact)
+        env:
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          SCHEDULE: ${{ github.event.schedule }}
+          MODE: ${{ inputs.mode || 'rank' }}
+          CUTOFF: ${{ inputs.cutoff }}
+          REPORT: ${{ inputs.report }}
+          OFFICIAL_URL: ${{ inputs.official_url }}
+          MONTH: ${{ inputs.month }}
+        run: |
+          set -euo pipefail
+          if [ "$SCHEDULE" = '45 2 2 * *' ]; then MODE=f2; elif [ -n "$SCHEDULE" ]; then MODE=rank; fi
+          if [ -n "$REPORT" ] && ! [[ "$REPORT" =~ ^momentum_lists/[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$ ]]; then
+            echo "report must be momentum_lists/<YYYY-MM-DD>.json" >&2
+            exit 2
+          fi
+          args=(--mode "$MODE" --out momentum-list.json)
+          if [ -n "$CUTOFF" ]; then args+=(--cutoff "$CUTOFF"); fi
+          if [ -n "$OFFICIAL_URL" ]; then args+=(--official-url "$OFFICIAL_URL"); fi
+          if [ -n "$MONTH" ]; then args+=(--month "$MONTH"); fi
+          if [ -n "$REPORT" ]; then args+=(--report "$REPORT"); elif [ "$MODE" = f2 ]; then args+=(--report-folder momentum_lists); fi
+          python momentum_list.py "${args[@]}"
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: momentum-list-${{ github.run_id }}
+          path: momentum-list.json
+          if-no-files-found: warn
+          retention-days: 90
