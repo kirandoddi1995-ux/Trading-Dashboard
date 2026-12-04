@@ -19,15 +19,21 @@ SESSIONS = list(pd.bdate_range("2026-11-02", "2028-02-29"))
 COSTS = {"brokerage": 20.0, "slippage": 0.0005, "dp_charge": 20.0}
 
 
-def report(cutoff: str, top: list[str], f1: bool | None = True, members: dict[str, str] | None = None) -> dict:
-    """A frozen rank report as momentum_list writes it (only the fields the paper portfolio reads)."""
+def report(cutoff: str, top: list[str], f1: bool | None = True, members: dict[str, str] | None = None,
+           checked: str = "", basis: str = "constituents") -> dict:
+    """A frozen rank report as momentum_list writes it (only the fields the paper portfolio reads). F1 runs on
+    `checked` (default C + 30 days, so the switch is at the next close: 31 Dec / 1 Jul in this fixture)."""
     section = {"top": top, "rows": [{"symbol": s, "score": 2.0, "r6": 0.1, "r12": 0.2, "sigma": 0.3}
                                     for s in top], "rank": {s: i + 1 for i, s in enumerate(top)}, "next": []}
     if f1 is not None:
         section["f1"] = {"overlap": 30 if f1 else 10, "pass": f1, "missed": {}, "extra": []}
     members = members or {s: f"NSE_EQ|{s}" for s in ["A", "B", "C", "D", "E"]}
-    return {"cutoff": cutoff, "status": "COMPLETE", "ranked": 180, "jump_guarded": [],
-            "members_list": [[s, k] for s, k in members.items()], "variant_A": section}
+    frozen = {"cutoff": cutoff, "status": "COMPLETE", "ranked": 180, "jump_guarded": [],
+              "members_list": [[s, k] for s, k in members.items()], "variant_A": section}
+    if f1 is not None:
+        frozen["f1_run"] = checked or (dt.date.fromisoformat(cutoff) + dt.timedelta(days=30)).isoformat()
+        frozen["official"] = {"url": "u", "symbols_sha256": "x", "basis": basis}
+    return frozen
 
 
 def bars(prices: dict[str, pd.Series]):
@@ -47,10 +53,10 @@ def flat(value: float = 100.0, *, skip: str = "", until: str = "") -> pd.Series:
 
 
 def run(reports, today, prices=None, **kw):
-    """month_lists + simulate on the fixture sessions up to `today`."""
-    months = paper.month_lists(reports, today)
+    """review_events + simulate on the fixture sessions up to `today`."""
+    reviews = paper.review_events(reports, today)
     sessions = [s for s in SESSIONS if s <= pd.Timestamp(today)]
-    return paper.simulate(months, bars(prices or {}), sessions, **(COSTS | kw))
+    return paper.simulate(reviews, bars(prices or {}), sessions, **(COSTS | kw))
 
 
 def held(result) -> dict[str, int]:
@@ -87,77 +93,131 @@ def test_order_cost_follows_the_delivery_levies():
             paper.order_cost(100, "BUY", **(COSTS | {field: -1}))
 
 
-# --- which list, which month ---------------------------------------------------------------------------------
+# --- which list, when ------------------------------------------------------------------------------------------
 
-def test_first_month_is_january_2027():
-    """30 Nov 2026 + 31 days = 31 Dec, so January 2027 is the first month in force."""
-    assert paper.first_month() == dt.date(2027, 1, 1)
-
-
-def test_month_lists_before_january_is_empty():
-    """No month is listed before the first one a list can be in force."""
-    assert paper.month_lists([report("2026-11-30", ["A"])], dt.date(2026, 12, 31)) == []
+def test_reviews_are_30_nov_2026_then_every_31_may_and_30_nov_before_today():
+    """A review on today's date is not listed yet (its rank runs the next morning)."""
+    assert paper.reviews_until(dt.date(2026, 11, 30)) == []
+    assert paper.reviews_until(dt.date(2027, 12, 1)) == [dt.date(2026, 11, 30), dt.date(2027, 5, 31),
+                                                          dt.date(2027, 11, 30)]
 
 
-@pytest.mark.parametrize("f1, has_list, missing", [(None, False, True), (True, True, False), (False, False, False)])
-def test_month_lists_use_f2s_rule(f1, has_list, missing):
-    """Each month takes current_list's answer: F1 missing = unsettled, F1 fail = withdrawn, pass = the list."""
-    months = paper.month_lists([report("2026-11-30", ["A"], f1=f1)], dt.date(2027, 2, 3))
-    assert [m["month"] for m in months] == ["2027-01", "2027-02"]
-    assert all((m["report"] is not None) is has_list and m["missing"] is missing for m in months)
-    assert months[0]["reason"] == ml.current_list([report("2026-11-30", ["A"], f1=f1)], "2027-01")[1]
+def test_a_review_window_closes_no_later_than_the_next_reviews_first_check_day():
+    """C + 183 <= next C + 1 for every review: switches come in review order (the later review wins a tie)."""
+    cutoffs = paper.reviews_until(dt.date(2031, 1, 1))
+    assert all(a + dt.timedelta(days=ml.F1_LAST_DAYS) <= b + dt.timedelta(days=1)
+               for a, b in zip(cutoffs, cutoffs[1:]))
 
 
-def test_month_lists_include_a_month_that_starts_today():
-    """On the first day of a month that month is already listed (its list traded at the previous close)."""
-    assert [m["month"] for m in paper.month_lists([report("2026-11-30", ["A"])], dt.date(2027, 2, 1))] == [
-        "2027-01", "2027-02"]
+@pytest.mark.parametrize("f1, status, has_list, after", [(None, "pending", False, None),
+                                                          (True, "pass", True, dt.date(2026, 12, 11)),
+                                                          (False, "fail", False, dt.date(2026, 12, 11))])
+def test_review_events_follow_the_f1_result_and_its_run_day(f1, status, has_list, after):
+    """Pass: its list after its F1 run day; fail: cash after it; no F1 yet: pending (nothing to act on)."""
+    rows = paper.review_events([report("2026-11-30", ["A"], f1=f1, checked="2026-12-11")], dt.date(2027, 2, 3))
+    assert [(r["review"], r["status"], r["report"] is not None, r["after"]) for r in rows] == [
+        ("2026-11-30", status, has_list, after)]
+    assert rows[0]["checked"] == (None if f1 is None else "2026-12-11")
 
 
-def test_an_unsettled_month_can_never_precede_a_later_list():
-    """F1's window closes before the next review's list can be in force (needed_keys relies on it)."""
-    assert ml.F1_LAST_DAYS < 182 + ml.F1_WAIT_DAYS
-
-
-def test_needed_from_is_each_keys_first_trade_day():
-    """Each key's history must reach back to its first list's check date."""
-    months = paper.month_lists([report("2026-11-30", ["A", "B"]), report("2027-05-31", ["B", "C"])],
-                               dt.date(2027, 7, 2))
-    assert paper.needed_from(months) == {"NSE_EQ|A": dt.date(2026, 12, 31), "NSE_EQ|B": dt.date(2026, 12, 31),
-                                         "NSE_EQ|C": dt.date(2027, 7, 1)}
+def test_review_events_say_why():
+    """Each status carries a reason the page shows."""
+    reason = lambda reports, today: paper.review_events(reports, today)[0]["reason"]   # noqa: E731
+    assert "has not run yet (frozen report not committed yet); possible until 2027-05-31" in reason([], dt.date(2026, 12, 1))
+    assert "has not run yet; possible until" in reason([report("2026-11-30", ["A"], f1=None)], dt.date(2026, 12, 2))
+    assert "matched NSE's list on 30 of 30 on 2026-12-30" == reason([report("2026-11-30", ["A"])],
+                                                                     dt.date(2027, 1, 2))
+    assert "on 10 of 30 on 2026-12-30 (pass = 24): not shown, cash" in reason(
+        [report("2026-11-30", ["A"], f1=False)], dt.date(2027, 1, 2))
+    errored = report("2026-11-30", ["A"], f1=None) | {"f1_error": "RuntimeError: HTTP 503"}
+    assert reason([errored], dt.date(2026, 12, 12)).startswith(
+        "its last check against NSE's list failed (RuntimeError: HTTP 503); possible until")
 
 
 def test_a_review_not_checked_in_time_counts_as_withdrawn():
-    """F1 refuses from C + 183 days: an unchecked review then counts as withdrawn (cash), never a forever stop."""
+    """F1 refuses from C + 183 days: an unchecked review then turns to cash at the first close from that day."""
     reports = [report("2026-11-30", ["A"], f1=None)]
-    assert all(m["missing"] for m in paper.month_lists(reports, dt.date(2027, 5, 31)))
-    late = paper.month_lists(reports, dt.date(2027, 6, 1))
-    assert not any(m["missing"] or m["report"] for m in late) and "not checked against NSE's list in time" in (
-        late[0]["reason"])
+    assert paper.review_events(reports, dt.date(2027, 5, 31))[0]["status"] == "pending"
+    late = paper.review_events(reports, dt.date(2027, 6, 1))[0]
+    assert (late["status"], late["after"], late["report"]) == ("unchecked", dt.date(2027, 5, 31), None)
+    assert "not checked against NSE's list by 2027-06-01" in late["reason"]
     result = run(reports + [report("2027-05-31", ["D", "E"])], dt.date(2027, 7, 15), capital=200_000)
     assert result["start_session"] == "2027-07-01" and set(held(result)) == {"D", "E"}
-    assert [m["list"] for m in result["months"]] == ["cash"] * 6 + ["2027-05-31"]
+    assert [(r["status"], r["from_close"]) for r in result["reviews"]] == [("unchecked", "2027-06-01"),
+                                                                           ("pass", "2027-07-01")]
 
 
-def test_needed_keys_cover_every_list_held():
-    """The page loads every stock of every list in force, by instrument key."""
-    months = paper.month_lists([report("2026-11-30", ["A", "B"]), report("2027-05-31", ["B", "C"])],
-                               dt.date(2027, 7, 2))
-    assert paper.needed_keys(months) == {"NSE_EQ|A": "A", "NSE_EQ|B": "B", "NSE_EQ|C": "C"}
-    assert paper.needed_keys(paper.month_lists([report("2026-11-30", ["A"], f1=None)], dt.date(2027, 2, 1))) == {}
-    unsettled = paper.month_lists([report("2026-11-30", ["A"]), report("2027-05-31", ["B"], f1=None)],
-                                  dt.date(2027, 8, 10))
-    assert paper.needed_keys(unsettled) == {"NSE_EQ|A": "A"}
+def test_an_unchecked_review_sells_a_held_list():
+    """Holding the November list, an unchecked May review moves to cash at the first close on or after its
+    window closes (31 May 2027 + 183 days = 30 Nov 2027)."""
+    reports = [report("2026-11-30", ["A", "B"]), report("2027-05-31", ["C"], f1=None)]
+    result = run(reports, dt.date(2027, 12, 3), capital=200_000)
+    assert [(t["date"], t["side"]) for t in result["trades"]] == [("2026-12-31", "BUY")] * 2 + [
+        ("2027-11-30", "SELL")] * 2
+    assert held(result) == {} and result["list_cutoff"] is None
+
+
+def test_needed_from_is_each_keys_first_check_day():
+    """Each key's history must reach back to its first list's F1 run day."""
+    reviews = paper.review_events([report("2026-11-30", ["A", "B"], checked="2026-12-11"),
+                                   report("2027-05-31", ["B", "C"])], dt.date(2027, 7, 2))
+    assert paper.needed_from(reviews) == {"NSE_EQ|A": dt.date(2026, 12, 11), "NSE_EQ|B": dt.date(2026, 12, 11),
+                                          "NSE_EQ|C": dt.date(2027, 6, 30)}
+
+
+def test_needed_keys_cover_every_passed_list():
+    """The page loads every stock of every passed list, by instrument key; pending and failed lists add none."""
+    reviews = paper.review_events([report("2026-11-30", ["A", "B"]), report("2027-05-31", ["B", "C"])],
+                                  dt.date(2027, 7, 2))
+    assert paper.needed_keys(reviews) == {"NSE_EQ|A": "A", "NSE_EQ|B": "B", "NSE_EQ|C": "C"}
+    assert paper.needed_keys(paper.review_events([report("2026-11-30", ["A"], f1=None)], dt.date(2027, 2, 1))) == {}
+    later = paper.review_events([report("2026-11-30", ["A"]), report("2027-05-31", ["B"], f1=None),
+                                 report("2027-11-30", ["C"], f1=False)], dt.date(2028, 1, 10))
+    assert paper.needed_keys(later) == {"NSE_EQ|A": "A"}
 
 
 def test_not_started_states_the_reason():
-    """Before any list is in force the result says why (too early, F1 pending, withdrawn)."""
-    early = run([report("2026-11-30", ["A", "B", "C"])], dt.date(2026, 12, 20))
-    assert early["status"] == "NOT_STARTED" and "January 2027" in early["reason"]
-    pending = run([report("2026-11-30", ["A", "B", "C"], f1=None)], dt.date(2027, 1, 20))
-    assert pending["status"] == "NOT_STARTED" and "no F1 result" in pending["reason"]
+    """Before any list is bought the result says why (check pending, bought after the check day, failed)."""
+    pending = run([report("2026-11-30", ["A", "B", "C"], f1=None)], dt.date(2026, 12, 20))
+    assert pending["status"] == "NOT_STARTED" and "has not run yet" in pending["reason"]
+    today = run([report("2026-11-30", ["A", "B", "C"], checked="2026-12-11")], dt.date(2026, 12, 11))
+    assert today["status"] == "NOT_STARTED" and today["reason"] == (
+        "the 2026-11-30 list is bought at the first close after 2026-12-11")
+    assert today["next_switches"] == [{"after": "2026-12-11", "list": "2026-11-30"}]
+    fail_today = run([report("2026-11-30", ["A"], f1=False, checked="2026-12-11")], dt.date(2026, 12, 11))
+    assert fail_today["reason"] == "matched NSE's list on 10 of 30 on 2026-12-11 (pass = 24): not shown, cash"
+    assert fail_today["next_switches"] == [{"after": "2026-12-11", "list": None}]
     failed = run([report("2026-11-30", ["A", "B", "C"], f1=False)], dt.date(2027, 1, 20))
-    assert failed["status"] == "NOT_STARTED" and "withdrawn" in failed["reason"]
+    assert failed["status"] == "NOT_STARTED" and "not shown, cash" in failed["reason"]
+    assert [r["from_close"] for r in failed["reviews"]] == ["2026-12-31"] and not failed.get("trades")
+    assert run([], dt.date(2026, 11, 30))["reason"] == "the first NSE review is 2026-11-30"
+
+
+def test_an_announcement_check_buys_at_the_next_close_not_the_same_day():
+    """F1 from NSE's announcement on Fri 11 Dec: bought at Mon 14 Dec's close (the run's time is unknown)."""
+    result = run([report("2026-11-30", ["A", "B"], checked="2026-12-11")], dt.date(2027, 1, 5), capital=200_000)
+    assert result["start_session"] == "2026-12-14" and on(result, "2026-12-11") == []
+    assert {t["date"] for t in result["trades"]} == {"2026-12-14"} and result["nav"][0]["date"] == "2026-12-14"
+    assert result["reviews"] == [{"review": "2026-11-30", "status": "pass", "checked": "2026-12-11",
+                                  "from_close": "2026-12-14", "reason": "matched NSE's list on 30 of 30 on 2026-12-11"}]
+
+
+def test_two_switches_on_one_session_keep_only_the_later_review():
+    """An unchecked review's cash day and the next review's list day on one close: no round trip through cash."""
+    reports = [report("2026-11-30", ["A", "B"]), report("2027-05-31", ["C"], f1=None),
+               report("2027-11-30", ["A", "D"], checked="2027-12-01")]
+    sessions = [s for s in SESSIONS if s <= pd.Timestamp("2027-12-10") and str(s.date()) not in (
+        "2027-11-30", "2027-12-01")]
+    reviews = paper.review_events(reports, dt.date(2027, 12, 10))
+    result = paper.simulate(reviews, bars({}), sessions, capital=200_000, **COSTS)
+    switch = on(result, "2027-12-02")
+    assert [(t["symbol"], t["side"]) for t in switch] == [("B", "SELL"), ("D", "BUY")]
+    assert set(held(result)) == {"A", "D"} and result["list_cutoff"] == "2027-11-30"
+    assert [r["from_close"] for r in result["reviews"]] == ["2026-12-31", "2027-12-02", "2027-12-02"]
+    before = paper.simulate(paper.review_events(reports, dt.date(2027, 12, 1)), bars({}),
+                            [s for s in sessions if s <= pd.Timestamp("2027-12-01")], capital=200_000, **COSTS)
+    assert before["next_switches"] == [{"after": "2027-11-29", "list": None},   # both shown: one close may
+                                       {"after": "2027-12-01", "list": "2027-11-30"}]   # settle both
 
 
 # --- trading -------------------------------------------------------------------------------------------------
@@ -165,7 +225,7 @@ def test_not_started_states_the_reason():
 def test_buys_equal_rupees_in_whole_shares_at_the_close_before_january():
     """First trade at the 31 Dec close: equal rupees, whole shares, costs booked, cash small and >= 0."""
     result = run([report("2026-11-30", ["A", "B", "C"])], dt.date(2027, 1, 20), capital=300_000)
-    assert result["status"] == "RUNNING" and result["start_session"] == "2026-12-31" and not result["halted"]
+    assert result["status"] == "RUNNING" and result["start_session"] == "2026-12-31"
     rate = paper.STT + paper.STAMP_BUY + (paper.EXCHANGE + paper.SEBI) * 1.18 + 0.0005
     expected = math.floor((100_000 - 20 * 1.18) / (100 * (1 + rate)))
     assert held(result) == {"A": expected, "B": expected, "C": expected}
@@ -239,7 +299,7 @@ def test_cash_after_sales_is_exact():
     assert all(t["cost"] == paper.order_cost(t["value"], "SELL", **COSTS) for t in sales)
     assert result["cash"] == pytest.approx(before["cash"] + sum(t["value"] - t["cost"] for t in sales), abs=0.01)
     assert held(result) == {} and result["list_cutoff"] is None
-    assert result["value"] == pytest.approx(result["cash"]) and result["months"][-1]["list"] == "cash"
+    assert result["value"] == pytest.approx(result["cash"]) and result["reviews"][-1]["status"] == "fail"
     assert row(result, "2027-07-01")["portfolio"] == pytest.approx(result["cash"])
 
 
@@ -280,31 +340,26 @@ def test_list_then_cash_then_list_again():
     dates = [r["date"] for r in result["nav"]]
     assert len(dates) == len(set(dates)) and dates == sorted(dates)
     assert row(result, "2027-12-31")["portfolio"] == row(result, "2028-01-03")["portfolio"]   # after the trades
-    assert [m["list"] for m in result["months"]] == ["2026-11-30"] * 6 + ["cash"] * 6 + ["2027-11-30"]
+    assert [(r["status"], r["from_close"]) for r in result["reviews"]] == [
+        ("pass", "2026-12-31"), ("fail", "2027-07-01"), ("pass", "2027-12-31")]
 
 
-def test_an_unsettled_month_stops_the_portfolio_and_never_rewrites_history():
-    """F1 of the May review not committed: no trade on 1 Jul, values stop at 30 Jun; once committed, the earlier
+def test_a_pending_review_keeps_the_held_list_and_its_check_changes_nothing_before_it():
+    """The May review not checked yet: the November list is kept and marked every day; once checked, the earlier
     rows are unchanged."""
-    pending = [report("2026-11-30", ["A", "B", "C"]), report("2027-05-31", ["A", "D", "E"], f1=None)]
-    halted = run(pending, dt.date(2027, 7, 15), capital=300_000)
-    assert halted["status"] == "RUNNING" and halted["halted"]["month"] == "2027-07"
-    assert "no F1 result" in halted["halted"]["reason"] and halted["last_session"] == "2027-06-30"
-    assert on(halted, "2027-07-01") == [] and halted["nav"][-1]["date"] == "2027-06-30"
-    assert halted["months"][-1]["list"] == "pending" and set(held(halted)) == {"A", "B", "C"}
-    settled = run([pending[0], report("2027-05-31", ["A", "D", "E"])], dt.date(2027, 7, 15), capital=300_000)
-    assert [r for r in settled["nav"] if r["date"] < "2027-07-01"] == halted["nav"]
-    assert on(settled, "2027-07-01")
-
-
-def test_a_halted_portfolio_is_valued_on_its_last_marked_day():
-    """After a stop the positions keep the halt day's closes, not later ones."""
     later = flat()
     later[later.index >= pd.Timestamp("2027-07-05")] = 300.0
     pending = [report("2026-11-30", ["A", "B", "C"]), report("2027-05-31", ["A", "D", "E"], f1=None)]
-    result = run(pending, dt.date(2027, 7, 15), capital=300_000, prices={"NSE_EQ|A": later})
-    a = next(p for p in result["positions"] if p["symbol"] == "A")
-    assert a["last_price"] == 100.0 and a["last_close"] == "2027-06-30" and a["stale"] is False
+    kept = run(pending, dt.date(2027, 7, 15), capital=300_000, prices={"NSE_EQ|A": later})
+    assert kept["status"] == "RUNNING" and kept["last_session"] == "2027-07-15" and kept["next_switches"] == []
+    assert on(kept, "2027-07-01") == [] and set(held(kept)) == {"A", "B", "C"}
+    assert next(p for p in kept["positions"] if p["symbol"] == "A")["last_price"] == 300.0
+    assert [(r["status"], r["from_close"]) for r in kept["reviews"]] == [("pass", "2026-12-31"), ("pending", None)]
+    settled = run([pending[0], report("2027-05-31", ["A", "D", "E"], checked="2027-07-08")], dt.date(2027, 7, 15),
+                  capital=300_000, prices={"NSE_EQ|A": later})
+    assert [r for r in settled["nav"] if r["date"] <= "2027-07-08"] == [
+        r for r in kept["nav"] if r["date"] <= "2027-07-08"]
+    assert on(settled, "2027-07-09") and settled["list_cutoff"] == "2027-05-31"
 
 
 def test_benchmarks_keep_the_first_start_as_their_base():
@@ -320,16 +375,17 @@ def test_benchmarks_keep_the_first_start_as_their_base():
 def test_waiting_for_the_check_date_close_is_reported():
     """Before the switch close exists: the next switch is reported; a first list not bought yet says when."""
     reports = [report("2026-11-30", ["A", "B", "C"]), report("2027-05-31", ["A", "D", "E"])]
-    months = paper.month_lists(reports, dt.date(2027, 7, 1))
-    result = paper.simulate(months, bars({}), [s for s in SESSIONS if s <= pd.Timestamp("2027-06-30")],
+    reviews = paper.review_events(reports, dt.date(2027, 7, 1))
+    result = paper.simulate(reviews, bars({}), [s for s in SESSIONS if s <= pd.Timestamp("2027-06-30")],
                             capital=300_000, **COSTS)
-    assert result["next_switch"] == {"date": "2027-07-01", "list": "2027-05-31"}
-    months = paper.month_lists(reports[:1], dt.date(2027, 1, 1))
-    first = paper.simulate(months, bars({}), [s for s in SESSIONS if s <= pd.Timestamp("2026-12-30")],
-                           capital=300_000, **COSTS)
-    assert first["status"] == "NOT_STARTED" and "bought at the first close on or after 2026-12-31" in (
-        first["reason"])
-    assert run(reports, dt.date(2027, 7, 15), capital=300_000)["next_switch"] is None
+    assert result["next_switches"] == [{"after": "2027-06-30", "list": "2027-05-31"}]
+    assert result["reviews"][-1]["from_close"] == "first close after 2027-06-30"
+    failing = [reports[0], report("2027-05-31", ["A", "D", "E"], f1=False)]
+    reviews = paper.review_events(failing, dt.date(2027, 7, 1))
+    result = paper.simulate(reviews, bars({}), [s for s in SESSIONS if s <= pd.Timestamp("2027-06-30")],
+                            capital=300_000, **COSTS)
+    assert result["next_switches"] == [{"after": "2027-06-30", "list": None}]
+    assert run(reports, dt.date(2027, 7, 15), capital=300_000)["next_switches"] == []
 
 
 def test_a_stock_without_a_close_on_the_trade_day_is_not_bought():
@@ -414,8 +470,8 @@ def test_a_missing_benchmark_leaves_the_portfolio_running():
         if key == ml.MOMENTUM_INDEX_KEY:
             raise RuntimeError("index unavailable")
         return load(key)
-    months = paper.month_lists([report("2026-11-30", ["A", "B"])], dt.date(2027, 1, 20))
-    result = paper.simulate(months, broken, [s for s in SESSIONS if s <= pd.Timestamp("2027-01-20")],
+    reviews = paper.review_events([report("2026-11-30", ["A", "B"])], dt.date(2027, 1, 20))
+    result = paper.simulate(reviews, broken, [s for s in SESSIONS if s <= pd.Timestamp("2027-01-20")],
                             capital=200_000, **COSTS)
     assert result["status"] == "RUNNING"
     assert all(r["official_index"] is None for r in result["nav"])
@@ -447,20 +503,20 @@ def test_a_rename_with_the_same_isin_is_not_traded():
 
 
 def test_no_trade_before_the_check_date_has_a_close():
-    """On 1 Jul before that close exists, the May list is not traded yet and nothing is halted."""
+    """On 1 Jul before that close exists, the May list is not traded yet; the old one is still marked."""
     reports = [report("2026-11-30", ["A", "B", "C"]), report("2027-05-31", ["A", "D", "E"])]
-    months = paper.month_lists(reports, dt.date(2027, 7, 1))
-    result = paper.simulate(months, bars({}), [s for s in SESSIONS if s <= pd.Timestamp("2027-06-30")],
+    reviews = paper.review_events(reports, dt.date(2027, 7, 1))
+    result = paper.simulate(reviews, bars({}), [s for s in SESSIONS if s <= pd.Timestamp("2027-06-30")],
                             capital=300_000, **COSTS)
-    assert result["halted"] is None and result["last_session"] == "2027-06-30"
+    assert result["last_session"] == "2027-06-30"
     assert set(held(result)) == {"A", "B", "C"} and result["list_cutoff"] == "2026-11-30"
 
 
 def test_a_check_date_on_a_holiday_trades_on_the_next_session():
     """31 Dec without a session: the first list is bought at the first January close."""
     sessions = [s for s in SESSIONS if s <= pd.Timestamp("2027-01-20") and str(s.date()) != "2026-12-31"]
-    months = paper.month_lists([report("2026-11-30", ["A", "B"])], dt.date(2027, 1, 20))
-    result = paper.simulate(months, bars({}), sessions, capital=200_000, **COSTS)
+    reviews = paper.review_events([report("2026-11-30", ["A", "B"])], dt.date(2027, 1, 20))
+    result = paper.simulate(reviews, bars({}), sessions, capital=200_000, **COSTS)
     assert result["start_session"] == "2027-01-01" and result["nav"][0]["date"] == "2027-01-01"
     assert [t["date"] for t in result["trades"]] == ["2027-01-01"] * 2
     dates = [r["date"] for r in result["nav"]]
@@ -475,12 +531,16 @@ def test_cash_never_goes_negative_when_costs_are_large():
 
 
 def test_simulate_refuses_bad_input():
-    """Zero capital and a missing session before the first month are refused."""
+    """Zero capital, and NIFTY sessions that start after a check day (the switch day would be wrong), are refused."""
     with pytest.raises(ValueError):
         run([report("2026-11-30", ["A"])], dt.date(2027, 1, 20), capital=0)
-    months = paper.month_lists([report("2026-11-30", ["A"])], dt.date(2027, 1, 20))
-    with pytest.raises(ValueError):
-        paper.simulate(months, bars({}), [pd.Timestamp("2027-01-04")], **COSTS)
+    reviews = paper.review_events([report("2026-11-30", ["A"])], dt.date(2027, 1, 20))
+    with pytest.raises(ValueError, match="start after 2026-12-30"):
+        paper.simulate(reviews, bars({}), [pd.Timestamp("2027-01-04")], **COSTS)
+    with pytest.raises(ValueError, match="start after 2026-12-30"):
+        paper.simulate(reviews, bars({}), [], **COSTS)
+    assert paper.simulate(reviews, bars({}), [pd.Timestamp("2026-12-30"), pd.Timestamp("2027-01-04")],
+                          **COSTS)["start_session"] == "2027-01-04"
 
 
 # --- loading -------------------------------------------------------------------------------------------------
@@ -536,10 +596,12 @@ def test_upstox_loader_retries_once_but_never_a_rejected_token(monkeypatch):
     assert len(seen) == 1
 
 
-def test_load_days_cover_the_first_trade_day():
-    """The history loaded always reaches back before the 31 Dec trade day."""
+def test_load_days_cover_the_first_possible_check_day():
+    """The history loaded always reaches back before the first review's earliest F1 day (C + 1)."""
     assert paper.load_days(dt.date(2026, 12, 4)) == 30
-    assert dt.date(2027, 9, 1) - dt.timedelta(days=paper.load_days(dt.date(2027, 9, 1))) < dt.date(2026, 12, 31)
+    for today in (dt.date(2027, 9, 1), dt.date(2028, 3, 1)):
+        assert today - dt.timedelta(days=paper.load_days(today)) < ml.FIRST_REVIEW
+    assert paper.load_days(dt.date(2027, 9, 1)) == (dt.date(2027, 9, 1) - ml.FIRST_REVIEW).days + paper.LOAD_PAD_DAYS
 
 
 # --- the page ------------------------------------------------------------------------------------------------
@@ -603,11 +665,13 @@ def test_the_page_shows_nothing_to_a_visitor_who_is_not_signed_in(monkeypatch):
 
 def test_the_page_waits_until_a_list_passes_its_check(monkeypatch):
     """Before a list passes F1 the page shows only the reason, no list, no table."""
-    app = _page(monkeypatch, today=dt.date(2026, 12, 4))
+    before = _page(monkeypatch, today=dt.date(2026, 11, 30), reports=[])
+    assert not before.exception and not before.dataframe and "the first NSE review is 2026-11-30" in before.info[0].value
+    app = _page(monkeypatch, today=dt.date(2026, 12, 4), reports=[])
     assert not app.exception and not app.error and not app.dataframe
-    assert "January 2027" in app.info[0].value
+    assert "frozen report not committed yet" in app.info[0].value
     pending = _page(monkeypatch, today=dt.date(2027, 1, 5), reports=[report("2026-11-30", ["A"], f1=None)])
-    assert not pending.dataframe and "no F1 result" in pending.info[0].value
+    assert not pending.dataframe and "has not run yet" in pending.info[0].value
 
 
 def test_the_page_shows_the_list_and_the_paper_portfolio(monkeypatch):
@@ -618,24 +682,76 @@ def test_the_page_shows_the_list_and_the_paper_portfolio(monkeypatch):
     assert list(app.dataframe[0].value["symbol"]) == top
     assert app.metric[0].label == "Value" and len(app.dataframe) >= 2
     assert app.number_input[0].value == 2_000_000
+    assert any("checked 2026-12-30. Ranked" in c.value for c in app.caption)
     no_token = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=[report("2026-11-30", top)])
     assert any("token is not configured" in w.value for w in no_token.warning)
 
 
-@pytest.mark.parametrize("f1, words", [(False, "the paper portfolio is in cash"),
-                                       (None, "stops at the last close before this month")])
-def test_the_page_hides_a_list_that_is_no_longer_in_force(monkeypatch, f1, words):
-    """Withdrawn or unsettled current review: no list table or heading, a warning, the portfolio history."""
-    reports = [report("2026-11-30", ["A", "B", "C"]), report("2027-05-31", ["A", "D", "E"], f1=f1)]
+@pytest.mark.parametrize("today, confirmed, words", [
+    (dt.date(2026, 12, 20), None, "from NSE's announcement; NSE's file switches around 2026-12-31, then it is "
+                                  "confirmed. Ranked"),
+    (dt.date(2026, 12, 31), None, "from NSE's announcement; not yet confirmed by NSE's file (due from 2026-12-31)"),
+    (dt.date(2027, 1, 5), {"run": "2026-12-31", "url": "u", "same_list": True},
+     "from NSE's announcement; confirmed by NSE's file on 2026-12-31. Ranked")])
+def test_the_page_says_how_an_announcement_check_stands(monkeypatch, today, confirmed, words):
+    """An announcement-based check: before NSE's file switches, not yet confirmed after it, or confirmed."""
+    frozen = report("2026-11-30", ["A", "B", "C"], checked="2026-12-11", basis="announcement")
+    if confirmed:
+        frozen["f1_confirmed"] = confirmed
+    app = _page(monkeypatch, today=today, reports=[frozen], token="test-only")
+    assert not app.exception and any(words in c.value for c in app.caption)
+    assert not any("redone" in w.value for w in app.warning)
+
+
+@pytest.mark.parametrize("extra", [{"f1_confirmed": {"run": "2026-12-31", "url": "u", "same_list": False}},
+                                   {"f1_history": [{"f1_run": "2026-12-11"}]}])
+def test_the_page_warns_when_a_check_was_redone_with_another_list(monkeypatch, extra):
+    """A replaced result rewrote the paper history from the first check: the page says so."""
+    frozen = report("2026-11-30", ["A", "B", "C"], checked="2026-12-31") | extra
+    app = _page(monkeypatch, today=dt.date(2027, 1, 5), reports=[frozen], token="test-only")
+    assert not app.exception and any("check was redone on 2026-12-31 with a different NSE list" in w.value
+                                     for w in app.warning)
+    failed = report("2026-11-30", ["A", "B", "C"], f1=False, checked="2026-12-31") | extra
+    gone = _page(monkeypatch, today=dt.date(2027, 1, 5), reports=[failed], token="test-only")
+    assert not gone.exception and "Nothing to show yet" in gone.info[0].value      # a PASS replaced by a FAIL
+    assert any("check was redone on 2026-12-31 with a different NSE list" in w.value for w in gone.warning)
+
+
+def test_the_page_hides_a_list_that_failed_its_check(monkeypatch):
+    """Failed latest review: no list table or heading, a warning, the portfolio history."""
+    reports = [report("2026-11-30", ["A", "B", "C"]), report("2027-05-31", ["A", "D", "E"], f1=False)]
     app = _page(monkeypatch, today=dt.date(2027, 7, 10), reports=reports, token="test-only")
     assert not app.exception and not app.error
     assert not any("List of the" in s.value for s in app.subheader)
-    assert any(words in w.value for w in app.warning)
-    assert all("rank" not in d.value.columns for d in app.dataframe)
+    assert any("the paper portfolio holds cash from the first close after 2027-06-30" in w.value
+               for w in app.warning)
+    assert all("rank" not in d.value.columns for d in app.dataframe) and app.metric[0].label == "Value"
+
+
+def test_the_page_keeps_the_old_list_while_the_new_review_is_pending(monkeypatch):
+    """A newer review without F1 yet: the older passed list stays shown, with a note; the portfolio runs on."""
+    reports = [report("2026-11-30", ["A", "B", "C"]), report("2027-05-31", ["A", "D", "E"], f1=None)]
+    app = _page(monkeypatch, today=dt.date(2027, 7, 10), reports=reports, token="test-only")
+    assert not app.exception and not app.error and not app.warning
+    assert any("List of the 2026-11-30 review" in s.value for s in app.subheader)
+    assert any("The 2027-05-31 review: its check against NSE's list has not run yet" in i.value
+               and "the 2026-11-30 review stays in force" in i.value for i in app.info)
+
+
+def test_the_page_says_when_the_next_switch_happens(monkeypatch):
+    """F1 ran today: the new list is shown and the paper portfolio switches at the next close."""
+    reports = [report("2026-11-30", ["A", "B", "C"]), report("2027-05-31", ["A", "D", "E"], checked="2027-07-09")]
+    app = _page(monkeypatch, today=dt.date(2027, 7, 9), reports=reports, token="test-only")
+    assert not app.exception and not app.error
+    assert any("List of the 2027-05-31 review" in s.value for s in app.subheader)
+    assert any("switches to the 2027-05-31 list at the first close after 2027-07-09" in i.value for i in app.info)
+    reports[1] = report("2027-05-31", ["A", "D", "E"], f1=False, checked="2027-07-09")
+    failed = _page(monkeypatch, today=dt.date(2027, 7, 9), reports=reports, token="test-only")
+    assert any("switches to cash at the first close after 2027-07-09" in i.value for i in failed.info)
 
 
 def test_the_page_shows_every_warning_of_a_running_portfolio(monkeypatch):
-    """Notes, jumps, stale prices and a stop are all shown; the token never is."""
+    """Notes, jumps and stale prices are all shown; the token never is."""
     jump = flat()
     jump[jump.index >= pd.Timestamp("2027-02-10")] = 160.0
     prices = {"NSE_EQ|A": jump, "NSE_EQ|B": flat(until="2027-06-25"), "NSE_EQ|C": flat(skip="2026-12-31")}
@@ -645,9 +761,19 @@ def test_the_page_shows_every_warning_of_a_running_portfolio(monkeypatch):
     assert not app.exception and not app.error
     warnings = "\n".join(w.value for w in app.warning)
     for words in ("C had no price on 2026-12-31 and was not bought", "A moved +60% on 2027-02-10",
-                  "No price on the last day for B", "Stopped at the close of 2027-06-30"):
+                  "No price on the last day for B"):
         assert words in warnings
     assert app.metric[0].label == "Value" and "secret-token-value" not in _text(app)
+
+
+def test_the_page_shows_only_the_latest_trade_days_notes_on_top(monkeypatch):
+    """A note from an older trade day moves to the expander once a newer trade day exists."""
+    reports = [report("2026-11-30", ["A", "B", "C"]), report("2027-05-31", ["A", "D", "E"])]
+    app = _page(monkeypatch, today=dt.date(2027, 7, 10), reports=reports, token="test-only",
+                loader=bars({"NSE_EQ|C": flat(skip="2026-12-31"), "NSE_EQ|E": flat(skip="2027-07-01")}))
+    assert not app.exception and not app.error
+    warnings = "\n".join(w.value for w in app.warning)
+    assert "E had no price on 2027-07-01 and was not bought" in warnings and "C had no price" not in warnings
 
 
 def test_the_page_names_a_stock_whose_prices_failed_and_never_shows_provider_text(monkeypatch):
@@ -667,7 +793,7 @@ def test_the_page_names_a_stock_whose_prices_failed_and_never_shows_provider_tex
 
 
 @pytest.mark.parametrize("failure, words", [("empty", "B (no data)"), ("token", "rejected the server's token"),
-                                            ("late", "B (history starts 2027-02-01, needed from 2026-12-31)")])
+                                            ("late", "B (history starts 2027-02-01, needed from 2026-12-30)")])
 def test_the_page_stops_at_the_first_failed_or_empty_load(monkeypatch, failure, words):
     """An empty or truncated answer counts as a failure (history is never rewritten); a rejected token says so;
     the page stops at the first failure instead of retrying every stock."""

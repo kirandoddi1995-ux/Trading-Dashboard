@@ -13,8 +13,10 @@ NSE's Nifty200 Momentum 30 index describes, and prints the top 30 for two varian
          +-3; Z = 0.5 z6 + 0.5 z12; score = 1 + Z if Z >= 0 else 1 / (1 - Z)
 
 Modes: rank (above; the report is frozen: saved to the project and committed as momentum_lists/<C>.json),
-f1 (a frozen report vs NSE's list for THAT review: refused before C + 31 days and from C + 183 days; the list
-must hold exactly 30 symbols; PASS needs an overlap >= 24) and f2 (one finished month: equal-weight price return
+f1 (a frozen report vs NSE's list for THAT review; PASS needs an overlap >= 24 of exactly 30 symbols: from NSE's
+constituent file only from C + 31 days, when it has switched; or, PREREG4 v1.2, from NSE's announcement any day
+after C: the file still in force minus the press release's exclusions plus its inclusions, refused unless that
+arithmetic holds; a later file-based run confirms it; never from C + 183 days) and f2 (one finished month: equal-weight price return
 of the variant A top 30 in force minus Nifty 200's, plus the official index's for context). Every stock must have
 a close on each of NIFTY's last 274 sessions up to C (a gap or stale feed is a failure, not a shift). A stock
 with a one-day move beyond the jump guard inside its window is left out (missed corporate-action adjustment) and
@@ -32,7 +34,7 @@ import math
 import os
 import statistics
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 import pandas as pd
@@ -42,6 +44,7 @@ LOGGER = logging.getLogger("momentum_list")
 VERSION = "prereg4-momentum-list-v1"
 NIFTY200_URL = "https://nsearchives.nseindia.com/content/indices/ind_nifty200list.csv"
 FO_LOTS_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"
+MOMENTUM_URL = "https://nsearchives.nseindia.com/content/indices/ind_nifty200Momentum30_list.csv"   # in force
 NIFTY200_KEY = "NSE_INDEX|Nifty 200"                 # Upstox instrument master, checked 4 Dec 2026
 MOMENTUM_INDEX_KEY = "NSE_INDEX|Nifty200Momentm30"    # the official index (F2, descriptive)
 TOP = 30
@@ -189,10 +192,35 @@ def official_symbols(rows: Sequence[tuple[str, str]]) -> list[str]:
     return sorted(symbols)
 
 
+def announced_symbols(current: Sequence[str], excluded: Sequence[str], included: Sequence[str],
+                      universe: Collection[str]) -> list[str]:
+    """PREREG4 v1.2: NSE's list for a review from its announcement = the list in force (`current`) minus the press
+    release's exclusions plus its inclusions. Refused when the file has already switched or the transcription is
+    wrong: every exclusion must be in force, no inclusion may be, every inclusion must be in the Nifty 200 list
+    the rank run used (`universe`: the index is drawn from it, so a typo is caught), the counts must match, no
+    symbol twice. A real but wrong symbol can still pass: the file-based F1 from C + 31 days confirms or replaces."""
+    problems = []
+    if len(set(excluded)) != len(excluded) or len(set(included)) != len(included):
+        problems.append("a symbol is listed twice")
+    if missing := sorted(set(excluded) - set(current)):
+        problems.append(f"exclusions not in the list in force (switched already?): {', '.join(missing)}")
+    if present := sorted(set(included) & set(current)):
+        problems.append(f"inclusions already in the list in force: {', '.join(present)}")
+    if outside := sorted(set(included) - set(universe)):
+        problems.append(f"inclusions not in the rank run's Nifty 200 list (typo?): {', '.join(outside)}")
+    if not excluded:
+        problems.append("no exclusions: an announcement of this review changes the list")
+    if len(excluded) != len(included):
+        problems.append(f"{len(excluded)} exclusions but {len(included)} inclusions")
+    if problems:
+        raise ValueError("; ".join(problems))
+    return official_symbols([(s, "") for s in (set(current) - set(excluded)) | set(included)])
+
+
 def fidelity(report: dict[str, Any], official: Sequence[str], url: str) -> None:
     """F1 into each variant: overlap with NSE's list (PASS >= PASS_OVERLAP), each miss with our rank or why
     it was not ranked."""
-    report["official"] = {"url": url, "symbols_sha256": _digest(sorted(official))}
+    report["official"] = {"url": url, "symbols_sha256": _digest(sorted(official)), "symbols": sorted(official)}
     why = {s: "failed: " + r for s, r in report["failed"].items()}
     why |= {s: "short history" for s in report["short_history"]} | {s: "jump guard" for s in report["jump_guarded"]}
     why |= {s: "not in the F&O list" for s in report["not_fo"]}
@@ -335,7 +363,9 @@ def _emit(report: Mapping[str, Any], out: str) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI, three modes. rank: rank at --cutoff (default: last day of the previous month) and print the report to
-    freeze. f1: compare a frozen --report with NSE's --official-url list. f2: one month's record (--month, default
+    freeze. f1: compare a frozen --report with NSE's list (its constituent file, or v1.2 its announcement: the
+    file in force with --excluded / --included from --announcement-url; --replace to replace a recorded result).
+    f2: one month's record (--month, default
     the previous month) of the list in force, from a frozen --report or, with --report-folder, the latest frozen
     report with an F1 PASS. Exit 0 done (F1 / F2 results inside), 1 INCOMPLETE / F1 not computable, 2 refused."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -343,7 +373,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--cutoff", type=dt.date.fromisoformat, help="rank: cut-off date C (YYYY-MM-DD)")
     parser.add_argument("--report", default="", help="f1 / f2: a frozen rank report (JSON)")
     parser.add_argument("--report-folder", default="", help="f2: folder of frozen reports; the list in force is used")
-    parser.add_argument("--official-url", default="", help="f1: NSE's constituent CSV for this review")
+    parser.add_argument("--official-url", default="", help="f1: NSE's constituent CSV (default: nsearchives)")
+    parser.add_argument("--announcement-url", default="", help="f1 (v1.2): NSE's press release for this review")
+    parser.add_argument("--excluded", default="", help="f1 (v1.2): the press release's exclusions, comma-separated")
+    parser.add_argument("--included", default="", help="f1 (v1.2): the press release's inclusions, comma-separated")
+    parser.add_argument("--replace", action="store_true", help="f1: replace a recorded result with a different list")
     parser.add_argument("--month", default="", help="f2: YYYY-MM (default: the previous month)")
     parser.add_argument("--out", default="", help="also write the result (JSON) here")
     args = parser.parse_args(argv)
@@ -378,32 +412,106 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _f1(args: argparse.Namespace, today: dt.date) -> int:
-    """F1 on a frozen report, only while NSE's list for that review is the one in force."""
-    if not args.report or not args.official_url:
-        print("f1 needs --report and --official-url", file=sys.stderr)
+    """F1 on a frozen report, only while NSE's list for that review can be read: from its constituent file once it
+    has switched (C + 31 days), or from its announcement (v1.2: --announcement-url with the press release's
+    --excluded and --included) any day after C; never from C + 183 days. A recorded result is never moved quietly
+    (its f1_run day is when the paper portfolio switches): see _earlier_result."""
+    announced = bool(args.announcement_url or args.excluded or args.included)
+    if not args.report or (announced and not (args.announcement_url.startswith("https://") and args.excluded
+                                              and args.included)):
+        print("f1 needs --report (and, from NSE's announcement, an https --announcement-url with both --excluded "
+              "and --included)", file=sys.stderr)
         return 2
     with open(args.report, encoding="utf-8") as handle:
         report = json.load(handle)
     cutoff = dt.date.fromisoformat(report["cutoff"])
-    first, last = cutoff + dt.timedelta(days=F1_WAIT_DAYS), cutoff + dt.timedelta(days=F1_LAST_DAYS)
+    first = cutoff + dt.timedelta(days=1 if announced else F1_WAIT_DAYS)
+    last = cutoff + dt.timedelta(days=F1_LAST_DAYS)
     if report.get("status") != "COMPLETE":
         print("the frozen report is not COMPLETE", file=sys.stderr)
         return 2
     if not first <= today < last:
-        print(f"F1 for this review reads NSE's list only from {first} until before {last}", file=sys.stderr)
+        source = "announcement" if announced else "constituent file"
+        print(f"F1 for this review reads NSE's {source} only from {first} until before {last}", file=sys.stderr)
         return 2
     import stage2_rule_replay as replay
 
+    url = args.official_url or MOMENTUM_URL
     try:
-        official = official_symbols(replay.index_members(_client(), args.official_url, minimum=1, name="official"))
-        fidelity(report, official, args.official_url)
+        current = official_symbols(replay.index_members(_client(), url, minimum=1, name="official"))
+        if announced:
+            excluded, included = _symbols(args.excluded), _symbols(args.included)
+            official = announced_symbols(current, excluded, included, {s for s, _k in report["members_list"]})
+        else:
+            official = current
+        if "f1" in report.get("variant_A", {}):
+            code = _earlier_result(report, official, url, today, announced=announced, replace=args.replace)
+            if code is not None:          # 0: the recorded result and its day stand; 2: refused, nothing written
+                if code == 0:
+                    report.pop("f1_error", None)
+                    _emit(report, args.out)
+                return code
+        fidelity(report, official, args.announcement_url if announced else url)
+        report["official"]["basis"] = "announcement" if announced else "constituents"
+        if announced:
+            report["official"] |= {"constituents_url": url, "excluded": sorted(excluded), "included": sorted(included)}
         report["f1_run"] = today.isoformat()
+        report.pop("f1_error", None)
         code = 0
     except Exception as exc:   # the frozen ranking is still printed; F1 is reported as not computable
+        if "f1" in report.get("variant_A", {}):   # a recorded result stays as it is: nothing is written
+            print(f"F1 not computable, the recorded result is unchanged: {type(exc).__name__}: {exc}",
+                  file=sys.stderr)
+            return 1
         report["f1_error"] = f"{type(exc).__name__}: {exc}"
         code = 1
     _emit(report, args.out)
     return code
+
+
+def _earlier_result(report: dict[str, Any], official: Sequence[str], url: str, today: dt.date, *, announced: bool,
+                    replace: bool) -> int | None:
+    """A rerun on a report that already holds an F1 result. Its f1_run day moves the paper portfolio's switch, so:
+    - after an announcement-based result, the first file-based run from C + 31 confirms it (same list: it stands)
+      or replaces it (kept in f1_confirmed); a file still holding the list from before the announcement is refused
+      (NSE's file has not switched yet: comparing with it would score the previous review);
+    - otherwise (including any run after that confirmation) the same list keeps the result and its day (the rerun
+      is logged in f1_rechecked), and a different list (a corrected transcription, a changed file) is refused
+      unless `replace`, the old result then kept in f1_history with its confirmation and rechecks.
+    Returns 0 (stands), 2 (refused) or None (the caller computes and records the new result)."""
+    earlier = report["official"]
+    same = earlier["symbols_sha256"] == _digest(sorted(official))
+    old = {"official": earlier, "f1_run": report.get("f1_run"),
+           "f1": {v: report[v]["f1"] for v in ("variant_A", "variant_B") if "f1" in report.get(v, {})}}
+    if not announced and earlier.get("basis") == "announcement" and "f1_confirmed" not in report:
+        before = (set(earlier["symbols"]) - set(earlier["included"])) | set(earlier["excluded"])
+        if not same and set(official) == before:
+            print("NSE's file still holds the list from before the announcement (not switched yet): run again later",
+                  file=sys.stderr)
+            return 2
+        report["f1_confirmed"] = {"run": today.isoformat(), "url": url, "same_list": same}
+        if same:
+            return 0
+        report["f1_confirmed"]["replaced"] = old
+        return None
+    if same:
+        report.setdefault("f1_rechecked", []).append(today.isoformat())
+        return 0
+    if not replace:
+        print("NSE's list differs from the recorded F1 result: rerun with --replace to replace it (the old result is "
+              "kept in f1_history)", file=sys.stderr)
+        return 2
+    old |= {key: report.pop(key) for key in ("f1_confirmed", "f1_rechecked") if key in report}
+    report.setdefault("f1_history", []).append(old)
+    return None
+
+
+def _symbols(text: str) -> list[str]:
+    """Comma-separated NSE symbols (spaces ignored); anything else is refused."""
+    symbols = [s.strip() for s in text.split(",") if s.strip()]
+    if bad := [s for s in symbols if not s.replace("&", "").replace("-", "").isalnum() or s != s.upper()]:
+        raise ValueError(f"not NSE symbols: {', '.join(bad)}")
+    return symbols
 
 
 def _f2(args: argparse.Namespace, today: dt.date, client, token: str, replay) -> int:

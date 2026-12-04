@@ -1,6 +1,7 @@
 """Momentum list page: the PREREG4 list in force and its paper portfolio. Research display only: no orders,
-no Buy label, no database. The list is shown only while a list that passed its F1 check against NSE's list is
-in force (DECISION 4 Dec 2026); the paper portfolio's history stays visible after that.
+no Buy label, no database. The list is shown only while the latest checked review passed its F1 check against
+NSE's list (DECISION 4 Dec 2026; PREREG4 v1.2: from NSE's announcement on); the paper portfolio's history stays
+visible after that.
 
 Security: Streamlit runs each page as its own script, so this page signs the user in itself, with the app's
 own gate, before reading anything (a page without it would be open to anyone with the link)."""
@@ -31,6 +32,17 @@ NOTES = {
                      "no shares (raise the capital to include it).",
     "sold_at_old_close": "{symbol} had no price on {date}; it was sold at its last close of {close_date}.",
 }
+
+
+def _confirmation(report: dict, today: dt.date) -> str:
+    """How an announcement-based check stands against NSE's own file (PREREG4 v1.2)."""
+    if report.get("official", {}).get("basis") != "announcement":
+        return ""
+    if report.get("f1_confirmed", {}).get("same_list"):
+        return f"; confirmed by NSE's file on {report['f1_confirmed']['run']}"
+    due = dt.date.fromisoformat(report["cutoff"]) + dt.timedelta(days=ml.F1_WAIT_DAYS)
+    return (f"; not yet confirmed by NSE's file (due from {due})" if today >= due
+            else f"; NSE's file switches around {due}, then it is confirmed")
 
 
 def _token() -> str:
@@ -64,25 +76,34 @@ except Exception as exc:
     st.error(f"The frozen lists could not be read ({type(exc).__name__}).")
     st.stop()
 today = ml._today()
-months = paper.month_lists(reports, today)
-if not any(m["report"] for m in months):
-    reason = months[-1]["reason"] if months else (
-        f"the first list can be in force from {paper.first_month():%B %Y}, after its check against NSE's list")
+reviews = paper.review_events(reports, today)
+for frozen in reports:   # by cut-off: a replaced PASS may now be a FAIL (or the only review)
+    if frozen.get("f1_history") or frozen.get("f1_confirmed", {}).get("same_list") is False:
+        st.warning(f"The {frozen['cutoff']} review's check was redone on {frozen.get('f1_run')} with a different "
+                   "NSE list (the earlier result is kept in its record): the paper portfolio's history from the "
+                   "first check on was recomputed.")
+if not any(r["report"] for r in reviews):
+    reason = (f"the {reviews[-1]['review']} review: {reviews[-1]['reason']}" if reviews
+              else f"the first NSE review is {ml.FIRST_REVIEW}")
     st.info("Nothing to show yet: " + reason + ". The list and the paper portfolio appear once a list passes "
             "its check against NSE's own list (at least 24 of 30 the same).")
     st.stop()
 
-current = months[-1]
-if current["report"] is None:
-    st.warning(f"{current['month']}: {current['reason']}. "
-               + ("The paper portfolio stops at the last close before this month until it is settled."
-                  if current["missing"] else "The list is not shown; the paper portfolio is in cash."))
+latest = next(r for r in reversed(reviews) if r["status"] != "pending")   # a passed review exists
+if reviews[-1]["status"] == "pending":
+    st.info(f"The {reviews[-1]['review']} review: {reviews[-1]['reason']}. Until then the "
+            f"{latest['review']} review stays in force and the paper portfolio keeps what it holds.")
+if latest["report"] is None:
+    st.warning(f"The {latest['review']} review {latest['reason']}. The list is not shown; the paper portfolio "
+               f"holds cash from the first close after {latest['after']}.")
 else:
-    report = current["report"]
+    report = latest["report"]
     f1 = report["variant_A"]["f1"]
+    source = " from NSE's announcement" if report.get("official", {}).get("basis") == "announcement" else ""
     st.subheader(f"List of the {report['cutoff']} review")
-    st.caption(f"Matches NSE's list on {f1['overlap']} of 30 (pass = 24 or more). Ranked {report['ranked']} "
-               f"eligible stocks; left out by the jump guard: {', '.join(report['jump_guarded']) or 'none'}.")
+    st.caption(f"Matches NSE's list on {f1['overlap']} of 30 (pass = 24 or more), checked {latest['checked']}"
+               f"{source}{_confirmation(report, today)}. Ranked {report['ranked']} eligible stocks; left out by the "
+               f"jump guard: {', '.join(report['jump_guarded']) or 'none'}.")
     rows = pd.DataFrame(report["variant_A"]["rows"][:ml.TOP])
     rows.insert(0, "rank", range(1, len(rows) + 1))
     st.dataframe(rows.rename(columns={"r6": "6-month return", "r12": "12-month return", "sigma": "volatility"})
@@ -104,10 +125,10 @@ if not token:
     st.warning("The Upstox token is not configured on the server: prices are unavailable.")
     st.stop()
 days = paper.load_days(today)
-needed_from = paper.needed_from(months)
+needed_from = paper.needed_from(reviews)
 frames, failed = {}, None
 with st.spinner("Loading daily prices..."):
-    for key, symbol in paper.needed_keys(months).items():   # stop at the first failure: the page fails closed
+    for key, symbol in paper.needed_keys(reviews).items():   # stop at the first failure: the page fails closed
         try:
             frame = _bars(key, days, today.isoformat(), token)
         except PermissionError:
@@ -133,7 +154,7 @@ if failed:
     st.stop()
 try:
     load = lambda key: frames[key] if key in frames else _bars(key, days, today.isoformat(), token)  # noqa: E731
-    result = paper.simulate(months, load, paper.nifty_sessions(load, today), capital=float(capital),
+    result = paper.simulate(reviews, load, paper.nifty_sessions(load, today), capital=float(capital),
                             brokerage=float(brokerage), slippage=float(slippage), dp_charge=float(dp_charge))
 except Exception as exc:
     LOGGER.warning("momentum page: paper portfolio failed (%s)", type(exc).__name__)
@@ -143,12 +164,9 @@ if result["status"] != "RUNNING":
     st.info(result["reason"])
     st.stop()
 
-if result["next_switch"] and current["report"] is not None:
-    st.info(f"The paper portfolio buys the {result['next_switch']['list']} list at the first close on or after "
-            f"{result['next_switch']['date']}.")
-if result["halted"]:
-    st.warning(f"Stopped at the close of {result['last_session']}: {result['halted']['month']} — "
-               f"{result['halted']['reason']}.")
+for switch in result["next_switches"]:     # two only when one close settles both (the later review wins)
+    target = f"the {switch['list']} list" if switch["list"] else "cash"
+    st.info(f"The paper portfolio switches to {target} at the first close after {switch['after']}.")
 nav = pd.DataFrame(result["nav"]).set_index("date")
 nav.index = pd.to_datetime(nav.index)
 last = nav.iloc[-1]
@@ -162,16 +180,17 @@ for column, name, label in ((b, "nifty200", "Nifty 200 (same money)"),
         column.caption(f"{label}: unavailable")
 d.metric("Costs paid", f"₹{result['costs']:,.0f}")
 st.caption(f"Bought at the close of {result['start_session']}; last price {result['last_session']}; cash "
-           f"₹{result['cash']:,.0f}. Buys each new list on the first close after its check against NSE's list "
-           "can be read (31 Dec / 1 Jul) and holds it until the next one. Price returns (no dividends), like "
+           f"₹{result['cash']:,.0f}. Buys each new list at the first close after its check against NSE's list "
+           "(which can come from NSE's announcement, about three weeks before NSE's index switches) and holds it "
+           "until the next one. Price returns (no dividends), like "
            "both benchmarks; before income tax on gains. The official monthly record (PREREG4 F2) re-weights "
            "every month, so its numbers differ. A share split that changes the ISIN is booked as a sale and a "
            "purchase at the next review (small extra cost).")
 st.line_chart(nav.rename(columns={"portfolio": "Paper portfolio", "nifty200": "Nifty 200",
                                   "official_index": "NSE momentum index"}))
-latest = max((t["date"] for t in result["trades"]), default="")
+last_trade = max((t["date"] for t in result["trades"]), default="")
 for item in result["notes"]:
-    if item["date"] >= latest:       # the latest trade day's notes; older ones are in the expander below
+    if item["date"] >= last_trade:       # the latest trade day's notes; older ones are in the expander below
         st.warning(NOTES[item["kind"]].format(**item))
 for flag in result["jumps"]:
     st.warning(f"{flag['symbol']} moved {flag['move']:+.0%} on {flag['date']}: possibly an unadjusted corporate "
@@ -186,5 +205,5 @@ if result["notes"]:
     with st.expander("All trade-day notes"):
         for item in result["notes"]:
             st.write(f"{item['date']}: " + NOTES[item["kind"]].format(**item))
-with st.expander("Month by month"):
-    st.dataframe(pd.DataFrame(result["months"]), hide_index=True, width="stretch")
+with st.expander("Reviews"):
+    st.dataframe(pd.DataFrame(result["reviews"]), hide_index=True, width="stretch")

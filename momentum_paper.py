@@ -1,19 +1,19 @@
 """Paper portfolio of the PREREG4 momentum list: a research display, never an order.
 
-Rules (fixed 4 Dec 2026, before any list is in force; the official PREREG4 measure stays F2 in
+Rules (fixed 4 Dec 2026, before any F1 run; PREREG4 v1.2; the official PREREG4 measure stays F2 in
 momentum_list.py and this display never changes it):
-- Which list: each calendar month holds the list that momentum_list.current_list gives F2 for that month (the
-  latest NSE review whose frozen report passed F1; never an older list). A review that failed F1 = cash. A
-  month whose list is not settled yet (F1 not run / not committed, report missing) STOPS the portfolio at the
-  last close before that month: what to hold is unknown, so nothing is traded or marked until it is settled
-  (the history never changes afterwards).
-- When it trades: when a month's list differs from the one held (the first list, a new review, or cash), at
-  the close of the first NIFTY session on or after the day that review's F1 check can be read (C + 31 days:
-  31 Dec for a 30 Nov review, 1 Jul for a 31 May review), so it never uses a result before it exists. F2
-  starts at the close before the month: the same day for November reviews, one session earlier for May ones.
-  It trades to equal rupee weight across the list in whole shares, sells first, then buys; a stock that stays
-  in the list is left alone when within BAND (5%) of its equal share (no dust trades). Between changes it
-  holds: no monthly re-weighting (F2 is an equal-weight monthly mean, so the two differ slightly).
+- Which list, and when: each NSE review (30 Nov 2026, then every 31 May / 30 Nov) acts once its frozen report
+  holds an F1 result: PASS -> its list, FAIL -> cash, at the close of the first NIFTY session AFTER the F1 run
+  day (the run's time of day is not recorded, so that day's own close may come before it: no look-ahead). F1 can
+  be read from NSE's announcement, about three weeks before NSE's list takes effect, so the portfolio can switch
+  before the official index does. A review not yet checked keeps whatever is held (NSE's index also holds the
+  old list until its switch); one still unchecked when its F1 window closes (C + 183 days) is treated as
+  withdrawn: cash from the first close on or after that day. If two switches fall on one session, the later
+  review's wins.
+- How it trades: to equal rupee weight across the list in whole shares, sells first, then buys; a stock that
+  stays in the list is left alone when within BAND (5%) of its equal share (no dust trades). Between switches it
+  holds: no monthly re-weighting (F2 is an equal-weight monthly mean of the list in force from C + 31 days, so
+  the two differ).
 - Positions are keyed by instrument key (ISIN): a rename with the same ISIN is not traded; a new ISIN (e.g. a
   face-value split) is a sale of the old key at its last close and a purchase of the new one.
 - Known limit: the history is recomputed from Upstox's daily candles on every page load (nothing is stored).
@@ -21,7 +21,11 @@ momentum_list.py and this display never changes it):
   not), the page fails closed and names that stock: an empty answer, or one that does not reach back to the
   stock's first trade day (needed_from), counts as a failure, so history is never silently rewritten. The
   permanent fix is stored history (a monthly snapshot committed by the F2 job, or a database table): Kiran's
-  choice, to be decided before the 1 Jul 2027 switch.
+  choice, to be decided before the 1 Jul 2027 switch. Likewise, if a file-based F1 after C + 31 replaces an
+  announcement-based result (PREREG4 v1.2: a different list), the switch moves to the new F1 date and the
+  history from the old one is recomputed (the report keeps both, under f1_confirmed; the page says so). A switch
+  is shown once its F1 result is committed: committed after the next close, the rows from that close appear
+  then (run F1 after 15:30 IST and commit it before the next close to avoid it).
 - Marking: each session's close; a stock without a close that day keeps its last close (stale, shown). On a
   trade day: a list stock without that day's close is not bought (or, when held, not re-weighted); a dropped
   stock without it is sold at its last close (shown); a list stock dearer than its equal share gets no share
@@ -69,52 +73,65 @@ def order_cost(value: float, side: str, *, brokerage: float, slippage: float, dp
     return round(cost + (dp_charge if side == "SELL" else 0.0), 2)
 
 
-def first_month() -> dt.date:
-    """First day of the first month a PREREG4 list can be in force (FIRST_REVIEW + F1_WAIT_DAYS, then the next
-    month start): 1 Jan 2027."""
-    ready = ml.FIRST_REVIEW + dt.timedelta(days=ml.F1_WAIT_DAYS)
-    start = ready.replace(day=1)
-    return start if start == ready else (start + dt.timedelta(days=32)).replace(day=1)
+def reviews_until(today: dt.date) -> list[dt.date]:
+    """NSE's review cut-offs from FIRST_REVIEW that are before `today` (30 Nov, then 31 May / 30 Nov)."""
+    cutoffs, cutoff = [], ml.FIRST_REVIEW
+    while cutoff < today:
+        cutoffs.append(cutoff)
+        cutoff = dt.date(cutoff.year + 1, 5, 31) if cutoff.month == 11 else dt.date(cutoff.year, 11, 30)
+    return cutoffs
 
 
-def month_lists(reports: Sequence[Mapping[str, Any]], today: dt.date) -> list[dict[str, Any]]:
-    """Each month from first_month() to today's month: the list F2 would use (or None), why, and whether the
-    month is unsettled (current_list's exit code 1: F1 or the report still to be committed). A review whose F1
-    window has closed without a result counts as withdrawn (cash), so the portfolio cannot stop forever."""
-    months, month = [], first_month()
-    while month <= today:
-        label = month.strftime("%Y-%m")
-        report, reason, code = ml.current_list(reports, label)
-        review = ml.review_in_force(label)
-        if code and today >= review + dt.timedelta(days=ml.F1_LAST_DAYS):   # F1 can no longer be run
-            reason, code = (f"the {review} review was not checked against NSE's list in time (F1 closes "
-                            f"{ml.F1_LAST_DAYS} days after the cut-off): treated as withdrawn"), 0
-        months.append({"month": label, "report": report, "reason": reason, "missing": code != 0})
-        month = (month + dt.timedelta(days=32)).replace(day=1)
-    return months
+def review_events(reports: Sequence[Mapping[str, Any]], today: dt.date) -> list[dict[str, Any]]:
+    """Each review up to today: status pass / fail / pending / unchecked, the list it brings (pass only), the
+    day after which the portfolio acts on it (`after`; None while pending) and why."""
+    by_cutoff = {r["cutoff"]: r for r in reports}
+    rows = []
+    for cutoff in reviews_until(today):
+        report = by_cutoff.get(cutoff.isoformat())
+        f1 = (report or {}).get("variant_A", {}).get("f1")
+        closes = cutoff + dt.timedelta(days=ml.F1_LAST_DAYS)
+        row = {"review": cutoff.isoformat(), "report": None, "after": None,
+               "checked": report.get("f1_run") if f1 else None}
+        if row["checked"]:
+            row["after"] = dt.date.fromisoformat(row["checked"])
+            row["status"] = "pass" if f1["pass"] else "fail"
+            row["report"] = report if f1["pass"] else None
+            row["reason"] = (f"matched NSE's list on {f1['overlap']} of {ml.TOP} on {row['checked']}"
+                             + ("" if f1["pass"] else f" (pass = {ml.PASS_OVERLAP}): not shown, cash"))
+        elif today >= closes:
+            row["after"] = closes - dt.timedelta(days=1)   # acts at the first close on or after `closes`
+            row["status"] = "unchecked"
+            row["reason"] = f"not checked against NSE's list by {closes}: treated as withdrawn, cash"
+        else:
+            row["status"] = "pending"
+            row["reason"] = ((f"its last check against NSE's list failed ({report['f1_error']})"
+                              if report and report.get("f1_error") else "its check against NSE's list has not run yet")
+                             + ("" if report else " (frozen report not committed yet)")
+                             + f"; possible until {closes - dt.timedelta(days=1)}")
+        rows.append(row)
+    return rows
 
 
-def needed_from(months: Sequence[Mapping[str, Any]]) -> dict[str, dt.date]:
-    """Instrument key -> the earliest trade day it can be needed (its first list's C + F1_WAIT_DAYS): its loaded
-    history must reach back to it, or a truncated answer would silently drop an old purchase."""
+def needed_from(reviews: Sequence[Mapping[str, Any]]) -> dict[str, dt.date]:
+    """Instrument key -> the earliest day its list can be acted on (its F1 run day): its loaded history must
+    reach back to it, or a truncated answer would silently drop an old purchase."""
     first: dict[str, dt.date] = {}
-    for entry in months:
-        if entry["report"]:
-            members = dict(entry["report"]["members_list"])
-            ready = dt.date.fromisoformat(entry["report"]["cutoff"]) + dt.timedelta(days=ml.F1_WAIT_DAYS)
-            for symbol in entry["report"]["variant_A"]["top"]:
-                first.setdefault(members[symbol], ready)
+    for row in reviews:
+        if row["report"]:
+            members = dict(row["report"]["members_list"])
+            for symbol in row["report"]["variant_A"]["top"]:
+                first.setdefault(members[symbol], row["after"])
     return first
 
 
-def needed_keys(months: Sequence[Mapping[str, Any]]) -> dict[str, str]:
-    """Instrument key -> symbol of every stock the lists of `months` hold (what the page must load). No list
-    follows an unsettled month: a review's F1 window closes before the next review's list can be in force."""
+def needed_keys(reviews: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Instrument key -> symbol of every stock the passed lists hold (what the page must load)."""
     keys: dict[str, str] = {}
-    for entry in months:
-        if entry["report"]:
-            members = dict(entry["report"]["members_list"])
-            keys |= {members[s]: s for s in entry["report"]["variant_A"]["top"]}
+    for row in reviews:
+        if row["report"]:
+            members = dict(row["report"]["members_list"])
+            keys |= {members[s]: s for s in row["report"]["variant_A"]["top"]}
     return keys
 
 
@@ -151,14 +168,14 @@ def nifty_sessions(load: Callable[[str], pd.DataFrame], today: dt.date) -> list[
 
 def load_days(today: dt.date) -> int:
     """Calendar days of history the simulation needs on `today`."""
-    return max((today - first_month()).days + LOAD_PAD_DAYS, 30)
+    return max((today - ml.FIRST_REVIEW).days + LOAD_PAD_DAYS, 30)
 
 
-def simulate(months: Sequence[Mapping[str, Any]], load: Callable[[str], pd.DataFrame],
+def simulate(reviews: Sequence[Mapping[str, Any]], load: Callable[[str], pd.DataFrame],
              sessions: Sequence[pd.Timestamp], *, capital: float = DEFAULT_CAPITAL,
              brokerage: float = DEFAULT_BROKERAGE, slippage: float = DEFAULT_SLIPPAGE,
              dp_charge: float = DEFAULT_DP) -> dict[str, Any]:
-    """Run the paper portfolio through `months` (from month_lists) on NIFTY's `sessions` (up to today)."""
+    """Run the paper portfolio through `reviews` (from review_events) on NIFTY's `sessions` (up to today)."""
     if not capital > 0:
         raise ValueError("capital must be positive")
     sessions = sorted(pd.Timestamp(s) for s in sessions)
@@ -278,44 +295,37 @@ def simulate(months: Sequence[Mapping[str, Any]], load: Callable[[str], pd.DataF
             for key in (ml.NIFTY200_KEY, ml.MOMENTUM_INDEX_KEY):
                 quote = benchmark(key, day)
                 bases[key] = quote[0] if quote and quote[1] == day else None
-        if nav and nav[-1]["date"] == day.date().isoformat():
-            nav[-1] = mark(day)
-        else:
-            nav.append(mark(day))
+        nav.append(mark(day))
 
-    halted, waiting = None, None
-    for entry in months:
-        if entry["missing"]:
-            halted = {"month": entry["month"], "reason": entry["reason"]}
-            break
-        first = pd.Timestamp(entry["month"] + "-01")
-        if not any(s < first for s in sessions):
-            raise ValueError(f"no NIFTY session before {entry['month']}")
-        report = entry["report"]
-        day = None
-        if (report["cutoff"] if report else None) != run["held"] and (run["start"] is not None or report):
-            # the first close on or after the day its F1 check can be read (no look-ahead)
-            ready = pd.Timestamp(ml.review_in_force(entry["month"]) + dt.timedelta(days=ml.F1_WAIT_DAYS))
-            day = next((s for s in sessions if s >= ready), None)
-            if day is None:                  # that close does not exist yet: nothing more to do today
-                waiting = {"date": ready.date().isoformat(), "list": report["cutoff"] if report else None}
-                break
-            if day < first:                  # e.g. 31 Dec for January: marked last month, traded now
-                switch(day, report)
-                day = None
-        for s in (s for s in sessions if first <= s < first + pd.offsets.MonthBegin(1)):
-            if s == day:
-                switch(s, report)
-            elif run["start"] is not None:
-                nav.append(mark(s))
+    plan: dict[pd.Timestamp, Mapping[str, Any] | None] = {}
+    trade_days: dict[str, str] = {}
+    waiting: list[dict[str, Any]] = []
+    for row in reviews:
+        if row["after"] is None:             # pending: keep what is held
+            continue
+        if not sessions or sessions[0].date() > row["after"]:
+            raise ValueError(f"NIFTY's sessions start after {row['after']}: the {row['review']} switch is unknown")
+        day = next((s for s in sessions if s.date() > row["after"]), None)
+        if day is None:     # that close does not exist yet (nor any later review's: they come in order)
+            waiting.append({"after": row["after"].isoformat(), "list": row["review"] if row["report"] else None})
+            continue
+        plan[day] = row["report"]           # one session, two switches: the later review wins
+        trade_days[row["review"]] = day.date().isoformat()
+    for s in sessions:
+        target = plan.get(s)
+        if s in plan and (target["cutoff"] if target else None) != run["held"] and (
+                run["start"] is not None or target):
+            switch(s, target)                # nothing to sell before the first list: cash stays cash
+        elif run["start"] is not None:
+            nav.append(mark(s))
 
     held, start = run["held"], run["start"]
+    rows = _review_rows(reviews, trade_days, waiting)
     if start is None:
-        reason = (halted or (months[-1] if months else {})).get("reason") or (
-            f"the first list can be in force from {first_month():%B %Y}, after its check against NSE's list")
-        if waiting and not halted:
-            reason = (f"the {waiting['list']} list is bought at the first close on or after {waiting['date']}")
-        return {"status": "NOT_STARTED", "reason": reason, "months": _month_rows(months)}
+        buy = next((w for w in waiting if w["list"]), None)
+        reason = (f"the {buy['list']} list is bought at the first close after {buy['after']}" if buy else
+                  reviews[-1]["reason"] if reviews else f"the first NSE review is {ml.FIRST_REVIEW}")
+        return {"status": "NOT_STARTED", "reason": reason, "next_switches": waiting, "reviews": rows}
     last = pd.Timestamp(nav[-1]["date"])
     positions = []
     for key, h in sorted(holdings.items(), key=lambda item: item[1]["symbol"]):
@@ -328,12 +338,12 @@ def simulate(months: Sequence[Mapping[str, Any]], load: Callable[[str], pd.DataF
     total = nav[-1]["portfolio"]
     for row in positions:
         row["weight"] = round(row["value"] / total, 4) if total else 0.0
-    return {"status": "RUNNING", "list_cutoff": held, "halted": halted, "next_switch": waiting,
+    return {"status": "RUNNING", "list_cutoff": held, "next_switches": waiting,
             "start_session": start.date().isoformat(),
             "last_session": nav[-1]["date"], "capital": capital, "value": total,
             "cash": round(state["cash"], 2), "costs": round(state["costs"], 2), "nav": nav,
             "positions": positions, "trades": trades, "notes": notes,
-            "jumps": _jumps(holdings, series, last), "months": _month_rows(months)}
+            "jumps": _jumps(holdings, series, last), "reviews": rows}
 
 
 def _jumps(holdings: Mapping[str, Mapping[str, Any]], series: Callable[[str], pd.Series],
@@ -349,8 +359,14 @@ def _jumps(holdings: Mapping[str, Mapping[str, Any]], series: Callable[[str], pd
     return flagged
 
 
-def _month_rows(months: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The month table shown with the portfolio: month, list cut-off (cash / pending), reason."""
-    return [{"month": m["month"],
-             "list": m["report"]["cutoff"] if m["report"] else ("pending" if m["missing"] else "cash"),
-             "reason": m["reason"]} for m in months]
+def _review_rows(reviews: Sequence[Mapping[str, Any]], trade_days: Mapping[str, str],
+                 waiting: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The review table shown with the portfolio: review, status, F1 run day, the close from which it is followed, why."""
+    rows = []
+    for row in reviews:
+        traded = trade_days.get(row["review"])
+        if traded is None and row["after"] is not None and waiting:
+            traded = f"first close after {row['after']}"
+        rows.append({"review": row["review"], "status": row["status"], "checked": row["checked"],
+                     "from_close": traded, "reason": row["reason"]})
+    return rows

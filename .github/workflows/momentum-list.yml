@@ -5,7 +5,9 @@ name: Momentum factor list (research)
 #   rank (1 Jun / 1 Dec 08:00 IST, or manual): ranks the eligible Nifty 200 stocks at the cut-off (default: the
 #        last day of the previous month) and prints the report to FREEZE (saved to the project and committed as
 #        momentum_lists/<cut-off>.json by a reviewed change).
-#   f1   (manual, from C + 31 days): compares a frozen report with NSE's list for that review (PASS >= 24 of 30).
+#   f1   (manual): compares a frozen report with NSE's list for that review (PASS >= 24 of 30): from NSE's
+#        constituent file from C + 31 days, or (PREREG4 v1.2) from NSE's announcement any day after C: the file
+#        in force minus the press release's exclusions plus its inclusions (announcement_url, excluded, included).
 #   f2   (2nd of each month 08:15 IST, a day apart from rank, or manual): last month's record of the list in force (the latest frozen
 #        report with an F1 PASS) against Nifty 200; nothing to record before the first F1 PASS.
 on:
@@ -28,9 +30,25 @@ on:
         required: false
         default: ''
       official_url:
-        description: f1 - NSE's Nifty200 Momentum 30 CSV for THIS review (only from C + 31 days)
+        description: f1 - NSE's Nifty200 Momentum 30 constituent CSV (empty = nsearchives' copy)
         required: false
         default: ''
+      announcement_url:
+        description: f1 from NSE's announcement - the press release URL (niftyindices / nseindia)
+        required: false
+        default: ''
+      excluded:
+        description: f1 from NSE's announcement - its Nifty200 Momentum 30 exclusions, SYMBOL,SYMBOL,...
+        required: false
+        default: ''
+      included:
+        description: f1 from NSE's announcement - its Nifty200 Momentum 30 inclusions, SYMBOL,SYMBOL,...
+        required: false
+        default: ''
+      replace:
+        description: f1 - replace a recorded F1 result with a different list (the old one is kept in f1_history)
+        type: boolean
+        default: false
       month:
         description: f2 - YYYY-MM (empty = the previous month)
         required: false
@@ -64,6 +82,10 @@ jobs:
           CUTOFF: ${{ inputs.cutoff }}
           REPORT: ${{ inputs.report }}
           OFFICIAL_URL: ${{ inputs.official_url }}
+          ANNOUNCEMENT_URL: ${{ inputs.announcement_url }}
+          EXCLUDED: ${{ inputs.excluded }}
+          INCLUDED: ${{ inputs.included }}
+          REPLACE: ${{ inputs.replace }}
           MONTH: ${{ inputs.month }}
         run: |
           set -euo pipefail
@@ -72,9 +94,31 @@ jobs:
             echo "report must be momentum_lists/<YYYY-MM-DD>.json" >&2
             exit 2
           fi
+          url='^https://(www\.)?(niftyindices\.com|nsearchives\.nseindia\.com|nseindia\.com)/[A-Za-z0-9_./-]+$'
+          for value in "$OFFICIAL_URL" "$ANNOUNCEMENT_URL"; do
+            if [ -n "$value" ] && ! [[ "$value" =~ $url ]]; then echo "URLs must be NSE's own" >&2; exit 2; fi
+          done
+          if [ "$MODE" != f1 ] && [[ -n "$ANNOUNCEMENT_URL$EXCLUDED$INCLUDED" || "$REPLACE" == true ]]; then
+            echo "announcement_url, excluded, included and replace are f1 inputs" >&2
+            exit 2
+          fi
+          if [[ -n "$ANNOUNCEMENT_URL$EXCLUDED$INCLUDED" && ( -z "$ANNOUNCEMENT_URL" || -z "$EXCLUDED" || -z "$INCLUDED" ) ]]; then
+            echo "an announcement needs announcement_url, excluded and included together" >&2
+            exit 2
+          fi
+          for value in "$EXCLUDED" "$INCLUDED"; do
+            if [ -n "$value" ] && ! [[ "$value" =~ ^[A-Z0-9\&-]+(,[A-Z0-9\&-]+)*$ ]]; then
+              echo "symbols must be SYMBOL,SYMBOL,... (capitals)" >&2
+              exit 2
+            fi
+          done
           args=(--mode "$MODE" --out momentum-list.json)
           if [ -n "$CUTOFF" ]; then args+=(--cutoff "$CUTOFF"); fi
           if [ -n "$OFFICIAL_URL" ]; then args+=(--official-url "$OFFICIAL_URL"); fi
+          if [ -n "$ANNOUNCEMENT_URL" ]; then
+            args+=(--announcement-url "$ANNOUNCEMENT_URL" "--excluded=$EXCLUDED" "--included=$INCLUDED")
+          fi
+          if [ "$REPLACE" = true ]; then args+=(--replace); fi
           if [ -n "$MONTH" ]; then args+=(--month "$MONTH"); fi
           if [ -n "$REPORT" ]; then args+=(--report "$REPORT"); elif [ "$MODE" = f2 ]; then args+=(--report-folder momentum_lists); fi
           python momentum_list.py "${args[@]}"
