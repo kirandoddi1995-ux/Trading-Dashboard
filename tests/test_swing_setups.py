@@ -1,13 +1,20 @@
 """swing_setups (VCP rules, radar state) and swing_setup_replay (pre-registered replay) on synthetic bars."""
+import ast
+import datetime as dt
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+from streamlit.testing.v1 import AppTest
 
+import momentum_paper as paper
+import nse_industry
 import stage2_rule_replay as s2
 import swing_setup_replay as replay
 import swing_setups as setups
+from daily_candles import NIFTY_KEY
 
 RISE, BASE = 280, 10                      # sessions of steady rise, then a tight base, then the breakout
 
@@ -142,3 +149,92 @@ def test_run_command_needs_the_token(monkeypatch, tmp_path):
     monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
     monkeypatch.setattr(replay, "run_shard", lambda client, token, **kw: seen.update(kw) or {"rows": 0})
     assert replay.main(args) == 0 and seen["shard"] == 0 and seen["days"] == s2.PERIODS["recent"]["days"]
+
+
+# --- radar and its page ---------------------------------------------------------------------------------------
+
+PAGE = Path(__file__).resolve().parents[1] / "pages" / "Swing_Radar.py"
+MEMBERS = {"FORM": {"industry": "Capital Goods", "isin": "INE000000011"},
+           "FIRE": {"industry": "Power", "isin": "INE000000022"},
+           "NONE": {"industry": "Healthcare", "isin": "INE000000033"},
+           "GONE": {"industry": "Realty", "isin": "INE000000044"}}
+
+
+def _loader(key):
+    """FORM: a base waiting for its trigger; FIRE: fired at the last close; NONE: too short; GONE: fails."""
+    bars = _bars()
+    frames = {"NSE_EQ|INE000000011": bars.iloc[:RISE + BASE], "NSE_EQ|INE000000022": bars.iloc[:RISE + BASE + 1],
+              "NSE_EQ|INE000000033": bars.iloc[:100], NIFTY_KEY: _nifty(bars.index)}
+    if key not in frames:
+        raise RuntimeError("HTTP 500")
+    return frames[key]
+
+
+def test_radar_sorts_states_and_lists_failures():
+    """FORMING and TRIGGERED rows carry the symbol's NSE industry; a failed stock is listed, not dropped."""
+    result = setups.radar(MEMBERS, _loader)
+    assert [r["symbol"] for r in result["forming"]] == ["FORM"] and result["forming"][0]["industry"] == "Capital Goods"
+    assert [r["symbol"] for r in result["triggered"]] == ["FIRE"]
+    assert result["failed"] == [("GONE", "RuntimeError")]
+
+
+def test_radar_stops_on_a_rejected_token():
+    """A rejected token is not one stock's failure: the scan stops."""
+    def rejected(key):
+        """Upstox refusing the token."""
+        raise PermissionError("rejected")
+    with pytest.raises(PermissionError):
+        setups.radar(MEMBERS, rejected)
+
+
+def test_scan_windows_are_the_live_collector_windows():
+    """Weekdays 09:55-10:40 and 14:25-15:10 IST are closed; weekends and other times are open."""
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    assert setups.in_scan_window(dt.datetime(2026, 12, 7, 10, 7, tzinfo=ist))
+    assert not setups.in_scan_window(dt.datetime(2026, 12, 7, 11, 0, tzinfo=ist))
+    assert not setups.in_scan_window(dt.datetime(2026, 12, 6, 10, 7, tzinfo=ist))
+
+
+def test_radar_page_signs_in_first():
+    """The page's first statements: streamlit, page config, the app's sign-in gate; no orders."""
+    body = [n for n in ast.parse(PAGE.read_text(encoding="utf-8")).body
+            if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
+    assert ast.unparse(body[0]) == "import streamlit as st" and ast.unparse(body[1]).startswith("st.set_page_config(")
+    assert ast.unparse(body[2]) == "from deployment_security import require_streamlit_auth"
+    assert ast.unparse(body[3]) == "require_streamlit_auth(st)"
+    text = PAGE.read_text(encoding="utf-8")
+    assert "import app\n" not in text and "place_order" not in text
+
+
+def _radar_page(monkeypatch, *, members, token, click):
+    """Run the radar page signed in (development auth), with fixture members, token and loader."""
+    import streamlit as st
+    st.cache_data.clear()
+    monkeypatch.setattr(nse_industry, "members", lambda path=None: members)
+    monkeypatch.setattr(paper, "upstox_loader", lambda token, today, days: _loader)
+    monkeypatch.setattr(setups, "in_scan_window", lambda now: False)
+    for name in ("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    if token:
+        monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", token)
+    monkeypatch.setenv("QUANT_ALLOW_INSECURE_LOCAL", "1")
+    app = AppTest.from_file(str(PAGE), default_timeout=30)
+    app.secrets["APP_ENV"] = "development"
+    app.secrets["APP_AUTH_MODE"] = "disabled"
+    app.run()
+    if click:
+        app.button[0].click().run()
+    return app
+
+
+def test_radar_page_states(monkeypatch):
+    """No snapshot: says so. No token: says so. Scan: NIFTY gate, both tables and the failed stock."""
+    empty = _radar_page(monkeypatch, members={}, token="t", click=False)
+    assert not empty.exception and "nse_industries.json is not committed yet" in empty.info[0].value
+    tokenless = _radar_page(monkeypatch, members=MEMBERS, token="", click=False)
+    assert not tokenless.exception and "token is not configured" in tokenless.warning[0].value
+    scanned = _radar_page(monkeypatch, members=MEMBERS, token="test-only", click=True)
+    assert not scanned.exception
+    assert scanned.metric[0].value == "Yes" and len(scanned.dataframe) == 2
+    assert "FIRE" in scanned.dataframe[0].value.to_string() and "FORM" in scanned.dataframe[1].value.to_string()
+    assert "GONE (RuntimeError)" in scanned.warning[0].value
