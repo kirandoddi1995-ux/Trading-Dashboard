@@ -335,34 +335,30 @@ def decide(ticker: str, key: str, history: pd.DataFrame, price: float, nifty: pd
 
 # ---------------------------------------------------------------------- outcomes ---
 
-def holding_window(bars: pd.DataFrame, start: int, nifty: pd.DataFrame,
-                   horizon: int | None = None) -> tuple[pd.DataFrame | None, int]:
+def holding_window(bars: pd.DataFrame, start: int, nifty: pd.DataFrame) -> tuple[pd.DataFrame | None, int]:
     """The stock's bars over the HORIZON NIFTY sessions starting at bar `start` (D = session 1), and
     how many of those sessions the stock did not trade (suspension, no trade). A gap inside shortens
     the window; a halt ON the HORIZON-th session cannot be sold through, so the window runs to the
     first trade after it (sold at that close; stop / target still checked on it). (None, 0) when D
-    is not a NIFTY session or either series ends before that last session (no outcome: counted).
-    `horizon` None means HORIZON, read at call time (swing_setup_replay passes its own)."""
-    horizon = HORIZON if horizon is None else horizon
+    is not a NIFTY session or either series ends before that last session (no outcome: counted)."""
     if not 0 <= start < len(bars):
         return None, 0
     day = bars.index[start]
-    sessions = nifty.index[nifty.index >= day][:horizon]
-    if len(sessions) < horizon or sessions[0] != day or bars.index[-1] < sessions[-1]:
+    sessions = nifty.index[nifty.index >= day][:HORIZON]
+    if len(sessions) < HORIZON or sessions[0] != day or bars.index[-1] < sessions[-1]:
         return None, 0
     tail = bars.iloc[start:]
-    window = tail[tail.index <= sessions[-1]].iloc[:horizon]
-    gaps = horizon - len(window)
+    window = tail[tail.index <= sessions[-1]].iloc[:HORIZON]
+    gaps = HORIZON - len(window)
     if window.index[-1] < sessions[-1]:            # halted on the last session: sell when it trades again
         window = tail.iloc[:len(window) + 1]
     return window, gaps
 
 
-def outcome(bars: pd.DataFrame, start: int, stop: float, target: float, nifty: pd.DataFrame,
-            horizon: int | None = None) -> dict | None:
+def outcome(bars: pd.DataFrame, start: int, stop: float, target: float, nifty: pd.DataFrame) -> dict | None:
     """Entry at bar `start`'s open, HORIZON NIFTY sessions (holding_window); gross % and NIFTY %
     over the same days; the exit day and the stock's missing sessions are kept for the width test."""
-    window, gaps = holding_window(bars, start, nifty, horizon)
+    window, gaps = holding_window(bars, start, nifty)
     if window is None:
         return None
     rows = [tuple(float(window.iloc[i][c]) for c in ("Open", "High", "Low", "Close")) for i in range(len(window))]
@@ -392,10 +388,10 @@ def _positive(value) -> bool:
         return False
 
 
-def baseline(bars: pd.DataFrame, start: int, nifty: pd.DataFrame, horizon: int | None = None) -> dict:
+def baseline(bars: pd.DataFrame, start: int, nifty: pd.DataFrame) -> dict:
     """Unconditional comparison on the same stock and day: buy D's open, sell the last close of the
     holding window (holding_window: the HORIZON-th session, or the first trade after a halt on it)."""
-    window, gaps = holding_window(bars, start, nifty, horizon)
+    window, gaps = holding_window(bars, start, nifty)
     if window is None:
         return {"pass": False, "category": "BaselineUnavailable"}
     first, last = window.index[0], window.index[-1]
