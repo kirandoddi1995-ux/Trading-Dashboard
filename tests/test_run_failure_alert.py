@@ -136,9 +136,12 @@ def _job(name, job, next_job):
 
 @pytest.mark.parametrize("name,job,next_job,label", [
     ("scheduled-collector.yml", "collect", None, "ALERT_LABEL: ${{ inputs.mode }}"),
-    ("drive-archive.yml", "archive", "on-time-check", "ALERT_LABEL: archive-${{ inputs.mode || github.event_name }}")])
+    ("drive-archive.yml", "archive", "on-time-check", "ALERT_LABEL: archive-${{ inputs.mode || github.event_name }}"),
+    ("option-research-capture.yml", "capture", None,
+     "ALERT_LABEL: options-${{ inputs.mode || (github.event.schedule == '30 11 * * 1-5' && 'audit' || 'slot') }}")])
 def test_unattended_workflows_alert_on_failure(name, job, next_job, label):
-    """The alert is the LAST step of the collector's and the nightly archive's job, on failure or cancel."""
+    """The alert is the LAST step of the collector's, the nightly archive's and the option snapshots' job, on
+    failure or cancel (a missed or partial option slot is otherwise silent: its 17:00 audit only turns red)."""
     text, body = _job(name, job, next_job)
     steps = body.split("\n      - ")
     step = steps[-1]
@@ -147,6 +150,7 @@ def test_unattended_workflows_alert_on_failure(name, job, next_job, label):
     assert "TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}" in step
     assert "TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}" in step
     assert "JOB_STATUS: ${{ job.status }}" in step
+    assert step.count("secrets.") == 2      # the Telegram pair only, never another credential
     assert label in step
     assert 'run: python3 run_failure_alert.py --label "$ALERT_LABEL"' in step   # label via env, not shell source
     assert text.count("run_failure_alert.py") == 1
@@ -164,11 +168,15 @@ def test_every_real_workflow_name_and_label_fits_the_message():
     collector = (ROOT / ".github/workflows/scheduled-collector.yml").read_text()
     archive = (ROOT / ".github/workflows/drive-archive.yml").read_text()
     test = (ROOT / ".github/workflows/alert-test.yml").read_text()
+    options = (ROOT / ".github/workflows/option-research-capture.yml").read_text()
     modes = re.search(r"options: \[([^\]]+)\]", collector)[1].split(", ")
     archive_modes = re.search(r"options: \[(preview[^\]]+)\]", archive)[1].split(", ")
+    option_modes = re.search(r"options: \[(preview[^\]]+)\]", options)[1].split(", ")
     cases = [(collector, mode) for mode in modes] + [(test, "test")] + [
-        (archive, "archive-" + mode) for mode in archive_modes + ["schedule", "workflow_dispatch"]]
-    assert len(modes) >= 6 and len(archive_modes) >= 3
+        (archive, "archive-" + mode) for mode in archive_modes + ["schedule", "workflow_dispatch"]] + [
+        (options, "options-" + mode) for mode in option_modes + ["slot"]]
+    assert len(modes) >= 6 and len(archive_modes) >= 3 and option_modes == ["preview", "capture", "audit"]
+    assert "    - cron: '30 11 * * 1-5' # 17:00 IST: read-only completeness audit" in options   # the label's audit cron
     for text, label in cases:
         workflow = re.search(r"^name: (.+)$", text, re.MULTILINE)[1].strip()
         assert alert.message(dict(ENV, GITHUB_WORKFLOW=workflow), label, NOW)

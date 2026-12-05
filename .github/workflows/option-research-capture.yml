@@ -114,3 +114,11 @@ jobs:
               raise SystemExit('Unsupported event')
           raise SystemExit(main(args))
           PY
+      - name: Phone alert when this run fails (no-op until the Telegram secrets exist)
+        if: failure() || cancelled()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+          ALERT_LABEL: options-${{ inputs.mode || (github.event.schedule == '30 11 * * 1-5' && 'audit' || 'slot') }}
+        run: python3 run_failure_alert.py --label "$ALERT_LABEL"
