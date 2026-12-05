@@ -140,8 +140,7 @@ def upstox_loader(token: str, *, today: dt.date, days: int, attempts: int = LOAD
     """Daily bars as the app reads them (fetch_daily_candles), indexed by IST date; a failed request is retried
     once after `pause` seconds (a rejected token never is) and the last failure is raised."""
     import requests
-    from equity_stage2_collector import fetch_daily_candles
-    from stage2_rule_replay import daily_index
+    from daily_candles import daily_index, fetch_daily_candles
 
     session = requests.Session()
 
@@ -162,7 +161,7 @@ def upstox_loader(token: str, *, today: dt.date, days: int, attempts: int = LOAD
 
 def nifty_sessions(load: Callable[[str], pd.DataFrame], today: dt.date) -> list[pd.Timestamp]:
     """NIFTY's sessions up to `today` (F2's calendar); refused when its bars end more than STALE_DAYS before."""
-    from equity_stage2_collector import NIFTY_KEY
+    from daily_candles import NIFTY_KEY
     return ml._sessions(load, NIFTY_KEY, today)
 
 
