@@ -944,3 +944,47 @@ def test_the_page_stops_at_the_first_failed_or_empty_load(monkeypatch, failure, 
                 token="test-only", loader=loader)
     assert not app.exception and any(words in e.value for e in app.error)
     assert "NSE_EQ|C" not in calls and not app.metric
+
+
+# --- comparison line: cash while NIFTY is below its 200-day average (pre-registered 6 Dec 2026) -------------
+
+def test_gated_plan_checks_each_switch_and_each_months_first_close():
+    """List in force while NIFTY is up at a check close, cash when down; a day without regime data is down."""
+    days = [pd.Timestamp(d) for d in ("2027-01-29", "2027-02-01", "2027-02-02", "2027-03-01", "2027-03-02")]
+    listing = {"cutoff": "2026-11-30"}
+    plan = {days[0]: listing}
+    up = {days[0]: True, days[1]: False, days[2]: True}
+    assert paper.gated_plan(plan, days, up) == {days[0]: listing, days[1]: None, days[3]: None}
+    assert paper.gated_plan(plan, days, {d: True for d in days}) == {days[0]: listing, days[1]: listing,
+                                                                     days[3]: listing}
+
+
+def test_nifty_regime_is_false_until_200_sessions():
+    """A steadily rising NIFTY is above its average from its 200th session on, never before."""
+    from daily_candles import NIFTY_KEY
+    index = pd.bdate_range("2025-01-01", periods=260)
+    closes = pd.Series([100 + i for i in range(260)], index=index, dtype=float)
+    regime = paper.nifty_regime(bars({NIFTY_KEY: closes}))
+    assert not any(regime[d] for d in index[:199]) and all(regime[d] for d in index[199:])
+
+
+def test_the_comparison_goes_to_cash_in_a_down_month_and_back():
+    """Down at February's first close: everything sold there; up at March's first close: the list bought back."""
+    regime = {s: not (s.month == 2 and s.year == 2027) for s in SESSIONS}
+    result = run([report("2026-11-30", ["A", "B", "C"])], dt.date(2027, 3, 10), regime=regime)
+    assert {t["side"] for t in on(result, "2027-02-01")} == {"SELL"}
+    assert {t["side"] for t in on(result, "2027-03-01")} == {"BUY"}
+    assert set(held(result)) == {"A", "B", "C"} and result["costs"] > run([report("2026-11-30", ["A", "B", "C"])],
+                                                                        dt.date(2027, 3, 10))["costs"]
+    always_down = run([report("2026-11-30", ["A", "B", "C"])], dt.date(2027, 3, 10),
+                      regime={s: False for s in SESSIONS})
+    assert always_down["status"] == "NOT_STARTED"
+
+
+def test_the_page_shows_the_comparison_line(monkeypatch):
+    """The page names the comparison as pre-registered and not the PREREG4 measure (flat fixture: all cash)."""
+    app = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=[report("2026-11-30", ["A", "B", "C"])],
+                token="test-only")
+    assert not app.exception
+    assert any(c.value.startswith("Comparison (pre-registered 6 Dec 2026, not the PREREG4 measure)")
+               and "₹2,000,000 (+0.00%)" in c.value for c in app.caption)
