@@ -415,6 +415,17 @@ def test_a_first_file_based_f1_needs_nse_file_to_have_switched(monkeypatch, tmp_
     _previous_review(tmp_path, sorted(s for s, _k in in_file)[1:] + ["Z"])
     assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == 0
     assert json.loads(out.read_text())["official"]["basis"] == "constituents"
+    out.unlink()
+    (tmp_path / "2026-05-31.json").unlink()                  # no record: refused until C + 45, then taken as switched
+    for today, code in ((dt.date(2027, 1, 13), 2), (dt.date(2027, 1, 14), 0)):
+        monkeypatch.setattr(m, "_today", lambda today=today: today)
+        assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == code
+        assert out.exists() is (code == 0)
+    _previous_review(tmp_path, sorted(s for s, _k in in_file))   # NSE changed nothing: accepted from C + 45 too
+    assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == 0
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2027, 1, 13))
+    assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == 2
+    assert "taken as switched from 2027-01-14" in capsys.readouterr().err
     assert m.previous_cutoff(dt.date(2026, 11, 30)) == dt.date(2026, 5, 31)
     assert m.previous_cutoff(dt.date(2027, 5, 31)) == dt.date(2026, 11, 30)
 

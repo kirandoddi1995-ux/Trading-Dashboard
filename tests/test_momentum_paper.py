@@ -849,7 +849,7 @@ def test_the_page_fails_closed_when_the_lists_cannot_be_read(monkeypatch):
     monkeypatch.setattr(paper, "published_reports", broken)
     app = _page(monkeypatch, today=dt.date(2027, 2, 10))
     assert not app.exception and not app.dataframe and not app.info and len(app.error) == 1
-    assert app.error[0].value == "The frozen lists could not be read from the repository's main branch (RuntimeError)."
+    assert app.error[0].value == "The frozen lists on the repository's main branch could not be read or failed a check (RuntimeError)."
 
 
 def test_the_page_fails_closed_when_a_report_breaks_the_review_reading(monkeypatch):
@@ -858,7 +858,7 @@ def test_the_page_fails_closed_when_a_report_breaks_the_review_reading(monkeypat
     broken["variant_A"]["f1"] = {"overlap": 30}   # no "pass"
     app = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=[broken], token="test-only")
     assert not app.exception and not app.dataframe and len(app.error) == 1
-    assert app.error[0].value.endswith("main branch (KeyError).")
+    assert app.error[0].value.endswith("failed a check (KeyError).")
 
 
 def test_the_page_fails_closed_on_an_impossible_f1_day(monkeypatch):
@@ -866,7 +866,7 @@ def test_the_page_fails_closed_on_an_impossible_f1_day(monkeypatch):
     early = report("2026-11-30", ["A", "B", "C"], checked="2026-12-30", basis="constituents")
     app = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=[early], token="test-only")
     assert not app.exception and not app.dataframe and len(app.error) == 1
-    assert app.error[0].value.endswith("main branch (ValueError).")
+    assert app.error[0].value.endswith("failed a check (ValueError).")
 
 
 def test_the_page_waits_until_a_list_passes_its_check(monkeypatch):

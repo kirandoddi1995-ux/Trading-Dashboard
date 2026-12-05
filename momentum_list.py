@@ -58,6 +58,7 @@ WINSOR = 3.0
 HISTORY_DAYS = 450               # calendar days requested: > MIN_CLOSES sessions
 F1_WAIT_DAYS = 31                # NSE's review takes effect ~4 weeks after the cut-off: F1 before that reads the old list
 F1_LAST_DAYS = 183               # from the next cut-off on, NSE's list may already be the next review's
+F1_SWITCHED_DAYS = 45            # v1.3: by C + 45 NSE's file has switched (effective closes: 30 Dec 2025, 27 Jun 2025)
 F2_DAYS = 70                     # calendar days of bars requested for one month
 FIRST_REVIEW = dt.date(2026, 11, 30)     # PREREG4's first cut-off: from its review on, a missing report is loud
 STALE_DAYS = 7                   # NIFTY's last bar this long before C: the data are not there yet
@@ -447,7 +448,8 @@ def _f1(args: argparse.Namespace, today: dt.date) -> int:
             official = announced_symbols(current, excluded, included, {s for s, _k in report["members_list"]})
         else:
             official = current
-            if "f1" not in report.get("variant_A", {}) and (refusal := _unswitched(args.report, cutoff, current)):
+            if "f1" not in report.get("variant_A", {}) and (refusal := _unswitched(args.report, cutoff, current,
+                                                                                   today)):
                 print(refusal, file=sys.stderr)
                 return 2
         if "f1" in report.get("variant_A", {}):
@@ -480,20 +482,27 @@ def previous_cutoff(cutoff: dt.date) -> dt.date:
     return dt.date(cutoff.year, 5, 31) if cutoff.month == 11 else dt.date(cutoff.year - 1, 11, 30)
 
 
-def _unswitched(report_path: str, cutoff: dt.date, current: Sequence[str]) -> str:
+def _unswitched(report_path: str, cutoff: dt.date, current: Sequence[str], today: dt.date) -> str:
     """PREREG4 v1.3: why a first constituent-file F1 must not run now ('' = it may). NSE's file can still hold the
-    previous review's list after C + 31 days; scoring against it would record the wrong review. The file must
-    differ from the list NSE published for the previous review (its official list, frozen next to this report);
-    without that list on record (the first review), F1 comes from the announcement and the file confirms it."""
+    previous review's list after C + 31 days; scoring against it would record the wrong review. Before
+    C + F1_SWITCHED_DAYS the file must differ from the list NSE published for the previous review (its official
+    list, frozen next to this report); without that list on record (the first review), F1 comes from the
+    announcement (the file confirms it) or waits until then. From C + F1_SWITCHED_DAYS the file is taken as
+    switched: NSE's changes take effect within about four weeks, and a file still equal to the previous list then
+    means NSE changed nothing (no announcement could be scored either: it has no exclusion)."""
+    if today >= cutoff + dt.timedelta(days=F1_SWITCHED_DAYS):
+        return ""
     path = os.path.join(os.path.dirname(report_path), f"{previous_cutoff(cutoff).isoformat()}.json")
     try:
         with open(path, encoding="utf-8") as handle:
             before = json.load(handle)["official"]["symbols"]
     except (OSError, ValueError, KeyError, TypeError):
         return (f"no list of the previous review ({previous_cutoff(cutoff)}) on record to tell whether NSE's file "
-                "has switched: run F1 from NSE's announcement (the file then confirms it)")
+                "has switched: run F1 from NSE's announcement (the file then confirms it), or from the file from "
+                f"{cutoff + dt.timedelta(days=F1_SWITCHED_DAYS)}")
     if sorted(current) == sorted(before):
-        return "NSE's file still holds the previous review's list (not switched yet): run again later"
+        return ("NSE's file still holds the previous review's list (not switched yet): run again later (taken as "
+                f"switched from {cutoff + dt.timedelta(days=F1_SWITCHED_DAYS)})")
     return ""
 
 
