@@ -297,7 +297,13 @@ def _rank_report(monkeypatch, tmp_path, n=50):
     _fake_network(monkeypatch, members, frames, [(f"S{i:02d}", "k") for i in range(n - 1, n - 31, -1)])
     path = tmp_path / "2026-11-30.json"
     assert m.main(["--cutoff", "2026-11-30", "--out", str(path)]) == 0
+    _previous_review(tmp_path, [f"P{i:02d}" for i in range(30)])
     return path, members, frames
+
+
+def _previous_review(folder, symbols):
+    """The previous review's frozen report next to it, with the list NSE published for it (v1.3 switch check)."""
+    (folder / "2026-05-31.json").write_text(json.dumps({"cutoff": "2026-05-31", "official": {"symbols": symbols}}))
 
 
 def test_rank_writes_a_report_to_freeze_with_the_lists_it_used(monkeypatch, tmp_path, capsys):
@@ -386,6 +392,42 @@ def test_f1_on_the_frozen_report_inside_its_dates(monkeypatch, tmp_path, capsys)
         report = json.loads(out.read_text())
         assert report["variant_A"]["f1"]["pass"] is True and report["f1_run"] == today.isoformat()
         assert report["official"]["url"] == "u"
+
+
+def test_a_first_file_based_f1_needs_nse_file_to_have_switched(monkeypatch, tmp_path, capsys):
+    """v1.3: without an earlier result, the file must differ from the previous review's official list; with no
+    such list on record, F1 must come from the announcement. Refused = exit 2, nothing written."""
+    path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 31))
+    in_file = [(f"S{i:02d}", "k") for i in range(49, 19, -1)]
+    monkeypatch.setattr(replay, "index_members", lambda *_a, **_k: in_file)
+    out = tmp_path / "f1.json"
+    _previous_review(tmp_path, sorted(s for s, _k in in_file))
+    capsys.readouterr()
+    assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == 2
+    assert "still holds the previous review's list" in capsys.readouterr().err and not out.exists()
+    (tmp_path / "2026-05-31.json").unlink()
+    assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == 2
+    assert "no list of the previous review (2026-05-31) on record" in capsys.readouterr().err and not out.exists()
+    for broken in ("{", json.dumps({"cutoff": "2026-05-31"}), json.dumps({"official": None})):
+        (tmp_path / "2026-05-31.json").write_text(broken)
+        assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == 2 and not out.exists()
+    _previous_review(tmp_path, sorted(s for s, _k in in_file)[1:] + ["Z"])
+    assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == 0
+    assert json.loads(out.read_text())["official"]["basis"] == "constituents"
+    out.unlink()
+    (tmp_path / "2026-05-31.json").unlink()                  # no record: refused until C + 45, then taken as switched
+    for today, code in ((dt.date(2027, 1, 13), 2), (dt.date(2027, 1, 14), 0)):
+        monkeypatch.setattr(m, "_today", lambda today=today: today)
+        assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == code
+        assert out.exists() is (code == 0)
+    _previous_review(tmp_path, sorted(s for s, _k in in_file))   # NSE changed nothing: accepted from C + 45 too
+    assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == 0
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2027, 1, 13))
+    assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == 2
+    assert "taken as switched from 2027-01-14" in capsys.readouterr().err
+    assert m.previous_cutoff(dt.date(2026, 11, 30)) == dt.date(2026, 5, 31)
+    assert m.previous_cutoff(dt.date(2027, 5, 31)) == dt.date(2026, 11, 30)
 
 
 @pytest.mark.parametrize("today", [dt.date(2026, 12, 30), dt.date(2027, 6, 1)])
@@ -525,8 +567,10 @@ def test_f1_from_a_wrong_transcription_prints_the_ranking_and_exits_1(monkeypatc
 
 def test_the_constituent_file_confirms_an_announcement_or_replaces_it(monkeypatch, tmp_path):
     """From C + 31: the same 30 symbols keep the announcement's result and date; a different list replaces it,
-    and the announcement's record is kept beside it."""
+    and the announcement's record is kept beside it. As for the first review, no previous review's list is on
+    record: the v1.3 switch check applies only to a first F1, so this path is the way the first review is checked."""
     path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    (tmp_path / "2026-05-31.json").unlink()
     announced = tmp_path / "announced.json"
     monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 11))
     assert m.main(_announce(path, announced)) == 0
@@ -731,6 +775,23 @@ def test_month_record_needs_30_names_a_benchmark_and_sessions_around_the_month()
         m.month_record(_report_for(members, [s for s, _ in members]), "2026-12", broken.__getitem__, days)
     with pytest.raises(ValueError):
         m.month_record(_report_for(members, [s for s, _ in members]), "2027-01", frames.__getitem__, days)
+
+
+def test_month_record_needs_the_indexes_on_the_end_session_too():
+    """Nifty 200 ending a session early would compare different spans: an error (rerun later), never COMPLETE.
+    The official index (context) without its end close is left out; a stock keeps its last-close rule."""
+    members = [(f"S{i:02d}", f"K{i:02d}") for i in range(30)]
+    frames, days = _month_frames(members, dt.date(2026, 11, 30))
+    end = pd.Timestamp("2026-12-31")
+    short = dict(frames)
+    short[m.NIFTY200_KEY] = _frame(frames[m.NIFTY200_KEY]["Close"].drop(end))
+    with pytest.raises(RuntimeError, match="start or end session"):
+        m.month_record(_report_for(members, [s for s, _ in members]), "2026-12", short.__getitem__, days)
+    short = dict(frames)
+    short[m.MOMENTUM_INDEX_KEY] = _frame(frames[m.MOMENTUM_INDEX_KEY]["Close"].drop(end))
+    record = m.month_record(_report_for(members, [s for s, _ in members]), "2026-12", short.__getitem__, days)
+    assert record["status"] == "COMPLETE" and record["official_index_return"] is None
+    assert record["nifty200_return"] == pytest.approx(0.05)
 
 
 def test_month_record_without_the_official_index_still_stands():
