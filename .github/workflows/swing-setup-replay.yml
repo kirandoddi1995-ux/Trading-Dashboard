@@ -1,0 +1,113 @@
+name: Swing setup replay (research)
+
+# Manual only. Replays the VCP swing setup (swing_setups.py) on ~8 years of Upstox daily bars for the
+# current NIFTY 500 under the two variants pre-registered 6 Dec 2026 (SWING_SETUP_PREREG_2026-12-06.md,
+# swing_setup_replay.py) and reports Buys, net / NIFTY-excess outcomes, the baseline and each variant's
+# verdict. Reads only: no database, no orders. The member list comes from stage2_rule_replay's `members`
+# step; at most 8 shards run at once (Upstox history rate limit, shared with the live collector): run it
+# outside the 10:07 / 14:37 IST scans.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swing-setup-replay
+  cancel-in-progress: false
+
+jobs:
+  members:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60   # the NIFTY fetch sleeps through a 45-min scan window
+    outputs:
+      shards: ${{ steps.members.outputs.shards }}
+      matrix: ${{ steps.members.outputs.matrix }}
+      days: ${{ steps.members.outputs.days }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Resolve the NIFTY 500 list, NIFTY's last published day (as_of) and the shard matrix
+        id: members
+        env:
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: >-
+          python stage2_rule_replay.py members --universe nifty500 --period recent --out swing-members.json
+          --github-output "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: swing-members
+          path: swing-members.json
+          if-no-files-found: error
+          retention-days: 90
+
+  replay:
+    needs: members
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 8   # Upstox: 2,000 history requests per 30 min per user, shared with the live collector
+      matrix:
+        shard: ${{ fromJSON(needs.members.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v7
+        with:
+          name: swing-members
+      - name: Replay this shard
+        env:
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ needs.members.outputs.shards }}
+          DAYS: ${{ needs.members.outputs.days }}
+        run: >-
+          python swing_setup_replay.py run --shard "$SHARD" --shards "$SHARDS" --members-file swing-members.json
+          --days "$DAYS" --out "swing-shard-$SHARD.json"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: swing-shard-${{ matrix.shard }}
+          path: swing-shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 90
+
+  summarise:
+    needs: replay
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: swing-shard-*
+          merge-multiple: true
+          path: shards
+      - name: Summarise (the report says whether every shard is present; prints it to the log)
+        run: python swing_setup_replay.py summarise shards/swing-shard-*.json --out swing-setup-replay-report.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: swing-setup-replay-report
+          path: swing-setup-replay-report.json
+          if-no-files-found: error
+          retention-days: 90
