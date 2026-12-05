@@ -21,7 +21,7 @@ def test_parse_keeps_valid_rows_and_normalises_industry():
     rows = nse_industry.parse(_csv(400, extra="Bad,,BAD,EQ,INE000000010\nBad2,Power,bad sym,EQ,INE000000011\n"
                                               "Ok,  Oil  Gas &  Consumable Fuels ,OK,EQ,INE999999019"))
     assert len(rows) == 401
-    assert rows["OK"] == {"industry": "Oil Gas & Consumable Fuels", "isin": "INE999999019"}
+    assert rows["OK"] == {"industry": "Oil Gas & Consumable Fuels", "isin": "INE999999019", "name": "Ok"}
     assert "BAD" not in rows
 
 
