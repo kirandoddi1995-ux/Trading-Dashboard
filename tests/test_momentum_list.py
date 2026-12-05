@@ -417,6 +417,260 @@ def test_f1_with_a_wrong_official_list_prints_the_ranking_and_exits_1(monkeypatc
     assert "ValueError" in printed["f1_error"] and printed["variant_A"]["top"]
 
 
+# ---------- F1 from NSE's announcement (PREREG4 v1.2) ----------
+
+ANNOUNCEMENT = "https://www.niftyindices.com/Press_Release/ind_prs11122026.pdf"
+
+
+def test_announced_symbols_applies_the_press_release_and_refuses_bad_transcriptions():
+    """In force - exclusions + inclusions; a switched file, a wrong count or a repeat is refused."""
+    current = [f"S{i:02d}" for i in range(30)]
+    universe = set(current) | {"X1", "X2"}
+    assert m.announced_symbols(current, ["S00", "S01"], ["X1", "X2"], universe) == sorted(current[2:] + ["X1", "X2"])
+    with pytest.raises(ValueError):          # the result is held to exactly 30 too, whatever was in force
+        m.announced_symbols(current[:29], ["S00"], ["X1"], universe)
+    assert m.MOMENTUM_URL == "https://nsearchives.nseindia.com/content/indices/ind_nifty200Momentum30_list.csv"
+    for excluded, included, why in ((["ZZ"], ["X1"], "not in the list in force (switched already?): ZZ"),
+                                    (["S00"], ["S05"], "inclusions already in the list in force: S05"),
+                                    (["S00", "S01"], ["X1"], "2 exclusions but 1 inclusions"),
+                                    (["S00", "S00"], ["X1", "X2"], "a symbol is listed twice"),
+                                    (["S00"], ["X1", "X1"], "a symbol is listed twice"),
+                                    (["S00"], ["X9"], "not in the rank run's Nifty 200 list (typo?): X9"),
+                                    ([], [], "no exclusions: an announcement of this review changes the list")):
+        with pytest.raises(ValueError, match=re.escape(why)):
+            m.announced_symbols(current, excluded, included, universe)
+
+
+def _announce(path, out, excluded="S20,S21", included="S00,S01"):
+    """argv for an announcement-based f1 run."""
+    return ["--mode", "f1", "--report", str(path), "--out", str(out), "--announcement-url", ANNOUNCEMENT,
+            "--excluded", excluded, "--included", included]
+
+
+def test_f1_from_the_announcement_any_day_after_the_cutoff(monkeypatch, tmp_path):
+    """C + 1 .. C + 182: the file in force (nsearchives by default) with the press release applied; both recorded."""
+    path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    urls = []
+    rows = [(f"S{i:02d}", "k") for i in range(49, 19, -1)]
+    monkeypatch.setattr(replay, "index_members", lambda _c, url, **_k: urls.append(url) or rows)
+    for today in (dt.date(2026, 12, 1), dt.date(2026, 12, 11), dt.date(2027, 5, 31)):
+        monkeypatch.setattr(m, "_today", lambda today=today: today)
+        out = tmp_path / "f1.json"
+        assert m.main(_announce(path, out)) == 0
+        report = json.loads(out.read_text())
+        assert report["variant_A"]["f1"] == {"overlap": 28, "pass": True, "missed": {"S00": 50, "S01": 49},
+                                             "extra": ["S20", "S21"]}
+        assert report["official"] | {"symbols_sha256": None} == {
+            "url": ANNOUNCEMENT, "symbols_sha256": None, "basis": "announcement", "constituents_url": m.MOMENTUM_URL,
+            "excluded": ["S20", "S21"], "included": ["S00", "S01"],
+            "symbols": sorted([f"S{i:02d}" for i in range(22, 50)] + ["S00", "S01"])}
+        assert report["f1_run"] == today.isoformat() and "f1_confirmed" not in report
+    assert set(urls) == {m.MOMENTUM_URL}
+    first = json.loads(out.read_text())
+    assert m.main(_announce(path=out, out=tmp_path / "no.json", excluded="S20", included="S00")) == 2
+    assert not (tmp_path / "no.json").exists()     # a corrected transcription needs --replace
+    assert m.main(_announce(path=out, out=out, excluded="S20", included="S00") + ["--replace"]) == 0
+    report = json.loads(out.read_text())
+    assert "f1_confirmed" not in report and report["official"]["excluded"] == ["S20"]
+    assert report["variant_A"]["f1"]["overlap"] == 29 and report["f1_run"] == "2027-05-31"
+    assert report["f1_history"] == [{"official": first["official"], "f1_run": "2027-05-31",
+                                     "f1": {v: first[v]["f1"] for v in ("variant_A", "variant_B")}}]
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2027, 6, 1) - dt.timedelta(days=2))
+    assert m.main(_announce(path=out, out=out, excluded="S20", included="S00")) == 0   # the same list again
+    again = json.loads(out.read_text())
+    assert again["f1_run"] == "2027-05-31" and again["f1_rechecked"] == ["2027-05-30"]
+    assert again["variant_A"] == report["variant_A"] and len(again["f1_history"]) == 1
+
+
+@pytest.mark.parametrize("today", [dt.date(2026, 11, 30), dt.date(2027, 6, 1)])
+def test_f1_from_the_announcement_is_refused_on_the_cutoff_and_from_c_plus_183(monkeypatch, tmp_path, capsys,
+                                                                                 today):
+    """The announcement of THIS review comes after C; from C + 183 the next review's may be out."""
+    path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "_today", lambda: today)
+    assert m.main(_announce(path, tmp_path / "f1.json")) == 2
+    assert "announcement only from 2026-12-01 until before 2027-06-01" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("extra", [["--excluded", "S20"], ["--announcement-url", "http://x/y"],
+                                   ["--included", "S00", "--announcement-url", ""],
+                                   ["--announcement-url", ANNOUNCEMENT],
+                                   ["--announcement-url", ANNOUNCEMENT, "--excluded", "S20"],
+                                   ["--announcement-url", ANNOUNCEMENT, "--included", "S00"]])
+def test_f1_from_the_announcement_needs_an_https_press_release(monkeypatch, tmp_path, capsys, extra):
+    """Symbols without a press release, a plain-http one, or a press release without both symbol lists (it would
+    score the list still in force): refused before any request."""
+    path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "_client", lambda: pytest.fail("no request may be made"))
+    assert m.main(["--mode", "f1", "--report", str(path), *extra]) == 2
+    assert "https --announcement-url" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("excluded, included, why", [("S20,S99", "S00,S01", "switched already?): S99"),
+                                                     ("S20", "S00X", "Nifty 200 list (typo?): S00X"),
+                                                     (",", ",", "no exclusions"),
+                                                     ("S20", "S00,S01", "1 exclusions but 2 inclusions"),
+                                                     ("s20", "S00", "not NSE symbols: s20"),
+                                                     ("S20;X", "S00", "not NSE symbols: S20;X")])
+def test_f1_from_a_wrong_transcription_prints_the_ranking_and_exits_1(monkeypatch, tmp_path, capsys, excluded,
+                                                                      included, why):
+    """A transcription that does not fit the file in force: f1_error, no F1 result, exit 1."""
+    path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 11))
+    out = tmp_path / "f1.json"
+    assert m.main(_announce(path, out, excluded, included)) == 1
+    report = json.loads(out.read_text())
+    assert why in report["f1_error"] and "f1" not in report["variant_A"] and "f1_run" not in report
+
+
+def test_the_constituent_file_confirms_an_announcement_or_replaces_it(monkeypatch, tmp_path):
+    """From C + 31: the same 30 symbols keep the announcement's result and date; a different list replaces it,
+    and the announcement's record is kept beside it."""
+    path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    announced = tmp_path / "announced.json"
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 11))
+    assert m.main(_announce(path, announced)) == 0
+    first = json.loads(announced.read_text())
+    switched = [(f"S{i:02d}", "k") for i in range(49, 21, -1)] + [("S00", "k"), ("S01", "k")]
+    monkeypatch.setattr(replay, "index_members", lambda *_a, **_k: switched)
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 31))
+    out = tmp_path / "confirmed.json"
+    assert m.main(["--mode", "f1", "--report", str(announced), "--out", str(out)]) == 0
+    report = json.loads(out.read_text())
+    assert report["f1_confirmed"] == {"run": "2026-12-31", "url": m.MOMENTUM_URL, "same_list": True}
+    assert {k: report[k] for k in ("official", "f1_run", "variant_A")} == {
+        k: first[k] for k in ("official", "f1_run", "variant_A")}
+    monkeypatch.setattr(replay, "index_members", lambda *_a, **_k: switched[:29] + [("S02", "k")])
+    assert m.main(["--mode", "f1", "--report", str(announced), "--out", str(out), "--official-url", "u"]) == 0
+    report = json.loads(out.read_text())
+    assert report["f1_confirmed"]["same_list"] is False and report["f1_confirmed"]["url"] == "u"
+    assert report["f1_confirmed"]["replaced"] == {"official": first["official"], "f1_run": "2026-12-11",
+                                                  "f1": {v: first[v]["f1"] for v in ("variant_A", "variant_B")}}
+    assert report["official"]["basis"] == "constituents" and report["official"]["url"] == "u"
+    assert report["f1_run"] == "2026-12-31" and report["variant_A"]["f1"]["missed"] == {"S00": 50, "S02": 48}
+    before = [(f"S{i:02d}", "k") for i in range(49, 19, -1)]      # the file has not switched yet
+    monkeypatch.setattr(replay, "index_members", lambda *_a, **_k: before)
+    late = tmp_path / "late.json"
+    assert m.main(["--mode", "f1", "--report", str(announced), "--out", str(late)]) == 2 and not late.exists()
+
+
+def test_an_announcement_record_without_an_f1_result_is_never_confirmed(monkeypatch, tmp_path):
+    """A report that says "announcement" but holds no F1 result (edited by hand) gets a fresh file-based F1."""
+    path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 11))
+    announced = tmp_path / "announced.json"
+    assert m.main(_announce(path, announced)) == 0
+    edited = json.loads(announced.read_text())
+    del edited["variant_A"]["f1"]
+    announced.write_text(json.dumps(edited))
+    monkeypatch.setattr(replay, "index_members", lambda *_a, **_k: [(f"S{i:02d}", "k") for i in range(49, 21, -1)]
+                        + [("S00", "k"), ("S01", "k")])
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 31))
+    out = tmp_path / "f1.json"
+    assert m.main(["--mode", "f1", "--report", str(announced), "--out", str(out)]) == 0
+    report = json.loads(out.read_text())
+    assert "f1_confirmed" not in report and report["variant_A"]["f1"]["overlap"] == 28
+    assert report["official"]["basis"] == "constituents" and report["f1_run"] == "2026-12-31"
+
+
+def test_a_file_based_f1_rerun_never_moves_the_recorded_result(monkeypatch, tmp_path, capsys):
+    """v1.1's path: no f1_confirmed, basis constituents, default URL nsearchives. A rerun with the same list keeps
+    the result and its day (logged in f1_rechecked); a different list is refused without --replace."""
+    path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    urls = []
+    rows = [(f"S{i:02d}", "k") for i in range(49, 19, -1)]
+    monkeypatch.setattr(replay, "index_members", lambda _c, url, **_k: urls.append(url) or rows)
+    out = tmp_path / "f1.json"
+    for today in (dt.date(2026, 12, 31), dt.date(2027, 1, 20)):
+        monkeypatch.setattr(m, "_today", lambda today=today: today)
+        assert m.main(["--mode", "f1", "--report", str(out if out.exists() else path), "--out", str(out)]) == 0
+        report = json.loads(out.read_text())
+        assert report["official"]["basis"] == "constituents" and "f1_confirmed" not in report
+        assert report["f1_run"] == "2026-12-31"
+    assert report["f1_rechecked"] == ["2027-01-20"] and urls == [m.MOMENTUM_URL] * 2
+    rows[0] = ("S00", "k")
+    capsys.readouterr()
+    assert m.main(["--mode", "f1", "--report", str(out), "--out", str(tmp_path / "x.json")]) == 2
+    assert "--replace" in capsys.readouterr().err and not (tmp_path / "x.json").exists()
+    assert m.main(["--mode", "f1", "--report", str(out), "--out", str(out), "--replace"]) == 0
+    replaced = json.loads(out.read_text())
+    assert replaced["f1_run"] == "2027-01-20" and replaced["f1_history"][0]["f1_run"] == "2026-12-31"
+    assert replaced["variant_A"]["f1"]["overlap"] == 29 and "f1_rechecked" not in replaced
+    assert replaced["f1_history"][0]["f1_rechecked"] == ["2027-01-20"]   # moved with the result it described
+
+
+def test_a_confirmed_announcement_is_never_replaced_quietly(monkeypatch, tmp_path, capsys):
+    """Only the first file-based run confirms; later runs follow the rerun rule (same list stands, a different one
+    needs --replace, the confirmation then kept in f1_history)."""
+    path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 11))
+    out = tmp_path / "f1.json"
+    assert m.main(_announce(path, out)) == 0
+    switched = [(f"S{i:02d}", "k") for i in range(49, 21, -1)] + [("S00", "k"), ("S01", "k")]
+    monkeypatch.setattr(replay, "index_members", lambda *_a, **_k: switched)
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 31))
+    assert m.main(["--mode", "f1", "--report", str(out), "--out", str(out)]) == 0
+    confirmed = json.loads(out.read_text())
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2027, 3, 15))
+    assert m.main(["--mode", "f1", "--report", str(out), "--out", str(out)]) == 0      # the same list again
+    again = json.loads(out.read_text())
+    assert again["f1_confirmed"] == confirmed["f1_confirmed"] and again["f1_rechecked"] == ["2027-03-15"]
+    assert again["f1_run"] == "2026-12-11"
+    changed = switched[:29] + [("S02", "k")]                    # e.g. an ad-hoc replacement in March
+    monkeypatch.setattr(replay, "index_members", lambda *_a, **_k: changed)
+    capsys.readouterr()
+    assert m.main(["--mode", "f1", "--report", str(out), "--out", str(tmp_path / "x.json")]) == 2
+    assert "--replace" in capsys.readouterr().err and not (tmp_path / "x.json").exists()
+    assert m.main(["--mode", "f1", "--report", str(out), "--out", str(out), "--replace"]) == 0
+    replaced = json.loads(out.read_text())
+    assert replaced["f1_run"] == "2027-03-15" and replaced["official"]["basis"] == "constituents"
+    assert "f1_confirmed" not in replaced and "f1_rechecked" not in replaced
+    assert replaced["f1_history"] == [{"official": confirmed["official"], "f1_run": "2026-12-11",
+                                       "f1": {v: confirmed[v]["f1"] for v in ("variant_A", "variant_B")},
+                                       "f1_confirmed": confirmed["f1_confirmed"], "f1_rechecked": ["2027-03-15"]}]
+
+
+def test_a_failed_rerun_leaves_a_recorded_result_untouched(monkeypatch, tmp_path, capsys):
+    """NSE's file unreachable, or an announcement after the file switched: exit 1, nothing written."""
+    path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 31))
+    out = tmp_path / "f1.json"
+    assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == 0
+    recorded = out.read_text()
+
+    def broken(*_a, **_k):
+        """NSE's file is unreachable."""
+        raise RuntimeError("HTTP 503")
+    monkeypatch.setattr(replay, "index_members", broken)
+    capsys.readouterr()
+    assert m.main(["--mode", "f1", "--report", str(out), "--out", str(out)]) == 1
+    assert "the recorded result is unchanged: RuntimeError: HTTP 503" in capsys.readouterr().err
+    monkeypatch.setattr(replay, "index_members", lambda *_a, **_k: [(f"S{i:02d}", "k") for i in range(49, 19, -1)])
+    assert m.main(_announce(out, out, excluded="S00", included="S01")) == 1      # S00 not in the file in force
+    assert out.read_text() == recorded
+
+
+def test_a_successful_f1_clears_an_earlier_error(monkeypatch, tmp_path):
+    """f1_error from a failed attempt does not survive the run that succeeds."""
+    path, _members, _frames = _rank_report(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 12, 31))
+    rows = [(f"S{i:02d}", "k") for i in range(49, 19, -1)]
+
+    def broken(*_a, **_k):
+        """NSE's file is unreachable."""
+        raise RuntimeError("HTTP 503")
+    monkeypatch.setattr(replay, "index_members", broken)
+    out = tmp_path / "f1.json"
+    assert m.main(["--mode", "f1", "--report", str(path), "--out", str(out)]) == 1
+    assert "HTTP 503" in json.loads(out.read_text())["f1_error"]
+    monkeypatch.setattr(replay, "index_members", lambda *_a, **_k: rows)
+    assert m.main(["--mode", "f1", "--report", str(out), "--out", str(out)]) == 0
+    assert "f1_error" not in json.loads(out.read_text())
+    out.write_text(json.dumps(json.loads(out.read_text()) | {"f1_error": "old"}))
+    assert m.main(["--mode", "f1", "--report", str(out), "--out", str(out)]) == 0   # a recheck clears it too
+    assert "f1_error" not in json.loads(out.read_text())
+
+
 # ---------- F2 ----------
 
 def _month_frames(members, start, *, drift=0.01, missing=(), stop=()):
@@ -612,6 +866,71 @@ def test_workflow_runs_rank_and_f2_on_schedule_and_is_read_only():
     assert "|| true" not in WORKFLOW and "continue-on-error" not in WORKFLOW
     assert "group: momentum-list\n  cancel-in-progress: false" in WORKFLOW
     assert (ROOT / "momentum_lists" / "README.md").is_file()
+
+
+def test_workflow_passes_the_announcement_through_env_and_checks_it():
+    """v1.2 inputs: env only, each declared with its description and default."""
+    for name in ("announcement_url", "excluded", "included"):
+        assert re.search(rf"\n      {name}:\n        description: f1 from NSE's announcement - .+\n"
+                         r"        required: false\n        default: ''\n", WORKFLOW), name
+        assert f"${{{{ inputs.{name} }}}}" in WORKFLOW
+    assert "      replace:\n        description: f1 - " in WORKFLOW and "REPLACE: ${{ inputs.replace }}" in WORKFLOW
+
+
+def _run_block(tmp_path, **env):
+    """The workflow's run step in bash, with a stand-in python that prints its arguments."""
+    import shutil
+    import subprocess
+    if not shutil.which("bash"):
+        pytest.skip("bash is not available")
+    run = WORKFLOW.split("        run: |\n")[1].split("      - uses:")[0]
+    script = tmp_path / "run.sh"
+    script.write_text("\n".join(line[10:] for line in run.splitlines()) + "\n")
+    stub = tmp_path / "bin"
+    stub.mkdir(exist_ok=True)
+    (stub / "python").write_text('#!/bin/sh\nfor a in "$@"; do printf "%s|" "$a"; done\n')
+    (stub / "python").chmod(0o755)
+    names = ("SCHEDULE", "MODE", "CUTOFF", "REPORT", "OFFICIAL_URL", "ANNOUNCEMENT_URL", "EXCLUDED", "INCLUDED",
+             "REPLACE", "MONTH")
+    full = {n: "" for n in names} | {"MODE": "f1", "REPORT": "momentum_lists/2026-11-30.json"} | env
+    result = subprocess.run(["bash", str(script)], capture_output=True, text=True, cwd=tmp_path,
+                            env={"PATH": f"{stub}:/usr/bin:/bin"} | full)
+    return result.returncode, result.stdout, result.stderr
+
+
+def test_workflow_run_step_builds_the_announcement_arguments(tmp_path):
+    """A valid announcement reaches the tool as --announcement-url, --excluded=..., --included=..., --replace."""
+    code, out, err = _run_block(tmp_path, ANNOUNCEMENT_URL=ANNOUNCEMENT, EXCLUDED="TECHM,M&M",
+                                INCLUDED="BAJAJ-AUTO,ABB", REPLACE="true")
+    assert (code, err) == (0, "")
+    assert out == ("momentum_list.py|--mode|f1|--out|momentum-list.json|--announcement-url|" + ANNOUNCEMENT
+                   + "|--excluded=TECHM,M&M|--included=BAJAJ-AUTO,ABB|--replace|--report|"
+                   "momentum_lists/2026-11-30.json|")
+    code, out, _err = _run_block(tmp_path, REPLACE="false")
+    assert code == 0 and "--replace" not in out and "--excluded" not in out
+
+
+@pytest.mark.parametrize("env, words", [
+    ({"ANNOUNCEMENT_URL": "https://evil.com/x", "EXCLUDED": "A", "INCLUDED": "B"}, "URLs must be NSE's own"),
+    ({"ANNOUNCEMENT_URL": "https://www.niftyindices.com/x;rm", "EXCLUDED": "A", "INCLUDED": "B"}, "NSE's own"),
+    ({"ANNOUNCEMENT_URL": "https://www.nseindia.com.evil.com/x", "EXCLUDED": "A", "INCLUDED": "B"}, "NSE's own"),
+    ({"OFFICIAL_URL": "https://example.com/list.csv"}, "URLs must be NSE's own"),
+    ({"ANNOUNCEMENT_URL": ANNOUNCEMENT, "EXCLUDED": "techm", "INCLUDED": "ABB"}, "capitals"),
+    ({"ANNOUNCEMENT_URL": ANNOUNCEMENT, "EXCLUDED": "A B", "INCLUDED": "C"}, "capitals"),
+    ({"ANNOUNCEMENT_URL": ANNOUNCEMENT, "EXCLUDED": "A,", "INCLUDED": "C"}, "capitals"),
+    ({"ANNOUNCEMENT_URL": ANNOUNCEMENT, "EXCLUDED": "A;id", "INCLUDED": "C"}, "capitals"),
+    ({"ANNOUNCEMENT_URL": ANNOUNCEMENT}, "together"),
+    ({"ANNOUNCEMENT_URL": ANNOUNCEMENT, "EXCLUDED": "A"}, "together"),
+    ({"EXCLUDED": "A", "INCLUDED": "B"}, "together"),
+    ({"MODE": "rank", "ANNOUNCEMENT_URL": ANNOUNCEMENT, "EXCLUDED": "A", "INCLUDED": "B"}, "are f1 inputs"),
+    ({"MODE": "f2", "REPLACE": "true"}, "are f1 inputs"),
+    ({"SCHEDULE": "45 2 2 * *", "EXCLUDED": "A"}, "are f1 inputs"),
+    ({"REPORT": "../secrets.json"}, "report must be"),
+])
+def test_workflow_run_step_refuses_bad_inputs(tmp_path, env, words):
+    """Every refusal happens in bash, before python runs."""
+    code, out, err = _run_block(tmp_path, **env)
+    assert code == 2 and words in err and out == ""
 
 
 def test_previous_month_end_from_any_day():
