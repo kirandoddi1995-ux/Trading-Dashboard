@@ -13,7 +13,8 @@ the original exists, so a change to one fails until both match. Copies, not a mo
 out of the collector would change the Stage-2 code hash (STAGE2_CODE_FILES) that every shadow
 evidence row records, during PREREG3's forward window.
 
-Only numpy, pandas and the standard library; no network at import.
+HistoryUnavailable here is its own class: `except equity_stage2_collector.HistoryUnavailable` does not
+catch it (no caller mixes the two). Only numpy, pandas and the standard library; no network at import.
 """
 from __future__ import annotations
 

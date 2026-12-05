@@ -19,6 +19,8 @@ import daily_candles as dc
 ROOT = Path(__file__).resolve().parents[1]
 ORIGINALS = {
     "app.py": ("normalize_market_timestamp_series", "_history_to_dataframe"),
+    # the collector's fetch parses with the engine's copy: pinned directly, not only through the engine's parity
+    "equity_stage2_engine.py": ("normalize_market_timestamp_series", "_history_to_dataframe"),
     "equity_stage2_collector.py": ("UPSTOX_API", "NIFTY_KEY", "HistoryUnavailable", "fetch_daily_candles"),
     "stage2_rule_replay.py": ("daily_index",),
 }

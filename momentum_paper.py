@@ -62,6 +62,9 @@ DEFAULT_DP = 20.0            # rupees per sell order (depository charge incl. GS
 BAND = 0.05                  # a kept stock within 5% of its equal share is not traded
 LOAD_PAD_DAYS = 15           # calendar days loaded before the first trade day
 LOAD_ATTEMPTS = 2
+# The rank / F1 / F2 workflow commits the frozen reports on main; the live app runs from the `release` branch.
+REPORTS_URL = "https://raw.githubusercontent.com/kirandoddi1995-ux/Trading-Dashboard/main/momentum_lists/{cutoff}.json"
+MAX_REPORT_BYTES = 5_000_000
 
 
 def order_cost(value: float, side: str, *, brokerage: float, slippage: float, dp_charge: float = 0.0) -> float:
@@ -80,6 +83,31 @@ def reviews_until(today: dt.date) -> list[dt.date]:
         cutoffs.append(cutoff)
         cutoff = dt.date(cutoff.year + 1, 5, 31) if cutoff.month == 11 else dt.date(cutoff.year, 11, 30)
     return cutoffs
+
+
+def published_reports(today: dt.date, *, get: Callable[..., Any] | None = None) -> list[dict[str, Any]]:
+    """The frozen reports committed on main (REPORTS_URL) for every review cut-off before `today`, in cut-off order.
+    A cut-off with no file yet (HTTP 404) is left out, as a file missing from the folder is; any other answer, an
+    oversized or unreadable body, or a file that holds another cut-off's report raises (the page fails closed)."""
+    import json
+
+    import requests
+    get = get or requests.get
+    reports = []
+    for cutoff in reviews_until(today):
+        url = REPORTS_URL.format(cutoff=cutoff.isoformat())
+        response = get(url, timeout=(5, 20))
+        if response.status_code == 404:
+            continue
+        if response.status_code != 200:
+            raise RuntimeError(f"{cutoff} list: HTTP {response.status_code}")
+        if len(response.content) > MAX_REPORT_BYTES:
+            raise ValueError(f"{cutoff} list: {len(response.content)} bytes, over {MAX_REPORT_BYTES}")
+        report = json.loads(response.content)
+        if not isinstance(report, dict) or report.get("cutoff") != cutoff.isoformat():
+            raise ValueError(f"{cutoff} list: the file holds another cut-off's report")
+        reports.append(report)
+    return reports
 
 
 def review_events(reports: Sequence[Mapping[str, Any]], today: dt.date) -> list[dict[str, Any]]:

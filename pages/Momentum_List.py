@@ -16,14 +16,12 @@ require_streamlit_auth(st)
 import datetime as dt  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
-from pathlib import Path  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
 import momentum_list as ml  # noqa: E402
 import momentum_paper as paper  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent
 LOGGER = logging.getLogger("momentum_page")
 NOTES = {
     "not_bought": "{symbol} had no price on {date} and was not bought; its share stays in cash.",
@@ -60,6 +58,12 @@ def _token() -> str:
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
+def _reports(today_iso: str) -> list:
+    """The frozen reports committed on main (the live app runs from `release`), cached for an hour."""
+    return paper.published_reports(dt.date.fromisoformat(today_iso))
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
 def _bars(key: str, days: int, today_iso: str, _token_value: str) -> pd.DataFrame:
     """One key's daily bars, cached for an hour (the token is left out of the cache key)."""
     return paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=days)(key)
@@ -69,13 +73,13 @@ st.title("Momentum list (research)")
 st.caption("NSE's Nifty200 Momentum 30 method, rebuilt at each NSE review. Research display only: "
            "no orders, no Buy label. The paper portfolio uses pretend money.")
 
+today = ml._today()
 try:
-    reports = ml.frozen_reports(str(ROOT / "momentum_lists"))
+    reports = _reports(today.isoformat())
 except Exception as exc:
     LOGGER.warning("momentum page: frozen lists unreadable (%s)", type(exc).__name__)
-    st.error(f"The frozen lists could not be read ({type(exc).__name__}).")
+    st.error(f"The frozen lists could not be read from the repository's main branch ({type(exc).__name__}).")
     st.stop()
-today = ml._today()
 reviews = paper.review_events(reports, today)
 for frozen in reports:   # by cut-off: a replaced PASS may now be a FAIL (or the only review)
     if frozen.get("f1_history") or frozen.get("f1_confirmed", {}).get("same_list") is False:
