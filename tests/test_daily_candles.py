@@ -153,3 +153,17 @@ def test_daily_index_converts_aware_stamps_to_ist_dates_and_keeps_the_last_dupli
     assert out["Close"].tolist() == [2.0, 3.0]
     naive = dc.daily_index(pd.DataFrame({"Close": [1.0]}, index=pd.DatetimeIndex(["2027-01-04 15:30"])))
     assert list(naive.index) == [pd.Timestamp("2027-01-04")]
+
+
+def test_daily_index_keeps_the_last_received_row_of_a_day_whatever_the_input_order():
+    """Two stamps per day, days shuffled (60 days: numpy's default sort would reorder equal days): the row
+    received last for each day is kept."""
+    import numpy as np
+    days = np.random.default_rng(7).permutation(60)
+    stamps, closes = [], []
+    for d in days:
+        base = pd.Timestamp("2027-01-01") + pd.Timedelta(days=int(d))
+        stamps += [base + pd.Timedelta(hours=3), base + pd.Timedelta(hours=9)]
+        closes += [1.0, 2.0]
+    out = dc.daily_index(pd.DataFrame({"Close": closes}, index=pd.DatetimeIndex(stamps)))
+    assert len(out) == 60 and out.index.is_monotonic_increasing and (out["Close"] == 2.0).all()

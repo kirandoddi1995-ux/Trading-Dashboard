@@ -108,5 +108,5 @@ def daily_index(frame: pd.DataFrame) -> pd.DataFrame:
     index = pd.DatetimeIndex(frame.index)
     if index.tz is not None:
         index = index.tz_convert("Asia/Kolkata").tz_localize(None)
-    frame = frame.set_axis(index.normalize()).sort_index()
+    frame = frame.set_axis(index.normalize()).sort_index(kind="stable")   # equal days keep their received order
     return frame[~frame.index.duplicated(keep="last")]
