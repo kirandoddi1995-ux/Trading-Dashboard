@@ -285,6 +285,7 @@ class _NewsResponse:
         self.text, self.status = text, status
 
     def raise_for_status(self):
+        """Raise like requests does on a non-200 status."""
         if self.status != 200:
             raise RuntimeError(f"HTTP {self.status}")
 
