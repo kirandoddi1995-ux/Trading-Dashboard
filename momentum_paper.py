@@ -85,6 +85,22 @@ def reviews_until(today: dt.date) -> list[dt.date]:
     return cutoffs
 
 
+def _is_rank_report(report: Mapping[str, Any]) -> bool:
+    """The shape momentum_list's rank / f1 runs write, for every field the page reads without a guard. An INCOMPLETE
+    rank has no variant_A (shown as 'no check yet'); a COMPLETE one lists its top 30 among its members."""
+    members = report.get("members_list")
+    if not (isinstance(report.get("ranked"), int) and isinstance(report.get("jump_guarded"), list)
+            and isinstance(members, list) and all(isinstance(m, list) and len(m) == 2 for m in members)
+            and all(isinstance(report.get(k, {}), dict) for k in ("official", "f1_confirmed"))):
+        return False
+    if report.get("status") != "COMPLETE":
+        return report.get("status") == "INCOMPLETE" and "variant_A" not in report
+    section = report.get("variant_A")
+    return (isinstance(section, dict) and isinstance(section.get("top"), list) and bool(section["top"])
+            and set(section["top"]) <= {m[0] for m in members} and isinstance(section.get("rows"), list)
+            and bool(section["rows"]) and all(isinstance(r, dict) for r in section["rows"]))
+
+
 def published_reports(today: dt.date, *, get: Callable[..., Any] | None = None) -> list[dict[str, Any]]:
     """The frozen reports committed on main (REPORTS_URL) for every review cut-off before `today`, in cut-off order.
     A cut-off with no file yet (HTTP 404) is left out, as a file missing from the folder is, except the first review,
@@ -108,10 +124,7 @@ def published_reports(today: dt.date, *, get: Callable[..., Any] | None = None) 
         report = json.loads(response.content)
         if not isinstance(report, dict) or report.get("cutoff") != cutoff.isoformat():
             raise ValueError(f"{cutoff} list: the file holds another cut-off's report")
-        section = report.get("variant_A")
-        if not (isinstance(report.get("ranked"), int) and isinstance(report.get("jump_guarded"), list)
-                and isinstance(report.get("members_list"), list) and isinstance(section, dict)
-                and isinstance(section.get("top"), list) and isinstance(section.get("rows"), list)):
+        if not _is_rank_report(report):
             raise ValueError(f"{cutoff} list: not a rank report (fields the page reads are missing)")
         reports.append(report)
     return reports

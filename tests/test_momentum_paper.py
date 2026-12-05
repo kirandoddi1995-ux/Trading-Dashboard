@@ -659,7 +659,10 @@ def test_published_reports_fail_closed_on_any_other_answer(body, text):
     (("ranked",), None), (("ranked",), "180"), (("jump_guarded",), None), (("jump_guarded",), {}),
     (("members_list",), None), (("members_list",), {}), (("variant_A",), None), (("variant_A",), []),
     (("variant_A", "top"), None), (("variant_A", "top"), "A"), (("variant_A", "rows"), None),
-    (("variant_A", "rows"), {})])
+    (("variant_A", "rows"), {}), (("members_list",), [["A"]]), (("members_list",), ["A"]),
+    (("variant_A", "top"), ["Z"]), (("variant_A", "top"), []), (("variant_A", "rows"), []),
+    (("variant_A", "rows"), ["A"]), (("official",), "u"), (("f1_confirmed",), []), (("status",), None),
+    (("status",), "INCOMPLETE"), (("status",), "PARTIAL")])
 def test_published_reports_refuse_a_file_that_is_not_a_rank_report(path, value):
     """Each field the page reads unguarded must be there with the right shape (missing = None here)."""
     broken = report("2026-11-30", ["A"])
@@ -671,6 +674,19 @@ def test_published_reports_refuse_a_file_that_is_not_a_rank_report(path, value):
     get, _ = _github({"2026-11-30": _Body(200, _json(broken))})
     with pytest.raises(ValueError, match="not a rank report"):
         paper.published_reports(dt.date(2027, 1, 1), get=get)
+
+
+def test_an_incomplete_rank_is_read_as_no_check_yet_and_keeps_the_earlier_history(monkeypatch):
+    """A rank run that came out INCOMPLETE has no variant_A: accepted, and the page still shows the passed list."""
+    incomplete = {"cutoff": "2027-05-31", "status": "INCOMPLETE", "ranked": 90, "jump_guarded": [],
+                  "members_list": [["A", "NSE_EQ|A"]], "failed": {}}
+    get, _ = _github({"2026-11-30": _Body(200, _json(report("2026-11-30", ["A"]))),
+                      "2027-05-31": _Body(200, _json(incomplete))})
+    assert [r["status"] for r in paper.published_reports(dt.date(2027, 6, 10), get=get)] == ["COMPLETE", "INCOMPLETE"]
+    top = ["A", "B", "C"]
+    app = _page(monkeypatch, today=dt.date(2027, 6, 10), reports=[report("2026-11-30", top), incomplete],
+                token="test-only")
+    assert not app.exception and not app.error and list(app.dataframe[0].value["symbol"]) == top
 
 
 def test_published_reports_use_requests_by_default(monkeypatch):
