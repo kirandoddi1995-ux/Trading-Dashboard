@@ -1,0 +1,47 @@
+name: NSE industries (research data)
+
+# nse_industry.py refresh: NSE's NIFTY 500 constituent file -> nse_industries.json (symbol -> NSE industry
+# and ISIN), used by the top-10 diversifier's sector cap and the swing radar's stock list. Reads only NSE's
+# public list: no secrets, no database, no orders. The refreshed file is printed and kept as an artifact;
+# it is committed by a reviewed change (as the momentum lists are). Monthly on the 3rd, 08:30 IST (outside
+# the momentum list's 08:00 / 08:15 runs and the 10:07 / 14:37 scans); also on a pull request that changes
+# the parser, so a parser change is checked against NSE's real file before it merges.
+on:
+  schedule:
+    - cron: '0 3 3 * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - nse_industry.py
+      - .github/workflows/nse-industries.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nse-industries-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Fetch NSE's NIFTY 500 list and write the snapshot (prints what changed against the committed file)
+        run: python nse_industry.py refresh --out nse_industries.json
+      - name: Print the snapshot and its sha256 (for reviewers who cannot download artifacts)
+        run: sha256sum nse_industries.json && cat nse_industries.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nse-industries
+          path: nse_industries.json
+          if-no-files-found: error
+          retention-days: 90
