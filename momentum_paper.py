@@ -87,8 +87,10 @@ def reviews_until(today: dt.date) -> list[dt.date]:
 
 def published_reports(today: dt.date, *, get: Callable[..., Any] | None = None) -> list[dict[str, Any]]:
     """The frozen reports committed on main (REPORTS_URL) for every review cut-off before `today`, in cut-off order.
-    A cut-off with no file yet (HTTP 404) is left out, as a file missing from the folder is; any other answer, an
-    oversized or unreadable body, or a file that holds another cut-off's report raises (the page fails closed)."""
+    A cut-off with no file yet (HTTP 404) is left out, as a file missing from the folder is, except the first review,
+    which is on main: its 404 means the source is gone (repository private, folder moved, branch renamed) and raises,
+    as any other answer, a redirect, an oversized or unreadable body, or another cut-off's report does (the page
+    fails closed)."""
     import json
 
     import requests
@@ -96,8 +98,8 @@ def published_reports(today: dt.date, *, get: Callable[..., Any] | None = None) 
     reports = []
     for cutoff in reviews_until(today):
         url = REPORTS_URL.format(cutoff=cutoff.isoformat())
-        response = get(url, timeout=(5, 20))
-        if response.status_code == 404:
+        response = get(url, timeout=(5, 20), allow_redirects=False)
+        if response.status_code == 404 and cutoff != ml.FIRST_REVIEW:
             continue
         if response.status_code != 200:
             raise RuntimeError(f"{cutoff} list: HTTP {response.status_code}")
@@ -106,6 +108,11 @@ def published_reports(today: dt.date, *, get: Callable[..., Any] | None = None) 
         report = json.loads(response.content)
         if not isinstance(report, dict) or report.get("cutoff") != cutoff.isoformat():
             raise ValueError(f"{cutoff} list: the file holds another cut-off's report")
+        section = report.get("variant_A")
+        if not (isinstance(report.get("ranked"), int) and isinstance(report.get("jump_guarded"), list)
+                and isinstance(report.get("members_list"), list) and isinstance(section, dict)
+                and isinstance(section.get("top"), list) and isinstance(section.get("rows"), list)):
+            raise ValueError(f"{cutoff} list: not a rank report (fields the page reads are missing)")
         reports.append(report)
     return reports
 

@@ -7,4 +7,5 @@ old one kept in `f1_history`). Committed through a reviewed change; never edited
 
 The live app's Momentum List page (deployed from the `release` branch) reads these files from this folder on
 `main` (momentum_paper.REPORTS_URL, raw.githubusercontent.com, cached 1 h): a merge to main shows on the page within
-about an hour. Moving or renaming this folder, or making the repository private, breaks the page (it fails closed).
+about an hour. A later review's file missing = "not committed yet"; the first review's file missing (folder
+moved or renamed, branch renamed, repository private) is an error on the page. Keep this folder and its name.

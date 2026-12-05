@@ -607,8 +607,9 @@ def _github(answers: dict[str, _Body]):
     """get(url, timeout) answering by cut-off (404 when not listed); returns (get, urls seen)."""
     seen = []
 
-    def get(url, timeout):
+    def get(url, timeout, allow_redirects):
         """Record the request; answer for its cut-off."""
+        assert allow_redirects is False
         seen.append((url, timeout))
         return answers.get(url.rsplit("/", 1)[1].removesuffix(".json"), _Body(404))
     return get, seen
@@ -621,7 +622,7 @@ def _json(value) -> bytes:
 
 
 def test_published_reports_read_every_cut_off_before_today_from_main_and_skip_missing_files():
-    """The lists come from main's momentum_lists folder; a cut-off without a file yet is left out."""
+    """The lists come from main's momentum_lists folder; a later cut-off without a file yet is left out."""
     first, second = report("2026-11-30", ["A"]), report("2027-11-30", ["B"])
     get, seen = _github({"2026-11-30": _Body(200, _json(first)), "2027-11-30": _Body(200, _json(second))})
     assert paper.published_reports(dt.date(2028, 1, 1), get=get) == [first, second]
@@ -635,16 +636,40 @@ def test_published_reports_read_every_cut_off_before_today_from_main_and_skip_mi
 
 
 @pytest.mark.parametrize("body, text", [
-    (_Body(500), "HTTP 500"), (_Body(403), "HTTP 403"), (_Body(200, b"{not json"), "Expecting"),
+    (_Body(404), "HTTP 404"), (_Body(301), "HTTP 301"), (_Body(500), "HTTP 500"), (_Body(403), "HTTP 403"),
+    (_Body(200, b"{not json"), "Expecting"),
     (_Body(200, _json(["2026-11-30"])), "another cut-off"), (_Body(200, _json({"cutoff": "2027-05-31"})), "another"),
     (_Body(200, b" " * (paper.MAX_REPORT_BYTES + 1)), "bytes, over")])
 def test_published_reports_fail_closed_on_any_other_answer(body, text):
-    """An error answer, an unreadable or oversized body, or another cut-off's report raises."""
+    """An error answer, a redirect, an unreadable or oversized body, or another cut-off's report raises; so does a
+    404 for the first review, whose file is on main (all 404 = repository private, folder moved: not 'no list')."""
     get, _ = _github({"2026-11-30": body})
     with pytest.raises(Exception, match=text):
         paper.published_reports(dt.date(2027, 1, 1), get=get)
+    if body.status_code != 404:   # a later review's file: only 404 means "not committed yet"
+        get, _ = _github({"2026-11-30": _Body(200, _json(report("2026-11-30", ["A"]))), "2027-05-31": body})
+        with pytest.raises(Exception):
+            paper.published_reports(dt.date(2027, 6, 1), get=get)
     get, _ = _github({"2026-11-30": _Body(200, b" " * (paper.MAX_REPORT_BYTES - 2) + b"{}")})
     with pytest.raises(ValueError, match="another"):   # at the size limit: read, then checked
+        paper.published_reports(dt.date(2027, 1, 1), get=get)
+
+
+@pytest.mark.parametrize("path, value", [
+    (("ranked",), None), (("ranked",), "180"), (("jump_guarded",), None), (("jump_guarded",), {}),
+    (("members_list",), None), (("members_list",), {}), (("variant_A",), None), (("variant_A",), []),
+    (("variant_A", "top"), None), (("variant_A", "top"), "A"), (("variant_A", "rows"), None),
+    (("variant_A", "rows"), {})])
+def test_published_reports_refuse_a_file_that_is_not_a_rank_report(path, value):
+    """Each field the page reads unguarded must be there with the right shape (missing = None here)."""
+    broken = report("2026-11-30", ["A"])
+    holder = broken if len(path) == 1 else broken[path[0]]
+    if value is None:
+        del holder[path[-1]]
+    else:
+        holder[path[-1]] = value
+    get, _ = _github({"2026-11-30": _Body(200, _json(broken))})
+    with pytest.raises(ValueError, match="not a rank report"):
         paper.published_reports(dt.date(2027, 1, 1), get=get)
 
 
@@ -742,6 +767,15 @@ def test_the_page_fails_closed_when_the_lists_cannot_be_read(monkeypatch):
     app = _page(monkeypatch, today=dt.date(2027, 2, 10))
     assert not app.exception and not app.dataframe and not app.info and len(app.error) == 1
     assert app.error[0].value == "The frozen lists could not be read from the repository's main branch (RuntimeError)."
+
+
+def test_the_page_fails_closed_when_a_report_breaks_the_review_reading(monkeypatch):
+    """A report that review_events cannot read shows the controlled error, not a traceback."""
+    broken = report("2026-11-30", ["A", "B", "C"])
+    broken["variant_A"]["f1"] = {"overlap": 30}   # no "pass"
+    app = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=[broken], token="test-only")
+    assert not app.exception and not app.dataframe and len(app.error) == 1
+    assert app.error[0].value.endswith("main branch (KeyError).")
 
 
 def test_the_page_waits_until_a_list_passes_its_check(monkeypatch):

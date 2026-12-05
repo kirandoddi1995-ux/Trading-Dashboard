@@ -76,11 +76,11 @@ st.caption("NSE's Nifty200 Momentum 30 method, rebuilt at each NSE review. Resea
 today = ml._today()
 try:
     reports = _reports(today.isoformat())
+    reviews = paper.review_events(reports, today)   # inside: a malformed report fails closed too
 except Exception as exc:
     LOGGER.warning("momentum page: frozen lists unreadable (%s)", type(exc).__name__)
     st.error(f"The frozen lists could not be read from the repository's main branch ({type(exc).__name__}).")
     st.stop()
-reviews = paper.review_events(reports, today)
 for frozen in reports:   # by cut-off: a replaced PASS may now be a FAIL (or the only review)
     if frozen.get("f1_history") or frozen.get("f1_confirmed", {}).get("same_list") is False:
         st.warning(f"The {frozen['cutoff']} review's check was redone on {frozen.get('f1_run')} with a different "
