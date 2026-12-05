@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+import company_news
 import intraday_drift
 import momentum_paper as paper
 import nse_industry
@@ -155,10 +156,10 @@ def test_run_command_needs_the_token(monkeypatch, tmp_path):
 # --- radar and its page ---------------------------------------------------------------------------------------
 
 PAGE = Path(__file__).resolve().parents[1] / "pages" / "Swing_Radar.py"
-MEMBERS = {"FORM": {"industry": "Capital Goods", "isin": "INE000000011"},
-           "FIRE": {"industry": "Power", "isin": "INE000000022"},
-           "NONE": {"industry": "Healthcare", "isin": "INE000000033"},
-           "GONE": {"industry": "Realty", "isin": "INE000000044"}}
+MEMBERS = {"FORM": {"industry": "Capital Goods", "isin": "INE000000011", "name": "Form Ltd"},
+           "FIRE": {"industry": "Power", "isin": "INE000000022", "name": "Fire Ltd"},
+           "NONE": {"industry": "Healthcare", "isin": "INE000000033", "name": "None Ltd"},
+           "GONE": {"industry": "Realty", "isin": "INE000000044", "name": "Gone Ltd"}}
 
 
 def _loader(key):
@@ -214,6 +215,7 @@ def _radar_page(monkeypatch, *, members, token, click):
     monkeypatch.setattr(nse_industry, "members", lambda path=None: members)
     monkeypatch.setattr(paper, "upstox_loader", lambda token, today, days: _loader)
     monkeypatch.setattr(setups, "in_scan_window", lambda now: False)
+    monkeypatch.setattr(company_news, "headlines", lambda client, company, symbol, now: NEWS.get(symbol, {"unavailable": "HTTPError"}))
     for name in ("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     if token:
@@ -229,16 +231,80 @@ def _radar_page(monkeypatch, *, members, token, click):
 
 
 def test_radar_page_states(monkeypatch):
-    """No snapshot: says so. No token: says so. Scan: NIFTY gate, both tables and the failed stock."""
+    """No snapshot: says so. No token: says so. Scan: NIFTY gate, both tables, the failed stock, headlines."""
     empty = _radar_page(monkeypatch, members={}, token="t", click=False)
     assert not empty.exception and "nse_industries.json is not committed yet" in empty.info[0].value
     tokenless = _radar_page(monkeypatch, members=MEMBERS, token="", click=False)
     assert not tokenless.exception and "token is not configured" in tokenless.warning[0].value
     scanned = _radar_page(monkeypatch, members=MEMBERS, token="test-only", click=True)
     assert not scanned.exception
-    assert scanned.metric[0].value == "Yes" and len(scanned.dataframe) == 2
+    assert scanned.metric[0].value == "Yes" and len(scanned.dataframe) == 3
     assert "FIRE" in scanned.dataframe[0].value.to_string() and "FORM" in scanned.dataframe[1].value.to_string()
     assert "GONE (RuntimeError)" in scanned.warning[0].value
+    # headlines for the first pick (FIRE): its flag and table; the tables survive the selectbox rerun
+    assert scanned.selectbox[0].options == ["FIRE", "FORM"]
+    assert scanned.warning[1].value == "Flags: RECENT_RESULTS" and "Q2 profit up" in scanned.dataframe[2].value.to_string()
+    switched = scanned.selectbox[0].select("FORM").run()
+    assert not switched.exception and len(switched.dataframe) == 2
+    assert "Headlines are unavailable right now (HTTPError)" in switched.warning[1].value
+
+
+NOW = dt.datetime(2026, 12, 6, 6, 0, tzinfo=dt.timezone.utc)
+NEWS = {"FIRE": {"items": [{"time": NOW, "title": "Q2 profit up", "source": "X", "link": "", "tag": "RESULTS"}],
+                 "flags": ["RECENT_RESULTS"]}}
+RSS = """<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title>Acme Q2 profit jumps 30% - Paper</title><source>Paper</source><link>l1</link><pubDate>Sat, 05 Dec 2026 10:00:00 GMT</pubDate></item>
+<item><title>Acme Q2 profit jumps 30% - Wire</title><source>Wire</source><link>l2</link><pubDate>Sat, 05 Dec 2026 09:00:00 GMT</pubDate></item>
+<item><title>SEBI order on Acme - Wire</title><source>Wire</source><link>l3</link><pubDate>Mon, 30 Nov 2026 09:00:00 GMT</pubDate></item>
+<item><title>Acme opens new plant - Wire</title><source>Wire</source><link>l4</link><pubDate>Tue, 01 Sep 2026 09:00:00 GMT</pubDate></item>
+<item><title>No date - Wire</title><source>Wire</source><link>l5</link><pubDate>bad</pubDate></item>
+</channel></rss>"""
+
+
+def test_news_parse_tags_dedupes_and_flags():
+    """Source suffix stripped, near-duplicates and old or undated items dropped, newest first; a results
+    headline inside 3 days flags, a policy one outside 3 days does not."""
+    items = company_news.parse(RSS, NOW)
+    assert [i["title"] for i in items] == ["Acme Q2 profit jumps 30%", "SEBI order on Acme"]
+    assert [i["tag"] for i in items] == ["RESULTS", "POLICY"]
+    assert company_news.flags(items, NOW) == ["RECENT_RESULTS"]
+    with pytest.raises(ValueError):
+        company_news.parse("<html><body>blocked</body></html>", NOW)
+
+
+def test_news_url_uses_the_short_name_or_symbol():
+    """Suffixes like Limited are dropped from the quoted name; the symbol is an alternative."""
+    link = company_news.url("Acme Industries Limited", "ACME")
+    assert "%22Acme%22%20OR%20ACME%20when%3A30d" in link and link.startswith("https://news.google.com/rss/search?q=")
+
+
+class _NewsResponse:
+    """A requests-like response with fixed text and status."""
+
+    def __init__(self, text, status=200):
+        self.text, self.status = text, status
+
+    def raise_for_status(self):
+        if self.status != 200:
+            raise RuntimeError(f"HTTP {self.status}")
+
+
+class _NewsClient:
+    """A requests-like session returning one response."""
+
+    def __init__(self, response):
+        self.response = response
+
+    def get(self, link, timeout):
+        return self.response
+
+
+def test_headlines_fail_closed():
+    """A good feed gives items and flags; an HTTP error or a block page is 'unavailable', never 'no flag'."""
+    ok = company_news.headlines(_NewsClient(_NewsResponse(RSS)), "Acme Ltd", "ACME", NOW)
+    assert ok["flags"] == ["RECENT_RESULTS"] and len(ok["items"]) == 2
+    assert company_news.headlines(_NewsClient(_NewsResponse("", 503)), "Acme", "ACME", NOW) == {"unavailable": "RuntimeError"}
+    assert "unavailable" in company_news.headlines(_NewsClient(_NewsResponse("<html/>")), "Acme", "ACME", NOW)
 
 
 # --- intraday drift --------------------------------------------------------------------------------------------

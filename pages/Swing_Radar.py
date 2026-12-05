@@ -17,6 +17,7 @@ import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
+import company_news  # noqa: E402
 import momentum_paper as paper  # noqa: E402
 import nse_industry  # noqa: E402
 import swing_setups as setups  # noqa: E402
@@ -49,6 +50,13 @@ def _scan(today_iso: str, _token_value: str) -> dict:
     return result
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _news(symbol: str, company: str, quarter_hour: str) -> dict:
+    """One stock's tagged headlines, cached for 15 minutes."""
+    import requests
+    return company_news.headlines(requests.Session(), company, symbol, dt.datetime.now(dt.timezone.utc))
+
+
 st.title("Swing radar (research)")
 st.caption("VCP tightening break (market-lab's swing setup, pre-registered 6 Dec 2026). NOT validated: our replay "
            "decides. Research display only: no orders, no Buy label.")
@@ -62,8 +70,9 @@ elif not token:
     st.warning("The Upstox token is not configured on the server: prices are unavailable.")
 elif setups.in_scan_window(now):
     st.info("The live scan is running (10:07 / 14:37 IST) and shares the Upstox quota: try again after it.")
-elif st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} price requests, a few minutes; "
-               "cached for 6 hours)"):
+elif (st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} price requests, a few minutes; "
+                "cached for 6 hours)") or st.session_state.get("radar_day") == now.date().isoformat()):
+    st.session_state["radar_day"] = now.date().isoformat()   # keep the tables when another widget reruns the page
     with st.spinner("Reading daily prices..."):
         try:
             result = _scan(now.date().isoformat(), token)
@@ -82,3 +91,17 @@ elif st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} pric
     if result["failed"]:
         st.warning(f"Prices could not be read for {len(result['failed'])} stocks: "
                    + ", ".join(f"{s} ({e})" for s, e in result["failed"][:20]))
+    picks = [r["symbol"] for r in result["triggered"] + result["forming"]]
+    if picks:
+        st.subheader("Headlines: reasons not to enter")
+        st.caption("Google News, last 30 days, tagged by keywords (they miss and mislabel some). A results or "
+                   "policy headline in the last 3 days is flagged: the price may still be settling. Results "
+                   "dates and quarterly numbers are not shown (no licensed source for them yet).")
+        pick = st.selectbox("Stock", picks)
+        news = _news(pick, members[pick]["name"], now.strftime("%Y-%m-%d %H") + str(now.minute // 15))
+        if "unavailable" in news:
+            st.warning(f"Headlines are unavailable right now ({news['unavailable']}): no flag can be shown.")
+        else:
+            if news["flags"]:
+                st.warning("Flags: " + ", ".join(news["flags"]))
+            st.dataframe(pd.DataFrame(news["items"]), hide_index=True, use_container_width=True)
