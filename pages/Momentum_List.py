@@ -167,12 +167,24 @@ except Exception as exc:
 if result["status"] != "RUNNING":
     st.info(result["reason"])
     st.stop()
+try:   # the comparison line (pre-registered 6 Dec 2026): descriptive only, its failure hides only itself
+    longer = lambda key: _bars(key, days + paper.REGIME_DAYS, today.isoformat(), token)  # noqa: E731
+    gated = paper.simulate(reviews, load, paper.nifty_sessions(load, today), capital=float(capital),
+                           brokerage=float(brokerage), slippage=float(slippage), dp_charge=float(dp_charge),
+                           regime=paper.nifty_regime(longer))
+except Exception as exc:
+    LOGGER.warning("momentum page: comparison line failed (%s)", type(exc).__name__)
+    gated = None
 
 for switch in result["next_switches"]:     # two only when one close settles both (the later review wins)
     target = f"the {switch['list']} list" if switch["list"] else "cash"
     st.info(f"The paper portfolio switches to {target} at the first close after {switch['after']}.")
 nav = pd.DataFrame(result["nav"]).set_index("date")
 nav.index = pd.to_datetime(nav.index)
+if gated is not None:     # NOT_STARTED: it has held cash throughout
+    gated_nav = (pd.Series({pd.Timestamp(r["date"]): r["portfolio"] for r in gated["nav"]})
+                 if gated["status"] == "RUNNING" else pd.Series(float(capital), index=nav.index))
+    nav["gated"] = gated_nav.reindex(nav.index).ffill().fillna(float(capital))
 last = nav.iloc[-1]
 a, b, c, d = st.columns(4)
 a.metric("Value", f"₹{result['value']:,.0f}", f"{result['value'] / capital - 1:+.2%}")
@@ -190,8 +202,15 @@ st.caption(f"Bought at the close of {result['start_session']}; last price {resul
            "both benchmarks; before income tax on gains. The official monthly record (PREREG4 F2) re-weights "
            "every month, so its numbers differ. A share split that changes the ISIN is booked as a sale and a "
            "purchase at the next review (small extra cost).")
+if gated is None:
+    st.caption("Comparison line unavailable (NIFTY's longer history could not be read).")
+else:
+    st.caption(f"Comparison (pre-registered 6 Dec 2026, not the PREREG4 measure): the same lists held only while "
+               f"NIFTY 50 closes above its 200-day average, checked at each switch and each month's first close: "
+               f"₹{nav['gated'].iloc[-1]:,.0f} ({nav['gated'].iloc[-1] / capital - 1:+.2%}).")
 st.line_chart(nav.rename(columns={"portfolio": "Paper portfolio", "nifty200": "Nifty 200",
-                                  "official_index": "NSE momentum index"}))
+                                  "official_index": "NSE momentum index",
+                                  "gated": "Same lists, only while NIFTY > 200-day average"}))
 last_trade = max((t["date"] for t in result["trades"]), default="")
 for item in result["notes"]:
     if item["date"] >= last_trade:       # the latest trade day's notes; older ones are in the expander below
