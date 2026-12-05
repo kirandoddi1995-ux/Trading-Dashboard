@@ -20,9 +20,10 @@ COSTS = {"brokerage": 20.0, "slippage": 0.0005, "dp_charge": 20.0}
 
 
 def report(cutoff: str, top: list[str], f1: bool | None = True, members: dict[str, str] | None = None,
-           checked: str = "", basis: str = "constituents") -> dict:
+           checked: str = "", basis: str = "announcement") -> dict:
     """A frozen rank report as momentum_list writes it (only the fields the paper portfolio reads). F1 runs on
-    `checked` (default C + 30 days, so the switch is at the next close: 31 Dec / 1 Jul in this fixture)."""
+    `checked` (default C + 30 days, so the switch is at the next close: 31 Dec / 1 Jul in this fixture), from NSE's
+    announcement by default: a constituent-file F1 can run only from C + 31 days (momentum_list.F1_WAIT_DAYS)."""
     section = {"top": top, "rows": [{"symbol": s, "score": 2.0, "r6": 0.1, "r12": 0.2, "sigma": 0.3}
                                     for s in top], "rank": {s: i + 1 for i, s in enumerate(top)}, "next": []}
     if f1 is not None:
@@ -453,6 +454,72 @@ def test_a_jump_while_held_is_flagged_but_not_one_before_the_purchase():
                    prices=prices)["jumps"] == []
 
 
+def test_a_jump_stays_flagged_after_the_position_is_sold():
+    """The move is in the history and in the sale: selling the stock does not drop its warning."""
+    jump = flat()
+    jump[jump.index >= pd.Timestamp("2027-01-12")] = 50.0
+    result = run([report("2026-11-30", ["A", "B"]), report("2027-05-31", ["C", "D"])], dt.date(2027, 7, 20),
+                 capital=200_000, prices={"NSE_EQ|A": jump})
+    assert {t["symbol"] for t in result["trades"] if t["side"] == "SELL"} == {"A", "B"}
+    assert result["jumps"] == [{"symbol": "A", "date": "2027-01-12", "move": -0.5}]
+    later = flat()
+    later[later.index >= pd.Timestamp("2027-07-12")] = 50.0     # after A was sold: not its holding period
+    assert run([report("2026-11-30", ["A", "B"]), report("2027-05-31", ["C", "D"])], dt.date(2027, 7, 20),
+               capital=200_000, prices={"NSE_EQ|A": later})["jumps"] == []
+
+
+def test_the_band_compares_rupees_so_a_dear_stock_within_it_is_not_traded():
+    """2 shares of a 53,000 stock (106,000) against a ~102,800 equal share: 3% off, within 5%, kept. Whole-share
+    sizing alone would say 1 share and sell half the position."""
+    dear = flat(49_000.0)
+    dear[dear.index >= pd.Timestamp("2027-07-01")] = 53_000.0
+    result = run([report("2026-11-30", ["A", "B"]), report("2027-05-31", ["A", "C"])], dt.date(2027, 7, 5),
+                 capital=200_000, prices={"NSE_EQ|A": dear})
+    assert [(t["symbol"], t["side"], t["shares"]) for t in result["trades"] if t["symbol"] == "A"] == [("A", "BUY", 2)]
+    far = flat(49_000.0)
+    far[far.index >= pd.Timestamp("2027-07-01")] = 60_000.0      # 120,000 against ~110,700: outside, trimmed
+    result = run([report("2026-11-30", ["A", "B"]), report("2027-05-31", ["A", "C"])], dt.date(2027, 7, 5),
+                 capital=200_000, prices={"NSE_EQ|A": far})
+    assert ("A", "SELL", 1) in [(t["symbol"], t["side"], t["shares"]) for t in result["trades"]]
+
+
+def test_a_sale_costing_more_than_it_brings_is_paid_from_the_other_sales():
+    """Cash ~1.40 after buying; A collapses to 0.10 (its sale costs ~43): B's sale goes first, nothing fails.
+    With nothing else to sell, the deficit is refused (cash never goes negative)."""
+    buy = 16_615.0 + paper.order_cost(16_615.0, "BUY", brokerage=20.0, slippage=0.0005)
+    crash = flat(16_615.0)
+    crash[crash.index >= pd.Timestamp("2027-06-01")] = 0.10
+    prices = {"NSE_EQ|A": crash, "NSE_EQ|B": flat(16_615.0)}
+    result = run([report("2026-11-30", ["A", "B"]), report("2027-05-31", ["C"])], dt.date(2027, 7, 5),
+                 capital=2 * buy + 1.40, prices=prices)
+    sales = [(t["symbol"], t["date"]) for t in result["trades"] if t["side"] == "SELL"]
+    assert sales == [("B", "2027-07-01"), ("A", "2027-07-01")] and result["cash"] >= 0
+    with pytest.raises(AssertionError, match="cash went negative"):
+        run([report("2026-11-30", ["A"]), report("2027-05-31", ["C"])], dt.date(2027, 7, 5),
+            capital=buy + 1.40, prices=prices)
+
+
+@pytest.mark.parametrize("checked, basis, ok", [
+    ("2026-12-30", "constituents", False), ("2026-12-31", "constituents", True),
+    ("2026-11-30", "announcement", False), ("2026-12-01", "announcement", True),
+    ("2027-05-31", "announcement", True), ("2027-06-01", "announcement", False),
+    ("2027-06-01", "constituents", False), ("2026-12-11", None, False), ("2026-12-11", "other", False),
+    ("not a date", "announcement", False), ("", "announcement", False), ("2027-01-06", "announcement", False)])
+def test_a_report_with_an_f1_day_the_run_cannot_write_is_refused(checked, basis, ok):
+    """From NSE's announcement from C + 1, from its file from C + 31, always before C + 183 and not after today
+    (5 Jan 2027 here): anything else is a hand-edited file and must not move the paper switch."""
+    frozen = report("2026-11-30", ["A"], checked=checked or "x")
+    frozen["official"]["basis"] = basis
+    if not checked:
+        del frozen["f1_run"]
+    today = dt.date(2027, 6, 2) if checked.startswith("2027-0") and checked != "2027-01-06" else dt.date(2027, 1, 5)
+    if ok:
+        assert paper.review_events([frozen], today)[0]["after"] == dt.date.fromisoformat(checked)
+    else:
+        with pytest.raises(ValueError, match="is not one the F1 run can write"):
+            paper.review_events([frozen], today)
+
+
 def test_a_benchmark_without_a_close_on_the_start_day_is_left_out():
     """The benchmark base must be the start day's close; otherwise that benchmark is not shown."""
     result = run([report("2026-11-30", ["A", "B"])], dt.date(2027, 1, 20), capital=200_000,
@@ -794,6 +861,14 @@ def test_the_page_fails_closed_when_a_report_breaks_the_review_reading(monkeypat
     assert app.error[0].value.endswith("main branch (KeyError).")
 
 
+def test_the_page_fails_closed_on_an_impossible_f1_day(monkeypatch):
+    """A constituent-file check dated before C + 31 (hand-edited on main): the controlled error, no portfolio."""
+    early = report("2026-11-30", ["A", "B", "C"], checked="2026-12-30", basis="constituents")
+    app = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=[early], token="test-only")
+    assert not app.exception and not app.dataframe and len(app.error) == 1
+    assert app.error[0].value.endswith("main branch (ValueError).")
+
+
 def test_the_page_waits_until_a_list_passes_its_check(monkeypatch):
     """Before a list passes F1 the page shows only the reason, no list, no table."""
     before = _page(monkeypatch, today=dt.date(2026, 11, 30), reports=[])
@@ -808,12 +883,13 @@ def test_the_page_waits_until_a_list_passes_its_check(monkeypatch):
 def test_the_page_shows_the_list_and_the_paper_portfolio(monkeypatch):
     """With a passed list and prices: the top list, the value metric and tables; no token = a warning."""
     top = ["A", "B", "C"]
-    app = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=[report("2026-11-30", top)], token="test-only")
+    from_file = report("2026-11-30", top, checked="2026-12-31", basis="constituents")
+    app = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=[from_file], token="test-only")
     assert not app.exception and not app.error
     assert list(app.dataframe[0].value["symbol"]) == top
     assert app.metric[0].label == "Value" and len(app.dataframe) >= 2
     assert app.number_input[0].value == 2_000_000
-    assert any("checked 2026-12-30. Ranked" in c.value for c in app.caption)
+    assert any("checked 2026-12-31. Ranked" in c.value for c in app.caption)
     no_token = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=[report("2026-11-30", top)])
     assert any("token is not configured" in w.value for w in no_token.warning)
 
