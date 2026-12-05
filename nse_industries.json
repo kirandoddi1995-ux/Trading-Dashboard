@@ -1,0 +1,2007 @@
+{
+ "source": "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
+ "fetched": "2026-12-05",
+ "members": 500,
+ "industries": {
+  "360ONE": {
+   "industry": "Financial Services",
+   "isin": "INE466L01038"
+  },
+  "AADHARHFC": {
+   "industry": "Financial Services",
+   "isin": "INE883F01010"
+  },
+  "AARTIIND": {
+   "industry": "Chemicals",
+   "isin": "INE769A01020"
+  },
+  "AAVAS": {
+   "industry": "Financial Services",
+   "isin": "INE216P01012"
+  },
+  "ABB": {
+   "industry": "Capital Goods",
+   "isin": "INE117A01022"
+  },
+  "ABBOTINDIA": {
+   "industry": "Healthcare",
+   "isin": "INE358A01014"
+  },
+  "ABCAPITAL": {
+   "industry": "Financial Services",
+   "isin": "INE674K01013"
+  },
+  "ABDL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE552Z01027"
+  },
+  "ABREL": {
+   "industry": "Realty",
+   "isin": "INE055A01016"
+  },
+  "ABSLAMC": {
+   "industry": "Financial Services",
+   "isin": "INE404A01024"
+  },
+  "ACC": {
+   "industry": "Construction Materials",
+   "isin": "INE012A01025"
+  },
+  "ACE": {
+   "industry": "Capital Goods",
+   "isin": "INE731H01025"
+  },
+  "ACMESOLAR": {
+   "industry": "Power",
+   "isin": "INE622W01025"
+  },
+  "ACUTAAS": {
+   "industry": "Healthcare",
+   "isin": "INE00FF01025"
+  },
+  "ADANIENSOL": {
+   "industry": "Power",
+   "isin": "INE931S01010"
+  },
+  "ADANIENT": {
+   "industry": "Metals & Mining",
+   "isin": "INE423A01024"
+  },
+  "ADANIGREEN": {
+   "industry": "Power",
+   "isin": "INE364U01010"
+  },
+  "ADANIPORTS": {
+   "industry": "Services",
+   "isin": "INE742F01042"
+  },
+  "ADANIPOWER": {
+   "industry": "Power",
+   "isin": "INE814H01029"
+  },
+  "AEGISLOG": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE208C01025"
+  },
+  "AEGISVOPAK": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE0INX01018"
+  },
+  "AETHER": {
+   "industry": "Chemicals",
+   "isin": "INE0BWX01014"
+  },
+  "AFCONS": {
+   "industry": "Construction",
+   "isin": "INE101I01011"
+  },
+  "AFFLE": {
+   "industry": "Information Technology",
+   "isin": "INE00WC01027"
+  },
+  "AIAENG": {
+   "industry": "Capital Goods",
+   "isin": "INE212H01026"
+  },
+  "AIIL": {
+   "industry": "Financial Services",
+   "isin": "INE206F01022"
+  },
+  "AJANTPHARM": {
+   "industry": "Healthcare",
+   "isin": "INE031B01049"
+  },
+  "ALKEM": {
+   "industry": "Healthcare",
+   "isin": "INE540L01014"
+  },
+  "AMBER": {
+   "industry": "Consumer Durables",
+   "isin": "INE371P01015"
+  },
+  "AMBUJACEM": {
+   "industry": "Construction Materials",
+   "isin": "INE079A01024"
+  },
+  "ANANDRATHI": {
+   "industry": "Financial Services",
+   "isin": "INE463V01026"
+  },
+  "ANANTRAJ": {
+   "industry": "Realty",
+   "isin": "INE242C01024"
+  },
+  "ANGELONE": {
+   "industry": "Financial Services",
+   "isin": "INE732I01021"
+  },
+  "ANTHEM": {
+   "industry": "Healthcare",
+   "isin": "INE0CZ201020"
+  },
+  "ANURAS": {
+   "industry": "Chemicals",
+   "isin": "INE930P01018"
+  },
+  "APARINDS": {
+   "industry": "Capital Goods",
+   "isin": "INE372A01015"
+  },
+  "APLAPOLLO": {
+   "industry": "Capital Goods",
+   "isin": "INE702C01027"
+  },
+  "APOLLOHOSP": {
+   "industry": "Healthcare",
+   "isin": "INE437A01024"
+  },
+  "APOLLOTYRE": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE438A01022"
+  },
+  "APTUS": {
+   "industry": "Financial Services",
+   "isin": "INE852O01025"
+  },
+  "ARE&M": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE885A01032"
+  },
+  "ASAHIINDIA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE439A01020"
+  },
+  "ASHOKLEY": {
+   "industry": "Capital Goods",
+   "isin": "INE208A01029"
+  },
+  "ASIANPAINT": {
+   "industry": "Consumer Durables",
+   "isin": "INE021A01026"
+  },
+  "ASTERDM": {
+   "industry": "Healthcare",
+   "isin": "INE914M01019"
+  },
+  "ASTRAL": {
+   "industry": "Capital Goods",
+   "isin": "INE006I01046"
+  },
+  "ATGL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE399L01023"
+  },
+  "ATHERENERG": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE0LEZ01016"
+  },
+  "ATUL": {
+   "industry": "Chemicals",
+   "isin": "INE100A01010"
+  },
+  "AUBANK": {
+   "industry": "Financial Services",
+   "isin": "INE949L01017"
+  },
+  "AUROPHARMA": {
+   "industry": "Healthcare",
+   "isin": "INE406A01037"
+  },
+  "AVANTIFEED": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE871C01038"
+  },
+  "AWL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE699H01024"
+  },
+  "AXISBANK": {
+   "industry": "Financial Services",
+   "isin": "INE238A01034"
+  },
+  "AZAD": {
+   "industry": "Capital Goods",
+   "isin": "INE02IJ01035"
+  },
+  "BAGMANE": {
+   "industry": "Realty",
+   "isin": "INE2OVN25015"
+  },
+  "BAJAJ-AUTO": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE917I01010"
+  },
+  "BAJAJFINSV": {
+   "industry": "Financial Services",
+   "isin": "INE918I01026"
+  },
+  "BAJAJHFL": {
+   "industry": "Financial Services",
+   "isin": "INE377Y01014"
+  },
+  "BAJAJHLDNG": {
+   "industry": "Financial Services",
+   "isin": "INE118A01012"
+  },
+  "BAJFINANCE": {
+   "industry": "Financial Services",
+   "isin": "INE296A01032"
+  },
+  "BALKRISIND": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE787D01026"
+  },
+  "BALRAMCHIN": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE119A01028"
+  },
+  "BANDHANBNK": {
+   "industry": "Financial Services",
+   "isin": "INE545U01014"
+  },
+  "BANKBARODA": {
+   "industry": "Financial Services",
+   "isin": "INE028A01039"
+  },
+  "BANKINDIA": {
+   "industry": "Financial Services",
+   "isin": "INE084A01016"
+  },
+  "BATAINDIA": {
+   "industry": "Consumer Durables",
+   "isin": "INE176A01028"
+  },
+  "BBOX": {
+   "industry": "Information Technology",
+   "isin": "INE676A01027"
+  },
+  "BDL": {
+   "industry": "Capital Goods",
+   "isin": "INE171Z01026"
+  },
+  "BEL": {
+   "industry": "Capital Goods",
+   "isin": "INE263A01024"
+  },
+  "BELRISE": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE894V01022"
+  },
+  "BEML": {
+   "industry": "Capital Goods",
+   "isin": "INE258A01024"
+  },
+  "BERGEPAINT": {
+   "industry": "Consumer Durables",
+   "isin": "INE463A01038"
+  },
+  "BHARATCOAL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE05XR01022"
+  },
+  "BHARATFORG": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE465A01025"
+  },
+  "BHARTIARTL": {
+   "industry": "Telecommunication",
+   "isin": "INE397D01024"
+  },
+  "BHARTIHEXA": {
+   "industry": "Telecommunication",
+   "isin": "INE343G01021"
+  },
+  "BHEL": {
+   "industry": "Capital Goods",
+   "isin": "INE257A01026"
+  },
+  "BIOCON": {
+   "industry": "Healthcare",
+   "isin": "INE376G01013"
+  },
+  "BIRET": {
+   "industry": "Realty",
+   "isin": "INE0FDU25010"
+  },
+  "BLS": {
+   "industry": "Consumer Services",
+   "isin": "INE153T01027"
+  },
+  "BLUESTARCO": {
+   "industry": "Consumer Durables",
+   "isin": "INE472A01039"
+  },
+  "BOSCHLTD": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE323A01026"
+  },
+  "BPCL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE029A01011"
+  },
+  "BRIGADE": {
+   "industry": "Realty",
+   "isin": "INE791I01019"
+  },
+  "BRITANNIA": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE216A01030"
+  },
+  "BSE": {
+   "industry": "Financial Services",
+   "isin": "INE118H01025"
+  },
+  "BSOFT": {
+   "industry": "Information Technology",
+   "isin": "INE836A01035"
+  },
+  "CAMS": {
+   "industry": "Financial Services",
+   "isin": "INE596I01020"
+  },
+  "CANBK": {
+   "industry": "Financial Services",
+   "isin": "INE476A01022"
+  },
+  "CANFINHOME": {
+   "industry": "Financial Services",
+   "isin": "INE477A01020"
+  },
+  "CANHLIFE": {
+   "industry": "Financial Services",
+   "isin": "INE01TY01017"
+  },
+  "CAPLIPOINT": {
+   "industry": "Healthcare",
+   "isin": "INE475E01026"
+  },
+  "CARBORUNIV": {
+   "industry": "Capital Goods",
+   "isin": "INE120A01034"
+  },
+  "CARTRADE": {
+   "industry": "Consumer Services",
+   "isin": "INE290S01011"
+  },
+  "CASTROLIND": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE172A01027"
+  },
+  "CCL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE421D01022"
+  },
+  "CDSL": {
+   "industry": "Financial Services",
+   "isin": "INE736A01011"
+  },
+  "CEATLTD": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE482A01020"
+  },
+  "CEMPRO": {
+   "industry": "Construction",
+   "isin": "INE686A01026"
+  },
+  "CENTRALBK": {
+   "industry": "Financial Services",
+   "isin": "INE483A01010"
+  },
+  "CESC": {
+   "industry": "Power",
+   "isin": "INE486A01021"
+  },
+  "CGCL": {
+   "industry": "Financial Services",
+   "isin": "INE180C01042"
+  },
+  "CGPOWER": {
+   "industry": "Capital Goods",
+   "isin": "INE067A01029"
+  },
+  "CHAMBLFERT": {
+   "industry": "Chemicals",
+   "isin": "INE085A01013"
+  },
+  "CHENNPETRO": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE178A01016"
+  },
+  "CHOICEIN": {
+   "industry": "Financial Services",
+   "isin": "INE102B01014"
+  },
+  "CHOLAFIN": {
+   "industry": "Financial Services",
+   "isin": "INE121A01024"
+  },
+  "CHOLAHLDNG": {
+   "industry": "Financial Services",
+   "isin": "INE149A01033"
+  },
+  "CIEINDIA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE536H01010"
+  },
+  "CIPLA": {
+   "industry": "Healthcare",
+   "isin": "INE059A01026"
+  },
+  "CLEAN": {
+   "industry": "Chemicals",
+   "isin": "INE227W01023"
+  },
+  "CLEANMAX": {
+   "industry": "Power",
+   "isin": "INE647U01026"
+  },
+  "CMPDI": {
+   "industry": "Services",
+   "isin": "INE05HV01027"
+  },
+  "COALINDIA": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE522F01014"
+  },
+  "COCHINSHIP": {
+   "industry": "Capital Goods",
+   "isin": "INE704P01025"
+  },
+  "COFORGE": {
+   "industry": "Information Technology",
+   "isin": "INE591G01025"
+  },
+  "COHANCE": {
+   "industry": "Healthcare",
+   "isin": "INE03QK01018"
+  },
+  "COLPAL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE259A01022"
+  },
+  "CONCOR": {
+   "industry": "Services",
+   "isin": "INE111A01025"
+  },
+  "CONCORDBIO": {
+   "industry": "Healthcare",
+   "isin": "INE338H01029"
+  },
+  "COROMANDEL": {
+   "industry": "Chemicals",
+   "isin": "INE169A01031"
+  },
+  "CPPLUS": {
+   "industry": "Capital Goods",
+   "isin": "INE819V01029"
+  },
+  "CRAFTSMAN": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE00LO01017"
+  },
+  "CREDITACC": {
+   "industry": "Financial Services",
+   "isin": "INE741K01010"
+  },
+  "CRISIL": {
+   "industry": "Financial Services",
+   "isin": "INE007A01025"
+  },
+  "CROMPTON": {
+   "industry": "Consumer Durables",
+   "isin": "INE299U01018"
+  },
+  "CUB": {
+   "industry": "Financial Services",
+   "isin": "INE491A01021"
+  },
+  "CUMMINSIND": {
+   "industry": "Capital Goods",
+   "isin": "INE298A01020"
+  },
+  "CUPID": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE509F01029"
+  },
+  "CYIENT": {
+   "industry": "Information Technology",
+   "isin": "INE136B01020"
+  },
+  "DABUR": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE016A01026"
+  },
+  "DALBHARAT": {
+   "industry": "Construction Materials",
+   "isin": "INE00R701025"
+  },
+  "DATAPATTNS": {
+   "industry": "Capital Goods",
+   "isin": "INE0IX101010"
+  },
+  "DEEPAKFERT": {
+   "industry": "Chemicals",
+   "isin": "INE501A01019"
+  },
+  "DEEPAKNTR": {
+   "industry": "Chemicals",
+   "isin": "INE288B01029"
+  },
+  "DELHIVERY": {
+   "industry": "Services",
+   "isin": "INE148O01028"
+  },
+  "DEVYANI": {
+   "industry": "Consumer Services",
+   "isin": "INE872J01023"
+  },
+  "DIVISLAB": {
+   "industry": "Healthcare",
+   "isin": "INE361B01024"
+  },
+  "DIXON": {
+   "industry": "Consumer Durables",
+   "isin": "INE935N01020"
+  },
+  "DLF": {
+   "industry": "Realty",
+   "isin": "INE271C01023"
+  },
+  "DMART": {
+   "industry": "Consumer Services",
+   "isin": "INE192R01011"
+  },
+  "DOMS": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE321T01012"
+  },
+  "DRREDDY": {
+   "industry": "Healthcare",
+   "isin": "INE089A01031"
+  },
+  "ECLERX": {
+   "industry": "Services",
+   "isin": "INE738I01010"
+  },
+  "EICHERMOT": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE066A01021"
+  },
+  "EIDPARRY": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE126A01031"
+  },
+  "EIHOTEL": {
+   "industry": "Consumer Services",
+   "isin": "INE230A01023"
+  },
+  "ELECON": {
+   "industry": "Capital Goods",
+   "isin": "INE205B01031"
+  },
+  "ELGIEQUIP": {
+   "industry": "Capital Goods",
+   "isin": "INE285A01027"
+  },
+  "EMAMILTD": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE548C01032"
+  },
+  "EMBASSY": {
+   "industry": "Realty",
+   "isin": "INE041025011"
+  },
+  "EMCURE": {
+   "industry": "Healthcare",
+   "isin": "INE168P01015"
+  },
+  "EMMVEE": {
+   "industry": "Capital Goods",
+   "isin": "INE1C6T01020"
+  },
+  "ENDURANCE": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE913H01037"
+  },
+  "ENGINERSIN": {
+   "industry": "Construction",
+   "isin": "INE510A01028"
+  },
+  "ENRIN": {
+   "industry": "Capital Goods",
+   "isin": "INE1NPP01017"
+  },
+  "ESCORTS": {
+   "industry": "Capital Goods",
+   "isin": "INE042A01014"
+  },
+  "ETERNAL": {
+   "industry": "Consumer Services",
+   "isin": "INE758T01015"
+  },
+  "EXIDEIND": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE302A01020"
+  },
+  "FACT": {
+   "industry": "Chemicals",
+   "isin": "INE188A01015"
+  },
+  "FEDERALBNK": {
+   "industry": "Financial Services",
+   "isin": "INE171A01029"
+  },
+  "FINCABLES": {
+   "industry": "Capital Goods",
+   "isin": "INE235A01022"
+  },
+  "FIRSTCRY": {
+   "industry": "Consumer Services",
+   "isin": "INE02RE01045"
+  },
+  "FIVESTAR": {
+   "industry": "Financial Services",
+   "isin": "INE128S01021"
+  },
+  "FLUOROCHEM": {
+   "industry": "Chemicals",
+   "isin": "INE09N301011"
+  },
+  "FORCEMOT": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE451A01017"
+  },
+  "FORTIS": {
+   "industry": "Healthcare",
+   "isin": "INE061F01013"
+  },
+  "FRACTAL": {
+   "industry": "Information Technology",
+   "isin": "INE212S01015"
+  },
+  "FSL": {
+   "industry": "Services",
+   "isin": "INE684F01012"
+  },
+  "GABRIEL": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE524A01029"
+  },
+  "GAIL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE129A01019"
+  },
+  "GALLANTT": {
+   "industry": "Capital Goods",
+   "isin": "INE297H01019"
+  },
+  "GESHIP": {
+   "industry": "Services",
+   "isin": "INE017A01032"
+  },
+  "GICRE": {
+   "industry": "Financial Services",
+   "isin": "INE481Y01014"
+  },
+  "GILLETTE": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE322A01010"
+  },
+  "GLAND": {
+   "industry": "Healthcare",
+   "isin": "INE068V01023"
+  },
+  "GLAXO": {
+   "industry": "Healthcare",
+   "isin": "INE159A01016"
+  },
+  "GLENMARK": {
+   "industry": "Healthcare",
+   "isin": "INE935A01035"
+  },
+  "GMDCLTD": {
+   "industry": "Metals & Mining",
+   "isin": "INE131A01031"
+  },
+  "GMRAIRPORT": {
+   "industry": "Services",
+   "isin": "INE776C01039"
+  },
+  "GODFRYPHLP": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE260B01028"
+  },
+  "GODREJCP": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE102D01028"
+  },
+  "GODREJIND": {
+   "industry": "Diversified",
+   "isin": "INE233A01035"
+  },
+  "GODREJPROP": {
+   "industry": "Realty",
+   "isin": "INE484J01027"
+  },
+  "GPIL": {
+   "industry": "Capital Goods",
+   "isin": "INE177H01039"
+  },
+  "GRANULES": {
+   "industry": "Healthcare",
+   "isin": "INE101D01020"
+  },
+  "GRAPHITE": {
+   "industry": "Capital Goods",
+   "isin": "INE371A01025"
+  },
+  "GRASIM": {
+   "industry": "Construction Materials",
+   "isin": "INE047A01021"
+  },
+  "GRAVITA": {
+   "industry": "Metals & Mining",
+   "isin": "INE024L01027"
+  },
+  "GROWW": {
+   "industry": "Financial Services",
+   "isin": "INE0HOQ01053"
+  },
+  "GRSE": {
+   "industry": "Capital Goods",
+   "isin": "INE382Z01011"
+  },
+  "GVT&D": {
+   "industry": "Capital Goods",
+   "isin": "INE200A01026"
+  },
+  "HAL": {
+   "industry": "Capital Goods",
+   "isin": "INE066F01020"
+  },
+  "HAVELLS": {
+   "industry": "Consumer Durables",
+   "isin": "INE176B01034"
+  },
+  "HBLENGINE": {
+   "industry": "Capital Goods",
+   "isin": "INE292B01021"
+  },
+  "HCLTECH": {
+   "industry": "Information Technology",
+   "isin": "INE860A01027"
+  },
+  "HDBFS": {
+   "industry": "Financial Services",
+   "isin": "INE756I01012"
+  },
+  "HDFCAMC": {
+   "industry": "Financial Services",
+   "isin": "INE127D01025"
+  },
+  "HDFCBANK": {
+   "industry": "Financial Services",
+   "isin": "INE040A01034"
+  },
+  "HDFCLIFE": {
+   "industry": "Financial Services",
+   "isin": "INE795G01014"
+  },
+  "HEGAM": {
+   "industry": "Capital Goods",
+   "isin": "INE545A01024"
+  },
+  "HEROMOTOCO": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE158A01026"
+  },
+  "HEXT": {
+   "industry": "Information Technology",
+   "isin": "INE093A01041"
+  },
+  "HFCL": {
+   "industry": "Telecommunication",
+   "isin": "INE548A01028"
+  },
+  "HINDALCO": {
+   "industry": "Metals & Mining",
+   "isin": "INE038A01020"
+  },
+  "HINDCOPPER": {
+   "industry": "Metals & Mining",
+   "isin": "INE531E01026"
+  },
+  "HINDPETRO": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE094A01015"
+  },
+  "HINDUNILVR": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE030A01027"
+  },
+  "HINDZINC": {
+   "industry": "Metals & Mining",
+   "isin": "INE267A01025"
+  },
+  "HOMEFIRST": {
+   "industry": "Financial Services",
+   "isin": "INE481N01025"
+  },
+  "HONASA": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE0J5401028"
+  },
+  "HONAUT": {
+   "industry": "Capital Goods",
+   "isin": "INE671A01010"
+  },
+  "HSCL": {
+   "industry": "Chemicals",
+   "isin": "INE019C01026"
+  },
+  "HUDCO": {
+   "industry": "Financial Services",
+   "isin": "INE031A01017"
+  },
+  "HYUNDAI": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE0V6F01027"
+  },
+  "ICICIAMC": {
+   "industry": "Financial Services",
+   "isin": "INE346A01027"
+  },
+  "ICICIBANK": {
+   "industry": "Financial Services",
+   "isin": "INE090A01021"
+  },
+  "ICICIGI": {
+   "industry": "Financial Services",
+   "isin": "INE765G01017"
+  },
+  "ICICILIFE": {
+   "industry": "Financial Services",
+   "isin": "INE726G01019"
+  },
+  "IDBI": {
+   "industry": "Financial Services",
+   "isin": "INE008A01015"
+  },
+  "IDEA": {
+   "industry": "Telecommunication",
+   "isin": "INE669E01016"
+  },
+  "IDFCFIRSTB": {
+   "industry": "Financial Services",
+   "isin": "INE092T01019"
+  },
+  "IEX": {
+   "industry": "Financial Services",
+   "isin": "INE022Q01020"
+  },
+  "IFCI": {
+   "industry": "Financial Services",
+   "isin": "INE039A01010"
+  },
+  "IGIL": {
+   "industry": "Services",
+   "isin": "INE0Q9301021"
+  },
+  "IGL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE203G01027"
+  },
+  "IIFL": {
+   "industry": "Financial Services",
+   "isin": "INE530B01024"
+  },
+  "IKS": {
+   "industry": "Information Technology",
+   "isin": "INE115Q01022"
+  },
+  "INDHOTEL": {
+   "industry": "Consumer Services",
+   "isin": "INE053A01029"
+  },
+  "INDIACEM": {
+   "industry": "Construction Materials",
+   "isin": "INE383A01012"
+  },
+  "INDIAMART": {
+   "industry": "Consumer Services",
+   "isin": "INE933S01016"
+  },
+  "INDIANB": {
+   "industry": "Financial Services",
+   "isin": "INE562A01011"
+  },
+  "INDIGO": {
+   "industry": "Services",
+   "isin": "INE646L01027"
+  },
+  "INDUSINDBK": {
+   "industry": "Financial Services",
+   "isin": "INE095A01012"
+  },
+  "INDUSTOWER": {
+   "industry": "Telecommunication",
+   "isin": "INE121J01017"
+  },
+  "INFY": {
+   "industry": "Information Technology",
+   "isin": "INE009A01021"
+  },
+  "INOXINDIA": {
+   "industry": "Capital Goods",
+   "isin": "INE616N01034"
+  },
+  "INOXWIND": {
+   "industry": "Capital Goods",
+   "isin": "INE066P01011"
+  },
+  "INTELLECT": {
+   "industry": "Information Technology",
+   "isin": "INE306R01017"
+  },
+  "IOB": {
+   "industry": "Financial Services",
+   "isin": "INE565A01014"
+  },
+  "IOC": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE242A01010"
+  },
+  "IPCALAB": {
+   "industry": "Healthcare",
+   "isin": "INE571A01038"
+  },
+  "IRB": {
+   "industry": "Construction",
+   "isin": "INE821I01022"
+  },
+  "IRCON": {
+   "industry": "Construction",
+   "isin": "INE962Y01021"
+  },
+  "IRCTC": {
+   "industry": "Consumer Services",
+   "isin": "INE335Y01020"
+  },
+  "IREDA": {
+   "industry": "Financial Services",
+   "isin": "INE202E01016"
+  },
+  "IRFC": {
+   "industry": "Financial Services",
+   "isin": "INE053F01010"
+  },
+  "ITC": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE154A01025"
+  },
+  "ITCHOTELS": {
+   "industry": "Consumer Services",
+   "isin": "INE379A01028"
+  },
+  "ITI": {
+   "industry": "Telecommunication",
+   "isin": "INE248A01017"
+  },
+  "J&KBANK": {
+   "industry": "Financial Services",
+   "isin": "INE168A01041"
+  },
+  "JAINREC": {
+   "industry": "Metals & Mining",
+   "isin": "INE0YD401026"
+  },
+  "JBMA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE927D01051"
+  },
+  "JINDALSAW": {
+   "industry": "Capital Goods",
+   "isin": "INE324A01032"
+  },
+  "JINDALSTEL": {
+   "industry": "Metals & Mining",
+   "isin": "INE749A01030"
+  },
+  "JIOFIN": {
+   "industry": "Financial Services",
+   "isin": "INE758E01017"
+  },
+  "JKCEMENT": {
+   "industry": "Construction Materials",
+   "isin": "INE823G01014"
+  },
+  "JKTYRE": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE573A01042"
+  },
+  "JMFINANCIL": {
+   "industry": "Financial Services",
+   "isin": "INE780C01023"
+  },
+  "JPPOWER": {
+   "industry": "Power",
+   "isin": "INE351F01018"
+  },
+  "JSL": {
+   "industry": "Metals & Mining",
+   "isin": "INE220G01021"
+  },
+  "JSWCEMENT": {
+   "industry": "Construction Materials",
+   "isin": "INE718I01012"
+  },
+  "JSWENERGY": {
+   "industry": "Power",
+   "isin": "INE121E01018"
+  },
+  "JSWINFRA": {
+   "industry": "Services",
+   "isin": "INE880J01026"
+  },
+  "JSWSTEEL": {
+   "industry": "Metals & Mining",
+   "isin": "INE019A01038"
+  },
+  "JUBLFOOD": {
+   "industry": "Consumer Services",
+   "isin": "INE797F01020"
+  },
+  "JUBLINGREA": {
+   "industry": "Chemicals",
+   "isin": "INE0BY001018"
+  },
+  "JWL": {
+   "industry": "Capital Goods",
+   "isin": "INE209L01016"
+  },
+  "JYOTICNC": {
+   "industry": "Capital Goods",
+   "isin": "INE980O01024"
+  },
+  "KAJARIACER": {
+   "industry": "Consumer Durables",
+   "isin": "INE217B01036"
+  },
+  "KALYANKJIL": {
+   "industry": "Consumer Durables",
+   "isin": "INE303R01014"
+  },
+  "KARURVYSYA": {
+   "industry": "Financial Services",
+   "isin": "INE036D01028"
+  },
+  "KAYNES": {
+   "industry": "Capital Goods",
+   "isin": "INE918Z01012"
+  },
+  "KEC": {
+   "industry": "Construction",
+   "isin": "INE389H01022"
+  },
+  "KEI": {
+   "industry": "Capital Goods",
+   "isin": "INE878B01027"
+  },
+  "KFINTECH": {
+   "industry": "Financial Services",
+   "isin": "INE138Y01010"
+  },
+  "KIMS": {
+   "industry": "Healthcare",
+   "isin": "INE967H01025"
+  },
+  "KIRLOSBROS": {
+   "industry": "Capital Goods",
+   "isin": "INE732A01036"
+  },
+  "KIRLOSENG": {
+   "industry": "Capital Goods",
+   "isin": "INE146L01010"
+  },
+  "KOTAKBANK": {
+   "industry": "Financial Services",
+   "isin": "INE237A01036"
+  },
+  "KPIL": {
+   "industry": "Construction",
+   "isin": "INE220B01022"
+  },
+  "KPITTECH": {
+   "industry": "Information Technology",
+   "isin": "INE04I401011"
+  },
+  "KPRMILL": {
+   "industry": "Textiles",
+   "isin": "INE930H01031"
+  },
+  "KSB": {
+   "industry": "Capital Goods",
+   "isin": "INE999A01023"
+  },
+  "LALPATHLAB": {
+   "industry": "Healthcare",
+   "isin": "INE600L01024"
+  },
+  "LAURUSLABS": {
+   "industry": "Healthcare",
+   "isin": "INE947Q01028"
+  },
+  "LEMONTREE": {
+   "industry": "Consumer Services",
+   "isin": "INE970X01018"
+  },
+  "LENSKART": {
+   "industry": "Consumer Services",
+   "isin": "INE956O01016"
+  },
+  "LGEINDIA": {
+   "industry": "Consumer Durables",
+   "isin": "INE324D01010"
+  },
+  "LICHSGFIN": {
+   "industry": "Financial Services",
+   "isin": "INE115A01026"
+  },
+  "LICI": {
+   "industry": "Financial Services",
+   "isin": "INE0J1Y01017"
+  },
+  "LINDEINDIA": {
+   "industry": "Chemicals",
+   "isin": "INE473A01011"
+  },
+  "LLOYDSME": {
+   "industry": "Metals & Mining",
+   "isin": "INE281B01032"
+  },
+  "LODHA": {
+   "industry": "Realty",
+   "isin": "INE670K01029"
+  },
+  "LT": {
+   "industry": "Construction",
+   "isin": "INE018A01030"
+  },
+  "LTF": {
+   "industry": "Financial Services",
+   "isin": "INE498L01015"
+  },
+  "LTFOODS": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE818H01020"
+  },
+  "LTM": {
+   "industry": "Information Technology",
+   "isin": "INE214T01019"
+  },
+  "LTTS": {
+   "industry": "Information Technology",
+   "isin": "INE010V01017"
+  },
+  "LUPIN": {
+   "industry": "Healthcare",
+   "isin": "INE326A01037"
+  },
+  "M&M": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE101A01026"
+  },
+  "M&MFIN": {
+   "industry": "Financial Services",
+   "isin": "INE774D01024"
+  },
+  "MAHABANK": {
+   "industry": "Financial Services",
+   "isin": "INE457A01014"
+  },
+  "MANAPPURAM": {
+   "industry": "Financial Services",
+   "isin": "INE522D01027"
+  },
+  "MANKIND": {
+   "industry": "Healthcare",
+   "isin": "INE634S01028"
+  },
+  "MARICO": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE196A01026"
+  },
+  "MARUTI": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE585B01010"
+  },
+  "MAXHEALTH": {
+   "industry": "Healthcare",
+   "isin": "INE027H01010"
+  },
+  "MAZDOCK": {
+   "industry": "Capital Goods",
+   "isin": "INE249Z01020"
+  },
+  "MCX": {
+   "industry": "Financial Services",
+   "isin": "INE745G01043"
+  },
+  "MEDANTA": {
+   "industry": "Healthcare",
+   "isin": "INE474Q01031"
+  },
+  "MEESHO": {
+   "industry": "Consumer Services",
+   "isin": "INE0VDM01015"
+  },
+  "MFSL": {
+   "industry": "Financial Services",
+   "isin": "INE180A01020"
+  },
+  "MGL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE002S01010"
+  },
+  "MINDACORP": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE842C01021"
+  },
+  "MMTC": {
+   "industry": "Services",
+   "isin": "INE123F01029"
+  },
+  "MOTHERSON": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE775A01035"
+  },
+  "MOTILALOFS": {
+   "industry": "Financial Services",
+   "isin": "INE338I01027"
+  },
+  "MPHASIS": {
+   "industry": "Information Technology",
+   "isin": "INE356A01018"
+  },
+  "MRF": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE883A01011"
+  },
+  "MRPL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE103A01014"
+  },
+  "MSUMI": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE0FS801015"
+  },
+  "MTARTECH": {
+   "industry": "Capital Goods",
+   "isin": "INE864I01014"
+  },
+  "MUTHOOTFIN": {
+   "industry": "Financial Services",
+   "isin": "INE414G01012"
+  },
+  "NAM-INDIA": {
+   "industry": "Financial Services",
+   "isin": "INE298J01013"
+  },
+  "NATCOPHARM": {
+   "industry": "Healthcare",
+   "isin": "INE987B01026"
+  },
+  "NATIONALUM": {
+   "industry": "Metals & Mining",
+   "isin": "INE139A01034"
+  },
+  "NAUKRI": {
+   "industry": "Consumer Services",
+   "isin": "INE663F01032"
+  },
+  "NAVA": {
+   "industry": "Power",
+   "isin": "INE725A01030"
+  },
+  "NAVINFLUOR": {
+   "industry": "Chemicals",
+   "isin": "INE048G01026"
+  },
+  "NBCC": {
+   "industry": "Construction",
+   "isin": "INE095N01031"
+  },
+  "NCC": {
+   "industry": "Construction",
+   "isin": "INE868B01028"
+  },
+  "NESTLEIND": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE239A01024"
+  },
+  "NETWEB": {
+   "industry": "Information Technology",
+   "isin": "INE0NT901020"
+  },
+  "NEULANDLAB": {
+   "industry": "Healthcare",
+   "isin": "INE794A01010"
+  },
+  "NH": {
+   "industry": "Healthcare",
+   "isin": "INE410P01011"
+  },
+  "NHPC": {
+   "industry": "Power",
+   "isin": "INE848E01016"
+  },
+  "NIACL": {
+   "industry": "Financial Services",
+   "isin": "INE470Y01017"
+  },
+  "NLCINDIA": {
+   "industry": "Power",
+   "isin": "INE589A01014"
+  },
+  "NMDC": {
+   "industry": "Metals & Mining",
+   "isin": "INE584A01023"
+  },
+  "NSLNISP": {
+   "industry": "Metals & Mining",
+   "isin": "INE0NNS01018"
+  },
+  "NTPC": {
+   "industry": "Power",
+   "isin": "INE733E01010"
+  },
+  "NTPCGREEN": {
+   "industry": "Power",
+   "isin": "INE0ONG01011"
+  },
+  "NUVAMA": {
+   "industry": "Financial Services",
+   "isin": "INE531F01023"
+  },
+  "NUVOCO": {
+   "industry": "Construction Materials",
+   "isin": "INE118D01016"
+  },
+  "NYKAA": {
+   "industry": "Consumer Services",
+   "isin": "INE388Y01029"
+  },
+  "OBEROIRLTY": {
+   "industry": "Realty",
+   "isin": "INE093I01010"
+  },
+  "OFSS": {
+   "industry": "Information Technology",
+   "isin": "INE881D01027"
+  },
+  "OIL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE274J01014"
+  },
+  "OLAELEC": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE0LXG01040"
+  },
+  "OLECTRA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE260D01016"
+  },
+  "ONESOURCE": {
+   "industry": "Healthcare",
+   "isin": "INE013P01021"
+  },
+  "ONGC": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE213A01029"
+  },
+  "PAGEIND": {
+   "industry": "Textiles",
+   "isin": "INE761H01022"
+  },
+  "PARADEEP": {
+   "industry": "Chemicals",
+   "isin": "INE088F01024"
+  },
+  "PATANJALI": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE619A01035"
+  },
+  "PAYTM": {
+   "industry": "Financial Services",
+   "isin": "INE982J01020"
+  },
+  "PCBL": {
+   "industry": "Chemicals",
+   "isin": "INE602A01031"
+  },
+  "PERSISTENT": {
+   "industry": "Information Technology",
+   "isin": "INE262H01021"
+  },
+  "PETRONET": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE347G01014"
+  },
+  "PFC": {
+   "industry": "Financial Services",
+   "isin": "INE134E01011"
+  },
+  "PFOCUS": {
+   "industry": "Media Entertainment & Publication",
+   "isin": "INE367G01038"
+  },
+  "PGEL": {
+   "industry": "Consumer Durables",
+   "isin": "INE457L01029"
+  },
+  "PHOENIXLTD": {
+   "industry": "Realty",
+   "isin": "INE211B01039"
+  },
+  "PIDILITIND": {
+   "industry": "Chemicals",
+   "isin": "INE318A01026"
+  },
+  "PIIND": {
+   "industry": "Chemicals",
+   "isin": "INE603J01030"
+  },
+  "PINELABS": {
+   "industry": "Financial Services",
+   "isin": "INE15B701018"
+  },
+  "PIRAMALFIN": {
+   "industry": "Financial Services",
+   "isin": "INE202B01038"
+  },
+  "PNB": {
+   "industry": "Financial Services",
+   "isin": "INE160A01022"
+  },
+  "PNBHOUSING": {
+   "industry": "Financial Services",
+   "isin": "INE572E01012"
+  },
+  "POLICYBZR": {
+   "industry": "Financial Services",
+   "isin": "INE417T01026"
+  },
+  "POLYCAB": {
+   "industry": "Capital Goods",
+   "isin": "INE455K01017"
+  },
+  "POLYMED": {
+   "industry": "Healthcare",
+   "isin": "INE205C01021"
+  },
+  "POONAWALLA": {
+   "industry": "Financial Services",
+   "isin": "INE511C01022"
+  },
+  "POWERGRID": {
+   "industry": "Power",
+   "isin": "INE752E01010"
+  },
+  "POWERINDIA": {
+   "industry": "Capital Goods",
+   "isin": "INE07Y701011"
+  },
+  "PPLPHARMA": {
+   "industry": "Healthcare",
+   "isin": "INE0DK501011"
+  },
+  "PREMIERENE": {
+   "industry": "Capital Goods",
+   "isin": "INE0BS701011"
+  },
+  "PRESTIGE": {
+   "industry": "Realty",
+   "isin": "INE811K01011"
+  },
+  "PRIVISCL": {
+   "industry": "Chemicals",
+   "isin": "INE959A01019"
+  },
+  "PTCIL": {
+   "industry": "Capital Goods",
+   "isin": "INE596F01018"
+  },
+  "PVRINOX": {
+   "industry": "Media Entertainment & Publication",
+   "isin": "INE191H01014"
+  },
+  "PWL": {
+   "industry": "Consumer Services",
+   "isin": "INE0LP301011"
+  },
+  "RADICO": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE944F01028"
+  },
+  "RAILTEL": {
+   "industry": "Telecommunication",
+   "isin": "INE0DD101019"
+  },
+  "RAINBOW": {
+   "industry": "Healthcare",
+   "isin": "INE961O01016"
+  },
+  "RAMCOCEM": {
+   "industry": "Construction Materials",
+   "isin": "INE331A01037"
+  },
+  "RBLBANK": {
+   "industry": "Financial Services",
+   "isin": "INE976G01028"
+  },
+  "RECLTD": {
+   "industry": "Financial Services",
+   "isin": "INE020B01018"
+  },
+  "REDINGTON": {
+   "industry": "Services",
+   "isin": "INE891D01026"
+  },
+  "RELIANCE": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE002A01018"
+  },
+  "RHIM": {
+   "industry": "Capital Goods",
+   "isin": "INE743M01012"
+  },
+  "RITES": {
+   "industry": "Construction",
+   "isin": "INE320J01015"
+  },
+  "RKFORGE": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE399G01023"
+  },
+  "RPOWER": {
+   "industry": "Power",
+   "isin": "INE614G01033"
+  },
+  "RRKABEL": {
+   "industry": "Capital Goods",
+   "isin": "INE777K01022"
+  },
+  "RUBICON": {
+   "industry": "Healthcare",
+   "isin": "INE506V01022"
+  },
+  "RVNL": {
+   "industry": "Construction",
+   "isin": "INE415G01027"
+  },
+  "SAGILITY": {
+   "industry": "Information Technology",
+   "isin": "INE0W2G01015"
+  },
+  "SAIL": {
+   "industry": "Metals & Mining",
+   "isin": "INE114A01011"
+  },
+  "SAILIFE": {
+   "industry": "Healthcare",
+   "isin": "INE570L01029"
+  },
+  "SAMMAANCAP": {
+   "industry": "Financial Services",
+   "isin": "INE148I01020"
+  },
+  "SANSERA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE953O01021"
+  },
+  "SARDAEN": {
+   "industry": "Metals & Mining",
+   "isin": "INE385C01021"
+  },
+  "SBICARD": {
+   "industry": "Financial Services",
+   "isin": "INE018E01016"
+  },
+  "SBILIFE": {
+   "industry": "Financial Services",
+   "isin": "INE123W01016"
+  },
+  "SBIN": {
+   "industry": "Financial Services",
+   "isin": "INE062A01020"
+  },
+  "SCHAEFFLER": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE513A01022"
+  },
+  "SCHNEIDER": {
+   "industry": "Capital Goods",
+   "isin": "INE839M01018"
+  },
+  "SCI": {
+   "industry": "Services",
+   "isin": "INE109A01011"
+  },
+  "SHREECEM": {
+   "industry": "Construction Materials",
+   "isin": "INE070A01015"
+  },
+  "SHRIPISTON": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE526E01018"
+  },
+  "SHRIRAMFIN": {
+   "industry": "Financial Services",
+   "isin": "INE721A01047"
+  },
+  "SHYAMMETL": {
+   "industry": "Capital Goods",
+   "isin": "INE810G01011"
+  },
+  "SIEMENS": {
+   "industry": "Capital Goods",
+   "isin": "INE003A01024"
+  },
+  "SIGNATURE": {
+   "industry": "Realty",
+   "isin": "INE903U01023"
+  },
+  "SJVN": {
+   "industry": "Power",
+   "isin": "INE002L01015"
+  },
+  "SOBHA": {
+   "industry": "Realty",
+   "isin": "INE671H01015"
+  },
+  "SOLARINDS": {
+   "industry": "Chemicals",
+   "isin": "INE343H01029"
+  },
+  "SONACOMS": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE073K01018"
+  },
+  "SRF": {
+   "industry": "Chemicals",
+   "isin": "INE647A01010"
+  },
+  "STARHEALTH": {
+   "industry": "Financial Services",
+   "isin": "INE575P01011"
+  },
+  "STLTECH": {
+   "industry": "Telecommunication",
+   "isin": "INE089C01029"
+  },
+  "SUMICHEM": {
+   "industry": "Chemicals",
+   "isin": "INE258G01013"
+  },
+  "SUNDARMFIN": {
+   "industry": "Financial Services",
+   "isin": "INE660A01013"
+  },
+  "SUNPHARMA": {
+   "industry": "Healthcare",
+   "isin": "INE044A01036"
+  },
+  "SUNTV": {
+   "industry": "Media Entertainment & Publication",
+   "isin": "INE424H01027"
+  },
+  "SUPREMEIND": {
+   "industry": "Capital Goods",
+   "isin": "INE195A01028"
+  },
+  "SUZLON": {
+   "industry": "Capital Goods",
+   "isin": "INE040H01021"
+  },
+  "SWANCORP": {
+   "industry": "Chemicals",
+   "isin": "INE665A01038"
+  },
+  "SWIGGY": {
+   "industry": "Consumer Services",
+   "isin": "INE00H001014"
+  },
+  "SYNGENE": {
+   "industry": "Healthcare",
+   "isin": "INE398R01022"
+  },
+  "SYRMA": {
+   "industry": "Capital Goods",
+   "isin": "INE0DYJ01015"
+  },
+  "TARIL": {
+   "industry": "Capital Goods",
+   "isin": "INE763I01026"
+  },
+  "TATACAP": {
+   "industry": "Financial Services",
+   "isin": "INE976I01016"
+  },
+  "TATACHEM": {
+   "industry": "Chemicals",
+   "isin": "INE092A01019"
+  },
+  "TATACOMM": {
+   "industry": "Telecommunication",
+   "isin": "INE151A01013"
+  },
+  "TATACONSUM": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE192A01025"
+  },
+  "TATAELXSI": {
+   "industry": "Information Technology",
+   "isin": "INE670A01012"
+  },
+  "TATAINVEST": {
+   "industry": "Financial Services",
+   "isin": "INE672A01026"
+  },
+  "TATAPOWER": {
+   "industry": "Power",
+   "isin": "INE245A01021"
+  },
+  "TATASTEEL": {
+   "industry": "Metals & Mining",
+   "isin": "INE081A01020"
+  },
+  "TATATECH": {
+   "industry": "Information Technology",
+   "isin": "INE142M01025"
+  },
+  "TBOTEK": {
+   "industry": "Consumer Services",
+   "isin": "INE673O01025"
+  },
+  "TCS": {
+   "industry": "Information Technology",
+   "isin": "INE467B01029"
+  },
+  "TDPOWERSYS": {
+   "industry": "Capital Goods",
+   "isin": "INE419M01035"
+  },
+  "TECHM": {
+   "industry": "Information Technology",
+   "isin": "INE669C01036"
+  },
+  "TECHNOE": {
+   "industry": "Construction",
+   "isin": "INE285K01026"
+  },
+  "TEGA": {
+   "industry": "Capital Goods",
+   "isin": "INE011K01018"
+  },
+  "TEJASNET": {
+   "industry": "Telecommunication",
+   "isin": "INE010J01012"
+  },
+  "TENNIND": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE19RI01016"
+  },
+  "THANGAMAYL": {
+   "industry": "Consumer Durables",
+   "isin": "INE085J01014"
+  },
+  "THERMAX": {
+   "industry": "Capital Goods",
+   "isin": "INE152A01029"
+  },
+  "TIINDIA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE974X01010"
+  },
+  "TIMKEN": {
+   "industry": "Capital Goods",
+   "isin": "INE325A01013"
+  },
+  "TITAGARH": {
+   "industry": "Capital Goods",
+   "isin": "INE615H01020"
+  },
+  "TITAN": {
+   "industry": "Consumer Durables",
+   "isin": "INE280A01028"
+  },
+  "TMCV": {
+   "industry": "Capital Goods",
+   "isin": "INE1TAE01010"
+  },
+  "TMPV": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE155A01022"
+  },
+  "TORNTPHARM": {
+   "industry": "Healthcare",
+   "isin": "INE685A01028"
+  },
+  "TORNTPOWER": {
+   "industry": "Power",
+   "isin": "INE813H01021"
+  },
+  "TRENT": {
+   "industry": "Consumer Services",
+   "isin": "INE849A01020"
+  },
+  "TRIDENT": {
+   "industry": "Textiles",
+   "isin": "INE064C01022"
+  },
+  "TRITURBINE": {
+   "industry": "Capital Goods",
+   "isin": "INE152M01016"
+  },
+  "TTML": {
+   "industry": "Telecommunication",
+   "isin": "INE517B01013"
+  },
+  "TVSMOTOR": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE494B01023"
+  },
+  "UBL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE686F01025"
+  },
+  "UCOBANK": {
+   "industry": "Financial Services",
+   "isin": "INE691A01018"
+  },
+  "ULTRACEMCO": {
+   "industry": "Construction Materials",
+   "isin": "INE481G01011"
+  },
+  "UNIONBANK": {
+   "industry": "Financial Services",
+   "isin": "INE692A01016"
+  },
+  "UNITDSPR": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE854D01024"
+  },
+  "UNOMINDA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE405E01023"
+  },
+  "UPL": {
+   "industry": "Chemicals",
+   "isin": "INE628A01036"
+  },
+  "URBANCO": {
+   "industry": "Consumer Services",
+   "isin": "INE0CAZ01013"
+  },
+  "USHAMART": {
+   "industry": "Capital Goods",
+   "isin": "INE228A01035"
+  },
+  "UTIAMC": {
+   "industry": "Financial Services",
+   "isin": "INE094J01016"
+  },
+  "VAML": {
+   "industry": "Metals & Mining",
+   "isin": "INE1CDF01017"
+  },
+  "VBL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE200M01039"
+  },
+  "VEDL": {
+   "industry": "Metals & Mining",
+   "isin": "INE205A01025"
+  },
+  "VEDPOWER": {
+   "industry": "Power",
+   "isin": "INE694L01019"
+  },
+  "VIJAYA": {
+   "industry": "Healthcare",
+   "isin": "INE043W01024"
+  },
+  "VISL": {
+   "industry": "Metals & Mining",
+   "isin": "INE1CLE01013"
+  },
+  "VMM": {
+   "industry": "Consumer Services",
+   "isin": "INE01EA01019"
+  },
+  "VOGL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE704J01044"
+  },
+  "VOLTAS": {
+   "industry": "Consumer Durables",
+   "isin": "INE226A01021"
+  },
+  "VTL": {
+   "industry": "Textiles",
+   "isin": "INE825A01020"
+  },
+  "WAAREEENER": {
+   "industry": "Capital Goods",
+   "isin": "INE377N01017"
+  },
+  "WELCORP": {
+   "industry": "Capital Goods",
+   "isin": "INE191B01025"
+  },
+  "WELSPUNLIV": {
+   "industry": "Textiles",
+   "isin": "INE192B01031"
+  },
+  "WHIRLPOOL": {
+   "industry": "Consumer Durables",
+   "isin": "INE716A01013"
+  },
+  "WIPRO": {
+   "industry": "Information Technology",
+   "isin": "INE075A01022"
+  },
+  "WOCKPHARMA": {
+   "industry": "Healthcare",
+   "isin": "INE049B01025"
+  },
+  "YESBANK": {
+   "industry": "Financial Services",
+   "isin": "INE528G01035"
+  },
+  "ZEEL": {
+   "industry": "Media Entertainment & Publication",
+   "isin": "INE256A01028"
+  },
+  "ZENSARTECH": {
+   "industry": "Information Technology",
+   "isin": "INE520A01027"
+  },
+  "ZENTEC": {
+   "industry": "Capital Goods",
+   "isin": "INE251B01027"
+  },
+  "ZFCVINDIA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE342J01019"
+  },
+  "ZYDUSLIFE": {
+   "industry": "Healthcare",
+   "isin": "INE010B01027"
+  },
+  "ZYDUSWELL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE768C01028"
+  }
+ }
+}
