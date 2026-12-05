@@ -596,6 +596,116 @@ def test_upstox_loader_retries_once_but_never_a_rejected_token(monkeypatch):
     assert len(seen) == 1
 
 
+class _Body:
+    """A minimal raw-file response."""
+
+    def __init__(self, status: int, content: bytes = b""):
+        self.status_code, self.content = status, content
+
+
+def _github(answers: dict[str, _Body]):
+    """get(url, timeout) answering by cut-off (404 when not listed); returns (get, urls seen)."""
+    seen = []
+
+    def get(url, timeout, allow_redirects):
+        """Record the request; answer for its cut-off."""
+        assert allow_redirects is False
+        seen.append((url, timeout))
+        return answers.get(url.rsplit("/", 1)[1].removesuffix(".json"), _Body(404))
+    return get, seen
+
+
+def _json(value) -> bytes:
+    """Encoded JSON body."""
+    import json
+    return json.dumps(value).encode()
+
+
+def test_published_reports_read_every_cut_off_before_today_from_main_and_skip_missing_files():
+    """The lists come from main's momentum_lists folder; a later cut-off without a file yet is left out."""
+    first, second = report("2026-11-30", ["A"]), report("2027-11-30", ["B"])
+    get, seen = _github({"2026-11-30": _Body(200, _json(first)), "2027-11-30": _Body(200, _json(second))})
+    assert paper.published_reports(dt.date(2028, 1, 1), get=get) == [first, second]
+    assert [url for url, _ in seen] == [
+        "https://raw.githubusercontent.com/kirandoddi1995-ux/Trading-Dashboard/main/momentum_lists/2026-11-30.json",
+        "https://raw.githubusercontent.com/kirandoddi1995-ux/Trading-Dashboard/main/momentum_lists/2027-05-31.json",
+        "https://raw.githubusercontent.com/kirandoddi1995-ux/Trading-Dashboard/main/momentum_lists/2027-11-30.json"]
+    assert {timeout for _, timeout in seen} == {(5, 20)}
+    assert paper.MAX_REPORT_BYTES == 5_000_000   # ~160 times the first report (31 kB)
+    assert paper.published_reports(dt.date(2026, 11, 30), get=get) == [] and len(seen) == 3
+
+
+@pytest.mark.parametrize("body, text", [
+    (_Body(404), "HTTP 404"), (_Body(301), "HTTP 301"), (_Body(500), "HTTP 500"), (_Body(403), "HTTP 403"),
+    (_Body(200, b"{not json"), "Expecting"),
+    (_Body(200, _json(["2026-11-30"])), "another cut-off"), (_Body(200, _json({"cutoff": "2027-05-31"})), "another"),
+    (_Body(200, b" " * (paper.MAX_REPORT_BYTES + 1)), "bytes, over")])
+def test_published_reports_fail_closed_on_any_other_answer(body, text):
+    """An error answer, a redirect, an unreadable or oversized body, or another cut-off's report raises; so does a
+    404 for the first review, whose file is on main (all 404 = repository private, folder moved: not 'no list')."""
+    get, _ = _github({"2026-11-30": body})
+    with pytest.raises(Exception, match=text):
+        paper.published_reports(dt.date(2027, 1, 1), get=get)
+    if body.status_code != 404:   # a later review's file: only 404 means "not committed yet"
+        get, _ = _github({"2026-11-30": _Body(200, _json(report("2026-11-30", ["A"]))), "2027-05-31": body})
+        with pytest.raises(Exception):
+            paper.published_reports(dt.date(2027, 6, 1), get=get)
+    get, _ = _github({"2026-11-30": _Body(200, b" " * (paper.MAX_REPORT_BYTES - 2) + b"{}")})
+    with pytest.raises(ValueError, match="another"):   # at the size limit: read, then checked
+        paper.published_reports(dt.date(2027, 1, 1), get=get)
+
+
+@pytest.mark.parametrize("path, value", [
+    (("ranked",), None), (("ranked",), "180"), (("jump_guarded",), None), (("jump_guarded",), {}),
+    (("members_list",), None), (("members_list",), {}), (("variant_A",), None), (("variant_A",), []),
+    (("variant_A", "top"), None), (("variant_A", "top"), "A"), (("variant_A", "rows"), None),
+    (("variant_A", "rows"), {}), (("members_list",), [["A"]]), (("members_list",), ["A"]),
+    (("variant_A", "top"), ["Z"]), (("variant_A", "top"), []), (("variant_A", "rows"), []),
+    (("variant_A", "rows"), ["A"]), (("official",), "u"), (("f1_confirmed",), []), (("status",), None),
+    (("status",), "INCOMPLETE"), (("status",), "PARTIAL")])
+def test_published_reports_refuse_a_file_that_is_not_a_rank_report(path, value):
+    """Each field the page reads unguarded must be there with the right shape (missing = None here)."""
+    broken = report("2026-11-30", ["A"])
+    holder = broken if len(path) == 1 else broken[path[0]]
+    if value is None:
+        del holder[path[-1]]
+    else:
+        holder[path[-1]] = value
+    get, _ = _github({"2026-11-30": _Body(200, _json(broken))})
+    with pytest.raises(ValueError, match="not a rank report"):
+        paper.published_reports(dt.date(2027, 1, 1), get=get)
+
+
+def test_an_incomplete_rank_is_read_as_no_check_yet_and_keeps_the_earlier_history(monkeypatch):
+    """A rank run that came out INCOMPLETE has no variant_A: accepted, and the page still shows the passed list."""
+    incomplete = {"cutoff": "2027-05-31", "status": "INCOMPLETE", "ranked": 90, "jump_guarded": [],
+                  "members_list": [["A", "NSE_EQ|A"]], "failed": {}}
+    get, _ = _github({"2026-11-30": _Body(200, _json(report("2026-11-30", ["A"]))),
+                      "2027-05-31": _Body(200, _json(incomplete))})
+    assert [r["status"] for r in paper.published_reports(dt.date(2027, 6, 10), get=get)] == ["COMPLETE", "INCOMPLETE"]
+    top = ["A", "B", "C"]
+    app = _page(monkeypatch, today=dt.date(2027, 6, 10), reports=[report("2026-11-30", top), incomplete],
+                token="test-only")
+    assert not app.exception and not app.error and list(app.dataframe[0].value["symbol"]) == top
+
+
+def test_published_reports_use_requests_by_default(monkeypatch):
+    """Without a getter the module-level requests.get is used (the page passes none)."""
+    import requests
+    get, seen = _github({"2026-11-30": _Body(200, _json(report("2026-11-30", ["A"])))})
+    monkeypatch.setattr(requests, "get", get)
+    assert [r["cutoff"] for r in paper.published_reports(dt.date(2027, 1, 1))] == ["2026-11-30"] and len(seen) == 1
+
+
+def test_the_main_branch_folder_the_page_reads_holds_the_first_review():
+    """REPORTS_URL names this repository's momentum_lists folder (where momentum-list.yml commits on main)."""
+    assert paper.REPORTS_URL.endswith("/main/momentum_lists/{cutoff}.json")
+    folder = Path(__file__).resolve().parents[1] / "momentum_lists"
+    if not folder.exists():
+        pytest.skip("momentum_lists lives on main only")
+    assert (folder / f"{ml.FIRST_REVIEW}.json").exists()
+
+
 def test_load_days_cover_the_first_possible_check_day():
     """The history loaded always reaches back before the first review's earliest F1 day (C + 1)."""
     assert paper.load_days(dt.date(2026, 12, 4)) == 30
@@ -624,7 +734,8 @@ def _page(monkeypatch, *, today, reports=None, token="", auth=True, loader=None)
     st.cache_data.clear()
     monkeypatch.setattr(ml, "_today", lambda: today)
     if reports is not None:
-        monkeypatch.setattr(ml, "frozen_reports", lambda folder: reports)
+        monkeypatch.setattr(paper, "published_reports",
+                            lambda day: reports if day == today else pytest.fail(f"lists read for {day}"))
     monkeypatch.setattr(paper, "upstox_loader", lambda token, today, days: loader or bars({}))
     for name in ("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
         monkeypatch.delenv(name, raising=False)
@@ -653,14 +764,34 @@ def _text(app) -> str:
 
 def test_the_page_shows_nothing_to_a_visitor_who_is_not_signed_in(monkeypatch):
     """Without sign-in the page stops at the gate and never reads the lists."""
-    def refuse(folder):
+    def refuse(today):
         """Fails the test if the page reads the lists."""
         raise AssertionError("read before sign-in")
-    monkeypatch.setattr(ml, "frozen_reports", refuse)
+    monkeypatch.setattr(paper, "published_reports", refuse)
     app = _page(monkeypatch, today=dt.date(2027, 2, 10), auth=False)
     assert not app.exception
     assert any("Authentication is not configured" in e.value for e in app.error)
     assert not app.dataframe and not app.title
+
+
+def test_the_page_fails_closed_when_the_lists_cannot_be_read(monkeypatch):
+    """GitHub down or a bad file: an error naming the source, nothing else shown."""
+    def broken(today):
+        """The reader failing."""
+        raise RuntimeError("2026-11-30 list: HTTP 503")
+    monkeypatch.setattr(paper, "published_reports", broken)
+    app = _page(monkeypatch, today=dt.date(2027, 2, 10))
+    assert not app.exception and not app.dataframe and not app.info and len(app.error) == 1
+    assert app.error[0].value == "The frozen lists could not be read from the repository's main branch (RuntimeError)."
+
+
+def test_the_page_fails_closed_when_a_report_breaks_the_review_reading(monkeypatch):
+    """A report that review_events cannot read shows the controlled error, not a traceback."""
+    broken = report("2026-11-30", ["A", "B", "C"])
+    broken["variant_A"]["f1"] = {"overlap": 30}   # no "pass"
+    app = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=[broken], token="test-only")
+    assert not app.exception and not app.dataframe and len(app.error) == 1
+    assert app.error[0].value.endswith("main branch (KeyError).")
 
 
 def test_the_page_waits_until_a_list_passes_its_check(monkeypatch):

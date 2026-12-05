@@ -62,6 +62,9 @@ DEFAULT_DP = 20.0            # rupees per sell order (depository charge incl. GS
 BAND = 0.05                  # a kept stock within 5% of its equal share is not traded
 LOAD_PAD_DAYS = 15           # calendar days loaded before the first trade day
 LOAD_ATTEMPTS = 2
+# The rank / F1 / F2 workflow commits the frozen reports on main; the live app runs from the `release` branch.
+REPORTS_URL = "https://raw.githubusercontent.com/kirandoddi1995-ux/Trading-Dashboard/main/momentum_lists/{cutoff}.json"
+MAX_REPORT_BYTES = 5_000_000
 
 
 def order_cost(value: float, side: str, *, brokerage: float, slippage: float, dp_charge: float = 0.0) -> float:
@@ -80,6 +83,51 @@ def reviews_until(today: dt.date) -> list[dt.date]:
         cutoffs.append(cutoff)
         cutoff = dt.date(cutoff.year + 1, 5, 31) if cutoff.month == 11 else dt.date(cutoff.year, 11, 30)
     return cutoffs
+
+
+def _is_rank_report(report: Mapping[str, Any]) -> bool:
+    """The shape momentum_list's rank / f1 runs write, for every field the page reads without a guard. An INCOMPLETE
+    rank has no variant_A (shown as 'no check yet'); a COMPLETE one lists its top 30 among its members."""
+    members = report.get("members_list")
+    if not (isinstance(report.get("ranked"), int) and isinstance(report.get("jump_guarded"), list)
+            and isinstance(members, list) and all(isinstance(m, list) and len(m) == 2 for m in members)
+            and all(isinstance(report.get(k, {}), dict) for k in ("official", "f1_confirmed"))):
+        return False
+    if report.get("status") != "COMPLETE":
+        return report.get("status") == "INCOMPLETE" and "variant_A" not in report
+    section = report.get("variant_A")
+    return (isinstance(section, dict) and isinstance(section.get("top"), list) and bool(section["top"])
+            and set(section["top"]) <= {m[0] for m in members} and isinstance(section.get("rows"), list)
+            and bool(section["rows"]) and all(isinstance(r, dict) for r in section["rows"]))
+
+
+def published_reports(today: dt.date, *, get: Callable[..., Any] | None = None) -> list[dict[str, Any]]:
+    """The frozen reports committed on main (REPORTS_URL) for every review cut-off before `today`, in cut-off order.
+    A cut-off with no file yet (HTTP 404) is left out, as a file missing from the folder is, except the first review,
+    which is on main: its 404 means the source is gone (repository private, folder moved, branch renamed) and raises,
+    as any other answer, a redirect, an oversized or unreadable body, or another cut-off's report does (the page
+    fails closed)."""
+    import json
+
+    import requests
+    get = get or requests.get
+    reports = []
+    for cutoff in reviews_until(today):
+        url = REPORTS_URL.format(cutoff=cutoff.isoformat())
+        response = get(url, timeout=(5, 20), allow_redirects=False)
+        if response.status_code == 404 and cutoff != ml.FIRST_REVIEW:
+            continue
+        if response.status_code != 200:
+            raise RuntimeError(f"{cutoff} list: HTTP {response.status_code}")
+        if len(response.content) > MAX_REPORT_BYTES:
+            raise ValueError(f"{cutoff} list: {len(response.content)} bytes, over {MAX_REPORT_BYTES}")
+        report = json.loads(response.content)
+        if not isinstance(report, dict) or report.get("cutoff") != cutoff.isoformat():
+            raise ValueError(f"{cutoff} list: the file holds another cut-off's report")
+        if not _is_rank_report(report):
+            raise ValueError(f"{cutoff} list: not a rank report (fields the page reads are missing)")
+        reports.append(report)
+    return reports
 
 
 def review_events(reports: Sequence[Mapping[str, Any]], today: dt.date) -> list[dict[str, Any]]:
@@ -140,8 +188,7 @@ def upstox_loader(token: str, *, today: dt.date, days: int, attempts: int = LOAD
     """Daily bars as the app reads them (fetch_daily_candles), indexed by IST date; a failed request is retried
     once after `pause` seconds (a rejected token never is) and the last failure is raised."""
     import requests
-    from equity_stage2_collector import fetch_daily_candles
-    from stage2_rule_replay import daily_index
+    from daily_candles import daily_index, fetch_daily_candles
 
     session = requests.Session()
 
@@ -162,7 +209,7 @@ def upstox_loader(token: str, *, today: dt.date, days: int, attempts: int = LOAD
 
 def nifty_sessions(load: Callable[[str], pd.DataFrame], today: dt.date) -> list[pd.Timestamp]:
     """NIFTY's sessions up to `today` (F2's calendar); refused when its bars end more than STALE_DAYS before."""
-    from equity_stage2_collector import NIFTY_KEY
+    from daily_candles import NIFTY_KEY
     return ml._sessions(load, NIFTY_KEY, today)
 
 
