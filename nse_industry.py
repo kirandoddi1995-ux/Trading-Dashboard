@@ -35,7 +35,7 @@ ISIN = re.compile(r"[A-Z]{2}[A-Z0-9]{9}[0-9]")
 
 
 def parse(text: str) -> dict[str, dict[str, str]]:
-    """NSE's constituent CSV -> {symbol: {"industry", "isin"}}. Rows without a valid symbol, ISIN or
+    """NSE's constituent CSV -> {symbol: {"industry", "isin", "name"}}. Rows without a valid symbol, ISIN or
     industry are dropped; fewer than MIN_MEMBERS valid rows means the file looks wrong (raises)."""
     rows: dict[str, dict[str, str]] = {}
     for row in csv.DictReader(io.StringIO(text)):
@@ -43,7 +43,7 @@ def parse(text: str) -> dict[str, dict[str, str]]:
         isin = (row.get("ISIN Code") or "").strip()
         industry = " ".join((row.get("Industry") or "").split())
         if SYMBOL.fullmatch(symbol) and ISIN.fullmatch(isin) and industry:
-            rows[symbol] = {"industry": industry, "isin": isin}
+            rows[symbol] = {"industry": industry, "isin": isin, "name": " ".join((row.get("Company Name") or symbol).split())}
     if len(rows) < MIN_MEMBERS:
         raise ValueError(f"NIFTY 500 list looks wrong: {len(rows)} valid rows")
     return rows
@@ -63,7 +63,8 @@ def members(path: Path = SNAPSHOT) -> dict[str, dict[str, str]]:
         rows = payload["industries"]
         if not isinstance(rows, dict) or len(rows) < MIN_MEMBERS:
             raise ValueError("too few members")
-        return {str(s): {"industry": str(v["industry"]), "isin": str(v["isin"])} for s, v in rows.items()
+        return {str(s): {"industry": str(v["industry"]), "isin": str(v["isin"]), "name": str(v.get("name") or s)}
+                for s, v in rows.items()
                 if SYMBOL.fullmatch(str(s)) and ISIN.fullmatch(str(v.get("isin", ""))) and str(v.get("industry", "")).strip()}
     except FileNotFoundError:
         return {}
