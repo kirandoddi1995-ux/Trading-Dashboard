@@ -102,8 +102,10 @@ def test_refresh_writes_the_snapshot_and_prints_the_diff(tmp_path, monkeypatch, 
     import requests
     client = _Client(_csv(400))
     monkeypatch.setattr(requests, "Session", lambda: client)
-    monkeypatch.setattr(nse_industry, "members", lambda path=None: {})
     out = tmp_path / "nse_industries.json"
+    # --out is the committed file itself: the diff must be taken before writing (else "0 added")
+    real = nse_industry.members.__wrapped__
+    monkeypatch.setattr(nse_industry, "members", lambda path=None: real(out))
     assert nse_industry.main(["refresh", "--out", str(out)]) == 0
     assert client.urls == [nse_industry.URL]
     payload = json.loads(out.read_text())

@@ -101,8 +101,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     import requests
     rows = parse(fetch(requests.Session()))
-    args.out.write_text(json.dumps(snapshot(rows, dt.date.today()), indent=1, sort_keys=False) + "\n", encoding="utf-8")
-    diff = changes(members(), rows)
+    diff = changes(members(), rows)       # before writing: --out may be the committed file itself
+    args.out.write_text(json.dumps(snapshot(rows, dt.date.today()), indent=1) + "\n", encoding="utf-8")
     print(json.dumps({"members": len(rows), "industries": len({r["industry"] for r in rows.values()}),
                       **{k: len(v) for k, v in diff.items()}}))
     print(json.dumps(diff))
