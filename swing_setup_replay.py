@@ -1,4 +1,5 @@
 """Replay of the VCP swing setup on ~8 years of Upstox daily bars (research only, PREREG 6 Dec 2026).
+The same pass also measures NSE's intraday vs overnight drift (intraday_drift.py, its own question).
 
 WHY: the live Stage-2 rule gives 0 Buys, and all four Stage-2 replay variants keep its 15-session horizon
 and ATR stops. market-lab's swing study (23 setups x 7 exits, 5 years, NIFTY 500 + F&O) kept one setup:
@@ -44,6 +45,7 @@ from typing import Any
 
 import pandas as pd
 
+import intraday_drift
 import stage2_rule_replay as s2
 import swing_setups as setups
 
@@ -135,18 +137,21 @@ def run_shard(client, token: str, *, shard: int, shards: int, members_file: Path
     end = pd.Timestamp(today)
     nifty = s2.load_bars(client, token, s2.NIFTY_KEY, today=today, days=days)
     nifty = nifty[nifty.index <= end]
-    rows, failed = [], []
+    rows, failed, drift = [], [], {}
     for symbol, key in s2._shard(universe, shard, shards):
         try:
             bars = s2.load_bars(client, token, key, today=today, days=days)
-            rows.extend(replay_stock(symbol, bars[bars.index <= end], nifty))
+            bars = bars[bars.index <= end]
+            rows.extend(replay_stock(symbol, bars, nifty))
+            drift[symbol] = intraday_drift.stock_years(bars)   # same bars: the drift study needs no extra request
         except PermissionError:
             raise
         except Exception as exc:  # one stock's failure is listed, never silent
             failed.append({"symbol": symbol, "error": type(exc).__name__})
     out.write_text(json.dumps({"version": VERSION, "shard": shard, "shards": shards,
                                "universe_sha256": s2.universe_digest(universe), "universe_size": len(universe),
-                               "as_of": str(today), "days": days, "rows": rows, "failed": failed}, default=str))
+                               "as_of": str(today), "days": days, "rows": rows, "drift": drift, "failed": failed},
+                              default=str))
     return {"stocks": len(s2._shard(universe, shard, shards)), "failed": len(failed), "rows": len(rows)}
 
 
@@ -173,7 +178,10 @@ def summarise_files(files: Sequence[Path], out: Path) -> int:
     rows = [r for p in payloads for r in p["rows"]]
     failed = sum(len(p.get("failed", [])) for p in payloads)
     found = problems(payloads, failed)
+    drift = {s: y for p in payloads for s, y in p.get("drift", {}).items()}
+    as_of = str(payloads[0].get("as_of")) if payloads else ""
     report = {**summarise(rows, complete=not found), "problems": found, "fetch_failures": failed,
+              "intraday_drift": intraday_drift.summarise(drift, as_of) if not found else {"stocks": len(drift)},
               "universe_sha256": sorted({str(p.get("universe_sha256")) for p in payloads}),
               "as_of": sorted({str(p.get("as_of")) for p in payloads})}
     out.write_text(json.dumps(report, indent=2))

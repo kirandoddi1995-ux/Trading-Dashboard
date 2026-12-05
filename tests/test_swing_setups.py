@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+import intraday_drift
 import momentum_paper as paper
 import nse_industry
 import stage2_rule_replay as s2
@@ -238,3 +239,53 @@ def test_radar_page_states(monkeypatch):
     assert scanned.metric[0].value == "Yes" and len(scanned.dataframe) == 2
     assert "FIRE" in scanned.dataframe[0].value.to_string() and "FORM" in scanned.dataframe[1].value.to_string()
     assert "GONE (RuntimeError)" in scanned.warning[0].value
+
+
+# --- intraday drift --------------------------------------------------------------------------------------------
+
+
+def _days(rows, start="2023-01-02"):
+    """Daily bars from (open, close) pairs on consecutive business days."""
+    index = pd.bdate_range(start, periods=len(rows))
+    opens, closes = zip(*rows)
+    return pd.DataFrame({"Open": opens, "High": [max(r) for r in rows], "Low": [min(r) for r in rows],
+                         "Close": closes, "Volume": 1.0}, index=index)
+
+
+def test_drift_splits_intraday_and_overnight_and_leaves_out_jumps():
+    """Day 1 has no previous close; a 50% gap is left out and counted; the rest are summed as ln returns."""
+    years = intraday_drift.stock_years(_days([(100, 101), (102, 101), (150, 150), (150, 149)]))
+    n, intra, over, skipped = years["2023"]
+    assert (n, skipped) == (2, 1)
+    assert intra == pytest.approx(np.log(101 / 102) + np.log(149 / 150))
+    assert over == pytest.approx(np.log(102 / 101) + np.log(150 / 150))
+
+
+def test_drift_verdict_needs_every_full_year():
+    """Negative intraday below overnight in 2023, 2024 and 2025: CONFIRMED; one year off: NOT_CONFIRMED;
+    one full year only: UNDECIDED. The partial current year never decides."""
+    bad = {"2023": [100, -0.05, 0.08, 0], "2024": [100, -0.02, 0.01, 0], "2025": [100, -0.01, 0.03, 0],
+           "2026": [50, 0.5, -0.5, 0]}
+    assert intraday_drift.summarise({"A": bad}, "2026-12-04")["verdict"] == "CONFIRMED"
+    report = intraday_drift.summarise({"A": {**bad, "2024": [100, 0.02, 0.01, 0]}}, "2026-12-04")
+    assert report["verdict"] == "NOT_CONFIRMED" and report["years"]["2024"]["intraday_bp"] == 2.0
+    assert intraday_drift.summarise({"A": bad}, "2024-06-01")["verdict"] == "UNDECIDED"
+
+
+def test_shards_carry_drift_and_the_report_is_blind_when_incomplete(tmp_path, monkeypatch, capsys):
+    """run_shard writes per-stock drift years; a complete summary reports them, an incomplete one only counts."""
+    bars = _bars(after=[1.0 + 0.01 * k for k in range(1, 60)])
+    monkeypatch.setattr(s2, "load_bars", lambda client, token, key, **kw: _nifty(bars.index) if key == s2.NIFTY_KEY else bars)
+    members = [["AAA", "NSE_EQ|INE000000011"]]
+    listing = tmp_path / "members.json"
+    listing.write_text(json.dumps({"universe": "nifty500", "members": members, "as_of": "2026-12-04",
+                                   "sha256": s2.universe_digest([tuple(m) for m in members])}))
+    shard = tmp_path / "s0.json"
+    replay.run_shard(None, "t", shard=0, shards=1, members_file=listing, days=3000, out=shard)
+    assert set(json.loads(shard.read_text())["drift"]["AAA"]) == {"2020", "2021"}
+    out = tmp_path / "r.json"
+    replay.summarise_files([shard], out)
+    assert json.loads(out.read_text())["intraday_drift"]["verdict"] == "UNDECIDED"   # synthetic years end in 2021
+    replay.summarise_files([shard, shard], out)   # shard 0 twice: incomplete, blind
+    assert json.loads(out.read_text())["intraday_drift"] == {"stocks": 1}
+    capsys.readouterr()

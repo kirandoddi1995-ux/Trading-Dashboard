@@ -49,5 +49,22 @@ The report also gives the gate's effect (gated minus ungated mean excess at 60 b
 Survivorship (current members); daily bars (a bar touching both levels counts as a stop); dividends not
 adjusted; Buys cluster on dates, so t-stats overstate certainty; costs are scenarios, not fills.
 
+## Intraday drift (second question, same data pass; `intraday_drift.py`)
+Kiran's F&O trades are intraday only. market-lab claims the average NSE stock fell 0.04-0.17% a day from
+09:15 to 15:15 in every year 2023-2026, with the market's gains overnight. Measured here on the same bars:
+- per stock-day: intraday = ln(close / open), overnight = ln(open / previous close); a stock-day with either
+  beyond ln(1.35) is left out (corporate-action risk) and counted
+- per calendar year: pooled mean over stock-days, in basis points
+- verdict: `CONFIRMED` when, in every full year from 2023 to the year before `as_of`, the intraday mean is
+  below 0 and below the overnight mean; `NOT_CONFIRMED` otherwise; `UNDECIDED` with fewer than 2 such years
+- limits: daily open (09:15 auction) to close (15:30 closing price), not 09:15-15:15; survivorship;
+  dividends fall in the overnight leg. A measurement, not a trading rule. Blind on an incomplete run.
+
+## F&O cost-to-risk rule (recorded now, applied when the F&O replay exists)
+market-lab found Indian round-trip costs take 0.3-0.5R from trades with 5-minute stops and kept only setups
+whose cost is under 0.2R. When the intraday F&O replay is built (blocked on the derivative pilot), it reports
+every result twice: all setups, and setups whose round-trip cost (intraday_fo_costs tariffs) is under 0.2 x
+the risk to the stop. Neither is a live gate until Kiran decides.
+
 ## Run
 Actions > "Swing setup replay (research)" > Run workflow (manual only, outside the 10:07 / 14:37 IST scans).
