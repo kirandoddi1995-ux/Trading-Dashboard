@@ -4,6 +4,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from nse_industry import industry
+
 
 @dataclass(frozen=True)
 class ExecutionCostEstimate:
@@ -60,7 +62,9 @@ def optimize_portfolio(candidates, *, max_positions=10, max_sector_weight=.30,
     equal_weight = 1.0 / max(int(max_positions), 1)
     for row in ranked:
         if len(selected) >= max_positions: break
-        sector = row.get("_sector") or row.get("Sector") or "Unclassified"
+        # NSE's industry first, for every ticker: the app labels only 93 stocks, so its "Unclassified"
+        # would cap hundreds of unrelated companies as one sector (nse_industry.py).
+        sector = industry(row.get("Ticker")) or row.get("_sector") or row.get("Sector") or "Unclassified"
         if sector_weight.get(sector, 0) + equal_weight > max_sector_weight + 1e-9: continue
         returns = row.get("_returns")
         too_correlated = False
