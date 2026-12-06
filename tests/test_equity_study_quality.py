@@ -33,9 +33,9 @@ def test_equity_type_scope_remains_strict_and_tools_are_not_runtime_dependencies
 
 def test_audit_cache_lock_dependency_is_patched_not_excluded():
     constraints = (ROOT / "constraints.txt").read_text(encoding="utf-8")
-    assert "filelock==4.2.1" in constraints
-    assert "filelock==3.32.4" not in constraints
-    assert metadata.version("filelock") == "4.2.1"
+    assert "filelock==4.3.3" in constraints   # 4.2.1: 30 CVEs (pip-audit, 5 Dec 2026), fixed in 4.3.0
+    assert "filelock==4.2.1" not in constraints and "filelock==3.32.4" not in constraints
+    assert metadata.version("filelock") == "4.3.3"
     assert metadata.version("pip") == "26.2.2"
 
 

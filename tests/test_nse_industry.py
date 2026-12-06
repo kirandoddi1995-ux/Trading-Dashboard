@@ -47,7 +47,7 @@ def test_parse_refuses_a_short_or_wrong_file():
         nse_industry.parse("<html>blocked</html>")
 
 
-def test_snapshot_round_trip_and_fail_closed_reads(tmp_path):
+def test_snapshot_round_trip_and_fail_closed_reads(tmp_path, caplog):
     """A written snapshot reads back; missing, broken or short files read as {}."""
     rows = nse_industry.parse(_csv(400))
     good = tmp_path / "good.json"
@@ -56,7 +56,9 @@ def test_snapshot_round_trip_and_fail_closed_reads(tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text("{not json")
     assert nse_industry.members(bad) == {}
-    assert nse_industry.members(tmp_path / "missing.json") == {}
+    with caplog.at_level("WARNING", logger="nse_industry"):
+        assert nse_industry.members(tmp_path / "missing.json") == {}
+    assert "nse_industries.json missing" in caplog.text
     short = tmp_path / "short.json"
     short.write_text(json.dumps({"industries": {"A": {"industry": "Power", "isin": "INE000000011"}}}))
     assert nse_industry.members(short) == {}

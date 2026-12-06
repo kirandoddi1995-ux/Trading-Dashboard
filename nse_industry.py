@@ -66,7 +66,8 @@ def members(path: Path = SNAPSHOT) -> dict[str, dict[str, str]]:
         return {str(s): {"industry": str(v["industry"]), "isin": str(v["isin"]), "name": str(v.get("name") or s)}
                 for s, v in rows.items()
                 if SYMBOL.fullmatch(str(s)) and ISIN.fullmatch(str(v.get("isin", ""))) and str(v.get("industry", "")).strip()}
-    except FileNotFoundError:
+    except FileNotFoundError:   # e.g. a release build without the JSON: say so once (members() is cached)
+        LOGGER.warning("nse_industries.json missing: sectors keep the app's labels")
         return {}
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         LOGGER.warning("nse_industries.json unusable (%s): sectors keep the app's labels", type(exc).__name__)
