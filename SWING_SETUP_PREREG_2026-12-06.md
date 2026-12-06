@@ -66,5 +66,14 @@ whose cost is under 0.2R. When the intraday F&O replay is built (blocked on the 
 every result twice: all setups, and setups whose round-trip cost (intraday_fo_costs tariffs) is under 0.2 x
 the risk to the stop. Neither is a live gate until Kiran decides.
 
+## v1.1 (6 Dec 2026, before any run; independent review)
+- A signal whose entry is invalid (next open at or below the stop, i.e. a gap down through it, or risk over
+  25% of entry) is still not traded, as in market-lab, but is counted by reason in the report
+  (`skipped_entries`), so a gap-down skip (a small upward bias) is visible. Report version
+  `swing-setup-replay-v1.1`.
+- Check 4 fails when no calendar year has 5 or more Buys.
+- Checks compare means as `stage2_rule_replay._stats` reports them (3 decimals); a mean of 0.000 is not
+  positive.
+
 ## Run
 Actions > "Swing setup replay (research)" > Run workflow (manual only, outside the 10:07 / 14:37 IST scans).

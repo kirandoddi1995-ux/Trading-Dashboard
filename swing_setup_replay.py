@@ -50,10 +50,11 @@ import stage2_rule_replay as s2
 import swing_setups as setups
 
 LOGGER = logging.getLogger("swing_setup_replay")
-VERSION = "swing-setup-replay-v1"
+VERSION = "swing-setup-replay-v1.1"   # v1.1 (6 Dec, before any run): skipped entries counted
 GATED, UNGATED = "vcp-mkt200-3r40-v1", "vcp-3r40-v1"
 VARIANTS = (GATED, UNGATED)
 BASELINE = "baseline-open-40-sessions"
+SKIPPED = "skipped-entry"      # a signal with no valid trade (open at or below the stop, or risk over 25%)
 MIN_YEAR_BUYS = 5
 WARMUP = 253            # sessions before the first possible signal (a 252-session high, then one close)
 
@@ -69,8 +70,11 @@ def replay_stock(ticker: str, bars: pd.DataFrame, nifty: pd.DataFrame) -> list[d
         start = signal_index + 1
         if start >= len(bars) or bars.index[start] not in sessions:
             continue
-        trade = setups.levels(float(bars["Open"].iloc[start]), float(f["stop"].iloc[signal_index]))
-        if trade is None:
+        entry, stop = float(bars["Open"].iloc[start]), float(f["stop"].iloc[signal_index])
+        trade = setups.levels(entry, stop)
+        if trade is None:   # not traded (market-lab's rule), but counted so a gap-down skip is visible
+            rows.append({"ticker": ticker, "variant": SKIPPED, "day": str(bars.index[start].date()),
+                         "reason": "OPEN_AT_OR_BELOW_STOP" if entry <= stop else "INVALID_OR_RISK_OVER_25PCT"})
             continue
         for variant in VARIANTS:
             if start <= busy[variant] or (variant == GATED and not up.iloc[signal_index]):
@@ -119,8 +123,10 @@ def summarise(rows: Sequence[Mapping[str, Any]], *, complete: bool) -> dict:
     """The report: per variant statistics and verdict, the baseline, and the gate's effect. Incomplete:
     counts only (blind)."""
     by = {v: [r for r in rows if r["variant"] == v] for v in (*VARIANTS, BASELINE)}
+    skipped = [r["reason"] for r in rows if r["variant"] == SKIPPED]
     head = {"version": VERSION, "horizon_sessions": setups.HORIZON, "costs_bps": list(s2.COSTS_BPS),
-            "stocks": len({r["ticker"] for r in rows}), "complete": complete}
+            "stocks": len({r["ticker"] for r in rows}), "complete": complete,
+            "skipped_entries": {k: skipped.count(k) for k in sorted(set(skipped))}}
     if not complete:
         return {**head, "variants": {v: {"buys": len(by[v])} for v in VARIANTS}, "baseline_rows": len(by[BASELINE])}
     baseline_60 = s2._stats(_excess(by[BASELINE], 60))

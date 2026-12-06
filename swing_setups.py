@@ -107,14 +107,21 @@ def setup_state(bars: pd.DataFrame) -> dict | None:
             "volume_needed": VOLUME_MULT * float(volume.tail(50).mean())}
 
 
-def radar(members: Mapping[str, Mapping[str, str]], load: Callable[[str], pd.DataFrame]) -> dict:
+def radar(members: Mapping[str, Mapping[str, str]], load: Callable[[str], pd.DataFrame],
+          last_session: pd.Timestamp | None = None) -> dict:
     """The radar over `members` (nse_industry.members(): symbol -> industry, isin), loading each stock's daily
-    bars with `load(instrument_key)`: TRIGGERED and FORMING rows (FORMING nearest its trigger first) and
-    the symbols whose bars could not be read (listed, never dropped silently). A rejected token stops it."""
-    triggered, forming, failed = [], [], []
+    bars with `load(instrument_key)`: TRIGGERED and FORMING rows (FORMING nearest its trigger first), the
+    symbols whose bars could not be read, and (with `last_session`, NIFTY's last session) the stale ones whose
+    last bar is another day (suspended, or a stale feed): listed with that day, never shown as a setup.
+    A rejected token stops it."""
+    triggered, forming, failed, stale = [], [], [], []
     for symbol, row in sorted(members.items()):
         try:
-            state = setup_state(load(f"NSE_EQ|{row['isin']}"))
+            bars = load(f"NSE_EQ|{row['isin']}")
+            if last_session is not None and (bars.empty or bars.index[-1] != last_session):
+                stale.append((symbol, str(bars.index[-1].date()) if len(bars) else "no bars"))
+                continue
+            state = setup_state(bars)
         except PermissionError:
             raise
         except Exception as exc:  # one stock's failure is listed, the scan goes on
@@ -123,7 +130,7 @@ def radar(members: Mapping[str, Mapping[str, str]], load: Callable[[str], pd.Dat
         if state:
             (triggered if state["state"] == "TRIGGERED" else forming).append({"symbol": symbol, "industry": row["industry"], **state})
     forming.sort(key=lambda r: r["distance_pct"])
-    return {"triggered": triggered, "forming": forming, "failed": failed}
+    return {"triggered": triggered, "forming": forming, "failed": failed, "stale": stale}
 
 
 def in_scan_window(now_ist: dt.datetime) -> bool:
