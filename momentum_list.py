@@ -58,6 +58,7 @@ WINSOR = 3.0
 HISTORY_DAYS = 450               # calendar days requested: > MIN_CLOSES sessions
 F1_WAIT_DAYS = 31                # NSE's review takes effect ~4 weeks after the cut-off: F1 before that reads the old list
 F1_LAST_DAYS = 183               # from the next cut-off on, NSE's list may already be the next review's
+F1_SWITCHED_DAYS = 45            # v1.3: by C + 45 NSE's file has switched (effective closes: 30 Dec 2025, 27 Jun 2025)
 F2_DAYS = 70                     # calendar days of bars requested for one month
 FIRST_REVIEW = dt.date(2026, 11, 30)     # PREREG4's first cut-off: from its review on, a missing report is loud
 STALE_DAYS = 7                   # NIFTY's last bar this long before C: the data are not there yet
@@ -261,7 +262,8 @@ def _sessions(load: Callable[[str], pd.DataFrame], nifty_key: str, until: dt.dat
 def month_record(report: Mapping[str, Any], month: str, load: Callable[[str], pd.DataFrame],
                  sessions: Sequence[pd.Timestamp]) -> dict[str, Any]:
     """F2: equal-weight price return of the frozen list (variant A top 30) over one calendar month, minus Nifty
-    200's over the same sessions (start = last session before the month, end = its last session). A stock with no
+    200's over the same sessions (start = last session before the month, end = its last session; Nifty 200 needs a
+    close on both, else the record cannot be made yet). A stock with no
     close on the start session, or a one-day move beyond the jump guard inside the month (a missed corporate-action
     adjustment), makes the record INCOMPLETE; one that stops trading counts from its last close (listed)."""
     first = dt.date.fromisoformat(month + "-01")
@@ -276,9 +278,10 @@ def month_record(report: Mapping[str, Any], month: str, load: Callable[[str], pd
     ended_early, jumped = [], []
 
     def change(key: str, symbol: str = "") -> float | None:
-        """Close-to-close return from `start` to the last close on or before `end` (None: no start close)."""
+        """Close-to-close return from `start` to the last close on or before `end` (None: no start close; for an
+        index, also no close on `end`: it must span exactly the list's sessions)."""
         closes = load(key)["Close"].dropna()
-        if start not in closes.index:
+        if start not in closes.index or (not symbol and end not in closes.index):
             return None
         window = closes[(closes.index >= start) & (closes.index <= end)]
         if symbol and window.index[-1] < end:
@@ -291,7 +294,7 @@ def month_record(report: Mapping[str, Any], month: str, load: Callable[[str], pd
     failed = sorted(s for s, r in returns.items() if r is None)
     benchmark = change(NIFTY200_KEY)
     if benchmark is None:
-        raise RuntimeError("Nifty 200 has no close on the start session")
+        raise RuntimeError("Nifty 200 has no close on the start or end session: rerun when its bars are there")
     try:
         official = change(MOMENTUM_INDEX_KEY)
     except Exception as exc:   # descriptive only: the record stands without it
@@ -413,9 +416,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _f1(args: argparse.Namespace, today: dt.date) -> int:
     """F1 on a frozen report, only while NSE's list for that review can be read: from its constituent file once it
-    has switched (C + 31 days), or from its announcement (v1.2: --announcement-url with the press release's
-    --excluded and --included) any day after C; never from C + 183 days. A recorded result is never moved quietly
-    (its f1_run day is when the paper portfolio switches): see _earlier_result."""
+    has switched (C + 31 days; v1.3: a first F1 from the file also needs the file to differ from the previous
+    review's official list, see _unswitched), or from its announcement (v1.2: --announcement-url with the press
+    release's --excluded and --included) any day after C; never from C + 183 days. A recorded result is never
+    moved quietly (its f1_run day is when the paper portfolio switches): see _earlier_result."""
     announced = bool(args.announcement_url or args.excluded or args.included)
     if not args.report or (announced and not (args.announcement_url.startswith("https://") and args.excluded
                                               and args.included)):
@@ -444,6 +448,10 @@ def _f1(args: argparse.Namespace, today: dt.date) -> int:
             official = announced_symbols(current, excluded, included, {s for s, _k in report["members_list"]})
         else:
             official = current
+            if "f1" not in report.get("variant_A", {}) and (refusal := _unswitched(args.report, cutoff, current,
+                                                                                   today)):
+                print(refusal, file=sys.stderr)
+                return 2
         if "f1" in report.get("variant_A", {}):
             code = _earlier_result(report, official, url, today, announced=announced, replace=args.replace)
             if code is not None:          # 0: the recorded result and its day stand; 2: refused, nothing written
@@ -467,6 +475,35 @@ def _f1(args: argparse.Namespace, today: dt.date) -> int:
         code = 1
     _emit(report, args.out)
     return code
+
+
+def previous_cutoff(cutoff: dt.date) -> dt.date:
+    """The review cut-off before `cutoff` (31 May <-> 30 Nov)."""
+    return dt.date(cutoff.year, 5, 31) if cutoff.month == 11 else dt.date(cutoff.year - 1, 11, 30)
+
+
+def _unswitched(report_path: str, cutoff: dt.date, current: Sequence[str], today: dt.date) -> str:
+    """PREREG4 v1.3: why a first constituent-file F1 must not run now ('' = it may). NSE's file can still hold the
+    previous review's list after C + 31 days; scoring against it would record the wrong review. Before
+    C + F1_SWITCHED_DAYS the file must differ from the list NSE published for the previous review (its official
+    list, frozen next to this report); without that list on record (the first review), F1 comes from the
+    announcement (the file confirms it) or waits until then. From C + F1_SWITCHED_DAYS the file is taken as
+    switched: NSE's changes take effect within about four weeks, and a file still equal to the previous list then
+    means NSE changed nothing (no announcement could be scored either: it has no exclusion)."""
+    if today >= cutoff + dt.timedelta(days=F1_SWITCHED_DAYS):
+        return ""
+    path = os.path.join(os.path.dirname(report_path), f"{previous_cutoff(cutoff).isoformat()}.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            before = json.load(handle)["official"]["symbols"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return (f"no list of the previous review ({previous_cutoff(cutoff)}) on record to tell whether NSE's file "
+                "has switched: run F1 from NSE's announcement (the file then confirms it), or from the file from "
+                f"{cutoff + dt.timedelta(days=F1_SWITCHED_DAYS)}")
+    if sorted(current) == sorted(before):
+        return ("NSE's file still holds the previous review's list (not switched yet): run again later (taken as "
+                f"switched from {cutoff + dt.timedelta(days=F1_SWITCHED_DAYS)})")
+    return ""
 
 
 def _earlier_result(report: dict[str, Any], official: Sequence[str], url: str, today: dt.date, *, announced: bool,
