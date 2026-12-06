@@ -43,9 +43,12 @@ def _token() -> str:
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
 def _scan(today_iso: str, _token_value: str) -> dict:
     """The whole radar for one day, cached for six hours (the token is left out of the cache key)."""
-    load = paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS)
-    result = setups.radar(nse_industry.members(), load)
-    result["market_up"] = bool(setups.market_up(load(NIFTY_KEY)).iloc[-1])
+    today = dt.date.fromisoformat(today_iso)
+    load = paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS)
+    last = paper.nifty_sessions(load, today)[-1]        # refused (RuntimeError) when NIFTY's bars are stale
+    result = setups.radar(nse_industry.members(), load, last)
+    result["market_up"] = bool(setups.market_up(load(NIFTY_KEY).loc[:last]).iloc[-1])
+    result["as_of"] = str(last.date())
     return result
 
 
@@ -70,6 +73,10 @@ elif st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} pric
         except PermissionError:
             st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
             st.stop()
+        except Exception as exc:  # NIFTY unreadable or stale: no setup can be dated, so none is shown
+            st.error(f"NIFTY's daily prices could not be read or are stale ({type(exc).__name__}): no radar now.")
+            st.stop()
+    st.caption(f"Prices as of the close of {result['as_of']} (NIFTY's last session).")
     st.metric("NIFTY above its 200-day average", "Yes" if result["market_up"] else "No",
               help="The gated variant takes no signal while NIFTY closes below its 200-day average.")
     st.subheader(f"Fired at the last close ({len(result['triggered'])})")
@@ -79,6 +86,9 @@ elif st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} pric
     st.caption("Triggers on a close above `trigger` with volume above `volume_needed`. Levels are estimates at "
                "today's ATR.")
     st.dataframe(pd.DataFrame(result["forming"]), hide_index=True, use_container_width=True)
+    if result["stale"]:
+        st.warning(f"Not scanned, last price not from {result['as_of']} (suspended or stale) for "
+                   f"{len(result['stale'])} stocks: " + ", ".join(f"{s} ({d})" for s, d in result["stale"][:20]))
     if result["failed"]:
         st.warning(f"Prices could not be read for {len(result['failed'])} stocks: "
                    + ", ".join(f"{s} ({e})" for s, e in result["failed"][:20]))

@@ -112,6 +112,65 @@ def test_verdict_needs_every_check_and_an_incomplete_run_is_blind():
     assert blind["variants"][replay.GATED] == {"buys": 30} and "baseline_excess_60bp" not in blind
 
 
+@pytest.mark.parametrize("check, change, baseline_gross", [
+    ("net_100bp_positive", lambda r: {**r, "gross_pct": 0.9, "nifty_pct": -0.5}, 1.0),      # net at 100 bp -0.1
+    ("excess_60bp_positive", lambda r: {**r, "gross_pct": 4.0, "nifty_pct": 3.3 if r["day"] < "2022" else 3.9},
+     0.0),                                                                             # +0.1 x3 / -0.5 x3 years
+    ("beats_baseline_60bp", lambda r: {**r, "gross_pct": 1.5, "nifty_pct": 0.6}, 1.0),    # 0.3 < baseline 0.4
+    ("half_years_positive", lambda r: {**r, "nifty_pct": 3.5} if r["day"] < "2023" else r, 1.0),   # 4 of 6 years < 0
+])
+def test_verdict_each_failing_check_alone_withholds_it(check, change, baseline_gross):
+    """Each pre-registered check, failing while every other holds, turns SHOW_KIRAN into NOT_SHOWN."""
+    good = [_row(replay.GATED, f"{2019 + k % 6}-03-01", 4.0) for k in range(30)]
+    baseline = [_row(replay.BASELINE, "2020-01-01", baseline_gross, reason="TIME") for _ in range(50)]
+    gated = replay.summarise([change(r) for r in good] + baseline, complete=True)["variants"][replay.GATED]
+    assert gated["verdict"] == "NOT_SHOWN" and [k for k, ok in gated["checks"].items() if not ok] == [check]
+    assert replay.summarise(good + baseline, complete=True)["variants"][replay.GATED]["verdict"] == "SHOW_KIRAN"
+
+
+def test_half_years_fails_without_a_year_of_five_buys():
+    """30 good Buys, but no calendar year with 5 or more: check 4 fails (v1.1)."""
+    rows = [_row(replay.GATED, f"{1990 + k}-03-01", 4.0) for k in range(30)]
+    rows += [_row(replay.BASELINE, "2020-01-01", 0.5, reason="TIME") for _ in range(50)]
+    checks = replay.summarise(rows, complete=True)["variants"][replay.GATED]["checks"]
+    assert not checks["half_years_positive"] and all(v for k, v in checks.items() if k != "half_years_positive")
+
+
+def test_a_second_signal_inside_an_open_trade_is_not_a_buy(monkeypatch):
+    """Buys never overlap per stock and variant: a signal while a trade is open (up to its exit session) is
+    skipped; one entering the session after the exit is a new Buy."""
+    bars = _bars(after=[1.0] * 120)
+    signal = pd.Series(False, index=bars.index)
+    signal.iloc[[RISE + BASE, RISE + BASE + 5]] = True     # the second fires 5 sessions into the first trade
+    features = setups.features(bars).assign(signal=signal)
+    monkeypatch.setattr(setups, "features", lambda b: features)
+    buys = [r for r in replay.replay_stock("T", bars, _nifty(bars.index)) if r["variant"] in replay.VARIANTS]
+    assert sorted(r["variant"] for r in buys) == sorted(replay.VARIANTS)
+    first = s2.outcome(bars, RISE + BASE + 1, *setups.levels(float(bars["Open"].iloc[RISE + BASE + 1]),
+                                                             float(features["stop"].iloc[RISE + BASE])),
+                       _nifty(bars.index), setups.HORIZON)
+    signal.iloc[RISE + BASE + 5] = False
+    signal.iloc[first["exit_index"] - 1] = True             # its entry open is the first trade's exit session
+    features = features.assign(signal=signal)
+    buys = [r for r in replay.replay_stock("T", bars, _nifty(bars.index)) if r["variant"] in replay.VARIANTS]
+    assert len(buys) == 2
+    signal.iloc[first["exit_index"]] = True                 # entry the session after the exit: a new Buy
+    features = features.assign(signal=signal)
+    assert len([r for r in replay.replay_stock("T", bars, _nifty(bars.index)) if r["variant"] in replay.VARIANTS]) == 4
+
+
+@pytest.mark.parametrize("at_stop", [False, True])
+def test_an_invalid_entry_is_counted_not_traded(monkeypatch, at_stop):
+    """A gap down to or through the stop is not traded but is counted by reason in the report (v1.1)."""
+    bars = _bars()
+    stop = float(setups.features(bars)["stop"].iloc[RISE + BASE])
+    bars.loc[bars.index[RISE + BASE + 1], ["Open", "Low"]] = stop if at_stop else 1.0
+    rows = replay.replay_stock("T", bars, _nifty(bars.index))
+    assert not [r for r in rows if r["variant"] in replay.VARIANTS]
+    assert replay.summarise(rows, complete=True)["skipped_entries"] == {"OPEN_AT_OR_BELOW_STOP": 1}
+    assert replay.summarise(rows, complete=False)["skipped_entries"] == {"OPEN_AT_OR_BELOW_STOP": 1}
+
+
 def test_problems_flag_missing_shards_mixed_data_and_failures():
     """A complete set has no problems; a missing shard, mixed as_of or >2% failures are named."""
     head = {"version": replay.VERSION, "shards": 2, "universe_sha256": "x", "universe_size": 100, "as_of": "2026-12-04",
@@ -164,8 +223,9 @@ MEMBERS = {"FORM": {"industry": "Capital Goods", "isin": "INE000000011"},
 def _loader(key):
     """FORM: a base waiting for its trigger; FIRE: fired at the last close; NONE: too short; GONE: fails."""
     bars = _bars()
-    frames = {"NSE_EQ|INE000000011": bars.iloc[:RISE + BASE], "NSE_EQ|INE000000022": bars.iloc[:RISE + BASE + 1],
-              "NSE_EQ|INE000000033": bars.iloc[:100], NIFTY_KEY: _nifty(bars.index)}
+    form = bars.iloc[:RISE + BASE].set_axis(bars.index[1:RISE + BASE + 1])      # ends on the same last session
+    frames = {"NSE_EQ|INE000000011": form, "NSE_EQ|INE000000022": bars.iloc[:RISE + BASE + 1],
+              "NSE_EQ|INE000000033": bars.iloc[:100], NIFTY_KEY: _nifty(bars.index[:RISE + BASE + 1])}
     if key not in frames:
         raise RuntimeError("HTTP 500")
     return frames[key]
@@ -177,6 +237,17 @@ def test_radar_sorts_states_and_lists_failures():
     assert [r["symbol"] for r in result["forming"]] == ["FORM"] and result["forming"][0]["industry"] == "Capital Goods"
     assert [r["symbol"] for r in result["triggered"]] == ["FIRE"]
     assert result["failed"] == [("GONE", "RuntimeError")]
+
+
+def test_radar_lists_a_stock_whose_last_bar_is_not_the_last_session():
+    """With NIFTY's last session given, a stock that stopped earlier (suspended, stale feed) is listed with its
+    last day and never shown as FORMING or TRIGGERED; the others are scanned as before."""
+    last = _bars().index[RISE + BASE]
+    result = setups.radar(MEMBERS, _loader, last)
+    assert [r["symbol"] for r in result["forming"]] == ["FORM"] and [r["symbol"] for r in result["triggered"]] == ["FIRE"]
+    assert result["stale"] == [("NONE", str(_bars().index[99].date()))]
+    earlier = setups.radar(MEMBERS, _loader, _bars().index[RISE + BASE - 1])
+    assert not earlier["forming"] and not earlier["triggered"] and {s for s, _ in earlier["stale"]} == {"FORM", "FIRE", "NONE"}
 
 
 def test_radar_stops_on_a_rejected_token():
@@ -207,13 +278,14 @@ def test_radar_page_signs_in_first():
     assert "import app\n" not in text and "place_order" not in text
 
 
-def _radar_page(monkeypatch, *, members, token, click):
+def _radar_page(monkeypatch, *, members, token, click, nifty_sessions=None, loader=None):
     """Run the radar page signed in (development auth), with fixture members, token and loader."""
     import streamlit as st
     st.cache_data.clear()
     monkeypatch.setattr(nse_industry, "members", lambda path=None: members)
-    monkeypatch.setattr(paper, "upstox_loader", lambda token, today, days: _loader)
+    monkeypatch.setattr(paper, "upstox_loader", lambda token, today, days: loader or _loader)
     monkeypatch.setattr(setups, "in_scan_window", lambda now: False)
+    monkeypatch.setattr(paper, "nifty_sessions", nifty_sessions or (lambda load, today: list(load(NIFTY_KEY).index)))
     for name in ("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     if token:
@@ -238,7 +310,27 @@ def test_radar_page_states(monkeypatch):
     assert not scanned.exception
     assert scanned.metric[0].value == "Yes" and len(scanned.dataframe) == 2
     assert "FIRE" in scanned.dataframe[0].value.to_string() and "FORM" in scanned.dataframe[1].value.to_string()
-    assert "GONE (RuntimeError)" in scanned.warning[0].value
+    assert "GONE (RuntimeError)" in scanned.warning[1].value and "NONE" in scanned.warning[0].value
+    assert any(str(_bars().index[RISE + BASE].date()) in c.value for c in scanned.caption)
+
+
+def test_radar_page_shows_nifty_below_its_average(monkeypatch):
+    """The NIFTY metric reads NIFTY's own bars up to its last session: a falling NIFTY shows No."""
+    def falling(key):
+        """The fixture loader with NIFTY below its 200-day average."""
+        return _nifty(_loader(key).index, rising=False) if key == NIFTY_KEY else _loader(key)
+    app = _radar_page(monkeypatch, members=MEMBERS, token="test-only", click=True, loader=falling)
+    assert not app.exception and app.metric[0].value == "No"
+
+
+def test_radar_page_refuses_stale_nifty(monkeypatch):
+    """NIFTY's bars stale or unreadable: an error, no tables, no metric."""
+    def stale(load, today):
+        """momentum_list._sessions refusing old bars."""
+        raise RuntimeError("NIFTY bars end 2021-02-05")
+    app = _radar_page(monkeypatch, members=MEMBERS, token="test-only", click=True, nifty_sessions=stale)
+    assert not app.exception and "stale (RuntimeError)" in app.error[0].value
+    assert not app.dataframe and not app.metric
 
 
 # --- intraday drift --------------------------------------------------------------------------------------------
