@@ -367,15 +367,30 @@ def test_news_parse_tags_dedupes_and_flags():
 
 def test_news_url_uses_the_short_name_or_symbol():
     """Suffixes like Limited are dropped from the quoted name; the symbol is an alternative."""
-    link = company_news.url("Acme Industries Limited", "ACME")
+    link = company_news.url("Acme Limited", "ACME")
     assert "%22Acme%22%20OR%20ACME%20when%3A30d" in link and link.startswith("https://news.google.com/rss/search?q=")
+
+
+@pytest.mark.parametrize("company, short", [
+    ("Power Grid Corporation of India Limited", "Power Grid Corporation of India"),
+    ("Container Corporation of India Ltd.", "Container Corporation of India"),
+    ("Reliance Industries Limited", "Reliance Industries"),
+    ("Life Insurance Corporation of India", "Life Insurance Corporation of India"),
+    ("Limited Brands Co Ltd", "Limited Brands Co"),
+    ("", "SYM"),
+])
+def test_news_query_keeps_the_name_headlines_use(company, short):
+    """Only a trailing Ltd / Limited is dropped: "Corporation" and "Industries" stay in the quoted name."""
+    import urllib.parse
+    query = urllib.parse.unquote(company_news.url(company, "SYM").split("q=")[1].split("&")[0])
+    assert query == f'"{short}" OR SYM when:30d'
 
 
 class _NewsResponse:
     """A requests-like response with fixed text and status."""
 
     def __init__(self, text, status=200):
-        self.text, self.status = text, status
+        self.content, self.status = text.encode("utf-8"), status
 
     def raise_for_status(self):
         """Raise like requests does on a non-200 status."""

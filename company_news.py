@@ -24,7 +24,8 @@ POLICY = re.compile(r"\b(rbi|sebi|government|govt|ministry|policy|budget|tariff|
 DAYS = 30
 RECENT_DAYS = 3
 LIMIT = 15
-SUFFIX = re.compile(r"\b(limited|ltd\.?|corporation|corp\.?|industries)\b", re.I)
+SUFFIX = re.compile(r"[\s,.]+(limited|ltd)\.?\s*$", re.I)   # only a trailing Ltd / Limited: "Corporation",
+                                                             # "Industries" are part of how headlines name a company
 
 
 def tag(title: str) -> str:
@@ -39,7 +40,7 @@ def url(company: str, symbol: str) -> str:
     return "https://news.google.com/rss/search?q=" + urllib.parse.quote(query) + "&hl=en-IN&gl=IN&ceid=IN:en"
 
 
-def parse(xml_text: str, now: dt.datetime) -> list[dict]:
+def parse(xml_text: str | bytes, now: dt.datetime) -> list[dict]:
     """RSS items -> newest first, duplicates (same headline start) and items older than DAYS dropped.
     Raises on a document that is not RSS (a block page is not 'no news')."""
     root = ET.fromstring(xml_text)
@@ -74,7 +75,7 @@ def headlines(client, company: str, symbol: str, now: dt.datetime) -> dict:
     try:
         response = client.get(url(company, symbol), timeout=15)
         response.raise_for_status()
-        items = parse(response.text, now)
+        items = parse(response.content, now)   # bytes: the XML declaration decides the encoding
     except Exception as exc:  # a news outage must not break the page; it is shown as unavailable
         return {"unavailable": type(exc).__name__}
     return {"items": items, "flags": flags(items, now)}
