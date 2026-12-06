@@ -25,6 +25,20 @@ def test_parse_keeps_valid_rows_and_normalises_industry():
     assert "BAD" not in rows
 
 
+def test_parse_drops_a_row_with_a_malformed_isin():
+    """A valid symbol and industry with a broken ISIN is not a member (the ISIN keys renames and splits)."""
+    rows = nse_industry.parse(_csv(400, extra="Odd,Power,ODD,EQ,INE12345"))
+    assert "ODD" not in rows and len(rows) == 400
+
+
+def test_industry_reads_any_case_and_padding(monkeypatch):
+    """The app may pass a padded or lower-case symbol; NSE's snapshot keys are upper case."""
+    monkeypatch.setattr(nse_industry, "members", lambda: {"RELIANCE": {"industry": "Oil Gas & Consumable Fuels",
+                                                                       "isin": "INE002A01018", "name": "R"}})
+    assert nse_industry.industry(" reliance ") == "Oil Gas & Consumable Fuels"
+    assert nse_industry.industry(None) is None and nse_industry.industry("TCS") is None
+
+
 def test_parse_refuses_a_short_or_wrong_file():
     """Fewer than MIN_MEMBERS valid rows (or an HTML block page) raises."""
     with pytest.raises(ValueError):
