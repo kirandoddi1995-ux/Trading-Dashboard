@@ -106,7 +106,7 @@ STAGE2_CODE_FILES = (
     "app_runtime.py", "decision_evidence.py", "equity_observation_capture.py",
     "equity_scan_profiling.py", "equity_stage2_collector.py", "equity_stage2_decision.py",
     "equity_stage2_engine.py", "evidence_ledger.py", "feature_store.py", "live_evidence.py",
-    "observability.py", "prediction_validation.py", "quantitative_services.py", "risk_engine.py",
+    "nse_industry.py", "observability.py", "prediction_validation.py", "quantitative_services.py", "risk_engine.py",
     "scanner_funnel.py", "scheduled_collector.py", "technical_indicators.py", "trade_contracts.py",
 )
 
