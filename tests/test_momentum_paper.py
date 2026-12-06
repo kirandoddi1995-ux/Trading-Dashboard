@@ -1042,6 +1042,8 @@ def test_nifty_regime_is_false_until_200_sessions():
     closes = pd.Series([100 + i for i in range(260)], index=index, dtype=float)
     regime = paper.nifty_regime(bars({NIFTY_KEY: closes}))
     assert not any(regime[d] for d in index[:199]) and all(regime[d] for d in index[199:])
+    flat = paper.nifty_regime(bars({NIFTY_KEY: pd.Series(100.0, index=index)}))
+    assert not any(flat.values())       # a close equal to its average is not above it
 
 
 def test_the_comparison_goes_to_cash_in_a_down_month_and_back():
