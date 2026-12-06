@@ -79,7 +79,8 @@ try:
     reviews = paper.review_events(reports, today)   # inside: a malformed report fails closed too
 except Exception as exc:
     LOGGER.warning("momentum page: frozen lists unreadable (%s)", type(exc).__name__)
-    st.error(f"The frozen lists could not be read from the repository's main branch ({type(exc).__name__}).")
+    st.error(f"The frozen lists on the repository's main branch could not be read or failed a check "
+             f"({type(exc).__name__}).")
     st.stop()
 for frozen in reports:   # by cut-off: a replaced PASS may now be a FAIL (or the only review)
     if frozen.get("f1_history") or frozen.get("f1_confirmed", {}).get("same_list") is False:
