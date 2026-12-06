@@ -204,7 +204,8 @@ st.caption(f"Bought at the close of {result['start_session']}; last price {resul
            "every month, so its numbers differ. A share split that changes the ISIN is booked as a sale and a "
            "purchase at the next review (small extra cost).")
 if gated is None:
-    st.caption("Comparison line unavailable (NIFTY's longer history could not be read).")
+    st.caption("Comparison line unavailable: it could not be computed now (the paper portfolio above is not "
+               "affected).")
 else:
     st.caption(f"Comparison (pre-registered 6 Dec 2026, not the PREREG4 measure): the same lists held only while "
                f"NIFTY 50 closes above its 200-day average, checked at each switch and each month's first close: "

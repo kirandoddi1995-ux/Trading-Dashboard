@@ -446,14 +446,17 @@ def nifty_regime(load: Callable[[str], pd.DataFrame]) -> dict[pd.Timestamp, bool
 def gated_plan(plan: Mapping[pd.Timestamp, Mapping[str, Any] | None], sessions: Sequence[pd.Timestamp],
                regime: Mapping[pd.Timestamp, bool]) -> dict[pd.Timestamp, Mapping[str, Any] | None]:
     """The comparison line's switches: at every switch close and every month's first close, the list in force
-    while NIFTY is above its average there, else cash (a session missing from `regime` counts as below)."""
+    while NIFTY is above its average there, else cash. A check close missing from `regime` (its NIFTY history
+    read apart from `sessions` and ending earlier) refuses the line: missing data is not "below"."""
     gated: dict[pd.Timestamp, Mapping[str, Any] | None] = {}
     in_force, previous = None, None
     for day in sessions:
         if day in plan:
             in_force = plan[day]
         if day in plan or previous is None or day.month != previous.month:
-            gated[day] = in_force if regime.get(day, False) else None
+            if day not in regime:
+                raise ValueError(f"no NIFTY 200-day reading for the check close {day.date()}")
+            gated[day] = in_force if regime[day] else None
         previous = day
     return gated
 

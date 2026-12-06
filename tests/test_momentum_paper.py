@@ -1025,12 +1025,15 @@ def test_the_page_stops_at_the_first_failed_or_empty_load(monkeypatch, failure, 
 # --- comparison line: cash while NIFTY is below its 200-day average (pre-registered 6 Dec 2026) -------------
 
 def test_gated_plan_checks_each_switch_and_each_months_first_close():
-    """List in force while NIFTY is up at a check close, cash when down; a day without regime data is down."""
+    """List in force while NIFTY is up at a check close, cash when down; a check close without a regime reading
+    refuses the line (a non-check day may be missing)."""
     days = [pd.Timestamp(d) for d in ("2027-01-29", "2027-02-01", "2027-02-02", "2027-03-01", "2027-03-02")]
     listing = {"cutoff": "2026-11-30"}
     plan = {days[0]: listing}
-    up = {days[0]: True, days[1]: False, days[2]: True}
+    up = {days[0]: True, days[1]: False, days[3]: False}
     assert paper.gated_plan(plan, days, up) == {days[0]: listing, days[1]: None, days[3]: None}
+    with pytest.raises(ValueError, match="2027-03-01"):
+        paper.gated_plan(plan, days, {days[0]: True, days[1]: False, days[2]: True})
     assert paper.gated_plan(plan, days, {d: True for d in days}) == {days[0]: listing, days[1]: listing,
                                                                      days[3]: listing}
 
@@ -1066,3 +1069,21 @@ def test_the_page_shows_the_comparison_line(monkeypatch):
     assert not app.exception
     assert any(c.value.startswith("Comparison (pre-registered 6 Dec 2026, not the PREREG4 measure)")
                and "₹2,000,000 (+0.00%)" in c.value for c in app.caption)
+
+
+def test_the_page_comparison_line_running_and_unavailable(monkeypatch):
+    """NIFTY always up: the comparison holds the same lists, so it ends at the portfolio's value. A failure
+    hides only the line, with a caption that blames nothing in particular."""
+    reports = [report("2026-11-30", ["A", "B", "C"])]
+    monkeypatch.setattr(paper, "nifty_regime", lambda load: {pd.Timestamp(d): True for d in pd.bdate_range("2026-01-01", "2027-12-31")})
+    app = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=reports, token="test-only")
+    value = app.metric[0].value
+    assert not app.exception and any(c.value.startswith("Comparison (pre-registered") and value in c.value
+                                     for c in app.caption)
+    def broken(load):
+        """NIFTY's longer history unreadable."""
+        raise RuntimeError("HTTP 500")
+    monkeypatch.setattr(paper, "nifty_regime", broken)
+    down = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=reports, token="test-only")
+    assert not down.exception and down.metric[0].value == value
+    assert any(c.value.startswith("Comparison line unavailable: it could not be computed now") for c in down.caption)
