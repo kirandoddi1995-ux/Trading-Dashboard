@@ -138,7 +138,8 @@ def _job(name, job, next_job):
     ("scheduled-collector.yml", "collect", None, "ALERT_LABEL: ${{ inputs.mode }}"),
     ("drive-archive.yml", "archive", "on-time-check", "ALERT_LABEL: archive-${{ inputs.mode || github.event_name }}"),
     ("option-research-capture.yml", "capture", None,
-     "ALERT_LABEL: options-${{ inputs.mode || (github.event.schedule == '30 11 * * 1-5' && 'audit' || 'slot') }}")])
+     "ALERT_LABEL: options-${{ (github.event.schedule || inputs.on_time_cron) == '30 11 * * 1-5' && 'audit' || "
+     "((github.event.schedule || inputs.on_time_cron) && 'slot' || inputs.mode) }}")])
 def test_unattended_workflows_alert_on_failure(name, job, next_job, label):
     """The alert is the LAST step of the collector's, the nightly archive's and the option snapshots' job, on
     failure or cancel (a missed or partial option slot is otherwise silent: its 17:00 audit only turns red)."""

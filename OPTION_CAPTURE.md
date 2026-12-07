@@ -18,9 +18,9 @@ weekday, settlement cutoff, rate, dividend or IV-unit conversion.
 
 Four snapshots per weekday: 10:15, 11:45, 13:45, 15:00 IST. Each opens one V3 full
 feed for at most roughly 60 seconds plus connection/receive timeout. Maximum
-ten-minute slot lateness; actual timestamps are retained. Workflow triggers are
-now five minutes before the targets to allow installation/startup; the process
-waits (bounded) until the target before collecting. This reduces jitter, not a
+ten-minute slot lateness; actual timestamps are retained. Slot runs are started
+five minutes before the targets by Supabase Cron (see "On-time starts" below) to allow
+installation/startup; the process waits (bounded) until the target before collecting. This reduces jitter, not a
 guarantee of execution. This is a sampling policy,
 not an authoritative exchange calendar. REST market status and feed segment status
 must corroborate normal trading; confirmed closed sessions get a verified skip.
@@ -137,6 +137,24 @@ before expiry and maintain GitHub Actions failure notifications.
    files; absent/partial/unverified/delayed slots fail as `DAY_INCOMPLETE`. A late
    first deployment may legitimately have missed earlier slots; do not fill those
    with later observations just to obtain a green audit.
+
+## On-time starts (7 Dec 2026)
+
+GitHub delivered this workflow's own schedule 1-8 hours late in early December 2026
+(always past the ten-minute window), so switching on `OPTION_CAPTURE_ENABLED` alone
+captured nothing. Slots now start like the collector, archive and watchdog:
+Supabase Cron (`supabase/option-capture-cron.sql`, jobs `option-capture-1015/1145/1345/1500/audit-ist`)
+-> Edge Function `dispatch-scheduled-collector` (fixed targets `option-capture-*`, input
+`on_time_cron` only) -> `workflow_dispatch`. A dispatched run behaves exactly like the old
+scheduled slot: same cron -> slot map, bounded wait, and it needs `OPTION_CAPTURE_ENABLED`
+(case ignored); with the switch off the job is skipped (no alert). The dispatcher can never
+send a manual `capture` + `confirm_one_run`, so it cannot bypass the switch.
+GitHub's schedule keeps only the 17:00 audit as a fallback; an audit delivered after midnight
+IST prints `LATE_AUDIT_SKIPPED` instead of auditing the wrong day. On a bad day both audits
+can alert. Owner steps, in order: merge; redeploy the Edge Function (Dashboard -> Edge
+Functions -> `dispatch-scheduled-collector` -> Code -> paste the repo `index.ts` -> Deploy,
+Verify JWT stays off); SQL Editor -> run `supabase/option-capture-cron.sql`; then set
+`OPTION_CAPTURE_ENABLED=true`.
 
 GitHub may delay/drop scheduled jobs; missed slots are not retrospectively filled.
 The same-host audit cannot detect a total GitHub outage if it too fails to run.

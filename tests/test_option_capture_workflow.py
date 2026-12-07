@@ -1,4 +1,5 @@
 """Execute the actual workflow scripts offline; never connect to broker or Drive."""
+from datetime import datetime
 import json
 from pathlib import Path
 import textwrap
@@ -18,6 +19,7 @@ def scripts():
 
 
 @pytest.mark.parametrize('event,mode,confirmation,enabled,expected', [
+    ('schedule', '', False, 'True', True),
     ('workflow_dispatch', 'capture', False, 'true', False),
     ('workflow_dispatch', 'capture', True, 'false', True),
     ('workflow_dispatch', 'audit', False, 'true', False),
@@ -33,11 +35,14 @@ def scripts():
 ])
 def test_authorization_and_dispatch(monkeypatch, tmp_path, capsys,
                                     event, mode, confirmation, enabled, expected):
+    """Authorization table (schedule, manual consent, owner switch case-blind), then the dispatch script's
+    stop before any network: preview offline, authorized runs stop at the licence, others at the switch."""
     output = tmp_path / 'output'
     for key, value in dict(EVENT_NAME=event, REQUESTED_MODE=mode,
                            CONFIRMATION_JSON=json.dumps(confirmation),
                            SCHEDULE_ENABLED=enabled, GITHUB_OUTPUT=str(output),
-                           REQUESTED_SLOT='1500', CRON='25 9 * * 1-5').items():
+                           REQUESTED_SLOT='1500', ON_TIME_CRON='',
+                           CRON='25 9 * * 1-5' if event == 'schedule' else '').items():
         monkeypatch.setenv(key, value)
     authorize, dispatch = scripts()
     exec(compile(authorize, '<authorization>', 'exec'), {})
@@ -84,3 +89,72 @@ def test_workflow_safety_structure():
     assert "OPTION_CAPTURE_ENABLED: ${{ steps.authorization.outputs.authorized || 'false' }}" in text
     authorization = text.split('      - name: Compute one-run authorization', 1)[1].split('      - uses:', 1)[0]
     assert 'secrets.' not in authorization
+
+
+def _run(monkeypatch, tmp_path, env, hour=11):
+    """Run both workflow scripts with env; return (authorized, exit code, main args, printed report)."""
+    output = tmp_path / 'output'
+    base = dict(EVENT_NAME='workflow_dispatch', REQUESTED_MODE='preview', CONFIRMATION_JSON='false',
+                SCHEDULE_ENABLED='true', GITHUB_OUTPUT=str(output), REQUESTED_SLOT='1015',
+                ON_TIME_CRON='', CRON='')
+    for key, value in {**base, **env}.items():
+        monkeypatch.setenv(key, value)
+    authorize, dispatch = scripts()
+    exec(compile(authorize, '<authorization>', 'exec'), {})
+    authorized = output.read_text() == 'authorized=true\n'
+    monkeypatch.setenv('OPTION_CAPTURE_ENABLED', str(authorized).lower())
+    monkeypatch.delenv('OPTION_CAPTURE_LICENSE_ACK', raising=False)
+    monkeypatch.setattr(job, 'now', lambda: datetime(2026, 12, 7, hour, 0, tzinfo=job.IST))
+    calls = []
+    monkeypatch.setattr(job, 'main', lambda args: calls.append(args) or 7)
+    with pytest.raises(SystemExit) as result:
+        exec(compile(dispatch, '<dispatch>', 'exec'), {})
+    return authorized, result.value.code, calls, output
+
+
+@pytest.mark.parametrize('cron,slot', [('40 4 * * 1-5', '1015'), ('10 6 * * 1-5', '1145'),
+                                       ('10 8 * * 1-5', '1345'), ('25 9 * * 1-5', '1500')])
+def test_on_time_dispatch_runs_the_slot_like_the_schedule(monkeypatch, tmp_path, cron, slot):
+    """A dispatcher run (on_time_cron set) captures its slot with the bounded wait, ignoring mode/slot inputs."""
+    authorized, code, calls, _ = _run(monkeypatch, tmp_path, dict(ON_TIME_CRON=cron, CRON=cron,
+                                                                  REQUESTED_MODE='preview', REQUESTED_SLOT='1500'))
+    assert authorized and code == 7
+    assert calls == [['--slot', slot, '--wait-for-slot']]
+
+
+@pytest.mark.parametrize('enabled', ['false', '', 'no'])
+def test_on_time_dispatch_needs_the_owner_switch(monkeypatch, tmp_path, enabled):
+    """Switch off: not authorized (the job-level gate also skips it); never a manual-confirm bypass."""
+    authorized, _, _, _ = _run(monkeypatch, tmp_path, dict(ON_TIME_CRON='40 4 * * 1-5', CRON='40 4 * * 1-5',
+                                                           SCHEDULE_ENABLED=enabled, REQUESTED_MODE='capture',
+                                                           CONFIRMATION_JSON='true'))
+    assert not authorized
+
+
+def test_unknown_on_time_cron_is_refused(monkeypatch, tmp_path):
+    """A cron the dispatcher never sends is not authorized and stops the script before main()."""
+    authorized, code, calls, _ = _run(monkeypatch, tmp_path, dict(ON_TIME_CRON='0 0 * * *', CRON='0 0 * * *'))
+    assert not authorized and code == 'Unknown on-time cron' and not calls
+
+
+@pytest.mark.parametrize('event', ['schedule', 'workflow_dispatch'])
+def test_audit_runs_at_or_after_17_ist(monkeypatch, tmp_path, event):
+    """The 17:00 audit (on-time dispatch or GitHub fallback) audits today once it is 17:00 IST or later."""
+    env = dict(EVENT_NAME=event, CRON='30 11 * * 1-5', ON_TIME_CRON='' if event == 'schedule' else '30 11 * * 1-5')
+    authorized, code, calls, _ = _run(monkeypatch, tmp_path, env, hour=17)
+    assert authorized and code == 7 and calls == [['--audit-today']]
+
+
+def test_audit_delivered_after_midnight_is_skipped_not_run_for_the_wrong_day(monkeypatch, tmp_path, capsys):
+    """A GitHub audit delivered after midnight IST would audit the next day: it exits 0 without network."""
+    authorized, code, calls, _ = _run(monkeypatch, tmp_path, dict(EVENT_NAME='schedule', CRON='30 11 * * 1-5'),
+                                      hour=1)
+    assert authorized and code == 0 and not calls
+    assert json.loads(capsys.readouterr().out) == {'status': 'LATE_AUDIT_SKIPPED', 'network_calls': 0}
+
+
+def test_manual_dispatch_is_unchanged_by_the_on_time_path(monkeypatch, tmp_path):
+    """Empty on_time_cron = the old manual path: consent box, chosen slot, wait only when authorized."""
+    authorized, code, calls, _ = _run(monkeypatch, tmp_path, dict(REQUESTED_MODE='capture', CONFIRMATION_JSON='true',
+                                                                  SCHEDULE_ENABLED='false', REQUESTED_SLOT='1345'))
+    assert authorized and code == 7 and calls == [['--slot', '1345', '--wait-for-slot']]

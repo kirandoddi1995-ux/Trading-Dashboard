@@ -187,9 +187,16 @@ test("an archive target with a wrong caller secret is refused before contacting 
   assert.equal(calls.length, 0);
 });
 
-test("the fixed targets are exactly archive-nightly and the three watchdog slots, frozen", () => {
+test("the fixed targets are exactly archive-nightly, three watchdog slots and five option-capture runs, frozen", () => {
+  // Pins the exact target set and each target's fixed workflow and inputs; all frozen.
   assert.deepEqual(Object.keys(FIXED_TARGETS),
-    ["archive-nightly", "run-watchdog-1130", "run-watchdog-1600", "run-watchdog-0400"]);
+    ["archive-nightly", "run-watchdog-1130", "run-watchdog-1600", "run-watchdog-0400",
+     "option-capture-1015", "option-capture-1145", "option-capture-1345", "option-capture-1500", "option-capture-audit"]);
+  const options = { "option-capture-1015": "40 4 * * 1-5", "option-capture-1145": "10 6 * * 1-5",
+    "option-capture-1345": "10 8 * * 1-5", "option-capture-1500": "25 9 * * 1-5", "option-capture-audit": "30 11 * * 1-5" };
+  for (const [name, cron] of Object.entries(options)) {
+    assert.deepEqual(FIXED_TARGETS[name], { workflow: "option-research-capture.yml", inputs: { on_time_cron: cron } });
+  }
   assert.deepEqual(FIXED_TARGETS["archive-nightly"], { workflow: "drive-archive.yml", inputs: { mode: "nightly" } });
   assert.deepEqual(FIXED_TARGETS["run-watchdog-1130"], { workflow: "run-watchdog.yml", inputs: { slot: "0 6 * * 1-5" } });
   assert.deepEqual(FIXED_TARGETS["run-watchdog-1600"], { workflow: "run-watchdog.yml", inputs: { slot: "30 10 * * 1-5" } });
@@ -222,6 +229,31 @@ test("watchdog targets: bare name, mode or wrong caller secret are refused befor
   const { calls, githubFetch } = capture();
   const handler = createHandler({ githubToken: "github-secret", sharedSecret: "shared-test-secret" }, githubFetch);
   const response = await handler(request({ target: "run-watchdog-0400" }, "wrong-secret"));
+  assert.equal(response.status, 401);
+  assert.equal(calls.length, 0);
+});
+
+test("an option-capture target dispatches only its fixed on_time_cron, never a manual capture or confirmation", async () => {
+  const { calls, githubFetch } = capture();
+  const handler = createHandler({ githubToken: "github-secret", sharedSecret: "shared-test-secret" }, githubFetch);
+  const response = await handler(request({
+    target: "option-capture-1145", schedule: "11:45 IST Monday-Friday",
+    inputs: { mode: "capture", confirm_one_run: "true" }, on_time_cron: "30 11 * * 1-5", ref: "evil",
+  }));
+  const body = await response.json();
+  assert.equal(response.status, 202);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /\/actions\/workflows\/option-research-capture\.yml\/dispatches$/);
+  assert.deepEqual(calls[0].body, { ref: "main", inputs: { on_time_cron: "10 6 * * 1-5" } });
+  assert.equal(body.target, "option-capture-1145");
+});
+
+test("option-capture targets: bare name, mode or wrong caller secret are refused before contacting GitHub", async () => {
+  await assertTargetRejected({ target: "option-capture" });
+  await assertTargetRejected({ target: "option-capture-1015", mode: "scan" });
+  const { calls, githubFetch } = capture();
+  const handler = createHandler({ githubToken: "github-secret", sharedSecret: "shared-test-secret" }, githubFetch);
+  const response = await handler(request({ target: "option-capture-audit" }, "wrong-secret"));
   assert.equal(response.status, 401);
   assert.equal(calls.length, 0);
 });
