@@ -42,6 +42,11 @@ momentum_list.py and this display never changes it):
   Sources: https://www.nseindia.com/static/invest/first-time-investor-sebi-turnover-fees-stt-other-levies ,
   https://www.nseindia.com/static/invest/first-time-investor-stamp-duty-charges-taxes , NSE circular
   NSE/FATAX/73524 (31 Mar 2026: from 1 Apr 2026 only derivative STT changed; delivery stays 0.1%).
+
+Comparison line (pre-registered 6 Dec 2026, before any list is held; descriptive, never the PREREG4 measure):
+the same lists and trading rules, but at each switch close and at each calendar month's first close the
+portfolio holds cash while NIFTY 50 closes below its 200-session average (no history yet: cash), and the list
+in force otherwise (heysanjeevv/market-lab lab/swing_pf.py `momentum`, regime=True). simulate(regime=...).
 """
 from __future__ import annotations
 
@@ -67,6 +72,7 @@ DEFAULT_DP = 20.0            # rupees per sell order (depository charge incl. GS
 BAND = 0.05                  # a kept stock within 5% of its equal share is not traded
 LOAD_PAD_DAYS = 15           # calendar days loaded before the first trade day
 LOAD_ATTEMPTS = 2
+REGIME_DAYS = 330            # extra calendar days of NIFTY for its 200-session average at the first switch
 # The rank / F1 / F2 workflow commits the frozen reports on main; the live app runs from the `release` branch.
 REPORTS_URL = "https://raw.githubusercontent.com/kirandoddi1995-ux/Trading-Dashboard/main/momentum_lists/{cutoff}.json"
 MAX_REPORT_BYTES = 5_000_000
@@ -244,8 +250,9 @@ def load_days(today: dt.date) -> int:
 def simulate(reviews: Sequence[Mapping[str, Any]], load: Callable[[str], pd.DataFrame],
              sessions: Sequence[pd.Timestamp], *, capital: float = DEFAULT_CAPITAL,
              brokerage: float = DEFAULT_BROKERAGE, slippage: float = DEFAULT_SLIPPAGE,
-             dp_charge: float = DEFAULT_DP) -> dict[str, Any]:
-    """Run the paper portfolio through `reviews` (from review_events) on NIFTY's `sessions` (up to today)."""
+             dp_charge: float = DEFAULT_DP, regime: Mapping[pd.Timestamp, bool] | None = None) -> dict[str, Any]:
+    """Run the paper portfolio through `reviews` (from review_events) on NIFTY's `sessions` (up to today).
+    `regime` (nifty_regime): the comparison line, cash while NIFTY is below its 200-session average."""
     if not capital > 0:
         raise ValueError("capital must be positive")
     sessions = sorted(pd.Timestamp(s) for s in sessions)
@@ -390,6 +397,8 @@ def simulate(reviews: Sequence[Mapping[str, Any]], load: Callable[[str], pd.Data
             continue
         plan[day] = row["report"]           # one session, two switches: the later review wins
         trade_days[row["review"]] = day.date().isoformat()
+    if regime is not None:
+        plan = gated_plan(plan, sessions, regime)
     for s in sessions:
         target = plan.get(s)
         if s in plan and (target["cutoff"] if target else None) != run["held"] and (
@@ -424,6 +433,32 @@ def simulate(reviews: Sequence[Mapping[str, Any]], load: Callable[[str], pd.Data
             "positions": positions, "trades": trades, "notes": notes,
             "jumps": _jumps(held_periods + [(k, h["symbol"], h["since"], last) for k, h in holdings.items()],
                             series), "reviews": rows}
+
+
+def nifty_regime(load: Callable[[str], pd.DataFrame]) -> dict[pd.Timestamp, bool]:
+    """Per NIFTY 50 session: its close above its 200-session average (False until 200 sessions exist).
+    `load` must reach REGIME_DAYS further back than the portfolio's own history."""
+    from daily_candles import NIFTY_KEY
+    closes = load(NIFTY_KEY)["Close"].dropna().sort_index()
+    return {pd.Timestamp(day): bool(up) for day, up in (closes > closes.rolling(200).mean()).items()}
+
+
+def gated_plan(plan: Mapping[pd.Timestamp, Mapping[str, Any] | None], sessions: Sequence[pd.Timestamp],
+               regime: Mapping[pd.Timestamp, bool]) -> dict[pd.Timestamp, Mapping[str, Any] | None]:
+    """The comparison line's switches: at every switch close and every month's first close, the list in force
+    while NIFTY is above its average there, else cash. A check close missing from `regime` (its NIFTY history
+    read apart from `sessions` and ending earlier) refuses the line: missing data is not "below"."""
+    gated: dict[pd.Timestamp, Mapping[str, Any] | None] = {}
+    in_force, previous = None, None
+    for day in sessions:
+        if day in plan:
+            in_force = plan[day]
+        if day in plan or previous is None or day.month != previous.month:
+            if day not in regime:
+                raise ValueError(f"no NIFTY 200-day reading for the check close {day.date()}")
+            gated[day] = in_force if regime[day] else None
+        previous = day
+    return gated
 
 
 def _jumps(periods: Sequence[tuple[str, str, pd.Timestamp, pd.Timestamp]],
