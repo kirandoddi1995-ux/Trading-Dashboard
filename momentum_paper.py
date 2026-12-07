@@ -11,9 +11,13 @@ momentum_list.py and this display never changes it):
   withdrawn: cash from the first close on or after that day. If two switches fall on one session, the later
   review's wins.
 - How it trades: to equal rupee weight across the list in whole shares, sells first, then buys; a stock that
-  stays in the list is left alone when within BAND (5%) of its equal share (no dust trades). Between switches it
-  holds: no monthly re-weighting (F2 is an equal-weight monthly mean of the list in force from C + 31 days, so
-  the two differ).
+  stays in the list is left alone when its value is within BAND (5%) of its equal share in rupees (no dust
+  trades; whole-share sizing alone would halve a 2-share position of a dear stock). Sales that bring cash go
+  first: one costing more than it brings (a collapsed price) is paid from the others; a batch that cannot cover
+  its costs is refused. Between switches it holds: no monthly re-weighting (F2 is an equal-weight monthly mean of
+  the list in force from C + 31 days, so the two differ).
+- A report's F1 day must be one momentum_list can write (announcement from C + 1, constituent file from C + 31,
+  before C + 183, not after today), or the page fails closed: the files are read from main.
 - Positions are keyed by instrument key (ISIN): a rename with the same ISIN is not traded; a new ISIN (e.g. a
   face-value split) is a sale of the old key at its last close and a purchase of the new one.
 - Known limit: the history is recomputed from Upstox's daily candles on every page load (nothing is stored).
@@ -30,7 +34,8 @@ momentum_list.py and this display never changes it):
   trade day: a list stock without that day's close is not bought (or, when held, not re-weighted); a dropped
   stock without it is sold at its last close (shown); a list stock dearer than its equal share gets no share
   (shown). Price returns only (no dividends), as F2 and NSE's price-return index. A one-day move beyond
-  momentum_list.JUMP while held is flagged (a missed corporate-action adjustment would distort the value).
+  momentum_list.JUMP while held is flagged (a missed corporate-action adjustment would distort the value), and stays
+  flagged after the stock is sold.
 - Costs (equity delivery; rates checked 4 Dec 2026): STT 0.1% on buy and on sell; stamp duty 0.015% on buy;
   NSE transaction charge 0.00297%; SEBI fee 0.0001%; GST 18% on brokerage + transaction charge + SEBI fee;
   inputs: brokerage per order, slippage per side, depository (DP) charge per sell order (incl. GST).
@@ -130,6 +135,24 @@ def published_reports(today: dt.date, *, get: Callable[..., Any] | None = None) 
     return reports
 
 
+def _f1_day(report: Mapping[str, Any], cutoff: dt.date, today: dt.date) -> dt.date:
+    """The F1 run day of a report holding an F1 result, refused (ValueError) unless momentum_list could have
+    written it: from NSE's announcement from C + 1, from its constituent file from C + F1_WAIT_DAYS, before
+    C + F1_LAST_DAYS, and not after today. The page reads these files from main, so a hand-edited day must not
+    move the paper switch (it acts at the first close after this day)."""
+    basis = report.get("official", {}).get("basis")
+    first = cutoff + dt.timedelta(days={"announcement": 1, "constituents": ml.F1_WAIT_DAYS}.get(basis, 0))
+    try:
+        day = dt.date.fromisoformat(report.get("f1_run") or "")
+    except (TypeError, ValueError):
+        day = None
+    if first == cutoff or day is None or not first <= day < cutoff + dt.timedelta(days=ml.F1_LAST_DAYS) \
+            or day > today:
+        raise ValueError(f"{cutoff} list: F1 day {report.get('f1_run')!r} ({basis!r} basis) is not one the F1 "
+                         "run can write")
+    return day
+
+
 def review_events(reports: Sequence[Mapping[str, Any]], today: dt.date) -> list[dict[str, Any]]:
     """Each review up to today: status pass / fail / pending / unchecked, the list it brings (pass only), the
     day after which the portfolio acts on it (`after`; None while pending) and why."""
@@ -141,8 +164,8 @@ def review_events(reports: Sequence[Mapping[str, Any]], today: dt.date) -> list[
         closes = cutoff + dt.timedelta(days=ml.F1_LAST_DAYS)
         row = {"review": cutoff.isoformat(), "report": None, "after": None,
                "checked": report.get("f1_run") if f1 else None}
-        if row["checked"]:
-            row["after"] = dt.date.fromisoformat(row["checked"])
+        if f1:
+            row["after"] = _f1_day(report, cutoff, today)
             row["status"] = "pass" if f1["pass"] else "fail"
             row["report"] = report if f1["pass"] else None
             row["reason"] = (f"matched NSE's list on {f1['overlap']} of {ml.TOP} on {row['checked']}"
@@ -243,6 +266,7 @@ def simulate(reviews: Sequence[Mapping[str, Any]], load: Callable[[str], pd.Data
         return (float(known.iloc[-1]), known.index[-1]) if len(known) else None
 
     holdings: dict[str, dict[str, Any]] = {}       # instrument key -> symbol, shares, invested, since
+    held_periods: list[tuple[str, str, pd.Timestamp, pd.Timestamp]] = []   # sold out: key, symbol, since, until
     state: dict[str, Any] = {"cash": float(capital), "costs": 0.0}
     trades: list[dict[str, Any]] = []
     notes: list[dict[str, Any]] = []
@@ -264,6 +288,7 @@ def simulate(reviews: Sequence[Mapping[str, Any]], load: Callable[[str], pd.Data
             position["shares"] -= shares
             state["cash"] += value - cost
             if position["shares"] == 0:
+                held_periods.append((key, symbol, position["since"], day))
                 del holdings[key]
         state["costs"] += cost
         trades.append({"date": day.date().isoformat(), "symbol": symbol, "key": key, "side": side,
@@ -292,20 +317,27 @@ def simulate(reviews: Sequence[Mapping[str, Any]], load: Callable[[str], pd.Data
                 desired[key] = current
                 note("not_rebalanced" if current else "not_bought", day, symbol)
                 continue
-            budget = value / len(target) - fixed
+            share = value / len(target)
+            if current and abs(current * quote[0] - share) <= BAND * share:   # within the band in rupees: kept
+                desired[key] = current
+                continue
+            budget = share - fixed
             want = max(0, math.floor(budget / (quote[0] * (1 + buy_rate))))
-            if current and abs(want - current) <= BAND * want:
-                want = current
             if want == 0:
                 note("too_expensive", day, symbol, price=round(quote[0], 2), share=round(budget, 2))
             desired[key] = want
+        sells = []
         for key in sorted(holdings, key=lambda k: holdings[k]["symbol"]):
             excess = holdings[key]["shares"] - desired.get(key, 0)
             if excess > 0:
                 price, when = prices[key]
                 if when != day:
                     note("sold_at_old_close", day, holdings[key]["symbol"], close_date=when.date().isoformat())
-                trade(day, key, holdings[key]["symbol"], "SELL", excess, price, when != day)
+                losing = excess * price < order_cost(excess * price, "SELL", **costs_in)
+                sells.append((losing, holdings[key]["symbol"], key, excess, price, when != day))
+        # a sale costing more than it brings (a collapsed price) is paid from the others' proceeds: it goes last
+        for _losing, symbol, key, excess, price, stale in sorted(sells, key=lambda s: (s[0], s[1])):
+            trade(day, key, symbol, "SELL", excess, price, stale)
         for symbol, key in target:
             shares = desired[key] - holdings.get(key, {}).get("shares", 0)
             if shares <= 0:
@@ -390,19 +422,21 @@ def simulate(reviews: Sequence[Mapping[str, Any]], load: Callable[[str], pd.Data
             "last_session": nav[-1]["date"], "capital": capital, "value": total,
             "cash": round(state["cash"], 2), "costs": round(state["costs"], 2), "nav": nav,
             "positions": positions, "trades": trades, "notes": notes,
-            "jumps": _jumps(holdings, series, last), "reviews": rows}
+            "jumps": _jumps(held_periods + [(k, h["symbol"], h["since"], last) for k, h in holdings.items()],
+                            series), "reviews": rows}
 
 
-def _jumps(holdings: Mapping[str, Mapping[str, Any]], series: Callable[[str], pd.Series],
-           last: pd.Timestamp) -> list[dict[str, Any]]:
-    """Held stocks with a one-day move beyond momentum_list.JUMP since they were bought (a missed adjustment?)."""
+def _jumps(periods: Sequence[tuple[str, str, pd.Timestamp, pd.Timestamp]],
+           series: Callable[[str], pd.Series]) -> list[dict[str, Any]]:
+    """One-day moves beyond momentum_list.JUMP while held (a missed adjustment?), in every holding period
+    (key, symbol, bought, sold or last session): a position sold since keeps its warning, as the move is in
+    the history and in its sale."""
     flagged = []
-    for key, h in sorted(holdings.items(), key=lambda item: item[1]["symbol"]):
-        window = series(key).loc[h["since"]:last]
+    for key, symbol, since, until in sorted(periods, key=lambda p: (p[1], p[2])):
+        window = series(key).loc[since:until]
         for (_, a), (b_day, b) in zip(window.items(), list(window.items())[1:]):
             if abs(math.log(b / a)) > ml.JUMP:
-                flagged.append({"symbol": h["symbol"], "date": b_day.date().isoformat(),
-                                "move": round(b / a - 1, 4)})
+                flagged.append({"symbol": symbol, "date": b_day.date().isoformat(), "move": round(b / a - 1, 4)})
     return flagged
 
 
