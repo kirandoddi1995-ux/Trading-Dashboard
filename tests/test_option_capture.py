@@ -406,3 +406,18 @@ def test_workflow_is_disabled_by_default_and_has_no_database_secret():
     for name in ('option_capture.py', 'option_capture_archive.py', 'option_capture_job.py'):
         source = (root/name).read_text()
         assert 'import app' not in source and 'import derivative_preflight' not in source
+
+
+@pytest.mark.parametrize('now_ist,expected', [
+    (datetime(2026, 12, 8, 1, 0), '2026-12-07'),    # Tue 01:00 -> Mon
+    (datetime(2026, 12, 12, 2, 0), '2026-12-11'),   # Sat 02:00 -> Fri
+    (datetime(2026, 12, 7, 3, 0), '2026-12-04'),    # Mon 03:00 -> Fri (skips the weekend)
+])
+def test_late_audit_audits_the_previous_weekday(monkeypatch, capsys, drive, now_ist, expected):
+    """--audit-previous-weekday inspects the weekday before now (weekends skipped), without broker access."""
+    setup_job(monkeypatch, drive)
+    monkeypatch.setattr(job, 'now', lambda: now_ist.replace(tzinfo=core.IST))
+    monkeypatch.setattr(job, 'acquire', Mock(side_effect=AssertionError('broker access')))
+    assert job.main(['--audit-previous-weekday']) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out['status'] == 'DAY_INCOMPLETE' and out['audit_day'] == expected

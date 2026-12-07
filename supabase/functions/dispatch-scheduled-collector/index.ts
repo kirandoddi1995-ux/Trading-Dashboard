@@ -14,12 +14,21 @@ type FixedTarget = Readonly<{ workflow: string; inputs: Readonly<Record<string, 
 // ARCHIVE_NIGHTLY_DELETE. It can never request preview/export/delete/prune inputs.
 // "run-watchdog-HHMM" = run-watchdog.yml slot=<that slot's cron>: read-only check of one
 // scan/archive slot (Supabase Cron starts it on time; GitHub's own cron runs late).
+// "option-capture-HHMM" / "option-capture-audit" = option-research-capture.yml
+// on_time_cron=<that slot's cron>: one research-only NIFTY option snapshot (or the 17:00
+// audit), still gated in the workflow by OPTION_CAPTURE_ENABLED. Never a manual
+// capture/confirm input, so the dispatcher cannot bypass the owner switch.
 // Frozen and exported so the tests pin the exact set of targets.
 export const FIXED_TARGETS: Readonly<Record<string, FixedTarget>> = Object.freeze({
   "archive-nightly": Object.freeze({ workflow: "drive-archive.yml", inputs: Object.freeze({ mode: "nightly" }) }),
   "run-watchdog-1130": Object.freeze({ workflow: "run-watchdog.yml", inputs: Object.freeze({ slot: "0 6 * * 1-5" }) }),
   "run-watchdog-1600": Object.freeze({ workflow: "run-watchdog.yml", inputs: Object.freeze({ slot: "30 10 * * 1-5" }) }),
   "run-watchdog-0400": Object.freeze({ workflow: "run-watchdog.yml", inputs: Object.freeze({ slot: "30 22 * * *" }) }),
+  "option-capture-1015": Object.freeze({ workflow: "option-research-capture.yml", inputs: Object.freeze({ on_time_cron: "40 4 * * 1-5" }) }),
+  "option-capture-1145": Object.freeze({ workflow: "option-research-capture.yml", inputs: Object.freeze({ on_time_cron: "10 6 * * 1-5" }) }),
+  "option-capture-1345": Object.freeze({ workflow: "option-research-capture.yml", inputs: Object.freeze({ on_time_cron: "10 8 * * 1-5" }) }),
+  "option-capture-1500": Object.freeze({ workflow: "option-research-capture.yml", inputs: Object.freeze({ on_time_cron: "25 9 * * 1-5" }) }),
+  "option-capture-audit": Object.freeze({ workflow: "option-research-capture.yml", inputs: Object.freeze({ on_time_cron: "30 11 * * 1-5" }) }),
 });
 
 export type DispatcherConfig = {

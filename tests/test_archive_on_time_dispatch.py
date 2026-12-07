@@ -45,7 +45,7 @@ def _node_flags():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_dispatcher_typescript_tests_pass():
-    """handler.test.ts (collector modes, archive target, pinned target set) passes on this node."""
+    """handler.test.ts (collector modes, archive/watchdog/option-capture targets, pinned set) passes on this node."""
     # TAP reporter pinned: Node 23+ defaults to the "spec" reporter (CI runs Node 24), 22 to TAP.
     result = subprocess.run(
         ["node", *_node_flags(), "--no-warnings", "--test", "--test-reporter=tap", "handler.test.ts"],
@@ -53,7 +53,7 @@ def test_dispatcher_typescript_tests_pass():
     )
     assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-2000:]
     summary = dict(re.findall(r"^# (pass|fail) (\d+)$", result.stdout, re.M))
-    assert summary == {"pass": "12", "fail": "0"}, result.stdout[-2000:]
+    assert summary == {"pass": "14", "fail": "0"}, result.stdout[-2000:]
 
 
 def _http_post_without_body(sql, body_marker):

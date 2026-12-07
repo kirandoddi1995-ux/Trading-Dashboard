@@ -76,3 +76,14 @@ Each dispatches `run-watchdog.yml` with the fixed input `slot` (its cron); the c
 choose the workflow or input. `supabase/run-watchdog-cron.sql` schedules them at the
 watchdog's three crons; the GitHub `schedule:` stays as a fallback. Redeploy the function
 (same steps as above) before running that SQL. Details: `RUN_FAILURE_ALERTS_2026-11-18.md`.
+
+## Option snapshot targets (added 7 Dec 2026)
+
+The function also accepts `option-capture-1015`, `-1145`, `-1345`, `-1500` and `-audit`. Each
+dispatches `option-research-capture.yml` with the fixed input `on_time_cron` (that slot's cron);
+the caller can't choose the workflow or input, and never a manual capture/confirmation, so the
+owner switch `OPTION_CAPTURE_ENABLED` still gates every run. `supabase/option-capture-cron.sql`
+schedules them five minutes before each slot (17:00 IST for the audit). GitHub's own schedule keeps
+only the audit as a late fallback; the four slot crons were removed because a late slot run can never
+capture (ten-minute window). Redeploy the function (same steps as above) before running that SQL.
+Details: `OPTION_CAPTURE.md` ("On-time starts").
