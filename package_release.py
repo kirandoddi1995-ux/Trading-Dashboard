@@ -37,6 +37,7 @@ RUNTIME = ['research_workbench.py', 'research_workbench_ui.py', 'research_assist
            'research_features.py', 'model_training_pipeline.py',
            'evidence_progress.py', 'event_backtest.py', 'volatility_models.py',
            'track_record.py',
+           'nse_industries.json',   # NSE's industries: quantitative_services' sector cap (nse_industry.py)
            # Explicit source references are not discovered by the import closure.
            'research_lab_statistics.py', 'forward_versioned_capture.py',
            'resilience_policy.json', 'resilience_policy.sha256',

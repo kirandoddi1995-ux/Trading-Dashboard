@@ -80,9 +80,14 @@ def test_optimizer_caps_by_nse_industry_not_the_unclassified_bucket(monkeypatch)
                         lambda path=None: {s: {"industry": i, "isin": "INE000000011"} for s, i in known.items()})
     rows = [{"Ticker": t, "score": 100 - i, "_sector": "Unclassified", "_returns": pd.Series(dtype=float)}
             for i, t in enumerate(known)]
-    chosen = [r["Ticker"] for r in optimize_portfolio(rows, max_positions=10, max_sector_weight=.30)]
+    picks = optimize_portfolio(rows + [{"Ticker": "NOTNSE", "score": 1, "Sector": "Unclassified"}], max_positions=10,
+                               max_sector_weight=.30)
     # Before: 3 "Unclassified" picks at most. Now each NSE industry has its own 30% cap.
-    assert chosen == ["P1", "P2", "P3", "IT1", "CG1", "CG2", "HC1", "FS1", "AU1"]
+    assert [r["Ticker"] for r in picks] == ["P1", "P2", "P3", "IT1", "CG1", "CG2", "HC1", "FS1", "AU1", "NOTNSE"]
+    # each pick shows the industry the cap used (the app's Sector column and breakdown read it); a stock NSE's
+    # snapshot does not name keeps the app's label, and the caller's rows are not changed
+    assert [r["Sector"] for r in picks] == [known[t] for t in known if t != "P4"] + ["Unclassified"]
+    assert all("Sector" not in r for r in rows)
 
 
 def test_optimizer_keeps_the_app_label_when_nse_has_no_row(monkeypatch):

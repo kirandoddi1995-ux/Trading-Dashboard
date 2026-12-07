@@ -1,7 +1,8 @@
-"""swing_setups (VCP rules, radar state) and swing_setup_replay (pre-registered replay) on synthetic bars."""
+"""swing_setups (VCP rules, radar state), the Swing Radar page and company_news on synthetic bars.
+The pre-registered replay and the drift study are tested in test_swing_setup_replay.py (main only: the live
+`release` branch carries this file unchanged, without the replay's import tree)."""
 import ast
 import datetime as dt
-import json
 from pathlib import Path
 
 import numpy as np
@@ -10,11 +11,8 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import company_news
-import intraday_drift
 import momentum_paper as paper
 import nse_industry
-import stage2_rule_replay as s2
-import swing_setup_replay as replay
 import swing_setups as setups
 from daily_candles import NIFTY_KEY
 
@@ -70,146 +68,6 @@ def test_radar_state_forming_then_triggered():
     triggered = setups.setup_state(bars.iloc[:RISE + BASE + 1])
     assert triggered["state"] == "TRIGGERED" and triggered["target_from_close"] > triggered["close"]
     assert setups.setup_state(bars.iloc[:200]) is None
-
-
-def test_replay_gate_and_outcome():
-    """Rising NIFTY: both variants take the Buy and hit the target. Falling NIFTY: only the ungated one."""
-    bars = _bars(after=[1.0 + 0.01 * k for k in range(1, 60)])
-    up = replay.replay_stock("TEST", bars, _nifty(bars.index, rising=True))
-    buys = [r for r in up if r["variant"] in replay.VARIANTS]
-    assert sorted(r["variant"] for r in buys) == sorted(replay.VARIANTS)
-    assert all(r["reason"] == "TARGET" and r["day"] == str(bars.index[RISE + BASE + 1].date()) for r in buys)
-    assert any(r["variant"] == replay.BASELINE for r in up)
-    down = replay.replay_stock("TEST", bars, _nifty(bars.index, rising=False))
-    assert [r["variant"] for r in down if r["variant"] in replay.VARIANTS] == [replay.UNGATED]
-
-
-def test_holding_window_takes_the_requested_horizon():
-    """stage2's window helpers accept the 40-session horizon and keep their own default otherwise."""
-    bars = _bars(after=[1.0] * 60)
-    nifty = _nifty(bars.index)
-    window, _ = s2.holding_window(bars, RISE, nifty, 40)
-    assert len(window) == 40
-    assert len(s2.holding_window(bars, RISE, nifty)[0]) == s2.HORIZON
-
-
-def _row(variant, day, gross, nifty=0.0, reason="TARGET"):
-    """A replay row as replay_stock writes it."""
-    return {"ticker": "T", "variant": variant, "day": day, "gross_pct": gross, "nifty_pct": nifty,
-            "reason": reason, "sessions": 10, "risk_pct": 5.0}
-
-
-def test_verdict_needs_every_check_and_an_incomplete_run_is_blind():
-    """30 good Buys spread over years beat a flat baseline: SHOW_KIRAN; too few: NOT_SHOWN; incomplete: counts only."""
-    rows = [_row(replay.GATED, f"{2019 + k % 6}-03-01", 4.0) for k in range(30)]
-    rows += [_row(replay.UNGATED, f"{2019 + k % 6}-03-01", 2.0) for k in range(10)]
-    rows += [_row(replay.BASELINE, "2020-01-01", 0.5, reason="TIME") for _ in range(50)]
-    report = replay.summarise(rows, complete=True)
-    assert report["variants"][replay.GATED]["verdict"] == "SHOW_KIRAN"
-    assert report["variants"][replay.UNGATED]["verdict"] == "NOT_SHOWN"
-    assert not report["variants"][replay.UNGATED]["checks"]["min_buys"]
-    assert report["gate_effect_excess_60bp"] == pytest.approx(2.0)
-    blind = replay.summarise(rows, complete=False)
-    assert blind["variants"][replay.GATED] == {"buys": 30} and "baseline_excess_60bp" not in blind
-
-
-@pytest.mark.parametrize("check, change, baseline_gross", [
-    ("net_100bp_positive", lambda r: {**r, "gross_pct": 0.9, "nifty_pct": -0.5}, 1.0),      # net at 100 bp -0.1
-    ("excess_60bp_positive", lambda r: {**r, "gross_pct": 4.0, "nifty_pct": 3.3 if r["day"] < "2022" else 3.9},
-     0.0),                                                                             # +0.1 x3 / -0.5 x3 years
-    ("beats_baseline_60bp", lambda r: {**r, "gross_pct": 1.5, "nifty_pct": 0.6}, 1.0),    # 0.3 < baseline 0.4
-    ("half_years_positive", lambda r: {**r, "nifty_pct": 3.5} if r["day"] < "2023" else r, 1.0),   # 4 of 6 years < 0
-])
-def test_verdict_each_failing_check_alone_withholds_it(check, change, baseline_gross):
-    """Each pre-registered check, failing while every other holds, turns SHOW_KIRAN into NOT_SHOWN."""
-    good = [_row(replay.GATED, f"{2019 + k % 6}-03-01", 4.0) for k in range(30)]
-    baseline = [_row(replay.BASELINE, "2020-01-01", baseline_gross, reason="TIME") for _ in range(50)]
-    gated = replay.summarise([change(r) for r in good] + baseline, complete=True)["variants"][replay.GATED]
-    assert gated["verdict"] == "NOT_SHOWN" and [k for k, ok in gated["checks"].items() if not ok] == [check]
-    assert replay.summarise(good + baseline, complete=True)["variants"][replay.GATED]["verdict"] == "SHOW_KIRAN"
-
-
-def test_half_years_fails_without_a_year_of_five_buys():
-    """30 good Buys, but no calendar year with 5 or more: check 4 fails (v1.1)."""
-    rows = [_row(replay.GATED, f"{1990 + k}-03-01", 4.0) for k in range(30)]
-    rows += [_row(replay.BASELINE, "2020-01-01", 0.5, reason="TIME") for _ in range(50)]
-    checks = replay.summarise(rows, complete=True)["variants"][replay.GATED]["checks"]
-    assert not checks["half_years_positive"] and all(v for k, v in checks.items() if k != "half_years_positive")
-
-
-def test_a_second_signal_inside_an_open_trade_is_not_a_buy(monkeypatch):
-    """Buys never overlap per stock and variant: a signal while a trade is open (up to its exit session) is
-    skipped; one entering the session after the exit is a new Buy."""
-    bars = _bars(after=[1.0] * 120)
-    signal = pd.Series(False, index=bars.index)
-    signal.iloc[[RISE + BASE, RISE + BASE + 5]] = True     # the second fires 5 sessions into the first trade
-    features = setups.features(bars).assign(signal=signal)
-    monkeypatch.setattr(setups, "features", lambda b: features)
-    buys = [r for r in replay.replay_stock("T", bars, _nifty(bars.index)) if r["variant"] in replay.VARIANTS]
-    assert sorted(r["variant"] for r in buys) == sorted(replay.VARIANTS)
-    first = s2.outcome(bars, RISE + BASE + 1, *setups.levels(float(bars["Open"].iloc[RISE + BASE + 1]),
-                                                             float(features["stop"].iloc[RISE + BASE])),
-                       _nifty(bars.index), setups.HORIZON)
-    signal.iloc[RISE + BASE + 5] = False
-    signal.iloc[first["exit_index"] - 1] = True             # its entry open is the first trade's exit session
-    features = features.assign(signal=signal)
-    buys = [r for r in replay.replay_stock("T", bars, _nifty(bars.index)) if r["variant"] in replay.VARIANTS]
-    assert len(buys) == 2
-    signal.iloc[first["exit_index"]] = True                 # entry the session after the exit: a new Buy
-    features = features.assign(signal=signal)
-    assert len([r for r in replay.replay_stock("T", bars, _nifty(bars.index)) if r["variant"] in replay.VARIANTS]) == 4
-
-
-@pytest.mark.parametrize("at_stop", [False, True])
-def test_an_invalid_entry_is_counted_not_traded(monkeypatch, at_stop):
-    """A gap down to or through the stop is not traded but is counted by reason in the report (v1.1)."""
-    bars = _bars()
-    stop = float(setups.features(bars)["stop"].iloc[RISE + BASE])
-    bars.loc[bars.index[RISE + BASE + 1], ["Open", "Low"]] = stop if at_stop else 1.0
-    rows = replay.replay_stock("T", bars, _nifty(bars.index))
-    assert not [r for r in rows if r["variant"] in replay.VARIANTS]
-    assert replay.summarise(rows, complete=True)["skipped_entries"] == {"OPEN_AT_OR_BELOW_STOP": 1}
-    assert replay.summarise(rows, complete=False)["skipped_entries"] == {"OPEN_AT_OR_BELOW_STOP": 1}
-
-
-def test_problems_flag_missing_shards_mixed_data_and_failures():
-    """A complete set has no problems; a missing shard, mixed as_of or >2% failures are named."""
-    head = {"version": replay.VERSION, "shards": 2, "universe_sha256": "x", "universe_size": 100, "as_of": "2026-12-04",
-            "days": 3000}
-    assert replay.problems([{**head, "shard": 0}, {**head, "shard": 1}], failed=2) == []
-    assert replay.problems([{**head, "shard": 0}], failed=0)
-    assert replay.problems([{**head, "shard": 0}, {**head, "shard": 1, "as_of": "2026-12-05"}], failed=0)
-    assert replay.problems([{**head, "shard": 0}, {**head, "shard": 1}], failed=3)
-
-
-def test_run_shard_and_summarise_files(tmp_path, monkeypatch, capsys):
-    """A shard replays its members from the members file; summarise merges shards into one report."""
-    bars = _bars(after=[1.0 + 0.01 * k for k in range(1, 60)])
-    data = {s2.NIFTY_KEY: _nifty(bars.index), "NSE_EQ|INE000000011": bars}
-    monkeypatch.setattr(s2, "load_bars", lambda client, token, key, **kw: data[key])
-    members = [["AAA", "NSE_EQ|INE000000011"], ["BBB", "NSE_EQ|INE000000022"]]
-    listing = tmp_path / "members.json"
-    listing.write_text(json.dumps({"universe": "nifty500", "members": members, "as_of": "2026-12-04",
-                                   "sha256": s2.universe_digest([tuple(m) for m in members])}))
-    shard0, shard1 = tmp_path / "s0.json", tmp_path / "s1.json"
-    assert replay.run_shard(None, "t", shard=0, shards=2, members_file=listing, days=3000, out=shard0)["failed"] == 0
-    assert replay.run_shard(None, "t", shard=1, shards=2, members_file=listing, days=3000, out=shard1)["failed"] == 1
-    out = tmp_path / "report.json"
-    assert replay.main(["summarise", str(shard0), str(shard1), "--out", str(out)]) == 0
-    report = json.loads(out.read_text())
-    assert report["fetch_failures"] == 1 and report["problems"] and not report["complete"]   # 1 of 2 failed: blind
-    capsys.readouterr()
-
-
-def test_run_command_needs_the_token(monkeypatch, tmp_path):
-    """`run` refuses without UPSTOX_ANALYTICS_TOKEN and passes its arguments through with it."""
-    monkeypatch.delenv("UPSTOX_ANALYTICS_TOKEN", raising=False)
-    args = ["run", "--shard", "0", "--shards", "1", "--members-file", str(tmp_path / "m.json"), "--out", str(tmp_path / "o.json")]
-    assert replay.main(args) == 2
-    seen = {}
-    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
-    monkeypatch.setattr(replay, "run_shard", lambda client, token, **kw: seen.update(kw) or {"rows": 0})
-    assert replay.main(args) == 0 and seen["shard"] == 0 and seen["days"] == s2.PERIODS["recent"]["days"]
 
 
 # --- radar and its page ---------------------------------------------------------------------------------------
@@ -323,6 +181,50 @@ def test_radar_page_states(monkeypatch):
 
 
 
+def test_radar_page_rescans_only_on_the_button(monkeypatch):
+    """After a scan, widget reruns reuse the kept tables, even once the 6-hour cache has expired or the live scan
+    window opens: only the button reads prices (each scan costs ~500 Upstox requests shared with the collector)."""
+    import streamlit as st
+    calls = []
+
+    def counted(key):
+        """The fixture loader, counting reads."""
+        calls.append(key)
+        return _loader(key)
+    app = _radar_page(monkeypatch, members=MEMBERS, token="test-only", click=True, loader=counted)
+    read = len(calls)
+    assert read and not app.exception
+    st.cache_data.clear()                                    # the 6-hour entry expired
+    rerun = app.selectbox[0].select("FORM").run()
+    assert not rerun.exception and len(calls) == read and len(rerun.dataframe) == 2
+    monkeypatch.setattr(setups, "in_scan_window", lambda now: True)
+    window = rerun.run()
+    assert not window.exception and len(calls) == read and not window.button
+    assert "live scan is running" in window.info[0].value and len(window.dataframe) == 2
+    fresh = _radar_page(monkeypatch, members=MEMBERS, token="test-only", click=False, loader=counted)
+    assert not fresh.dataframe and len(calls) == read      # a new session shows nothing until its button
+    monkeypatch.delenv("UPSTOX_ANALYTICS_TOKEN")
+    tokenless = window.run()                                 # token gone: the warning, not the kept tables
+    assert not tokenless.exception and "token is not configured" in tokenless.warning[0].value and not tokenless.dataframe
+
+
+def test_radar_page_never_shows_another_days_tables(monkeypatch):
+    """Tables kept from an earlier day are not shown as today's: the page waits for the button."""
+    yesterday = {"triggered": [{"symbol": "OLD"}], "forming": [], "failed": [], "stale": [], "market_up": True,
+                 "as_of": "2026-12-04"}
+    import streamlit as st
+    st.cache_data.clear()
+    monkeypatch.setattr(nse_industry, "members", lambda path=None: MEMBERS)
+    monkeypatch.setattr(setups, "in_scan_window", lambda now: False)
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "test-only")
+    monkeypatch.setenv("QUANT_ALLOW_INSECURE_LOCAL", "1")
+    app = AppTest.from_file(str(PAGE), default_timeout=30)
+    app.secrets["APP_ENV"] = "development"
+    app.secrets["APP_AUTH_MODE"] = "disabled"
+    app.session_state["radar"] = ("2000-01-03", yesterday)
+    app.run()
+    assert not app.exception and not app.dataframe and not app.metric and app.button
+
 def test_radar_page_shows_nifty_below_its_average(monkeypatch):
     """The NIFTY metric reads NIFTY's own bars up to its last session: a falling NIFTY shows No."""
     def falling(key):
@@ -340,6 +242,24 @@ def test_radar_page_refuses_stale_nifty(monkeypatch):
     app = _radar_page(monkeypatch, members=MEMBERS, token="test-only", click=True, nifty_sessions=stale)
     assert not app.exception and "stale (RuntimeError)" in app.error[0].value
     assert not app.dataframe and not app.metric
+
+
+
+def test_radar_page_failed_rescan_drops_the_kept_tables(monkeypatch):
+    """A good scan, then a rescan that fails: the error stands and a later rerun shows no older tables."""
+    import streamlit as st
+    app = _radar_page(monkeypatch, members=MEMBERS, token="test-only", click=True)
+    assert len(app.dataframe) == 3
+    st.cache_data.clear()
+
+    def stale(load, today):
+        """NIFTY's bars refused on the rescan."""
+        raise RuntimeError("NIFTY bars end 2021-02-05")
+    monkeypatch.setattr(paper, "nifty_sessions", stale)
+    failed = app.button[0].click().run()
+    assert "stale (RuntimeError)" in failed.error[0].value and not failed.dataframe
+    later = failed.run()
+    assert not later.exception and not later.dataframe and not later.metric
 
 
 NOW = dt.datetime(2026, 12, 6, 6, 0, tzinfo=dt.timezone.utc)
@@ -390,12 +310,20 @@ class _NewsResponse:
     """A requests-like response with fixed text and status."""
 
     def __init__(self, text, status=200):
-        self.content, self.status = text.encode("utf-8"), status
+        """Body as bytes (text is UTF-8 encoded), the HTTP status, and whether close() was called."""
+        self.content, self.status, self.closed = (text.encode("utf-8") if isinstance(text, str) else text), status, False
 
     def raise_for_status(self):
         """Raise like requests does on a non-200 status."""
         if self.status != 200:
             raise RuntimeError(f"HTTP {self.status}")
+
+    def iter_content(self, size):
+        """The body in `size` chunks, as a streamed requests response yields it."""
+        return (self.content[i:i + size] for i in range(0, len(self.content), size))
+
+    def close(self):
+        self.closed = True
 
 
 class _NewsClient:
@@ -404,7 +332,9 @@ class _NewsClient:
     def __init__(self, response):
         self.response = response
 
-    def get(self, link, timeout):
+    def get(self, link, timeout, stream=False):
+        """The fixed response; the feed must be requested streamed."""
+        assert stream, "the feed must be streamed so its size can be capped"
         return self.response
 
 
@@ -416,51 +346,16 @@ def test_headlines_fail_closed():
     assert "unavailable" in company_news.headlines(_NewsClient(_NewsResponse("<html/>")), "Acme", "ACME", NOW)
 
 
-# --- intraday drift --------------------------------------------------------------------------------------------
-
-
-def _days(rows, start="2023-01-02"):
-    """Daily bars from (open, close) pairs on consecutive business days."""
-    index = pd.bdate_range(start, periods=len(rows))
-    opens, closes = zip(*rows)
-    return pd.DataFrame({"Open": opens, "High": [max(r) for r in rows], "Low": [min(r) for r in rows],
-                         "Close": closes, "Volume": 1.0}, index=index)
-
-
-def test_drift_splits_intraday_and_overnight_and_leaves_out_jumps():
-    """Day 1 has no previous close; a 50% gap is left out and counted; the rest are summed as ln returns."""
-    years = intraday_drift.stock_years(_days([(100, 101), (102, 101), (150, 150), (150, 149)]))
-    n, intra, over, skipped = years["2023"]
-    assert (n, skipped) == (2, 1)
-    assert intra == pytest.approx(np.log(101 / 102) + np.log(149 / 150))
-    assert over == pytest.approx(np.log(102 / 101) + np.log(150 / 150))
-
-
-def test_drift_verdict_needs_every_full_year():
-    """Negative intraday below overnight in 2023, 2024 and 2025: CONFIRMED; one year off: NOT_CONFIRMED;
-    one full year only: UNDECIDED. The partial current year never decides."""
-    bad = {"2023": [100, -0.05, 0.08, 0], "2024": [100, -0.02, 0.01, 0], "2025": [100, -0.01, 0.03, 0],
-           "2026": [50, 0.5, -0.5, 0]}
-    assert intraday_drift.summarise({"A": bad}, "2026-12-04")["verdict"] == "CONFIRMED"
-    report = intraday_drift.summarise({"A": {**bad, "2024": [100, 0.02, 0.01, 0]}}, "2026-12-04")
-    assert report["verdict"] == "NOT_CONFIRMED" and report["years"]["2024"]["intraday_bp"] == 2.0
-    assert intraday_drift.summarise({"A": bad}, "2024-06-01")["verdict"] == "UNDECIDED"
-
-
-def test_shards_carry_drift_and_the_report_is_blind_when_incomplete(tmp_path, monkeypatch, capsys):
-    """run_shard writes per-stock drift years; a complete summary reports them, an incomplete one only counts."""
-    bars = _bars(after=[1.0 + 0.01 * k for k in range(1, 60)])
-    monkeypatch.setattr(s2, "load_bars", lambda client, token, key, **kw: _nifty(bars.index) if key == s2.NIFTY_KEY else bars)
-    members = [["AAA", "NSE_EQ|INE000000011"]]
-    listing = tmp_path / "members.json"
-    listing.write_text(json.dumps({"universe": "nifty500", "members": members, "as_of": "2026-12-04",
-                                   "sha256": s2.universe_digest([tuple(m) for m in members])}))
-    shard = tmp_path / "s0.json"
-    replay.run_shard(None, "t", shard=0, shards=1, members_file=listing, days=3000, out=shard)
-    assert set(json.loads(shard.read_text())["drift"]["AAA"]) == {"2020", "2021"}
-    out = tmp_path / "r.json"
-    replay.summarise_files([shard], out)
-    assert json.loads(out.read_text())["intraday_drift"]["verdict"] == "UNDECIDED"   # synthetic years end in 2021
-    replay.summarise_files([shard, shard], out)   # shard 0 twice: incomplete, blind
-    assert json.loads(out.read_text())["intraday_drift"] == {"stocks": 1}
-    capsys.readouterr()
+def test_headlines_refuse_a_dtd_and_an_oversized_feed_and_always_close():
+    """A feed with a DTD (entity expansion) or over MAX_BYTES is 'unavailable'; the response is closed either way."""
+    dtd = _NewsResponse('<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "b">]>' + RSS.split("?>", 1)[1])
+    assert company_news.headlines(_NewsClient(dtd), "Acme", "ACME", NOW) == {"unavailable": "ValueError"} and dtd.closed
+    utf16 = _NewsResponse('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE r [<!ENTITY a "b">]><rss/>'.encode("utf-16"))
+    assert company_news.headlines(_NewsClient(utf16), "Acme", "ACME", NOW) == {"unavailable": "ValueError"}
+    big = _NewsResponse(RSS.encode("utf-8") + b" " * 2_000_000)      # a 2 MB+ body is never a feed
+    assert company_news.headlines(_NewsClient(big), "Acme", "ACME", NOW) == {"unavailable": "ValueError"} and big.closed
+    exact = _NewsResponse(RSS.encode("utf-8").ljust(company_news.MAX_BYTES))   # at the cap: still a feed
+    assert len(company_news.headlines(_NewsClient(exact), "Acme", "ACME", NOW)["items"]) == 2 and exact.closed
+    failed = _NewsResponse("", 503)
+    company_news.headlines(_NewsClient(failed), "Acme", "ACME", NOW)
+    assert failed.closed

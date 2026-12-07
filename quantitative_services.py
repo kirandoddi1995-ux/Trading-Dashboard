@@ -64,7 +64,8 @@ def optimize_portfolio(candidates, *, max_positions=10, max_sector_weight=.30,
         if len(selected) >= max_positions: break
         # NSE's industry first, for every ticker: the app labels only 93 stocks, so its "Unclassified"
         # would cap hundreds of unrelated companies as one sector (nse_industry.py).
-        sector = industry(row.get("Ticker")) or row.get("_sector") or row.get("Sector") or "Unclassified"
+        nse = industry(row.get("Ticker"))
+        sector = nse or row.get("_sector") or row.get("Sector") or "Unclassified"
         if sector_weight.get(sector, 0) + equal_weight > max_sector_weight + 1e-9: continue
         returns = row.get("_returns")
         too_correlated = False
@@ -78,5 +79,6 @@ def optimize_portfolio(candidates, *, max_positions=10, max_sector_weight=.30,
                     too_correlated = True; break
         if too_correlated: continue
         item = dict(row); item["_portfolio_weight"] = equal_weight; item["_risk_budget_share"] = risk_budget * equal_weight
+        if nse: item["Sector"] = nse   # the label the cap used, so the app's sector column and breakdown agree with it
         selected.append(item); sector_weight[sector] = sector_weight.get(sector, 0) + equal_weight
     return selected
