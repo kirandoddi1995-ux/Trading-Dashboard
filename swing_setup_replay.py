@@ -50,7 +50,9 @@ import stage2_rule_replay as s2
 import swing_setups as setups
 
 LOGGER = logging.getLogger("swing_setup_replay")
-VERSION = "swing-setup-replay-v1.1"   # v1.1 (6 Dec, before any run): skipped entries counted
+VERSION = "swing-setup-replay-v1.2"   # v1.1 (6 Dec): skipped entries counted; v1.2 (7 Dec): only the
+                                      # pre-registered universe and history make a complete run (both before any run)
+UNIVERSE, DAYS = "nifty500", 3000   # pre-registered: the current NIFTY 500, 3,000 days of history
 GATED, UNGATED = "vcp-mkt200-3r40-v1", "vcp-3r40-v1"
 VARIANTS = (GATED, UNGATED)
 BASELINE = "baseline-open-40-sessions"
@@ -154,7 +156,7 @@ def run_shard(client, token: str, *, shard: int, shards: int, members_file: Path
             raise
         except Exception as exc:  # one stock's failure is listed, never silent
             failed.append({"symbol": symbol, "error": type(exc).__name__})
-    out.write_text(json.dumps({"version": VERSION, "shard": shard, "shards": shards,
+    out.write_text(json.dumps({"version": VERSION, "shard": shard, "shards": shards, "universe": listing["universe"],
                                "universe_sha256": s2.universe_digest(universe), "universe_size": len(universe),
                                "as_of": str(today), "days": days, "rows": rows, "drift": drift, "failed": failed},
                               default=str))
@@ -169,6 +171,9 @@ def problems(headers: Sequence[Mapping[str, Any]], failed: int) -> list[str]:
     for key in ("shards", "universe_sha256", "universe_size", "as_of", "days"):
         if len({json.dumps(h.get(key)) for h in headers}) != 1:
             found.append(f"shards disagree on {key}")
+    for key, want in (("universe", UNIVERSE), ("days", DAYS)):   # another universe or window is not the pre-registered run
+        if any(h.get(key) != want for h in headers):
+            found.append(f"{key} is not the pre-registered {want}")
     total = headers[0].get("shards") if headers else None
     if not isinstance(total, int) or sorted(h.get("shard") for h in headers) != list(range(total)):
         found.append("not every shard is present exactly once")

@@ -67,24 +67,30 @@ st.caption("VCP tightening break (market-lab's swing setup, pre-registered 6 Dec
 members = nse_industry.members()
 token = _token()
 now = dt.datetime.now(IST)
+today = now.date().isoformat()
 if not members:
     st.info("nse_industries.json is not committed yet: run the 'NSE industries' workflow and commit its file.")
 elif not token:
     st.warning("The Upstox token is not configured on the server: prices are unavailable.")
 elif setups.in_scan_window(now):
     st.info("The live scan is running (10:07 / 14:37 IST) and shares the Upstox quota: try again after it.")
-elif (st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} price requests, a few minutes; "
-                "cached for 6 hours)") or st.session_state.get("radar_day") == now.date().isoformat()):
-    st.session_state["radar_day"] = now.date().isoformat()   # keep the tables when another widget reruns the page
+elif st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} price requests, a few minutes; "
+               "cached for 6 hours)"):
     with st.spinner("Reading daily prices..."):
         try:
-            result = _scan(now.date().isoformat(), token)
+            # only this button reads prices: a widget rerun shows the kept tables and never starts a scan
+            st.session_state["radar"] = (today, _scan(today, token))
         except PermissionError:
+            st.session_state.pop("radar", None)   # a failed scan leaves no older tables behind
             st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
             st.stop()
         except Exception as exc:  # NIFTY unreadable or stale: no setup can be dated, so none is shown
+            st.session_state.pop("radar", None)   # a failed scan leaves no older tables behind
             st.error(f"NIFTY's daily prices could not be read or are stale ({type(exc).__name__}): no radar now.")
             st.stop()
+kept = st.session_state.get("radar")
+result = kept[1] if members and token and kept and kept[0] == today else None
+if result is not None:
     st.caption(f"Prices as of the close of {result['as_of']} (NIFTY's last session).")
     st.metric("NIFTY above its 200-day average", "Yes" if result["market_up"] else "No",
               help="The gated variant takes no signal while NIFTY closes below its 200-day average.")

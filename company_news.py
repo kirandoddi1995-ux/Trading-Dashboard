@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import pyexpat
 import urllib.parse
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
@@ -24,6 +25,7 @@ POLICY = re.compile(r"\b(rbi|sebi|government|govt|ministry|policy|budget|tariff|
 DAYS = 30
 RECENT_DAYS = 3
 LIMIT = 15
+MAX_BYTES = 2_000_000   # a Google News RSS page is ~50-200 kB; anything this big is not a feed
 SUFFIX = re.compile(r"[\s,.]+(limited|ltd)\.?\s*$", re.I)   # only a trailing Ltd / Limited: "Corporation",
                                                              # "Industries" are part of how headlines name a company
 
@@ -40,9 +42,16 @@ def url(company: str, symbol: str) -> str:
     return "https://news.google.com/rss/search?q=" + urllib.parse.quote(query) + "&hl=en-IN&gl=IN&ceid=IN:en"
 
 
+def _refuse_dtd(*_args) -> None:
+    raise ValueError("XML with a DTD is refused")
+
+
 def parse(xml_text: str | bytes, now: dt.datetime) -> list[dict]:
     """RSS items -> newest first, duplicates (same headline start) and items older than DAYS dropped.
-    Raises on a document that is not RSS (a block page is not 'no news')."""
+    Raises on a document that is not RSS (a block page is not 'no news') or that carries a DTD."""
+    guard = pyexpat.ParserCreate()   # RSS needs no DTD: refusing one blocks entity expansion on any Expat version
+    guard.StartDoctypeDeclHandler = _refuse_dtd
+    guard.Parse(xml_text, True)
     root = ET.fromstring(xml_text)
     if root.tag != "rss":
         raise ValueError("not an RSS document")
@@ -73,9 +82,17 @@ def flags(items: list[dict], now: dt.datetime) -> list[str]:
 def headlines(client, company: str, symbol: str, now: dt.datetime) -> dict:
     """Fetch and parse; {"items", "flags"} or {"unavailable": reason} (never an empty 'all clear' on failure)."""
     try:
-        response = client.get(url(company, symbol), timeout=15)
-        response.raise_for_status()
-        items = parse(response.content, now)   # bytes: the XML declaration decides the encoding
+        response = client.get(url(company, symbol), timeout=15, stream=True)
+        try:
+            response.raise_for_status()
+            data = b""
+            for chunk in response.iter_content(65536):   # decompressed bytes: a gzip bomb hits the cap too
+                data += chunk
+                if len(data) > MAX_BYTES:
+                    raise ValueError("response larger than MAX_BYTES")
+        finally:
+            response.close()
+        items = parse(data, now)   # bytes: the XML declaration decides the encoding
     except Exception as exc:  # a news outage must not break the page; it is shown as unavailable
         return {"unavailable": type(exc).__name__}
     return {"items": items, "flags": flags(items, now)}

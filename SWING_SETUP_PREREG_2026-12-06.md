@@ -75,5 +75,11 @@ the risk to the stop. Neither is a live gate until Kiran decides.
 - Checks compare means as `stage2_rule_replay._stats` reports them (3 decimals); a mean of 0.000 is not
   positive.
 
+## v1.2 (7 Dec 2026, before any run; independent review minor)
+- A run counts as complete only when every shard file names the pre-registered universe (`nifty500`, recorded
+  from the members file) and the pre-registered history (3,000 days). A run on another universe or window,
+  even one that agrees with itself, is blind (counts only), so it can never print a verdict. Report version
+  `swing-setup-replay-v1.2`.
+
 ## Run
 Actions > "Swing setup replay (research)" > Run workflow (manual only, outside the 10:07 / 14:37 IST scans).
