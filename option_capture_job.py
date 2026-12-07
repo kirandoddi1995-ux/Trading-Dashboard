@@ -1,6 +1,6 @@
 """Run once per research slot on any host. No DB/account/order APIs or import I/O."""
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import gzip
 import hashlib
 import io
@@ -169,11 +169,26 @@ def wait_for_slot(slot):
         remaining = (target-now().astimezone(IST)).total_seconds()
 
 
+def previous_weekday(day):
+    """The last Monday-Friday date before `day` (calendar weekday, not an exchange calendar)."""
+    day -= timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
+
+
 def main(argv=None):
+    """One CLI run: offline preview, a slot capture (bounded wait) or a read-only day audit.
+
+    Every refusal is a fixed CaptureError code; a failed capture leaves a health receipt.
+    Returns 0 only for a verified on-time capture, a closed session or a complete audit.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument('--slot', choices=sorted(SLOTS), default='1015')
     parser.add_argument('--preview', action='store_true')
     parser.add_argument('--audit-today', action='store_true')
+    # For a 17:00 audit that GitHub delivered after midnight IST: audit the weekday it was meant for.
+    parser.add_argument('--audit-previous-weekday', action='store_true')
     parser.add_argument('--wait-for-slot', action='store_true')
     args = parser.parse_args(argv)
     drive, session, sample = None, None, None
@@ -187,17 +202,21 @@ def main(argv=None):
         if os.environ.get('OPTION_CAPTURE_LICENSE_ACK') != 'true':
             raise CaptureError('LICENSE_ACK_REQUIRED')
         day = now().astimezone(IST).date()
-        sample = None if args.audit_today else sample_identity(config, day, args.slot)
+        audit = args.audit_today or args.audit_previous_weekday
+        if args.audit_previous_weekday:
+            day = previous_weekday(day)
+        sample = None if audit else sample_identity(config, day, args.slot)
         drive = DriveArchive(credentials(json.loads(os.environ.get('DRIVE_OAUTH_TOKEN_JSON', '{}'))),
                              os.environ.get('OPTION_CAPTURE_DRIVE_FOLDER_ID', ''))
         drive.check_folder()
-        if args.audit_today:
+        if audit:
             results = {slot: inspect_sample(drive, sample_identity(config, day, slot), digest(config), details=True)
                        for slot in SLOTS}
             good = all(s['status'] == 'SKIPPED_CLOSED' or
                        (s['status'] == 'CAPTURED' and s.get('same_time_comparison_eligible') is True)
                        for s in results.values())
-            print(json.dumps(dict(status='DAY_COMPLETE' if good else 'DAY_INCOMPLETE', slots=results)))
+            print(json.dumps(dict(status='DAY_COMPLETE' if good else 'DAY_INCOMPLETE', audit_day=day.isoformat(),
+                                  slots=results)))
             return 0 if good else 1
         previous = resume(drive, sample, digest(config))
         if previous:

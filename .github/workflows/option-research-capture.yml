@@ -1,4 +1,7 @@
 name: Research-only option snapshots
+run-name: >-
+  ${{ (github.event_name == 'workflow_dispatch' && inputs.on_time_cron != '')
+  && format('Option snapshot (on-time dispatch {0})', inputs.on_time_cron) || github.workflow }}
 
 on:
   workflow_dispatch:
@@ -18,7 +21,7 @@ on:
         type: boolean
         default: false
       on_time_cron:
-        description: Set only by the Supabase on-time dispatcher (runs as that slot; needs OPTION_CAPTURE_ENABLED)
+        description: Leave empty. Set only by the Supabase on-time dispatcher (needs OPTION_CAPTURE_ENABLED)
         type: string
         required: false
         default: ''
@@ -106,7 +109,6 @@ jobs:
         run: |
           python - <<'PY'
           import os
-          import json
           import option_capture_job as job
           from option_capture_job import main
           event, cron = os.environ['EVENT_NAME'], os.environ.get('CRON', '')
@@ -115,11 +117,9 @@ jobs:
               slots = {'40 4 * * 1-5': '1015', '10 6 * * 1-5': '1145',
                        '10 8 * * 1-5': '1345', '25 9 * * 1-5': '1500'}
               if cron == '30 11 * * 1-5':
-                  # A run delivered after midnight IST would audit the wrong (next) day.
-                  if job.now().astimezone(job.IST).hour < 17:
-                      print(json.dumps(dict(status='LATE_AUDIT_SKIPPED', network_calls=0)))
-                      raise SystemExit(0)
-                  args = ['--audit-today']
+                  # Delivered after midnight IST: audit the weekday it was meant for, not the new day.
+                  late = job.now().astimezone(job.IST).hour < 17
+                  args = ['--audit-previous-weekday'] if late else ['--audit-today']
               elif cron in slots:
                   args = ['--slot', slots[cron], '--wait-for-slot']
               else:

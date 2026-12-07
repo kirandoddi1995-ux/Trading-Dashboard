@@ -1,6 +1,7 @@
 """Execute the actual workflow scripts offline; never connect to broker or Drive."""
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import textwrap
 
@@ -42,8 +43,10 @@ def test_authorization_and_dispatch(monkeypatch, tmp_path, capsys,
                            CONFIRMATION_JSON=json.dumps(confirmation),
                            SCHEDULE_ENABLED=enabled, GITHUB_OUTPUT=str(output),
                            REQUESTED_SLOT='1500', ON_TIME_CRON='',
-                           CRON='25 9 * * 1-5' if event == 'schedule' else '').items():
+                           CRON='30 11 * * 1-5' if event == 'schedule' else '').items():
         monkeypatch.setenv(key, value)
+    # GitHub's schedule now sends only the 17:00 audit; pin the clock at or after it.
+    monkeypatch.setattr(job, 'now', lambda: datetime(2026, 12, 7, 17, 5, tzinfo=job.IST))
     authorize, dispatch = scripts()
     exec(compile(authorize, '<authorization>', 'exec'), {})
     assert output.read_text() == f'authorized={str(expected).lower()}\n'
@@ -125,10 +128,12 @@ def test_on_time_dispatch_runs_the_slot_like_the_schedule(monkeypatch, tmp_path,
 @pytest.mark.parametrize('enabled', ['false', '', 'no'])
 def test_on_time_dispatch_needs_the_owner_switch(monkeypatch, tmp_path, enabled):
     """Switch off: not authorized (the job-level gate also skips it); never a manual-confirm bypass."""
-    authorized, _, _, _ = _run(monkeypatch, tmp_path, dict(ON_TIME_CRON='40 4 * * 1-5', CRON='40 4 * * 1-5',
-                                                           SCHEDULE_ENABLED=enabled, REQUESTED_MODE='capture',
-                                                           CONFIRMATION_JSON='true'))
-    assert not authorized
+    authorized, code, calls, _ = _run(monkeypatch, tmp_path, dict(ON_TIME_CRON='40 4 * * 1-5', CRON='40 4 * * 1-5',
+                                                                  SCHEDULE_ENABLED=enabled, REQUESTED_MODE='capture',
+                                                                  CONFIRMATION_JSON='true'))
+    assert not authorized and code == 7
+    assert calls == [['--slot', '1015', '--wait-for-slot']]   # the on-time branch, with the switch off
+    assert os.environ['OPTION_CAPTURE_ENABLED'] == 'false'     # so Python stops at CAPTURE_DISABLED
 
 
 def test_unknown_on_time_cron_is_refused(monkeypatch, tmp_path):
@@ -145,12 +150,11 @@ def test_audit_runs_at_or_after_17_ist(monkeypatch, tmp_path, event):
     assert authorized and code == 7 and calls == [['--audit-today']]
 
 
-def test_audit_delivered_after_midnight_is_skipped_not_run_for_the_wrong_day(monkeypatch, tmp_path, capsys):
-    """A GitHub audit delivered after midnight IST would audit the next day: it exits 0 without network."""
+def test_audit_delivered_after_midnight_audits_the_weekday_it_was_meant_for(monkeypatch, tmp_path):
+    """A GitHub audit delivered after midnight IST audits the previous weekday, never the new day."""
     authorized, code, calls, _ = _run(monkeypatch, tmp_path, dict(EVENT_NAME='schedule', CRON='30 11 * * 1-5'),
                                       hour=1)
-    assert authorized and code == 0 and not calls
-    assert json.loads(capsys.readouterr().out) == {'status': 'LATE_AUDIT_SKIPPED', 'network_calls': 0}
+    assert authorized and code == 7 and calls == [['--audit-previous-weekday']]
 
 
 def test_manual_dispatch_is_unchanged_by_the_on_time_path(monkeypatch, tmp_path):

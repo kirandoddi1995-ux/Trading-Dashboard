@@ -99,7 +99,7 @@ GitHub Actions **secrets**:
 
 GitHub Actions **variables**:
 
-- `OPTION_CAPTURE_ENABLED`: controls scheduled runs only; keep `false` for the
+- `OPTION_CAPTURE_ENABLED`: controls scheduled runs and Supabase on-time dispatches only; keep `false` for the
   supervised pilot. Set `true` only after separately approving recurring capture.
 - `OPTION_CAPTURE_LICENSE_ACK`: `true` only after checking permitted private retention.
 - `OPTION_CAPTURE_TOKEN_EXPIRES_AT`: actual expiry from Upstox, ISO8601 with timezone
@@ -150,8 +150,10 @@ scheduled slot: same cron -> slot map, bounded wait, and it needs `OPTION_CAPTUR
 (case ignored); with the switch off the job is skipped (no alert). The dispatcher can never
 send a manual `capture` + `confirm_one_run`, so it cannot bypass the switch.
 GitHub's schedule keeps only the 17:00 audit as a fallback; an audit delivered after midnight
-IST prints `LATE_AUDIT_SKIPPED` instead of auditing the wrong day. On a bad day both audits
-can alert. Owner steps, in order: merge; redeploy the Edge Function (Dashboard -> Edge
+IST audits the previous weekday (`--audit-previous-weekday`), never the new day, so missed
+dispatches still alert. On a bad day both audits can alert. On-time runs are titled
+"Option snapshot (on-time dispatch <cron>)". With the switch on, do not start manual runs
+near a slot: a newer run in the concurrency group replaces a queued on-time run. Owner steps, in order: merge; redeploy the Edge Function (Dashboard -> Edge
 Functions -> `dispatch-scheduled-collector` -> Code -> paste the repo `index.ts` -> Deploy,
 Verify JWT stays off); SQL Editor -> run `supabase/option-capture-cron.sql`; then set
 `OPTION_CAPTURE_ENABLED=true`.

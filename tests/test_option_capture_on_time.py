@@ -80,8 +80,12 @@ def test_workflow_input_and_gates():
     assert "type: string" in block and "required: false" in block and "default: ''" in block
     assert re.findall(r"^\s+- cron: '([^']+)'", WORKFLOW, re.M) == [AUDIT]
     gate = WORKFLOW.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0]
-    assert ("(github.event_name == 'workflow_dispatch' && (inputs.on_time_cron == '' || "
-            "vars.OPTION_CAPTURE_ENABLED == 'true'))") in gate
-    assert "(github.event_name == 'schedule' && vars.OPTION_CAPTURE_ENABLED == 'true')" in gate
+    assert gate == ("      (github.event_name == 'workflow_dispatch' && (inputs.on_time_cron == '' || "
+                    "vars.OPTION_CAPTURE_ENABLED == 'true'))\n"
+                    "      || (github.event_name == 'schedule' && vars.OPTION_CAPTURE_ENABLED == 'true')\n")
+    assert WORKFLOW.startswith(
+        "name: Research-only option snapshots\nrun-name: >-\n"
+        "  ${{ (github.event_name == 'workflow_dispatch' && inputs.on_time_cron != '')\n"
+        "  && format('Option snapshot (on-time dispatch {0})', inputs.on_time_cron) || github.workflow }}\n")
     assert "CRON: ${{ github.event.schedule || inputs.on_time_cron }}" in WORKFLOW
     assert "ON_TIME_CRON: ${{ inputs.on_time_cron }}" in WORKFLOW
