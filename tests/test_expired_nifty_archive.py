@@ -66,6 +66,7 @@ class FakeDrive:
 
     def __init__(self, tamper=False):
         self.files, self.tamper = {}, tamper   # tamper: a name fragment whose files come back changed
+        self.drive_error = None   # set to make metadata fail like Drive does
 
     def find(self, batch_id, kind):
         """File id of one batch identity and kind, or None."""
@@ -86,9 +87,13 @@ class FakeDrive:
         return self.files[file_id]['data'] + (b'x' if changed else b'')
 
     def metadata(self, file_id):
-        """Drive's own sha256 and trashed flag (a missing file has neither)."""
-        f = self.files.get(file_id)
-        return {} if f is None else {'sha256Checksum': digest(f['data']), 'trashed': f.get('trashed', False)}
+        """Drive's own sha256 and trashed flag; a deleted file is a 404, as DriveArchive raises it."""
+        if self.drive_error:
+            raise ArchiveError(self.drive_error)
+        if file_id not in self.files:
+            raise ArchiveError('DRIVE_HTTP_404')
+        f = self.files[file_id]
+        return {'sha256Checksum': digest(f['data']), 'trashed': f.get('trashed', False)}
 
 
 @pytest.fixture(autouse=True)
@@ -733,3 +738,12 @@ def test_a_fatal_error_on_the_futures_list_still_stops():
     reader.contracts = contracts
     with pytest.raises(HistoryError, match='AUTH'):
         archive.archive_expiry(reader, FakeDrive(), EXPIRY, 'dev2024')
+
+
+def test_drive_failing_while_checking_a_manifest_stops_the_run():
+    """A Drive outage is not a broken expiry: it stops the run instead of failing every expiry."""
+    drive = FakeDrive()
+    archive.archive_expiry(DayReader(), drive, date(2024, 10, 3), 'dev2024')
+    drive.drive_error = 'DRIVE_HTTP_503'
+    with pytest.raises(ArchiveError, match='DRIVE_HTTP_503'):
+        archive.run(DayReader(expiries=OCTOBER), drive, 'dev2024', 60, clock=lambda: 0, emit=print, wall=NIGHT)

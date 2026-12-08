@@ -317,12 +317,21 @@ def finished(drive, expiry, stage):
     manifest_id = lookup(drive, batch(expiry, 'manifest'), 'manifest')
     if not manifest_id:
         return False
+    def intact(entry):
+        """Drive holds this file, not trashed, with the recorded sha256; a deleted file (404) is not intact."""
+        try:
+            info = drive.metadata(entry['drive_file_id'])
+        except ArchiveError as error:
+            if str(error) != 'DRIVE_HTTP_404':
+                raise   # Drive itself failing is FATAL for the run, not a fault of this expiry
+            return False
+        return info.get('sha256Checksum') == entry['sha256'] and not info.get('trashed')
+
     try:
         manifest = json.loads(drive.download(manifest_id))
         files = [manifest['contracts_file'], *manifest['parts']]
         ok = (manifest['format'] == VERSION and manifest['expiry'] == str(expiry) and manifest['stage'] == stage
-              and all(drive.metadata(f['drive_file_id']).get('sha256Checksum') == f['sha256']
-                      and not drive.metadata(f['drive_file_id']).get('trashed') for f in files))
+              and all(intact(f) for f in files))
     except (ValueError, KeyError, TypeError, AttributeError):
         ok = False
     if not ok:
@@ -359,6 +368,8 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=No
         try:
             done_before = finished(drive, expiry, stage)
         except ArchiveError as error:   # MANIFEST_UNVERIFIED: reported every run until someone repairs it
+            if str(error).startswith(FATAL):
+                raise
             failed.append(dict(expiry=str(expiry), code=str(error)))
             emit(json.dumps(dict(expiry=str(expiry), status='EXPIRY_FAILED', code=str(error))))
             continue
