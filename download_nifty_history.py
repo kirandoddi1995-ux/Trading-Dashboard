@@ -184,11 +184,10 @@ def acquire(reader, root, start, end, unit="minutes", interval=5):
     return rows, path
 
 
-def check_session(rows, day, freq="5min", periods=75):
-    """Bar start times of one NSE session (09:15 IST, `periods` bars of `freq`) against the rows."""
+def check_session(rows, day):
     index = pd.DatetimeIndex([pd.Timestamp(row[0]).tz_convert("Asia/Kolkata") for row in rows])
     opening = pd.Timestamp(str(day) + " 09:15", tz="Asia/Kolkata")
-    expected = pd.date_range(opening, periods=periods, freq=freq)
+    expected = pd.date_range(opening, periods=75, freq="5min")
     return {"version": VERSION, "date": str(day), "status": "PASS" if index.equals(expected) else "FAIL",
         "count": len(rows), "missing": [t.isoformat() for t in expected.difference(index)],
         "unexpected": [t.isoformat() for t in index.difference(expected)], "rows_sha256": sha(encoded(rows)),
