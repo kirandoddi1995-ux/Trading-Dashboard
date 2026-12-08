@@ -423,7 +423,7 @@ def test_late_audit_audits_the_previous_weekday(monkeypatch, capsys, drive, now_
     assert out['status'] == 'DAY_INCOMPLETE' and out['audit_day'] == expected
 
 
-def _option_without_iv(kind='PE', strike=130, bid=29, ask=30, spot=100, drop=('iv', 'greeks'), expiry_days=0):
+def _option_without_iv(kind='PE', strike=130, bid=29, ask=30, spot=100, drop=('iv', 'greeks'), expiry_days=0, iv=20):
     """One snapshot whose option (kind/strike/book/expiry) lacks the dropped provider fields."""
     chosen = selected()
     expiry = int((NOW+timedelta(days=expiry_days, hours=5)).timestamp()*1000)   # 15:15 IST that day
@@ -431,6 +431,7 @@ def _option_without_iv(kind='PE', strike=130, bid=29, ask=30, spot=100, drop=('i
     msg = message()
     option = msg['feeds']['NSE_FO|C']['fullFeed']['marketFF']
     option['marketLevel']['bidAskQuote'][0].update(bidP=bid, askP=ask)
+    option['iv'] = iv
     for field in drop:
         del option['optionGreeks' if field == 'greeks' else field]
     if spot is None:
@@ -491,6 +492,15 @@ def test_below_intrinsic_with_provider_iv_gets_no_note(drop, reasons):
     result, row = _option_without_iv(drop=drop)
     assert row['notes'] == [] and row['reasons'] == reasons
     assert result['status'] == ('CAPTURED' if not reasons else 'PARTIAL')
+
+
+@pytest.mark.parametrize('iv', [0, -1, True, 'invalid', 'NaN'])
+def test_below_intrinsic_with_invalid_provider_iv_stays_partial(iv):
+    """Supplied invalid IV keeps its failure reason even below intrinsic."""
+    result, row = _option_without_iv(drop=(), iv=iv)
+    assert result['status'] == 'PARTIAL'
+    assert row['reasons'] == ['MISSING_IV']
+    assert row['notes'] == []
 
 
 def test_rule_applies_only_to_index_underlyings():

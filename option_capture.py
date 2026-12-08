@@ -204,7 +204,7 @@ class SnapshotBuffer:
                     raise ValueError
             except (ValueError, TypeError, KeyError):
                 missing.append('MISSING_' + f.upper())
-        if 'MISSING_IV' in missing and self.at_or_below_intrinsic(contract, q, now):
+        if q.get('iv') is None and self.at_or_below_intrinsic(contract, q, now):
             # No volatility solves a premium at or below intrinsic value (deep in the money on
             # expiry day), so the provider sends no IV and no Greeks: a recorded market fact, not
             # a capture defect. Missing OI still counts; Greeks missing beside a present IV too.
