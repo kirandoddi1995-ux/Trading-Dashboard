@@ -19,6 +19,10 @@ on:
         description: Run the archive (read-only Upstox calls, files written to Drive)
         type: boolean
         default: false
+      retry_failed:
+        description: Try again expiries an earlier run marked failed (otherwise they are held)
+        type: boolean
+        default: false
   schedule:
     # 18:30 IST nightly; runs only while the EXPIRED_ARCHIVE_NIGHTLY variable is true (sealed stage).
     # Late GitHub starts are harmless: reruns resume, and a run stops on its own at 09:00 IST on weekdays.
@@ -50,6 +54,7 @@ jobs:
           ARCHIVE_CONFIRMED: ${{ (github.event_name == 'schedule' || inputs.confirm_archive == true) && 'true' || 'false' }}
           ARCHIVE_STAGE: ${{ github.event_name == 'schedule' && 'sealed' || inputs.stage }}
           ARCHIVE_MINUTES: ${{ github.event_name == 'schedule' && '300' || inputs.minutes }}
+          ARCHIVE_RETRY_FAILED: ${{ github.event_name == 'workflow_dispatch' && inputs.retry_failed == true && 'true' || 'false' }}
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
           DRIVE_OAUTH_TOKEN_JSON: ${{ secrets.DRIVE_OAUTH_TOKEN_JSON }}
           OPTION_CAPTURE_DRIVE_FOLDER_ID: ${{ secrets.OPTION_CAPTURE_DRIVE_FOLDER_ID }}

@@ -13,7 +13,7 @@ import requests
 
 import pandas as pd
 
-from download_nifty_history import HistoryError, VERSION, candles, encoded, immutable, sha
+from download_nifty_history import HistoryError, candles, encoded, immutable, sha
 
 BASE = 'https://api.upstox.com/v2/expired-instruments'
 KEY = 'NSE_INDEX|Nifty 50'
@@ -26,7 +26,7 @@ def check_session(rows, day):
     check is 5-minute and hash-pinned, so this is its 1-minute twin."""
     index = pd.DatetimeIndex([pd.Timestamp(row[0]).tz_convert("Asia/Kolkata") for row in rows])
     expected = pd.date_range(pd.Timestamp(str(day) + " 09:15", tz="Asia/Kolkata"), periods=375, freq="1min")
-    return {"version": VERSION, "date": str(day), "status": "PASS" if index.equals(expected) else "FAIL",
+    return {"version": "nifty-futures-session-v1", "date": str(day), "status": "PASS" if index.equals(expected) else "FAIL",
             "count": len(rows), "missing": [t.isoformat() for t in expected.difference(index)],
             "unexpected": [t.isoformat() for t in index.difference(expected)], "rows_sha256": sha(encoded(rows)),
             "meaning": "STRUCTURAL_START_TIME_CHECK_NOT_INDEPENDENT_PRICE_VERIFICATION"}

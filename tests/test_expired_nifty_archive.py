@@ -203,17 +203,33 @@ def test_drive_copy_that_differs_stops_before_the_manifest():
     assert all(f['kind'] == 'data' for f in drive.files.values())
 
 
-def test_rerun_reuses_identical_parts_and_detects_a_changed_provider_answer():
-    """Same answer: no new files; a changed answer for an unfinished expiry stops for review."""
+def test_rerun_reuses_identical_parts_and_a_changed_answer_writes_new_parts(monkeypatch):
+    """Same answer: no new files. A changed answer after a stop (several parts uploaded, no manifest) writes new
+    parts under new identities; the manifest names only the new ones, the old ones are harmless leftovers."""
+    monkeypatch.setattr(archive, 'ROWS_PER_PART', 3)
     drive = FakeDrive()
     archive.archive_expiry(FakeReader(), drive, EXPIRY, 'dev2024')
     archive.archive_expiry(FakeReader(), drive, EXPIRY, 'dev2024')
-    assert len(drive.files) == 3
-    drive.files = {i: f for i, f in drive.files.items() if f['kind'] == 'data'}   # crash before the manifest
+    first = {i: f for i, f in drive.files.items() if f['kind'] == 'data'}
+    assert len(drive.files) == len(first) + 1 and len(first) >= 3   # contracts + 2 parts, then the manifest
+    drive.files = dict(first)   # crash before the manifest
     changed = FakeReader()
     changed.daily['NSE_FO|2|03-10-2024'] = [bar('2024-10-01T00:00:00+05:30', 99.0)]
-    with pytest.raises(ArchiveError, match='DRIVE_COPY_DIFFERS'):
-        archive.archive_expiry(changed, drive, EXPIRY, 'dev2024')
+    changed.options[0]['lot_size'] = 65   # the provider's contract record changed too
+    manifest = archive.archive_expiry(changed, drive, EXPIRY, 'dev2024')
+    assert manifest['contracts_file']['drive_file_id'] not in first
+    named = {p['drive_file_id'] for p in manifest['parts']}
+    assert len(named) == 2 and named - set(first)   # the changed part is a new file
+    assert all(digest(drive.files[i]['data']) == p['sha256'] for p in manifest['parts'] for i in [p['drive_file_id']])
+
+
+def test_expiry_day_minute_gaps_are_counted_not_hidden():
+    """A contract with a daily bar on expiry day but no minute bar that day is counted in the manifest."""
+    reader = FakeReader()
+    reader.daily['NSE_FO|2|03-10-2024'] = [bar('2024-10-03T00:00:00+05:30')]   # traded on expiry day...
+    manifest = archive.archive_expiry(reader, FakeDrive(), EXPIRY, 'dev2024')   # ...but its minute bar is 1 Oct
+    assert manifest['expiry_day_minute_gaps'] == 1
+    assert archive.archive_expiry(FakeReader(), FakeDrive(), EXPIRY, 'dev2024')['expiry_day_minute_gaps'] == 0
 
 
 def test_stage_split_at_2025_oldest_first_and_only_settled_expiries():
@@ -309,15 +325,28 @@ def test_failed_expiry_is_reported_and_later_ones_still_archived(capsys):
         return [] if expiry == date(2024, 10, 10) else plain(kind, expiry)
 
     reader.contracts = contracts
-    result = archive.run(reader, FakeDrive(), 'dev2024', 60, clock=lambda: 0, emit=lines.append, wall=NIGHT)
+    drive = FakeDrive()
+    result = archive.run(reader, drive, 'dev2024', 60, clock=lambda: 0, emit=lines.append, wall=NIGHT)
     assert result['status'] == 'STAGE_INCOMPLETE' and result['archived_now'] == 2
     assert result['failed'] == [{'expiry': '2024-10-10', 'code': 'CONTRACTS_EMPTY_OR_DUPLICATED'}]
     assert json.loads(lines[1]) == {'expiry': '2024-10-10', 'status': 'EXPIRY_FAILED',
                                     'code': 'CONTRACTS_EMPTY_OR_DUPLICATED'}
+    marker = next(f for f in drive.files.values() if f['name'].endswith('.failed.json'))
+    assert json.loads(marker['data'])['code'] == 'CONTRACTS_EMPTY_OR_DUPLICATED'
+    # The next run holds the marked expiry instead of re-spending its calls...
+    reader.calls = 0
+    held = archive.run(reader, drive, 'dev2024', 60, clock=lambda: 0, emit=lines.append, wall=NIGHT)
+    assert held['status'] == 'STAGE_INCOMPLETE' and held['held_failed'] == ['2024-10-10']
+    assert held['failed'] == [] and held['calls'] == 1   # the expiry list only
+    # ...unless asked to retry: here the provider now lists contracts, so it is archived.
+    retried = archive.run(DayReader(expiries=OCTOBER), drive, 'dev2024', 60, clock=lambda: 0, emit=lines.append,
+                          wall=NIGHT, retry_failed=True)
+    assert retried['status'] == 'STAGE_COMPLETE' and retried['archived_now'] == 1
 
 
 @pytest.mark.parametrize('code', ['AUTH_OR_PLUS_ENTITLEMENT_REQUIRED', 'RETRIES_EXHAUSTED_ON_DAY_RANGE',
-                                  'TRANSPORT_FAILED_ON_1MINUTE_MONTH', 'DRIVE_HTTP_500'])
+                                  'TRANSPORT_FAILED_ON_1MINUTE_MONTH', 'DRIVE_HTTP_500',
+                                  'DUPLICATE_DRIVE_BATCH_REVIEW_REQUIRED'])
 def test_errors_that_hit_every_expiry_stop_the_run(code):
     """Auth, transport, rate and Drive failures would fail every expiry alike: stop, do not churn."""
     reader = DayReader(expiries=OCTOBER)
@@ -337,6 +366,24 @@ def test_market_hours_stop_the_run_between_contracts():
     morning = lambda: datetime(2026, 12, 9, 9, 0, tzinfo=archive.IST)
     result = archive.run(reader, FakeDrive(), 'dev2024', 60, clock=lambda: 0, emit=print, wall=morning)
     assert result['status'] == 'BUDGET_REACHED' and reader.calls == 1   # the expiry list only
+
+
+def test_market_hours_beginning_mid_expiry_stop_between_contracts():
+    """09:00 IST arriving after the first contract stops before the second; no manifest is written."""
+    reader, drive = DayReader(expiries=OCTOBER[:1]), FakeDrive()
+    clock = iter([datetime(2026, 12, 9, 8, 59, tzinfo=archive.IST)] * 3)   # expiry list, expiry start, contract 1
+    wall = lambda: next(clock, datetime(2026, 12, 9, 9, 0, tzinfo=archive.IST))
+    result = archive.run(reader, drive, 'dev2024', 60, clock=lambda: 0, emit=print, wall=wall)
+    assert result['status'] == 'BUDGET_REACHED' and 'manifest' not in [f['kind'] for f in drive.files.values()]
+    assert reader.calls == 1 + 2 + 2   # expiry list, two contract lists, the first contract's day + minute calls
+
+
+def test_minimum_age_uses_the_ist_date_with_a_utc_clock():
+    """19:00 UTC on 8 Dec is 00:30 IST on 9 Dec: the 4 Dec expiry is then 5 days old and is taken."""
+    utc = lambda: datetime.fromisoformat('2026-12-08T19:00:00+00:00')
+    result = archive.run(DayReader(expiries=[date(2026, 12, 4)]), FakeDrive(), 'sealed', 60, clock=lambda: 0,
+                         emit=print, wall=utc)
+    assert result['expiries'] == 1 and result['archived_now'] == 1
 
 
 @pytest.mark.parametrize('stamp,busy', [('2026-12-09 08:59', False), ('2026-12-09 09:00', True),
@@ -452,7 +499,8 @@ def test_main_refuses_market_hours(monkeypatch, capsys):
 def test_settings_accept_the_workflow_values():
     """The workflow's values pass."""
     env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'dev2024', 'ARCHIVE_MINUTES': '300'}
-    assert archive.settings(env) == ('dev2024', 300)
+    assert archive.settings(env) == ('dev2024', 300, False)
+    assert archive.settings(dict(env, ARCHIVE_RETRY_FAILED='true')) == ('dev2024', 300, True)
 
 
 def test_unexpected_error_prints_its_class_only(monkeypatch, capsys):
@@ -506,6 +554,8 @@ def test_workflow_is_main_only_confirmed_single_and_least_privilege():
     assert 'group: expired-nifty-archive\n  cancel-in-progress: false' in text
     assert "github.ref == 'refs/heads/main' &&" in text
     assert "(github.event_name == 'workflow_dispatch' || vars.EXPIRED_ARCHIVE_NIGHTLY == 'true')" in text
+    assert ("ARCHIVE_RETRY_FAILED: ${{ github.event_name == 'workflow_dispatch' && inputs.retry_failed == true"
+            " && 'true' || 'false' }}") in text
     assert ("ARCHIVE_CONFIRMED: ${{ (github.event_name == 'schedule' || inputs.confirm_archive == true)"
             " && 'true' || 'false' }}") in text
     assert "ARCHIVE_STAGE: ${{ github.event_name == 'schedule' && 'sealed' || inputs.stage }}" in text

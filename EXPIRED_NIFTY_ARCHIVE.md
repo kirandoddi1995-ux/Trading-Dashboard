@@ -31,8 +31,14 @@ Both stages print counts and bar times only (contracts, rows, months, calls, bar
 - `...-<expiry>.manifest.json`: written last, after every part was downloaded back and matched its
   sha256. A manifest means the expiry is done; reruns skip it. It holds counts, bar times, file
   checksums and the commit (`code_version`), never a price or a strike. An expiry whose every contract
-  came back empty is refused (`NO_DATA_FOR_EXPIRY`), never marked done. A changed provider answer for an unfinished expiry stops the
-  run with `DRIVE_COPY_DIFFERS_REVIEW_REQUIRED`.
+  came back empty is refused (`NO_DATA_FOR_EXPIRY`), never marked done. `expiry_day_minute_gaps` counts
+  contracts with a daily bar on expiry day but no 1-minute bar that day (dev2024 shows whether that is
+  normal).
+- Every data file's Drive identity includes its sha256, so a rerun after a changed provider answer writes
+  new files instead of stalling; only the manifest names the files that count, and an earlier attempt's
+  files are harmless leftovers.
+- `...-<expiry>.failed.json`: a failed expiry's code (count-only). Later runs hold that expiry instead of
+  re-spending its calls every night; run the workflow with **retry_failed** ticked to try held expiries again.
 
 ## Running
 1. Actions -> **Expired NIFTY archive** -> Run workflow: stage `dev2024`, minutes `300`, tick
@@ -51,8 +57,14 @@ Only expiries at least 5 days old are taken, and an expiry with no bar on its ex
 Failures: an error in one expiry is printed (`EXPIRY_FAILED` + code) and the run moves to the next;
 the run then ends `STAGE_INCOMPLETE` with exit 1 (phone alert). Errors that would hit every expiry
 (auth, transport, retries exhausted, Drive) stop the run at once. A failed candle call names its
-shape (`..._ON_DAY_RANGE`, `..._ON_1MINUTE_MONTH`). The time budget is checked between contracts;
-parts already on Drive are reused by the next run.
+shape (`..._ON_DAY_RANGE`, `..._ON_1MINUTE_MONTH`). Held expiries (marked failed earlier) keep the
+status `STAGE_INCOMPLETE` and are listed in `held_failed`. The time budget is checked between
+contracts; parts already on Drive are reused by the next run, but the next run fetches the expiry again
+from its first contract.
+
+Limit: an expiry needing more calls than one run allows (about 19,000 in 300 minutes) never finishes.
+The probe's expiries had 198-316 contracts (about 1,000-1,500 calls each); dev2024 shows the real
+numbers before any sealed run.
 
 Limits of dev2024: 13 weeks around SEBI's Nov 2024 weekly-expiry change. It proves the pipeline; it is
 too short and too unusual to tune a strategy on.

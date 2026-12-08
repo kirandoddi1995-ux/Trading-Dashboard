@@ -191,7 +191,7 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
     contracts.sort(key=lambda c: (c['instrument_type'], c.get('strike_price') or 0, c['instrument_key']))
     parts, pending, pending_rows = [], [], 0
     stats = dict(empty_contracts=0, day_rows=0, minute_rows=0, months=0, outside_session=0,
-                 earliest=None, latest=None, most_per_day=0, expiry_day_bars=0)
+                 earliest=None, latest=None, most_per_day=0, expiry_day_bars=0, expiry_day_minute_gaps=0)
 
     def flush():
         """Write the pending contracts as the next verified part."""
@@ -201,7 +201,10 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
         part = pd.concat(pending, ignore_index=True)
         data, index = parquet(part), len(parts)
         name = f'{prefix}-expired-nifty-{expiry}-part{index:03d}.parquet'
-        file_id = upload(drive, name, data, batch(expiry, f'part{index}'), 'data', 'application/vnd.apache.parquet')
+        # Identity includes the bytes' hash: a changed provider answer gives new files, never a stalled expiry;
+        # the manifest alone names the parts, so an earlier attempt's files are harmless leftovers.
+        file_id = upload(drive, name, data, batch(expiry, f'part{index}-{digest(data)}'), 'data',
+                         'application/vnd.apache.parquet')
         parts.append(dict(name=name, drive_file_id=file_id, sha256=digest(data), rows=len(part), bytes=len(data)))
         pending, pending_rows = [], 0
 
@@ -214,7 +217,8 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
     contracts_file = dict(name=f'{prefix}-expired-nifty-{expiry}-contracts.parquet', sha256=digest(data),
                           rows=len(listing), bytes=len(data),
                           drive_file_id=upload(drive, f'{prefix}-expired-nifty-{expiry}-contracts.parquet', data,
-                                               batch(expiry, 'contracts'), 'data', 'application/vnd.apache.parquet'))
+                                               batch(expiry, f'contracts-{digest(data)}'), 'data',
+                                               'application/vnd.apache.parquet'))
     for contract in contracts:
         if over():
             raise BudgetReached()
@@ -230,6 +234,9 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
         times = minute_stats(minute, expiry)
         stats['outside_session'] += times['outside']
         stats['expiry_day_bars'] += times['on_expiry']
+        # Count only: a contract that traded on expiry day (daily bar) but has no 1-minute bar that day.
+        stats['expiry_day_minute_gaps'] += not times['on_expiry'] and any(
+            pd.Timestamp(r[0]).tz_convert(IST).date() == expiry for r in daily)
         stats['most_per_day'] = max(stats['most_per_day'], times['most_per_day'])
         for field, pick in (('earliest', min), ('latest', max)):
             if times[field] is not None:
@@ -267,22 +274,30 @@ def summary(manifest):
     """One progress line: counts and bar times of one expiry."""
     return {k: manifest[k] for k in ('expiry', 'stage', 'contracts', 'empty_contracts', 'day_rows', 'minute_rows',
                                      'months', 'outside_session', 'earliest_minute_ist', 'latest_minute_ist',
-                                     'most_per_day', 'expiry_day_bars', 'calls')} | {
+                                     'most_per_day', 'expiry_day_bars', 'expiry_day_minute_gaps', 'calls')} | {
         'parts': len(manifest['parts']), 'bytes': sum(p['bytes'] for p in manifest['parts'])}
 
 
-def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=None):
+def mark_failed(drive, expiry, stage, code):
+    """Count-only Drive record of a failed expiry, so later runs hold it instead of re-spending its calls."""
+    record = exact_json(dict(format=VERSION, expiry=str(expiry), stage=stage, code=code)).encode()
+    drive.put(f'{"sealed" if stage == "sealed" else "dev"}-expired-nifty-{expiry}.failed.json', record,
+              batch(expiry, 'failed'), 'manifest', 'application/json')
+
+
+def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=None, retry_failed=False):
     """Archive the stage's expiries oldest first until done, out of time, or weekday market hours.
-    A failed expiry is reported and skipped so later ones still get archived; FATAL errors stop the run."""
+    A failed expiry is reported, marked on Drive and skipped; later runs hold marked expiries unless
+    retry_failed. FATAL errors stop the run."""
     wall = wall or (lambda: datetime.now(IST))
     deadline = clock() + minutes * 60
-    done, skipped, failed = 0, 0, []
+    done, skipped, held, failed = 0, 0, [], []
     todo = stage_expiries(reader.expiries(), stage, wall().astimezone(IST).date())
 
     def result(status):
         """The run's final line: counts only."""
         return dict(status=status, stage=stage, expiries=len(todo), archived_now=done, already_done=skipped,
-                    failed=failed, calls=reader.calls, prices_printed=False)
+                    failed=failed, held_failed=held, calls=reader.calls, prices_printed=False)
 
     def over():
         """Time is up, or weekday market hours have begun."""
@@ -291,6 +306,9 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=No
     for expiry in todo:
         if lookup(drive, batch(expiry, 'manifest'), 'manifest'):   # option capture's batch lookup
             skipped += 1
+            continue
+        if not retry_failed and lookup(drive, batch(expiry, 'failed'), 'manifest'):
+            held.append(str(expiry))
             continue
         try:
             if over():
@@ -304,11 +322,12 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=No
                 raise
             failed.append(dict(expiry=str(expiry), code=str(error)))
             emit(json.dumps(dict(expiry=str(expiry), status='EXPIRY_FAILED', code=str(error))))
-    return result('STAGE_INCOMPLETE' if failed else 'STAGE_COMPLETE')
+            mark_failed(drive, expiry, stage, str(error))
+    return result('STAGE_INCOMPLETE' if failed or held else 'STAGE_COMPLETE')
 
 
 def settings(env):
-    """(stage, minutes) from the workflow environment; refuses anything unconfirmed or out of range."""
+    """(stage, minutes, retry_failed) from the workflow environment; refuses anything unconfirmed or out of range."""
     if env.get('ARCHIVE_CONFIRMED') != 'true':
         raise HistoryError('CONFIRMATION_REQUIRED')
     stage = env.get('ARCHIVE_STAGE', '')
@@ -320,7 +339,7 @@ def settings(env):
         raise HistoryError('INVALID_MINUTES') from None
     if not 1 <= minutes <= 300:
         raise HistoryError('INVALID_MINUTES')
-    return stage, minutes
+    return stage, minutes, env.get('ARCHIVE_RETRY_FAILED') == 'true'
 
 
 def main(env=None):
@@ -329,7 +348,7 @@ def main(env=None):
     env = os.environ if env is None else env
     drive = None
     try:
-        stage, minutes = settings(env)
+        stage, minutes, retry_failed = settings(env)
         if reserved(datetime.now(IST)):
             raise HistoryError('MARKET_HOURS_RESERVED')
         drive = DriveArchive(credentials(json.loads(env.get('DRIVE_OAUTH_TOKEN_JSON') or '{}')),
@@ -337,7 +356,7 @@ def main(env=None):
         drive.check_folder()
         with requests.Session() as session:
             reader = ArchiveReader(env.get('UPSTOX_ANALYTICS_TOKEN', ''), session, Pace())
-            result = run(reader, drive, stage, minutes)
+            result = run(reader, drive, stage, minutes, retry_failed=retry_failed)
         print(json.dumps(result))
         return 1 if result['failed'] else 0
     except (HistoryError, ArchiveError, CaptureError) as error:
