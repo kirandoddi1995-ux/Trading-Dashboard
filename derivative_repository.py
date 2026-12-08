@@ -266,8 +266,11 @@ def collect(repo, client, *, trading_date, underlyings, now, clock=None):
             raise FoundationError("Receipt clock moved backwards")
         last_received = value
         return value
-    needs_nse = any(key.startswith('NSE_') for key in underlyings)
-    if needs_nse:
+    # The official F&O ban list covers single-stock derivatives only; index contracts are
+    # NOT_APPLICABLE in derivative_restrictions, so an index-only scope never fetches it
+    # (nsearchives stalled ~6 min from a GitHub runner on 8 Dec 2026 and failed the pilot).
+    needs_ban = any(key.startswith('NSE_EQ|') for key in underlyings)
+    if needs_ban:
         repo.mark_pending("NSE_BAN",trading_date,now)
     for venue in ("NSE", "BSE"):
         if not any(key.startswith(venue + "_") for key in underlyings):
@@ -286,7 +289,7 @@ def collect(repo, client, *, trading_date, underlyings, now, clock=None):
         validate_source(raw)
         repo.ingest_master(records, venue=venue, trading_date=trading_date, raw=raw, received_at=received())
         counts[venue] = len(records)
-    if needs_nse:
+    if needs_ban:
         response = client.get(ban_url(trading_date), timeout=(5, 20))
         response.raise_for_status()
         validate_source(response.content)
@@ -295,6 +298,7 @@ def collect(repo, client, *, trading_date, underlyings, now, clock=None):
 
 
 def main():
+    """preview (offline), check (read-only storage admission) or one confirmed pilot; JSON out, 0/1 exit."""
     parser = argparse.ArgumentParser(description="Ingest scoped derivative reference data; never runs DDL")
     parser.add_argument("--date", type=date.fromisoformat)
     parser.add_argument("--mode", choices=("preview", "check", "pilot"), default="preview")
@@ -345,8 +349,12 @@ def main():
                              underlyings=underlyings, now=datetime.now(timezone.utc))
         print(json.dumps({"status": "SUCCESS", "contracts": result}))
         return 0
-    except Exception:
-        print(json.dumps({"status": "FAILED", "reason": "Derivative reference ingestion failed; entries remain fail-closed"}))
+    except Exception as exc:
+        # Class name always; message only for our own fixed-text FoundationError (never a URL,
+        # host, user or provider text), so an operator sees which step failed without secrets.
+        print(json.dumps({"status": "FAILED", "reason": "Derivative reference ingestion failed; entries remain fail-closed",
+                          "error": type(exc).__name__,
+                          "detail": str(exc) if isinstance(exc, FoundationError) else None}))
         return 1
 
 

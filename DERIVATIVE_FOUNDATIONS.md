@@ -48,7 +48,10 @@ No hardcoded fallback expiry hours, lot sizes or settlement rules are supplied.
    - quote_policy: max_age_seconds, max_skew_seconds, max_spread_fraction, version.
    Numeric quote tolerances are reviewed operating policy, not empirical accuracy claims.
    Do not seed sample policies or fabricate exchange notices to turn blockers green.
-6. Verify from the actual host: valid current master, dated ban file, live V3 full
+6. Verify from the actual host: valid current master, dated ban file (only once a reviewed
+   stock scope exists; index-only scopes never fetch it, and a stock scope first needs a
+   total download time limit — the per-read timeout let nsearchives stall ~6 min on
+   8 Dec 2026), live V3 full
    subscriptions, source/receipt timestamp behavior, actual price/size units,
    and rule-version alignment. Missing any of these explicitly blocks entries.
 
