@@ -102,15 +102,23 @@ SQL tables alone should remain empty except explicitly reviewed work.
    checked. It can write despite the recurring switch remaining false. No push/PR
    trigger exists. The workflow serialises runs; Python rejects schedules even if
    someone asks them to pilot. Scheduled enabled runs currently perform checks only.
-   Expected SUCCESS with a nonzero NSE contract count. The ban download is the real
-   hosted-access test; a failed fetch leaves pending health UNKNOWN and entries blocked.
+   Expected SUCCESS with a nonzero NSE contract count. The ban list is fetched only when
+   a stock (`NSE_EQ|`) underlying is configured: index derivatives are never in the F&O
+   ban period (restrictions return NOT_APPLICABLE). With a stock underlying, the ban
+   download is the real hosted-access test; a failed fetch leaves pending health UNKNOWN
+   and stock entries blocked. 8 Dec 2026 pilot (NIFTY index only, run 48061449594):
+   MASTER_NSE READY with 2,097 contract versions; the then-unconditional ban fetch from
+   nsearchives stalled ~6 min on the GitHub runner and failed the run (NSE_BAN UNKNOWN for
+   that date, harmless for index contracts). FAILED output now names the error class
+   (and the fixed message of a FoundationError) without URLs or credentials.
    Receipt timestamps are now observed after response processing, never request start.
    A successful master and failed ban are possible: they are separate transactions,
    not an atomic all-sources commit. Do not treat SUCCESS as broker/quote validation.
 
 9. Repeat inventory/storage SQL immediately after the pilot and after the next normal
    collection/archive burst. Inspect current-date master/ban source health privately
-   and confirm both READY, matching hashes and receipt times. Record actual byte delta
+   and confirm master READY (and ban READY when a stock underlying is configured),
+   matching hashes and receipt times. Record actual byte delta
    and timestamps. Do not retry pilots repeatedly to probe storage. The app should
    replace UndefinedTable with specific missing-reference/review/monitor blockers,
    NOT become trade-ready. An empty monitor is not a reported healthy monitor.
