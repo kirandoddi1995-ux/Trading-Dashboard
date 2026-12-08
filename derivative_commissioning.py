@@ -5,6 +5,7 @@ from typing import Literal
 from datetime import date, datetime, timedelta, timezone
 
 from nifty_session_calendar import cash_session
+from derivative_contracts import FoundationError  # a ValueError with fixed, printable codes
 
 Mode = Literal["preview", "check", "pilot"]
 QUOTA_BYTES = 500_000_000
@@ -42,7 +43,7 @@ def assess(cluster_bytes: int, derivative_bytes: int) -> dict[str, object]:
     if (type(cluster_bytes) is not int or type(derivative_bytes) is not int
             or cluster_bytes <= 0 or derivative_bytes < 0
             or derivative_bytes > cluster_bytes):
-        raise ValueError("STORAGE_MEASUREMENT_INVALID")
+        raise FoundationError("STORAGE_MEASUREMENT_INVALID")
     blockers = []
     if cluster_bytes + PILOT_ALLOWANCE_BYTES > QUOTA_BYTES - RESERVE_BYTES:
         blockers.append("CLUSTER_RESERVE_INSUFFICIENT")
@@ -57,15 +58,15 @@ def assess(cluster_bytes: int, derivative_bytes: int) -> dict[str, object]:
 def validate_source(raw: bytes) -> None:
     """Bound retained pilot sources before insertion, without dropping records."""
     if not raw or len(raw) > MAX_SOURCE_BYTES:
-        raise ValueError("PILOT_SOURCE_SIZE_INVALID")
+        raise FoundationError("PILOT_SOURCE_SIZE_INVALID")
 
 
 def validate_pilot_scope(trading_date: date | None, underlyings: list[str], now: datetime) -> None:
     """Require current IST date and regular reviewed session; never FO authority."""
     if now.tzinfo is None or now.utcoffset() is None:
-        raise ValueError("PILOT_CLOCK_UNVERIFIED")
+        raise FoundationError("PILOT_CLOCK_UNVERIFIED")
     today = now.astimezone(timezone(timedelta(hours=5, minutes=30))).date()
     if trading_date != today or underlyings != ["NSE_INDEX|Nifty 50"]:
-        raise ValueError("PILOT_DATE_OR_SCOPE_INVALID")
+        raise FoundationError("PILOT_DATE_OR_SCOPE_INVALID")
     if cash_session(today)["kind"] != "REGULAR":
-        raise ValueError("PILOT_SESSION_NOT_REGULAR")
+        raise FoundationError("PILOT_SESSION_NOT_REGULAR")

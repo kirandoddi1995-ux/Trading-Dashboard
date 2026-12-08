@@ -92,9 +92,12 @@ def test_collection_uses_receipt_not_start():
     client = SimpleNamespace(get=lambda *a, **k: SimpleNamespace(
         content=next(responses), url='https://example.org/ban', raise_for_status=lambda: None))
     receipts = iter([now + timedelta(seconds=2), now + timedelta(seconds=5)])
+    pending = []
+    repo.mark_pending = lambda kind, *a: pending.append(kind)
     assert collect(repo, client, trading_date=now.date(), underlyings=['NSE_INDEX|Nifty 50', 'NSE_EQ|INE002A01018'],
                    now=now, clock=lambda: next(receipts)) == {'NSE': 1}
     assert [c['received_at'] for c in calls] == [now + timedelta(seconds=2), now + timedelta(seconds=5)]
+    assert pending == ['NSE_BAN', 'MASTER_NSE']
 
 
 def test_index_only_scope_never_fetches_or_marks_the_stock_ban_list():
@@ -120,7 +123,8 @@ def test_failure_names_the_error_class_and_only_our_own_message(monkeypatch, cap
     monkeypatch.delenv('DERIVATIVE_PILOT_CONFIRMATION', raising=False)
     assert main() == 1
     out = json.loads(capsys.readouterr().out)
-    assert out['status'] == 'FAILED' and out['error'] == 'FoundationError' and out['detail']
+    assert out == dict(status='FAILED', reason=out['reason'], error='FoundationError',
+                      detail='One-run manual pilot confirmation required')
     class Leaky(Exception):
         pass
     monkeypatch.setattr(module, 'authorised', lambda *a, **k: (_ for _ in ()).throw(
@@ -189,3 +193,23 @@ def test_check_actual_cli_read_only(monkeypatch, capsys, role, tables, sizes, ex
     assert all(q.lstrip().startswith(('SELECT', 'WITH')) for q in queries)
     if expected == 0:
         assert json.loads(output)['pilot_storage_allowed'] is (sizes[0] < 476_000_001)
+
+
+def test_bse_only_scope_never_fetches_the_nse_ban_list():
+    """The NSE F&O ban list is for NSE stock derivatives only."""
+    now = datetime(2026, 12, 8, 12, 37, tzinfo=timezone.utc)
+    urls = []
+    repo = SimpleNamespace(mark_pending=lambda *a: None, ingest_master=lambda *a, **k: None,
+                           ingest_ban=lambda *a, **k: pytest.fail('NSE ban ingested for a BSE scope'))
+    def get(url, **kwargs):
+        urls.append(url)
+        return SimpleNamespace(content=b'[]', url=url, raise_for_status=lambda: None)
+    assert collect(repo, SimpleNamespace(get=get), trading_date=now.date(), underlyings=['BSE_EQ|INE002A01018'],
+                   now=now, clock=lambda: now + timedelta(seconds=1)) == {'BSE': 0}
+    assert len(urls) == 1 and 'nsearchives' not in urls[0]
+
+
+def test_pilot_scope_codes_are_printable_foundation_errors():
+    """Commissioning refusals carry fixed codes the FAILED output may show (FoundationError, still a ValueError)."""
+    with pytest.raises(FoundationError, match='PILOT_DATE_OR_SCOPE_INVALID'):
+        validate_pilot_scope(date(2026, 10, 6), ['NSE_EQ|INE002A01018'], datetime(2026, 10, 6, 4, tzinfo=timezone.utc))
