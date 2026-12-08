@@ -1,0 +1,45 @@
+# Expired NIFTY archive (Upstox Plus, sealed for 2025+)
+
+`expired_nifty_archive.py` + workflow **Expired NIFTY archive** save every expired NIFTY option and
+future contract the provider lists: its daily candles of the last 366 days and its 1-minute candles
+for every month in which it traded. One Drive batch per expiry, oldest first, in the option-capture
+Drive folder. No orders, no database.
+
+## Why every strike, oldest first, 1-minute
+- Every strike: choosing "useful" strikes would need prices, and 2025/2026 is the frozen F&O holdout.
+- Oldest first: the provider listed 114 expiries (3 Oct 2024 to 1 Dec 2026) on 8 Dec 2026; if it
+  drops old months, the oldest are lost first.
+- 1-minute: the finest interval expired candles offer (1minute, 30minute, day, week, month; there is
+  no 5minute). Coarser bars can be built later; finer ones cannot.
+
+## Stages
+| Stage | Expiries | Rule |
+|---|---|---|
+| `dev2024` | up to 2024-12-31 | Development data. Run first; its counts show file sizes, calls per expiry, and whether the provider accepts a one-month 1-minute range. |
+| `sealed` | 2025 onward | Frozen holdout. Files are written and verified, never read, until a pre-registered study opens them (`open_rule: PRE_REGISTERED_STUDY_ONLY` in each manifest). |
+
+Both stages print counts and bar times only (contracts, rows, months, calls, bars outside
+09:15-15:29 IST, earliest/latest bar minute, most bars on one day), never a price.
+
+## Files
+- `dev-` or `sealed-expired-nifty-<expiry>-partNNN.parquet`: columns `expiry, instrument_key,
+  instrument_type, strike, interval (day|1minute), ts (provider bar start, raw), open, high, low,
+  close, volume, oi`. A contract is never split across parts (about 1,000,000 rows per part).
+- `...-<expiry>.manifest.json`: written last, after every part was downloaded back and matched its
+  sha256. A manifest means the expiry is done; reruns skip it. The manifest has no clock, so the same
+  provider answer gives the same bytes. A changed provider answer for an unfinished expiry stops the
+  run with `DRIVE_COPY_DIFFERS_REVIEW_REQUIRED`.
+
+## Running
+1. Actions -> **Expired NIFTY archive** -> Run workflow: stage `dev2024`, minutes `300`, tick
+   **confirm_archive**. About 13 expiries; it resumes if stopped.
+2. Review the dev2024 lines (sizes, calls, times). Then run stage `sealed` the same way, or set the
+   repository variable `EXPIRED_ARCHIVE_NIGHTLY=true` to run it every night at 18:30 IST until done
+   (each run stops starting new expiries after 300 minutes).
+
+Rate: under the provider's Standard API limits (45/s, 450/min, 1,900 per 30 min). One run at a time.
+Errors print a fixed code; a failed candle call names its shape (`..._ON_DAY_RANGE`,
+`..._ON_1MINUTE_MONTH`).
+
+Shortcut: long-dated contracts lose trading older than 366 days before expiry; widen `LOOKBACK_DAYS`
+if a study needs it.

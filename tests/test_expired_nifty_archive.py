@@ -1,0 +1,366 @@
+"""Expired NIFTY archive: paced reads, every contract, verified Drive parts, manifest last, counts-only output."""
+from datetime import date
+import io
+import json
+from pathlib import Path
+import re
+
+import pandas as pd
+import pytest
+
+import expired_nifty_archive as archive
+from download_nifty_history import HistoryError
+from drive_archive import ArchiveError, digest
+
+KEY = 'NSE_INDEX|Nifty 50'
+EXPIRY = date(2024, 10, 3)
+PRICE = 123.45   # a sentinel price that must never reach any printed line
+
+
+def contract(token, kind, strike=None, expiry=EXPIRY):
+    """One provider-shaped expired contract."""
+    return dict(instrument_key=f'NSE_FO|{token}|{expiry:%d-%m-%Y}', underlying_key=KEY, expiry=str(expiry),
+                instrument_type=kind, strike_price=strike, segment='NSE_FO', lot_size=75)
+
+
+def bar(stamp, price=PRICE):
+    return [stamp, price, price + 1, price - 1, price, 10, 100]
+
+
+class FakeReader:
+    """Duck-typed reader: contracts per expiry, daily bars in Sep/Oct 2024, minute bars on two days."""
+
+    def __init__(self, contracts=None, futures=(), daily=None, minute=None, expiries=(EXPIRY,)):
+        """Three option contracts (one never traded) unless told otherwise."""
+        self.options = [contract('1', 'CE', 25000), contract('2', 'PE', 25000), contract('3', 'CE', 26000)] \
+            if contracts is None else contracts
+        self.futures, self.days, self.calls, self.requests = list(futures), list(expiries), 0, []
+        self.daily = daily if daily is not None else {
+            'NSE_FO|1|03-10-2024': [bar('2024-09-30T00:00:00+05:30'), bar('2024-10-03T00:00:00+05:30')],
+            'NSE_FO|2|03-10-2024': [bar('2024-10-01T00:00:00+05:30')]}
+        self.minute = minute if minute is not None else {
+            ('NSE_FO|1|03-10-2024', date(2024, 9, 1)): [bar('2024-09-30T09:15:00+05:30'), bar('2024-09-30T15:29:00+05:30')],
+            ('NSE_FO|1|03-10-2024', date(2024, 10, 1)): [bar('2024-10-03T09:08:00+05:30'), bar('2024-10-03T09:15:00+05:30')],
+            ('NSE_FO|2|03-10-2024', date(2024, 10, 1)): [bar('2024-10-01T10:00:00+05:30')]}
+
+    def expiries(self):
+        self.calls += 1
+        return self.days
+
+    def contracts(self, kind, expiry):
+        """Copies of the option or future list."""
+        self.calls += 1
+        return [dict(c) for c in (self.options if kind == 'option' else self.futures)]
+
+    def candles(self, key, interval, start, end):
+        """Daily bars by key; minute bars by (key, month start)."""
+        self.calls += 1
+        self.requests.append((key, interval, start, end))
+        return list(self.daily.get(key, [])) if interval == 'day' else list(self.minute.get((key, start), []))
+
+
+class FakeDrive:
+    """In-memory Drive with the archive's identity contract (find/put/download)."""
+
+    def __init__(self, tamper=False):
+        self.files, self.tamper = {}, tamper
+
+    def find(self, batch_id, kind):
+        """File id of one batch identity and kind, or None."""
+        return next((i for i, f in self.files.items() if f['batch'] == batch_id and f['kind'] == kind), None)
+
+    def put(self, name, data, batch_id, kind, mime):
+        """Idempotent by batch identity, like DriveArchive.put."""
+        found = self.find(batch_id, kind)
+        if found:
+            return found
+        file_id = f'f{len(self.files)}'
+        self.files[file_id] = dict(name=name, data=data, batch=batch_id, kind=kind, mime=mime)
+        return file_id
+
+    def download(self, file_id):
+        """Stored bytes, one byte longer when tampering."""
+        return self.files[file_id]['data'] + (b'x' if self.tamper else b'')
+
+
+def parts(drive):
+    """The stored data parts as DataFrames."""
+    return [pd.read_parquet(io.BytesIO(f['data'])) for f in drive.files.values() if f['kind'] == 'data']
+
+
+def test_every_contract_saved_with_day_and_minute_bars_manifest_last():
+    """Every contract, its daily and traded-month minute bars, counts and times; manifest after the part."""
+    reader, drive = FakeReader(), FakeDrive()
+    manifest = archive.archive_expiry(reader, drive, EXPIRY, 'dev2024')
+    kinds = [f['kind'] for f in drive.files.values()]
+    assert kinds == ['data', 'manifest']
+    table = parts(drive)[0]
+    assert list(table.columns) == archive.COLUMNS
+    assert len(table) == 3 + 5 and set(table.interval) == {'day', '1minute'}
+    assert manifest['contracts'] == {'CE': 2, 'PE': 1, 'FUT': 0} and manifest['empty_contracts'] == 1
+    assert manifest['day_rows'] == 3 and manifest['minute_rows'] == 5 and manifest['months'] == 3
+    assert manifest['outside_session'] == 1 and manifest['earliest_minute_ist'] == '09:08'
+    assert manifest['latest_minute_ist'] == '15:29' and manifest['most_per_day'] == 2
+    assert manifest['sealed'] is False and manifest['open_rule'] == 'DEVELOPMENT_DATA'
+    assert manifest['parts'][0]['sha256'] == digest(next(iter(drive.files.values()))['data'])
+    # The no-trade contract costs one daily call and no minute call.
+    assert [r for r in reader.requests if r[0] == 'NSE_FO|3|03-10-2024'] == [
+        ('NSE_FO|3|03-10-2024', 'day', date(2023, 10, 3), EXPIRY)]
+    # Minute months follow the daily bars, the last one cut at expiry.
+    assert ('NSE_FO|1|03-10-2024', '1minute', date(2024, 9, 1), date(2024, 9, 30)) in reader.requests
+    assert ('NSE_FO|1|03-10-2024', '1minute', date(2024, 10, 1), EXPIRY) in reader.requests
+    assert manifest['calls'] == reader.calls
+
+
+def test_sealed_stage_flags_files_and_summary_has_no_price():
+    """Sealed files are flagged and no printed or manifest byte carries a price."""
+    reader, drive = FakeReader(), FakeDrive()
+    manifest = archive.archive_expiry(reader, drive, EXPIRY, 'sealed')
+    assert manifest['sealed'] is True and manifest['open_rule'] == 'PRE_REGISTERED_STUDY_ONLY'
+    assert all(f['name'].startswith('sealed-') for f in drive.files.values())
+    line = json.dumps(archive.summary(manifest))
+    assert str(PRICE) not in line and str(PRICE + 1) not in line and str(PRICE - 1) not in line
+    manifest_bytes = next(f['data'] for f in drive.files.values() if f['kind'] == 'manifest')
+    assert str(PRICE).encode() not in manifest_bytes
+
+
+def test_futures_are_archived_and_parts_split_by_whole_contracts(monkeypatch):
+    """Futures join the options; parts close between contracts."""
+    monkeypatch.setattr(archive, 'ROWS_PER_PART', 3)
+    future = contract('9', 'FUT')
+    reader = FakeReader(futures=[future])
+    reader.daily[future['instrument_key']] = [bar('2024-10-02T00:00:00+05:30')]
+    drive = FakeDrive()
+    manifest = archive.archive_expiry(reader, drive, EXPIRY, 'dev2024')
+    assert manifest['contracts']['FUT'] == 1
+    tables = parts(drive)
+    # Sorted CE 25000 (6 rows), CE 26000 (none), FUT (1), PE (2): the 6-row contract fills part 0 alone.
+    assert len(tables) == len(manifest['parts']) == 2
+    assert sum(len(t) for t in tables) == sum(p['rows'] for p in manifest['parts']) == 9
+    keys = [set(t.instrument_key) for t in tables]
+    assert not keys[0] & keys[1]   # a contract is never split across parts
+    assert list(tables[1].instrument_type.unique()) == ['FUT', 'PE']
+    assert pd.isna(tables[1][tables[1].instrument_type == 'FUT'].strike).all()
+
+
+def test_expiry_without_any_trade_still_gets_a_manifest():
+    """No bars at all: a manifest and no part, so the expiry counts as done."""
+    drive = FakeDrive()
+    manifest = archive.archive_expiry(FakeReader(daily={}, minute={}), drive, EXPIRY, 'dev2024')
+    assert manifest['parts'] == [] and manifest['empty_contracts'] == 3
+    assert [f['kind'] for f in drive.files.values()] == ['manifest']
+
+
+@pytest.mark.parametrize('contracts', [[], [contract('1', 'CE', 1), contract('1', 'CE', 1)]])
+def test_empty_or_duplicated_contract_list_stops(contracts):
+    with pytest.raises(HistoryError, match='CONTRACTS_EMPTY_OR_DUPLICATED'):
+        archive.archive_expiry(FakeReader(contracts=contracts), FakeDrive(), EXPIRY, 'dev2024')
+
+
+@pytest.mark.parametrize('interval,code', [('day', 'HTTP_REJECTED_ON_DAY_RANGE'),
+                                           ('1minute', 'HTTP_REJECTED_ON_1MINUTE_MONTH')])
+def test_failure_names_the_rejected_request_shape(interval, code):
+    reader = FakeReader()
+    plain = reader.candles
+
+    def candles(key, kind, start, end):
+        """Reject one interval, answer the other."""
+        if kind == interval:
+            raise HistoryError('HTTP_REJECTED')
+        return plain(key, kind, start, end)
+
+    reader.candles = candles
+    with pytest.raises(HistoryError, match=f'^{code}$'):
+        archive.archive_expiry(reader, FakeDrive(), EXPIRY, 'dev2024')
+
+
+def test_drive_copy_that_differs_stops_before_the_manifest():
+    """A Drive copy that differs from the bytes sent stops the expiry before its manifest."""
+    drive = FakeDrive(tamper=True)
+    with pytest.raises(ArchiveError, match='DRIVE_COPY_DIFFERS'):
+        archive.archive_expiry(FakeReader(), drive, EXPIRY, 'dev2024')
+    assert all(f['kind'] == 'data' for f in drive.files.values())
+
+
+def test_rerun_reuses_identical_parts_and_detects_a_changed_provider_answer():
+    """Same answer: no new files; a changed answer for an unfinished expiry stops for review."""
+    drive = FakeDrive()
+    archive.archive_expiry(FakeReader(), drive, EXPIRY, 'dev2024')
+    archive.archive_expiry(FakeReader(), drive, EXPIRY, 'dev2024')
+    assert len(drive.files) == 2
+    drive.files = {i: f for i, f in drive.files.items() if f['kind'] == 'data'}   # crash before the manifest
+    changed = FakeReader()
+    changed.daily['NSE_FO|2|03-10-2024'] = [bar('2024-10-01T00:00:00+05:30', 99.0)]
+    with pytest.raises(ArchiveError, match='DRIVE_COPY_DIFFERS'):
+        archive.archive_expiry(changed, drive, EXPIRY, 'dev2024')
+
+
+def test_stage_split_at_2025_oldest_first():
+    """dev2024 ends at 2024-12-31; sealed starts at 2025-01-01; both oldest first."""
+    days = [date(2025, 1, 2), date(2024, 12, 26), date(2024, 10, 3), date(2026, 12, 1)]
+    assert archive.stage_expiries(days, 'dev2024') == [date(2024, 10, 3), date(2024, 12, 26)]
+    assert archive.stage_expiries(days, 'sealed') == [date(2025, 1, 2), date(2026, 12, 1)]
+    with pytest.raises(HistoryError, match='INVALID_STAGE'):
+        archive.stage_expiries(days, 'all')
+
+
+def test_trading_months_cover_month_ends_and_cut_at_expiry():
+    """Whole months (leap February included), the expiry month cut at expiry."""
+    rows = [bar('2024-02-05T00:00:00+05:30'), bar('2024-02-29T00:00:00+05:30'), bar('2024-12-02T00:00:00+05:30')]
+    assert archive.trading_months(rows, date(2024, 12, 26)) == [
+        (date(2024, 2, 1), date(2024, 2, 29)), (date(2024, 12, 1), date(2024, 12, 26))]
+    assert archive.trading_months([], EXPIRY) == []
+
+
+def test_run_skips_finished_expiries_and_stops_at_the_budget():
+    """Finished expiries are skipped; no new expiry starts after the budget; output has no price."""
+    days = [date(2024, 10, 3), date(2024, 10, 10), date(2024, 10, 17), date(2025, 1, 2)]
+    drive, lines = FakeDrive(), []
+    drive.put('m', b'{}', archive.batch(date(2024, 10, 3), 'manifest'), 'manifest', 'application/json')
+    ticks = iter([0, 0, 999])   # start, before 10 Oct, before 17 Oct (budget spent)
+    result = archive.run(FakeReader(expiries=days), drive, 'dev2024', 1, clock=lambda: next(ticks), emit=lines.append)
+    assert result['status'] == 'BUDGET_REACHED' and result['archived_now'] == 1 and result['already_done'] == 1
+    assert result['remaining'] == 1 and len(lines) == 1 and json.loads(lines[0])['expiry'] == '2024-10-10'
+    done = archive.run(FakeReader(expiries=days), drive, 'dev2024', 1, clock=lambda: 0, emit=lines.append)
+    assert done['status'] == 'STAGE_COMPLETE' and done['archived_now'] == 1 and done['already_done'] == 2
+    assert str(PRICE) not in json.dumps(done) and all(str(PRICE) not in line for line in lines)
+
+
+def test_pace_keeps_every_window_under_its_cap():
+    """Every sliding window holds at most its cap of requests."""
+    now, slept = [0.0], []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        now[0] += seconds
+
+    pace = archive.Pace(clock=lambda: now[0], sleep=sleep, limits=((1, 3), (10, 5)))
+    for _ in range(7):
+        pace.wait()
+    sent = list(pace.sent)
+    for span, cap in ((1, 3), (10, 5)):
+        assert all(sum(1 for t in sent if s <= t < s + span) <= cap for s in sent)
+    assert slept and sent[-1] >= 10
+
+
+def test_default_limits_stay_under_the_provider_limits():
+    """45/s, 450/min, 1,900 per 30 min: under the provider's 50, 500 and 2,000."""
+    assert dict((span, cap) for span, cap in archive.LIMITS) == {1: 45, 60: 450, 1800: 1900}
+
+
+class Response:
+    def __init__(self, body):
+        self.raw, self.status_code = json.dumps(body).encode(), 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def iter_content(self, size):
+        yield self.raw
+
+
+class Session:
+    def __init__(self, body):
+        self.body, self.urls = body, []
+
+    def get(self, url, **kwargs):
+        self.urls.append(url)
+        return Response(self.body)
+
+
+def test_reader_paces_each_call_and_validates_candles():
+    """Each call waits on the pace; candles outside the asked dates are refused."""
+    waits = []
+    pace = type('P', (), {'wait': lambda self: waits.append(1)})()
+    session = Session({'status': 'success', 'data': {'candles': [bar('2024-10-03T09:15:00+05:30')]}})
+    reader = archive.ArchiveReader('token', session, pace)
+    rows = reader.candles('NSE_FO|1|03-10-2024', '1minute', EXPIRY, EXPIRY)
+    assert len(rows) == 1 and reader.calls == 1 and waits == [1]
+    assert session.urls[0].endswith('/historical-candle/NSE_FO%7C1%7C03-10-2024/1minute/2024-10-03/2024-10-03')
+    with pytest.raises(HistoryError, match='INVALID_CANDLE_VALUES'):
+        reader.candles('NSE_FO|1|03-10-2024', '1minute', date(2024, 10, 4), date(2024, 10, 4))
+
+
+@pytest.mark.parametrize('env,code', [
+    ({}, 'CONFIRMATION_REQUIRED'),
+    ({'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'all', 'ARCHIVE_MINUTES': '5'}, 'INVALID_STAGE'),
+    ({'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'sealed', 'ARCHIVE_MINUTES': 'x'}, 'INVALID_MINUTES'),
+    ({'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'sealed', 'ARCHIVE_MINUTES': '0'}, 'INVALID_MINUTES'),
+    ({'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'sealed', 'ARCHIVE_MINUTES': '301'}, 'INVALID_MINUTES')])
+def test_settings_refuse_unconfirmed_or_out_of_range(env, code, capsys):
+    """Unconfirmed, unknown stage or minutes outside 1-300 print a fixed code."""
+    assert archive.main(env) == 1
+    assert json.loads(capsys.readouterr().out) == {'status': 'BLOCKED', 'code': code}
+
+
+def test_settings_accept_the_workflow_values():
+    """The workflow's values pass."""
+    env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'dev2024', 'ARCHIVE_MINUTES': '300'}
+    assert archive.settings(env) == ('dev2024', 300)
+
+
+def test_unexpected_error_prints_its_class_only(monkeypatch, capsys):
+    """An unexpected error prints its class, never its message."""
+    def boom(*args):
+        raise RuntimeError(f'leak {PRICE} SECRET')
+
+    monkeypatch.setattr(archive, 'credentials', boom)
+    env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'dev2024', 'ARCHIVE_MINUTES': '5'}
+    assert archive.main(env) == 1
+    out = capsys.readouterr().out
+    assert json.loads(out) == {'status': 'BLOCKED', 'code': 'UNEXPECTED_RuntimeError'}
+    assert 'SECRET' not in out
+
+
+def test_main_runs_and_closes_drive(monkeypatch, capsys):
+    """A full run ends STAGE_COMPLETE, closes Drive and prints no price."""
+    closed = []
+
+    class Drive(FakeDrive):
+        def __init__(self, creds, folder):
+            super().__init__()
+
+        def check_folder(self):
+            pass
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(archive, 'credentials', lambda info: 'creds')
+    monkeypatch.setattr(archive, 'DriveArchive', Drive)
+    monkeypatch.setattr(archive, 'ArchiveReader', lambda token, session, pace: FakeReader())
+    env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'dev2024', 'ARCHIVE_MINUTES': '5'}
+    assert archive.main(env) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert json.loads(lines[-1])['status'] == 'STAGE_COMPLETE' and closed == [True]
+    assert all(str(PRICE) not in line for line in lines)
+
+
+def test_workflow_is_main_only_confirmed_single_and_least_privilege():
+    """Dispatch (confirmed) or nightly behind a variable; main only; one run at a time; three secrets."""
+    text = (Path(__file__).resolve().parents[1] / '.github/workflows/expired-nifty-archive.yml').read_text()
+    assert 'workflow_dispatch:' in text and "- cron: '0 13 * * *'" in text and 'push:' not in text
+    assert 'contents: read' in text and 'persist-credentials: false' in text and 'contents: write' not in text
+    assert 'group: expired-nifty-archive\n  cancel-in-progress: false' in text
+    assert "github.ref == 'refs/heads/main' &&" in text
+    assert "(github.event_name == 'workflow_dispatch' || vars.EXPIRED_ARCHIVE_NIGHTLY == 'true')" in text
+    assert ("ARCHIVE_CONFIRMED: ${{ (github.event_name == 'schedule' || inputs.confirm_archive == true)"
+            " && 'true' || 'false' }}") in text
+    assert "ARCHIVE_STAGE: ${{ github.event_name == 'schedule' && 'sealed' || inputs.stage }}" in text
+    assert re.search(r"confirm_archive:\n(?:.*\n)*?\s+default: false", text)
+    assert set(re.findall(r'secrets\.([A-Z_]+)', text)) == {
+        'UPSTOX_ANALYTICS_TOKEN', 'DRIVE_OAUTH_TOKEN_JSON', 'OPTION_CAPTURE_DRIVE_FOLDER_ID',
+        'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'}
+    assert 'DATABASE_URL' not in text and 'timeout-minutes: 345' in text
+
+
+def test_part_over_the_drive_limit_stops(monkeypatch):
+    """A part larger than the Drive transport limit stops instead of uploading."""
+    monkeypatch.setattr(archive, 'MAX_BYTES', 10)
+    drive = FakeDrive()
+    with pytest.raises(ArchiveError, match='PART_TOO_LARGE'):
+        archive.archive_expiry(FakeReader(), drive, EXPIRY, 'dev2024')
+    assert drive.files == {}

@@ -51,15 +51,16 @@ def bodies():
 
 
 def test_provider_key_tls_bounded_request_and_missing_session_visible():
+    """Provider key, 1-minute path, TLS-bounded calls; a one-bar day shows 374 missing session minutes."""
     session = Session(bodies())
     result = history.Reader(SECRET, session).probe(DAY, DAY, EXPIRY)
     assert len(session.calls) == 2
-    assert '/NSE_FO%7C123%7C25-01-2024/5minute/' in session.calls[1][0]
+    assert '/NSE_FO%7C123%7C25-01-2024/1minute/' in session.calls[1][0]
     for _, args in session.calls:
         assert args['verify'] is True and args['allow_redirects'] is False
         assert args['timeout'] == (5, 30) and args['stream'] is True
     assert result['session_check']['status'] == 'FAIL'
-    assert len(result['session_check']['missing']) == 74
+    assert len(result['session_check']['missing']) == 374
     assert result['replay_ready'] is False and result['approval_authority'] is False
     assert result['provider_contract']['lot_size'] == 50
 

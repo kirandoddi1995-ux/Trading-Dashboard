@@ -260,7 +260,8 @@ class DriveArchive:
                     raise ArchiveError('REMOTE_ARCHIVE_TOO_LARGE')
             return output.getvalue()
 
-    def put(self, name, data, batch_id, kind, mime):
+    def find(self, batch_id, kind):
+        """Drive file id of one batch identity and kind in this folder, or None; duplicates stop."""
         if not re.fullmatch(r'[a-f0-9]{64}', batch_id) or kind not in ('data', 'manifest'):
             raise ArchiveError('INVALID_ARCHIVE_IDENTITY')
         q = (f"'{self.folder_id}' in parents and trashed=false and "
@@ -272,8 +273,13 @@ class DriveArchive:
         files = existing.get('files', [])
         if existing.get('nextPageToken') or len(files) > 1:
             raise ArchiveError('DUPLICATE_DRIVE_BATCH_REVIEW_REQUIRED')
-        if files:
-            return files[0]['id']
+        return files[0]['id'] if files else None
+
+    def put(self, name, data, batch_id, kind, mime):
+        """Upload once per batch identity and kind; an existing file is returned, never overwritten."""
+        found = self.find(batch_id, kind)
+        if found:
+            return found
         metadata = {'name': name, 'parents': [self.folder_id],
                     'appProperties': {'batch': batch_id, 'kind': kind}}
         # Drive multipart uses multipart/related (not requests' form-data).

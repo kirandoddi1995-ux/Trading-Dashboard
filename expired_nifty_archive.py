@@ -1,0 +1,293 @@
+"""Sealed archive of expired NIFTY F&O candles from Upstox Plus: one Drive batch per expiry.
+
+GUIDE 7 Dec 2026, option A. For every listed expiry (oldest first, in case the provider drops old
+months) and every contract the provider lists for it (all strikes: picking strikes would need
+prices), the job saves the contract's daily candles of its last LOOKBACK_DAYS and its 1-minute
+candles for every month in which it traded. Rows go to Drive as Parquet parts, each downloaded back
+and checked against its sha256; the expiry's manifest is written last, so a manifest means the
+expiry is done and a rerun skips it.
+
+Stages: dev2024 = expiries up to 2024-12-31 (development data, outside the holdout); sealed = 2025+
+expiries, the frozen F&O holdout. Sealed files are written and verified, never read, until a
+pre-registered study opens them. Both stages print counts and bar times only, never a price.
+Exit 0 = clean stop (stage complete or time budget reached); 1 = fixed error code.
+"""
+from collections import deque
+from datetime import date, timedelta
+import hashlib
+import io
+import json
+import os
+import time
+from urllib.parse import quote
+
+import pandas as pd
+import requests
+
+from download_nifty_history import HistoryError, candles
+from drive_archive import MAX_BYTES, ArchiveError, DriveArchive, credentials, digest, exact_json
+from expired_archive_probe import ProbeReader
+from nifty_futures_history import KEY
+
+VERSION = 'expired-nifty-archive-v1'
+SEALED_FROM = date(2025, 1, 1)
+# shortcut: long-dated (multi-year) contracts lose their thin trading older than this; widen if a study needs it.
+LOOKBACK_DAYS = 366
+ROWS_PER_PART = 1_000_000
+# Under the provider's Standard API limits (50/s, 500/min, 2000/30 min), with margin for retries.
+LIMITS = ((1, 45), (60, 450), (1800, 1900))
+STAGES = ('dev2024', 'sealed')
+COLUMNS = ['expiry', 'instrument_key', 'instrument_type', 'strike', 'interval',
+           'ts', 'open', 'high', 'low', 'close', 'volume', 'oi']
+OPEN_MINUTE, LAST_MINUTE = 9 * 60 + 15, 15 * 60 + 29   # 09:15 and 15:29 IST bar starts
+
+
+class Pace:
+    """Sliding windows that keep requests under LIMITS; clock and sleep are injectable for tests."""
+
+    def __init__(self, clock=time.monotonic, sleep=time.sleep, limits=LIMITS):
+        self.clock, self.sleep, self.limits, self.sent = clock, sleep, limits, deque()
+
+    def wait(self):
+        """Block until one more request fits every window, then record it."""
+        while True:
+            now = self.clock()
+            while self.sent and now - self.sent[0] >= self.limits[-1][0]:
+                self.sent.popleft()
+            delay = 0.0
+            for span, cap in self.limits:
+                inside = [t for t in self.sent if now - t < span]
+                if len(inside) >= cap:
+                    delay = max(delay, span - (now - inside[len(inside) - cap]))
+            if delay <= 0:
+                self.sent.append(now)
+                return
+            self.sleep(delay)
+
+
+class ArchiveReader(ProbeReader):
+    """The probe's identity-checked reader, paced, with validated candle downloads."""
+
+    def __init__(self, token, session, pace, sleep=time.sleep):
+        super().__init__(token, session, sleep)
+        self.pace, self.calls = pace, 0
+
+    def _get(self, path, params=None):
+        self.pace.wait()
+        self.calls += 1
+        return super()._get(path, params)
+
+    def candles(self, key, interval, start, end):
+        """Candles of one expired key, checked for shape, positive OHLC, dates in range and no duplicates."""
+        return candles(self._get(f'/historical-candle/{quote(key, safe="")}/{interval}/{end}/{start}'), start, end)
+
+
+def fetch(reader, key, interval, start, end):
+    """Candles with the request shape named in a failure (stage 1 measures the provider's range limits)."""
+    try:
+        return reader.candles(key, interval, start, end)
+    except HistoryError as error:
+        raise HistoryError(f'{error}_ON_{"DAY_RANGE" if interval == "day" else "1MINUTE_MONTH"}') from None
+
+
+def batch(expiry, part):
+    """Deterministic Drive batch identity of one expiry part (or 'manifest')."""
+    return hashlib.sha256(f'{VERSION}|{expiry}|{part}'.encode()).hexdigest()
+
+
+def stage_expiries(days, stage):
+    """The stage's expiries, oldest first."""
+    if stage not in STAGES:
+        raise HistoryError('INVALID_STAGE')
+    return [d for d in sorted(days) if (d < SEALED_FROM) == (stage == 'dev2024')]
+
+
+def trading_months(day_rows, expiry):
+    """(first, last) day of each month that has a daily bar, the last month cut at expiry."""
+    starts = sorted({pd.Timestamp(r[0]).tz_convert('Asia/Kolkata').date().replace(day=1) for r in day_rows})
+    return [(m, min((m.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1), expiry))
+            for m in starts]
+
+
+def frame(contract, expiry, interval, rows):
+    """Provider candle rows of one contract and interval as archive columns (raw provider timestamps)."""
+    out = pd.DataFrame(rows, columns=COLUMNS[5:])
+    out[COLUMNS[5:][1:]] = out[COLUMNS[5:][1:]].astype('float64')
+    strike = contract.get('strike_price')
+    out.insert(0, 'interval', interval)
+    out.insert(0, 'strike', float(strike) if isinstance(strike, (int, float)) and not isinstance(strike, bool) else float('nan'))
+    out.insert(0, 'instrument_type', contract['instrument_type'])
+    out.insert(0, 'instrument_key', contract['instrument_key'])
+    out.insert(0, 'expiry', str(expiry))
+    return out
+
+
+def minute_stats(rows):
+    """Times only: bars outside 09:15-15:29 IST, earliest/latest bar minute, most bars on one day."""
+    if not rows:
+        return dict(outside=0, earliest=None, latest=None, most_per_day=0)
+    local = pd.to_datetime([r[0] for r in rows], utc=True).tz_convert('Asia/Kolkata')
+    minutes = local.hour * 60 + local.minute
+    return dict(outside=int(((minutes < OPEN_MINUTE) | (minutes > LAST_MINUTE)).sum()),
+                earliest=int(minutes.min()), latest=int(minutes.max()),
+                most_per_day=int(pd.Series(local.date).value_counts().max()))
+
+
+def parquet(part):
+    """Zstd Parquet bytes of one part, round-trip checked and within the Drive transport limit."""
+    buffer = io.BytesIO()
+    part.to_parquet(buffer, index=False, compression='zstd')
+    data = buffer.getvalue()
+    if not pd.read_parquet(io.BytesIO(data)).equals(part):
+        raise ArchiveError('PARQUET_ROUNDTRIP_FAILED')
+    if len(data) > MAX_BYTES:
+        raise ArchiveError('PART_TOO_LARGE')
+    return data
+
+
+def upload(drive, name, data, batch_id, kind, mime):
+    """Put once (an existing identical batch is reused) and prove Drive holds exactly these bytes."""
+    file_id = drive.put(name, data, batch_id, kind, mime)
+    if digest(drive.download(file_id)) != digest(data):
+        raise ArchiveError('DRIVE_COPY_DIFFERS_REVIEW_REQUIRED')
+    return file_id
+
+
+def hhmm(minute):
+    """Minutes after midnight as HH:MM (None stays None)."""
+    return None if minute is None else f'{minute // 60:02d}:{minute % 60:02d}'
+
+
+def archive_expiry(reader, drive, expiry, stage):
+    """Fetch, store and verify one expiry; returns the manifest (counts and times, never prices)."""
+    calls_before = reader.calls
+    contracts = reader.contracts('option', expiry) + reader.contracts('future', expiry)
+    keys = [c['instrument_key'] for c in contracts]
+    if not contracts or len(set(keys)) != len(keys):
+        raise HistoryError('CONTRACTS_EMPTY_OR_DUPLICATED')
+    contracts.sort(key=lambda c: (c['instrument_type'], c.get('strike_price') or 0, c['instrument_key']))
+    parts, pending, pending_rows = [], [], 0
+    stats = dict(empty_contracts=0, day_rows=0, minute_rows=0, months=0, outside_session=0,
+                 earliest=None, latest=None, most_per_day=0)
+
+    def flush():
+        """Write the pending contracts as the next verified part."""
+        nonlocal pending, pending_rows
+        if not pending:
+            return
+        part = pd.concat(pending, ignore_index=True)
+        data, index = parquet(part), len(parts)
+        name = f'{"sealed" if stage == "sealed" else "dev"}-expired-nifty-{expiry}-part{index:03d}.parquet'
+        file_id = upload(drive, name, data, batch(expiry, f'part{index}'), 'data', 'application/vnd.apache.parquet')
+        parts.append(dict(name=name, drive_file_id=file_id, sha256=digest(data), rows=len(part), bytes=len(data)))
+        pending, pending_rows = [], 0
+
+    for contract in contracts:
+        key = contract['instrument_key']
+        daily = fetch(reader, key, 'day', expiry - timedelta(days=LOOKBACK_DAYS), expiry)
+        minute = []
+        for first, last in trading_months(daily, expiry):
+            minute += fetch(reader, key, '1minute', first, last)
+            stats['months'] += 1
+        stats['empty_contracts'] += not daily
+        stats['day_rows'] += len(daily)
+        stats['minute_rows'] += len(minute)
+        times = minute_stats(minute)
+        stats['outside_session'] += times['outside']
+        stats['most_per_day'] = max(stats['most_per_day'], times['most_per_day'])
+        for field, pick in (('earliest', min), ('latest', max)):
+            if times[field] is not None:
+                stats[field] = times[field] if stats[field] is None else pick(stats[field], times[field])
+        rows = len(daily) + len(minute)
+        if pending and pending_rows + rows > ROWS_PER_PART:
+            flush()
+        pending += [frame(contract, expiry, interval, rows_) for interval, rows_ in (('day', daily), ('1minute', minute))
+                    if rows_]
+        pending_rows += rows
+    flush()
+    count = {t: sum(c['instrument_type'] == t for c in contracts) for t in ('CE', 'PE', 'FUT')}
+    manifest = dict(
+        format=VERSION, underlying=KEY, expiry=str(expiry), stage=stage, sealed=stage == 'sealed',
+        open_rule='PRE_REGISTERED_STUDY_ONLY' if stage == 'sealed' else 'DEVELOPMENT_DATA',
+        prices_printed=False, intervals=['day', '1minute'], lookback_days=LOOKBACK_DAYS,
+        timestamps='PROVIDER_RAW_BAR_START', contracts=count,
+        contract_list=[[c['instrument_key'], c['instrument_type'], c.get('strike_price'), c.get('lot_size')]
+                       for c in contracts],
+        calls=reader.calls - calls_before, parts=parts,
+        **{k: v for k, v in stats.items() if k not in ('earliest', 'latest')},
+        earliest_minute_ist=hhmm(stats['earliest']), latest_minute_ist=hhmm(stats['latest']))
+    # No clock in the manifest: the same provider answer gives the same bytes, so a rerun is a no-op.
+    data = exact_json(manifest).encode()
+    manifest_id = upload(drive, f'{"sealed" if stage == "sealed" else "dev"}-expired-nifty-{expiry}.manifest.json',
+                         data, batch(expiry, 'manifest'), 'manifest', 'application/json')
+    return {**manifest, 'drive_manifest_id': manifest_id}
+
+
+def summary(manifest):
+    """One progress line: counts and bar times of one expiry."""
+    return {k: manifest[k] for k in ('expiry', 'stage', 'contracts', 'empty_contracts', 'day_rows', 'minute_rows',
+                                     'months', 'outside_session', 'earliest_minute_ist', 'latest_minute_ist',
+                                     'most_per_day', 'calls')} | {
+        'parts': len(manifest['parts']), 'bytes': sum(p['bytes'] for p in manifest['parts'])}
+
+
+def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print):
+    """Archive the stage's expiries oldest first until done or the time budget is spent."""
+    started, done, skipped = clock(), 0, 0
+    todo = stage_expiries(reader.expiries(), stage)
+    for expiry in todo:
+        if drive.find(batch(expiry, 'manifest'), 'manifest'):
+            skipped += 1
+            continue
+        if clock() - started > minutes * 60:
+            return dict(status='BUDGET_REACHED', stage=stage, archived_now=done, already_done=skipped,
+                        remaining=len(todo) - done - skipped, calls=reader.calls, prices_printed=False)
+        emit(json.dumps(summary(archive_expiry(reader, drive, expiry, stage))))
+        done += 1
+    return dict(status='STAGE_COMPLETE', stage=stage, archived_now=done, already_done=skipped,
+                remaining=0, expiries=len(todo), calls=reader.calls, prices_printed=False)
+
+
+def settings(env):
+    """(stage, minutes) from the workflow environment; refuses anything unconfirmed or out of range."""
+    if env.get('ARCHIVE_CONFIRMED') != 'true':
+        raise HistoryError('CONFIRMATION_REQUIRED')
+    stage = env.get('ARCHIVE_STAGE', '')
+    if stage not in STAGES:
+        raise HistoryError('INVALID_STAGE')
+    try:
+        minutes = int(env.get('ARCHIVE_MINUTES', ''))
+    except ValueError:
+        raise HistoryError('INVALID_MINUTES') from None
+    if not 1 <= minutes <= 300:
+        raise HistoryError('INVALID_MINUTES')
+    return stage, minutes
+
+
+def main(env=None):
+    """Needs ARCHIVE_CONFIRMED=true, ARCHIVE_STAGE, ARCHIVE_MINUTES, the Upstox analytics token and the
+    option-capture Drive folder; prints one JSON line per expiry and a final status line."""
+    env = os.environ if env is None else env
+    drive = None
+    try:
+        stage, minutes = settings(env)
+        drive = DriveArchive(credentials(json.loads(env.get('DRIVE_OAUTH_TOKEN_JSON') or '{}')),
+                             env.get('OPTION_CAPTURE_DRIVE_FOLDER_ID', ''))
+        drive.check_folder()
+        with requests.Session() as session:
+            reader = ArchiveReader(env.get('UPSTOX_ANALYTICS_TOKEN', ''), session, Pace())
+            print(json.dumps(run(reader, drive, stage, minutes)))
+        return 0
+    except (HistoryError, ArchiveError) as error:
+        print(json.dumps({'status': 'BLOCKED', 'code': str(error)}))
+        return 1
+    except Exception as error:  # never a traceback that could echo response text or a value
+        print(json.dumps({'status': 'BLOCKED', 'code': 'UNEXPECTED_' + type(error).__name__}))
+        return 1
+    finally:
+        if drive:
+            drive.close()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
