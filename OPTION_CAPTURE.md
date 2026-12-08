@@ -39,6 +39,17 @@ default omissions stay unknown too; this can deliberately produce partial captur
 Partial updates replace rather than merge fields, preventing fresh timestamps on
 old books. Partial/stale/crossed/incomplete samples and interrupted streams remain
 research records with reasons and a failing job, never fabricated completed chains.
+One exception (policy `iv_undefined_rule = mid_at_or_below_spot_intrinsic`, 8 Dec 2026):
+an option whose mid quote is at or below intrinsic value against the same snapshot's
+spot reference has no implied volatility, so the provider sends no IV/Greeks. That row
+gets `notes = ["IV_UNDEFINED_AT_OR_BELOW_INTRINSIC"]` instead of the MISSING_IV/Greek
+reasons and does not fail the slot. It needs CE/PE, positive strike and spot and an
+uncrossed positive book; missing OI still counts; prices stay as received. First seen on
+the 8 Dec 11:45 expiry-day snapshot (three deep ITM puts of the same-day expiry, mid below
+spot intrinsic), which made the slot PARTIAL and DELAYED (it waited the full 60 s for a
+completeness that could not come). Expiry Tuesdays would otherwise be missing from the
+same-time dataset. The rule is in the hashed policy, so files made before it keep their
+own policy hash and sample ids.
 Every new file/manifest carries `scheduled_at`, `capture_delay_seconds`,
 `timing_quality` and `same_time_comparison_eligible`. Only complete captures within
 60 seconds of the target, including retained provider packet times, have the last

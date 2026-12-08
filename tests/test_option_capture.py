@@ -421,3 +421,57 @@ def test_late_audit_audits_the_previous_weekday(monkeypatch, capsys, drive, now_
     assert job.main(['--audit-previous-weekday']) == 1
     out = json.loads(capsys.readouterr().out)
     assert out['status'] == 'DAY_INCOMPLETE' and out['audit_day'] == expected
+
+
+def _option_without_iv(kind='PE', strike=130, bid=29, ask=30, spot=100, drop=('iv', 'greeks')):
+    """One snapshot whose option (kind/strike/book) lacks the dropped provider fields."""
+    chosen = selected()
+    chosen['NSE_FO|C'].update(instrument_type=kind, strike_price=strike)
+    msg = message()
+    option = msg['feeds']['NSE_FO|C']['fullFeed']['marketFF']
+    option['marketLevel']['bidAskQuote'][0].update(bidP=bid, askP=ask)
+    for field in drop:
+        del option['optionGreeks' if field == 'greeks' else field]
+    if spot is None:
+        del msg['feeds'][SPOT]
+    else:
+        msg['feeds'][SPOT]['fullFeed']['indexFF']['ltpc'] = dict(msg['feeds'][SPOT]['fullFeed']['indexFF']['ltpc'], ltp=spot)
+    buffer = core.SnapshotBuffer(chosen, CONFIG)
+    buffer.ingest(msg, NOW)
+    result = buffer.snapshot(NOW)
+    return result, next(r for r in result['rows'] if r['role'] == 'OPTION')
+
+
+@pytest.mark.parametrize('kind,strike,bid,ask,spot', [
+    ('PE', 130, 29, 30, 100),                 # mid 29.5 below intrinsic 30
+    ('PE', 130, 30, 30, 100),                 # mid exactly at intrinsic
+    ('CE', 70, 29, 30, 100),                  # deep ITM call
+    ('PE', 26250, 131.05, 131.4, 26109.2),    # the 8 Dec 2026 11:45 expiry-day row
+])
+def test_missing_iv_at_or_below_intrinsic_is_a_note_not_a_defect(kind, strike, bid, ask, spot):
+    """No IV solves such a premium: the snapshot stays CAPTURED and the row records why IV/Greeks are absent."""
+    result, row = _option_without_iv(kind, strike, bid, ask, spot)
+    assert result['status'] == 'CAPTURED'
+    assert row['reasons'] == [] and row['notes'] == ['IV_UNDEFINED_AT_OR_BELOW_INTRINSIC']
+    assert row['iv_raw'] is None and row['greeks_raw'] is None
+
+
+@pytest.mark.parametrize('case', ['time_value', 'call_otm', 'crossed', 'no_strike', 'missing_oi', 'no_spot'])
+def test_missing_iv_stays_a_defect_unless_the_premium_is_at_or_below_intrinsic(case):
+    """Time value left, wrong side, crossed or unknown terms, or no spot: missing IV still fails the slot;
+    missing OI always does."""
+    args = dict(time_value=dict(bid=31, ask=32), call_otm=dict(kind='CE', strike=130),
+                crossed=dict(bid=29.5, ask=29), no_strike=dict(strike=None),
+                missing_oi=dict(drop=('iv', 'greeks', 'oi')), no_spot=dict(spot=None))[case]
+    result, row = _option_without_iv(**args)
+    assert result['status'] == 'PARTIAL'
+    if case == 'missing_oi':
+        assert row['reasons'] == ['MISSING_OI'] and row['notes'] == ['IV_UNDEFINED_AT_OR_BELOW_INTRINSIC']
+    else:
+        assert 'MISSING_IV' in row['reasons'] and 'MISSING_GAMMA' in row['reasons'] and row['notes'] == []
+
+
+def test_complete_rows_carry_empty_notes_and_the_rule_is_part_of_the_policy():
+    """Normal rows get notes=[]; the rule is named in the hashed policy, so files record which rule judged them."""
+    assert all(r['notes'] == [] for r in report()['rows'])
+    assert CONFIG['iv_undefined_rule'] == 'mid_at_or_below_spot_intrinsic'

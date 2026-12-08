@@ -19,6 +19,7 @@ class CaptureError(ValueError):
 
 
 def policy(underlyings):
+    """The hashed research policy: universe (1-3 NSE keys), selection, freshness, timing and IV rule."""
     if (not isinstance(underlyings, list) or not 1 <= len(underlyings) <= 3
             or any(not isinstance(k, str) or not (k == 'NSE_INDEX|Nifty 50' or
                    (k.startswith('NSE_EQ|') and k[7:].isalnum())) for k in underlyings)
@@ -27,7 +28,8 @@ def policy(underlyings):
     return dict(version=VERSION, underlyings=sorted(underlyings), expiries=2,
                 strikes_each_side=5, max_keys=MAX_KEYS, max_age_seconds=5,
                 max_skew_seconds=2, collection_seconds=60, max_archive_bytes=MAX_BYTES,
-                slot_lateness_seconds=600, mode='RESEARCH_ONLY')
+                slot_lateness_seconds=600, mode='RESEARCH_ONLY',
+                iv_undefined_rule='mid_at_or_below_spot_intrinsic')
 
 
 def timing_evidence(report, day, slot):
@@ -164,7 +166,49 @@ class SnapshotBuffer:
             self.quotes[key] = quote
             self.raw[key] = dict(currentTs=message.get('currentTs'), feed=message['feeds'][key])
 
+    def at_or_below_intrinsic(self, contract, quote):
+        """True when the option's mid quote is at or below intrinsic value against this snapshot's
+        spot reference. Needs CE/PE, a positive strike and spot and an uncrossed positive book."""
+        spot = (self.quotes.get(contract.get('underlying_key')) or {}).get('reference')
+        kind, strike = contract.get('instrument_type'), contract.get('strike_price')
+        if kind not in ('CE', 'PE') or not all(positive(v) for v in (spot, strike, quote.get('bid'), quote.get('ask'))):
+            return False
+        bid, ask = float(quote['bid']), float(quote['ask'])
+        if bid > ask:
+            return False
+        intrinsic = float(spot)-float(strike) if kind == 'CE' else float(strike)-float(spot)
+        return (bid+ask)/2 <= intrinsic
+
+    def option_fields(self, contract, q):
+        """(missing-field reasons, notes) for one option quote: IV, OI and the four Greeks."""
+        missing = []
+        for f in ('iv', 'oi'):
+            value = q.get(f)
+            try:
+                ok = value is not None and math.isfinite(float(value)) and float(value) >= 0
+            except (ValueError, TypeError):
+                ok = False
+            if not ok or (f == 'iv' and not positive(value)):
+                missing.append('MISSING_' + f.upper())
+        for f in ('delta', 'gamma', 'theta', 'vega'):
+            try:
+                if not math.isfinite(float((q.get('greeks') or {})[f])):
+                    raise ValueError
+            except (ValueError, TypeError, KeyError):
+                missing.append('MISSING_' + f.upper())
+        if any(m != 'MISSING_OI' for m in missing) and self.at_or_below_intrinsic(contract, q):
+            # No volatility solves a premium at or below intrinsic value (deep in the money,
+            # mostly on expiry day), so the provider sends no IV/Greeks: a recorded market
+            # fact, not a capture defect. Missing OI still counts.
+            return [m for m in missing if m == 'MISSING_OI'], ['IV_UNDEFINED_AT_OR_BELOW_INTRINSIC']
+        return missing, []
+
     def snapshot(self, now):
+        """One research snapshot of every selected key at `now`: per-row reasons and notes.
+
+        CAPTURED only when every packet is fresh, the instruments are within the skew limit
+        and no row has a reason; otherwise PARTIAL. Values are kept as received.
+        """
         now = stamp(now)
         rows, times = [], []
         for key, contract in sorted(self.selected.items()):
@@ -197,21 +241,10 @@ class SnapshotBuffer:
                 reasons.append('BOOK_INCOMPLETE')
             elif float(q['bid']) > float(q['ask']):
                 reasons.append('CROSSED_BOOK')
+            notes = []
             if contract['role'] == 'OPTION':
-                for f in ('iv', 'oi'):
-                    value = q.get(f)
-                    try:
-                        ok = value is not None and math.isfinite(float(value)) and float(value) >= 0
-                    except (ValueError, TypeError):
-                        ok = False
-                    if not ok or (f == 'iv' and not positive(value)):
-                        reasons.append('MISSING_' + f.upper())
-                for f in ('delta', 'gamma', 'theta', 'vega'):
-                    try:
-                        if not math.isfinite(float((q.get('greeks') or {})[f])):
-                            raise ValueError
-                    except (ValueError, TypeError, KeyError):
-                        reasons.append('MISSING_' + f.upper())
+                missing, notes = self.option_fields(contract, q)
+                reasons += missing
             rows.append(dict(instrument_key=key, underlying=contract['underlying_key'], role=contract['role'],
                 source_at=source.isoformat() if source else None,
                 received_at=received.isoformat() if received else None,
@@ -221,7 +254,7 @@ class SnapshotBuffer:
                 reference=q.get('reference'), last_trade_at=q.get('last_trade_at'),
                 iv_raw=q.get('iv'), oi=q.get('oi'), volume=q.get('volume'),
                 greeks_raw=q.get('greeks'), exchange_at=None, greek_calculated_at=None,
-                contract=contract, provider=self.raw.get(key), reasons=reasons))
+                contract=contract, provider=self.raw.get(key), reasons=reasons, notes=notes))
         aligned = bool(times) and (max(times)-min(times)).total_seconds() <= self.config['max_skew_seconds']
         if not aligned:
             for row in rows:
