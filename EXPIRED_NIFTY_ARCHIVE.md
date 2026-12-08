@@ -24,7 +24,7 @@ Both stages print counts and bar times only (contracts, rows, months, calls, bar
 ## Files
 - `...-<expiry>-contracts.parquet`: every contract's full provider record (key, type, strike, lot size,
   tick size...). It is a data file, not manifest text, because strikes show where NIFTY traded.
-- `dev-` or `sealed-expired-nifty-<expiry>-partNNN.parquet`: columns `expiry, instrument_key,
+- `dev-` or `sealed-expired-nifty-<expiry>-partNNN-<12 hex>.parquet` (the hex is the file's sha256 start): columns `expiry, instrument_key,
   instrument_type, strike, interval (day|1minute), ts (provider bar start, raw), open, high, low,
   close, volume, oi`. A contract is never split across parts (about 1,000,000 rows per part). Written
   without column min/max statistics, so no Parquet footer reveals a sealed price.
@@ -58,13 +58,18 @@ Failures: an error in one expiry is printed (`EXPIRY_FAILED` + code) and the run
 the run then ends `STAGE_INCOMPLETE` with exit 1 (phone alert). Errors that would hit every expiry
 (auth, transport, retries exhausted, Drive) stop the run at once. A failed candle call names its
 shape (`..._ON_DAY_RANGE`, `..._ON_1MINUTE_MONTH`). Held expiries (marked failed earlier) keep the
-status `STAGE_INCOMPLETE` and are listed in `held_failed`. The time budget is checked between
+status `STAGE_INCOMPLETE`, are listed in `held_failed`, and keep the exit status 1 (alert) until a
+**retry_failed** run archives them. The marker keeps the first failure's code. The time budget is checked between
 contracts; parts already on Drive are reused by the next run, but the next run fetches the expiry again
 from its first contract.
 
 Limit: an expiry needing more calls than one run allows (about 19,000 in 300 minutes) never finishes.
 The probe's expiries had 198-316 contracts (about 1,000-1,500 calls each); dev2024 shows the real
 numbers before any sealed run.
+
+First dev2024 run, check: weekly expiries list no future (the probe saw an empty list, no error); if
+every weekly expiry fails on the future list instead, the future call needs to treat that answer as
+"no future".
 
 Limits of dev2024: 13 weeks around SEBI's Nov 2024 weekly-expiry change. It proves the pipeline; it is
 too short and too unusual to tune a strategy on.

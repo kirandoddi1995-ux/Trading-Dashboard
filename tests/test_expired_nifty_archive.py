@@ -65,7 +65,7 @@ class FakeDrive:
     """In-memory Drive with the archive's identity contract (find/put/download)."""
 
     def __init__(self, tamper=False):
-        self.files, self.tamper = {}, tamper
+        self.files, self.tamper = {}, tamper   # tamper: a name fragment whose files come back changed
 
     def find(self, batch_id, kind):
         """File id of one batch identity and kind, or None."""
@@ -81,8 +81,9 @@ class FakeDrive:
         return file_id
 
     def download(self, file_id):
-        """Stored bytes, one byte longer when tampering."""
-        return self.files[file_id]['data'] + (b'x' if self.tamper else b'')
+        """Stored bytes, one byte longer for files whose name holds the tamper fragment."""
+        changed = self.tamper and self.tamper in self.files[file_id]['name']
+        return self.files[file_id]['data'] + (b'x' if changed else b'')
 
 
 @pytest.fixture(autouse=True)
@@ -103,8 +104,8 @@ def test_every_contract_saved_with_day_and_minute_bars_manifest_last():
     reader.calls = 100   # calls of earlier expiries are not this expiry's
     manifest = archive.archive_expiry(reader, drive, EXPIRY, 'dev2024')
     names = [f['name'] for f in drive.files.values()]
-    assert names == ['dev-expired-nifty-2024-10-03-contracts.parquet', 'dev-expired-nifty-2024-10-03-part000.parquet',
-                     'dev-expired-nifty-2024-10-03.manifest.json']   # manifest last
+    assert names[0] == 'dev-expired-nifty-2024-10-03-contracts.parquet' and names[2].endswith('.manifest.json')
+    assert re.fullmatch(r'dev-expired-nifty-2024-10-03-part000-[0-9a-f]{12}\.parquet', names[1])   # manifest last
     table = parts(drive)[0]
     assert list(table.columns) == archive.COLUMNS
     assert len(table) == 3 + 5 and set(table.interval) == {'day', '1minute'}
@@ -197,10 +198,11 @@ def test_failure_names_the_rejected_request_shape(interval, code):
 
 def test_drive_copy_that_differs_stops_before_the_manifest():
     """A Drive copy that differs from the bytes sent stops the expiry before its manifest."""
-    drive = FakeDrive(tamper=True)
-    with pytest.raises(ArchiveError, match='DRIVE_COPY_DIFFERS'):
-        archive.archive_expiry(FakeReader(), drive, EXPIRY, 'dev2024')
-    assert all(f['kind'] == 'data' for f in drive.files.values())
+    for fragment in ('-contracts', '-part'):   # each kind of data file is checked on its own
+        drive = FakeDrive(tamper=fragment)
+        with pytest.raises(ArchiveError, match='DRIVE_COPY_DIFFERS'):
+            archive.archive_expiry(FakeReader(), drive, EXPIRY, 'dev2024')
+        assert all(f['kind'] == 'data' for f in drive.files.values())
 
 
 def test_rerun_reuses_identical_parts_and_a_changed_answer_writes_new_parts(monkeypatch):
@@ -342,6 +344,8 @@ def test_failed_expiry_is_reported_and_later_ones_still_archived(capsys):
     retried = archive.run(DayReader(expiries=OCTOBER), drive, 'dev2024', 60, clock=lambda: 0, emit=lines.append,
                           wall=NIGHT, retry_failed=True)
     assert retried['status'] == 'STAGE_COMPLETE' and retried['archived_now'] == 1
+    after = archive.run(DayReader(expiries=OCTOBER), drive, 'dev2024', 60, clock=lambda: 0, emit=lines.append, wall=NIGHT)
+    assert after['status'] == 'STAGE_COMPLETE' and after['held_failed'] == [] and after['already_done'] == 3
 
 
 @pytest.mark.parametrize('code', ['AUTH_OR_PLUS_ENTITLEMENT_REQUIRED', 'RETRIES_EXHAUSTED_ON_DAY_RANGE',
@@ -356,8 +360,10 @@ def test_errors_that_hit_every_expiry_stop_the_run(code):
         raise (ArchiveError if code.startswith('DRIVE') else HistoryError)(code)
 
     reader.candles = candles
+    drive = FakeDrive()
     with pytest.raises((HistoryError, ArchiveError), match=code):
-        archive.run(reader, FakeDrive(), 'dev2024', 60, clock=lambda: 0, emit=print, wall=NIGHT)
+        archive.run(reader, drive, 'dev2024', 60, clock=lambda: 0, emit=print, wall=NIGHT)
+    assert not any(f['name'].endswith('.failed.json') for f in drive.files.values())   # never marked
 
 
 def test_market_hours_stop_the_run_between_contracts():
@@ -590,3 +596,25 @@ def test_part_closed_by_a_no_trade_contract_leaves_nothing_pending(monkeypatch):
     reader = FakeReader(contracts=[contract('1', 'CE', 25000), contract('3', 'CE', 26000)])
     manifest = archive.archive_expiry(reader, drive, EXPIRY, 'dev2024')
     assert [p['rows'] for p in manifest['parts']] == [6]
+
+
+@pytest.mark.parametrize('failed,held,code', [([], [], 0), ([{'expiry': 'x', 'code': 'y'}], [], 1), ([], ['x'], 1)])
+def test_exit_status_stays_red_while_an_expiry_is_failed_or_held(monkeypatch, capsys, failed, held, code):
+    """A held expiry is an unresolved gap: the run stays red (phone alert) until it is retried and archived."""
+    class Drive(FakeDrive):
+        def __init__(self, creds, folder):
+            super().__init__()
+
+        def check_folder(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(archive, 'credentials', lambda info: 'creds')
+    monkeypatch.setattr(archive, 'DriveArchive', Drive)
+    monkeypatch.setattr(archive, 'reserved', lambda now: False)
+    monkeypatch.setattr(archive, 'run', lambda *a, **k: dict(status='S', failed=failed, held_failed=held))
+    monkeypatch.setattr(archive, 'ArchiveReader', lambda token, session, pace: FakeReader())
+    env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'sealed', 'ARCHIVE_MINUTES': '5'}
+    assert archive.main(env) == code

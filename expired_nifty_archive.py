@@ -10,7 +10,7 @@ expiry is done and a rerun skips it.
 Stages: dev2024 = expiries up to 2024-12-31 (development data, outside the holdout); sealed = 2025+
 expiries, the frozen F&O holdout. Sealed files are written and verified, never read, until a
 pre-registered study opens them. Both stages print counts and bar times only, never a price.
-Exit 0 = clean stop (stage complete, time up or market hours); 1 = fixed error code or a failed expiry.
+Exit 0 = clean stop (stage complete, time up or market hours); 1 = fixed error code, or a failed or held expiry.
 """
 from collections import deque
 from datetime import date, datetime, timedelta
@@ -200,7 +200,8 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
             return
         part = pd.concat(pending, ignore_index=True)
         data, index = parquet(part), len(parts)
-        name = f'{prefix}-expired-nifty-{expiry}-part{index:03d}.parquet'
+        # A short hash in the name too: a leftover from an earlier attempt never looks like the current part.
+        name = f'{prefix}-expired-nifty-{expiry}-part{index:03d}-{digest(data)[:12]}.parquet'
         # Identity includes the bytes' hash: a changed provider answer gives new files, never a stalled expiry;
         # the manifest alone names the parts, so an earlier attempt's files are harmless leftovers.
         file_id = upload(drive, name, data, batch(expiry, f'part{index}-{digest(data)}'), 'data',
@@ -358,7 +359,7 @@ def main(env=None):
             reader = ArchiveReader(env.get('UPSTOX_ANALYTICS_TOKEN', ''), session, Pace())
             result = run(reader, drive, stage, minutes, retry_failed=retry_failed)
         print(json.dumps(result))
-        return 1 if result['failed'] else 0
+        return 1 if result['failed'] or result['held_failed'] else 0   # an unresolved gap keeps alerting
     except (HistoryError, ArchiveError, CaptureError) as error:
         print(json.dumps({'status': 'BLOCKED', 'code': str(error)}))
         return 1
