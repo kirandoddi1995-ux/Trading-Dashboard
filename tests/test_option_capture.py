@@ -475,3 +475,11 @@ def test_complete_rows_carry_empty_notes_and_the_rule_is_part_of_the_policy():
     """Normal rows get notes=[]; the rule is named in the hashed policy, so files record which rule judged them."""
     assert all(r['notes'] == [] for r in report()['rows'])
     assert CONFIG['iv_undefined_rule'] == 'mid_at_or_below_spot_intrinsic'
+
+
+@pytest.mark.parametrize('drop,reasons', [((), []), (('oi',), ['MISSING_OI'])])
+def test_below_intrinsic_with_provider_iv_gets_no_note(drop, reasons):
+    """The note marks only an absent IV/Greek; a below-intrinsic row that has them is judged as usual."""
+    result, row = _option_without_iv(drop=drop)
+    assert row['notes'] == [] and row['reasons'] == reasons
+    assert result['status'] == ('CAPTURED' if not reasons else 'PARTIAL')
