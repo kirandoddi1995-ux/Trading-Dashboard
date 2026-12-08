@@ -1,6 +1,7 @@
 """Expired NIFTY archive: paced reads, every contract, verified Drive parts, manifest last, counts-only output."""
-from datetime import date
+from datetime import date, datetime
 import io
+import itertools
 import json
 from pathlib import Path
 import re
@@ -215,13 +216,16 @@ def test_rerun_reuses_identical_parts_and_detects_a_changed_provider_answer():
         archive.archive_expiry(changed, drive, EXPIRY, 'dev2024')
 
 
-def test_stage_split_at_2025_oldest_first():
-    """dev2024 ends at 2024-12-31; sealed starts at 2025-01-01; both oldest first."""
-    days = [date(2025, 1, 2), date(2024, 12, 31), date(2025, 1, 1), date(2024, 10, 3), date(2026, 12, 1)]
-    assert archive.stage_expiries(days, 'dev2024') == [date(2024, 10, 3), date(2024, 12, 31)]
-    assert archive.stage_expiries(days, 'sealed') == [date(2025, 1, 1), date(2025, 1, 2), date(2026, 12, 1)]
+def test_stage_split_at_2025_oldest_first_and_only_settled_expiries():
+    """dev2024 ends at 2024-12-31; sealed starts at 2025-01-01; oldest first; an expiry waits MIN_AGE_DAYS."""
+    days = [date(2025, 1, 2), date(2024, 12, 31), date(2025, 1, 1), date(2024, 10, 3), date(2026, 12, 1),
+            date(2026, 12, 3), date(2026, 12, 4)]
+    today = date(2026, 12, 8)
+    assert archive.stage_expiries(days, 'dev2024', today) == [date(2024, 10, 3), date(2024, 12, 31)]
+    assert archive.stage_expiries(days, 'sealed', today) == [date(2025, 1, 1), date(2025, 1, 2), date(2026, 12, 1),
+                                                             date(2026, 12, 3)]   # 4 Dec is only 4 days old
     with pytest.raises(HistoryError, match='INVALID_STAGE'):
-        archive.stage_expiries(days, 'all')
+        archive.stage_expiries(days, 'all', today)
 
 
 def test_trading_months_cover_month_ends_and_cut_at_expiry():
@@ -232,18 +236,138 @@ def test_trading_months_cover_month_ends_and_cut_at_expiry():
     assert archive.trading_months([], EXPIRY) == []
 
 
+class DayReader(FakeReader):
+    """Any key trades on each asked range's last day (so every expiry has expiry-day bars)."""
+
+    def candles(self, key, interval, start, end):
+        """One daily bar, or one 09:15 bar, on the range's last day."""
+        self.calls += 1
+        return [bar(f'{end}T00:00:00+05:30' if interval == 'day' else f'{end}T09:15:00+05:30')]
+
+
+NIGHT = lambda: datetime(2026, 12, 8, 22, 0, tzinfo=archive.IST)   # a Tuesday evening, outside market hours
+OCTOBER = [date(2024, 10, 3), date(2024, 10, 10), date(2024, 10, 17), date(2025, 1, 2)]
+
+
 def test_run_skips_finished_expiries_and_stops_at_the_budget():
     """Finished expiries are skipped; no new expiry starts after the budget; output has no price."""
-    days = [date(2024, 10, 3), date(2024, 10, 10), date(2024, 10, 17), date(2025, 1, 2)]
-    drive, lines = FakeDrive(), []
+    drive, lines, now = FakeDrive(), [], [0]
     drive.put('m', b'{}', archive.batch(date(2024, 10, 3), 'manifest'), 'manifest', 'application/json')
-    ticks = iter([0, 60, 61])   # start, before 10 Oct (exactly the budget: still starts), before 17 Oct (spent)
-    result = archive.run(FakeReader(expiries=days), drive, 'dev2024', 1, clock=lambda: next(ticks), emit=lines.append)
+
+    def emit(line):
+        lines.append(line)
+        now[0] = 61   # the 1-minute budget is spent after the first archived expiry
+
+    result = archive.run(DayReader(expiries=OCTOBER), drive, 'dev2024', 1, clock=lambda: now[0], emit=emit, wall=NIGHT)
     assert result['status'] == 'BUDGET_REACHED' and result['archived_now'] == 1 and result['already_done'] == 1
-    assert result['remaining'] == 1 and len(lines) == 1 and json.loads(lines[0])['expiry'] == '2024-10-10'
-    done = archive.run(FakeReader(expiries=days), drive, 'dev2024', 1, clock=lambda: 0, emit=lines.append)
+    assert result['expiries'] == 3 and len(lines) == 1 and json.loads(lines[0])['expiry'] == '2024-10-10'
+    assert json.loads(lines[0])['expiry_day_bars'] == 3   # one 09:15 bar per contract
+    done = archive.run(DayReader(expiries=OCTOBER), drive, 'dev2024', 1, clock=lambda: 0, emit=lines.append, wall=NIGHT)
     assert done['status'] == 'STAGE_COMPLETE' and done['archived_now'] == 1 and done['already_done'] == 2
     assert str(PRICE) not in json.dumps(done) and all(str(PRICE) not in line for line in lines)
+
+
+def test_exactly_at_the_deadline_work_still_starts():
+    """The budget is spent only after the deadline, not at it."""
+    ticks = itertools.chain([0], itertools.repeat(60))
+    result = archive.run(DayReader(expiries=OCTOBER), FakeDrive(), 'dev2024', 1, clock=lambda: next(ticks),
+                         emit=print, wall=NIGHT)
+    assert result['status'] == 'STAGE_COMPLETE' and result['archived_now'] == 3
+
+
+def test_budget_inside_an_expiry_stops_between_contracts_and_the_rerun_reuses_parts(monkeypatch):
+    """Time up mid-expiry: no manifest; the rerun finishes it with the same part files, none duplicated."""
+    monkeypatch.setattr(archive, 'ROWS_PER_PART', 2)
+    drive, now, seen = FakeDrive(), [0], []
+    reader = DayReader(expiries=OCTOBER[:1])
+    plain = reader.candles
+
+    def candles(key, interval, start, end):
+        """Spend the budget after the first contract's minute bars."""
+        seen.append(key)
+        if interval == '1minute':
+            now[0] = 61
+        return plain(key, interval, start, end)
+
+    reader.candles = candles
+    result = archive.run(reader, drive, 'dev2024', 1, clock=lambda: now[0], emit=print, wall=NIGHT)
+    assert result['status'] == 'BUDGET_REACHED' and 'manifest' not in [f['kind'] for f in drive.files.values()]
+    assert len(set(seen)) == 1
+    before = len(drive.files)
+    done = archive.run(DayReader(expiries=OCTOBER[:1]), drive, 'dev2024', 1, clock=lambda: 0, emit=print, wall=NIGHT)
+    assert done['status'] == 'STAGE_COMPLETE' and done['archived_now'] == 1
+    assert len(drive.files) > before and len({f['batch'] for f in drive.files.values()}) == len(drive.files)
+
+
+def test_failed_expiry_is_reported_and_later_ones_still_archived(capsys):
+    """One bad expiry does not block the next ones; the run ends STAGE_INCOMPLETE naming it."""
+    reader, lines = DayReader(expiries=OCTOBER), []
+    plain = reader.contracts
+
+    def contracts(kind, expiry):
+        """10 Oct lists no contract at all."""
+        return [] if expiry == date(2024, 10, 10) else plain(kind, expiry)
+
+    reader.contracts = contracts
+    result = archive.run(reader, FakeDrive(), 'dev2024', 60, clock=lambda: 0, emit=lines.append, wall=NIGHT)
+    assert result['status'] == 'STAGE_INCOMPLETE' and result['archived_now'] == 2
+    assert result['failed'] == [{'expiry': '2024-10-10', 'code': 'CONTRACTS_EMPTY_OR_DUPLICATED'}]
+    assert json.loads(lines[1]) == {'expiry': '2024-10-10', 'status': 'EXPIRY_FAILED',
+                                    'code': 'CONTRACTS_EMPTY_OR_DUPLICATED'}
+
+
+@pytest.mark.parametrize('code', ['AUTH_OR_PLUS_ENTITLEMENT_REQUIRED', 'RETRIES_EXHAUSTED_ON_DAY_RANGE',
+                                  'TRANSPORT_FAILED_ON_1MINUTE_MONTH', 'DRIVE_HTTP_500'])
+def test_errors_that_hit_every_expiry_stop_the_run(code):
+    """Auth, transport, rate and Drive failures would fail every expiry alike: stop, do not churn."""
+    reader = DayReader(expiries=OCTOBER)
+
+    def candles(*args):
+        """Always the same global failure."""
+        raise (ArchiveError if code.startswith('DRIVE') else HistoryError)(code)
+
+    reader.candles = candles
+    with pytest.raises((HistoryError, ArchiveError), match=code):
+        archive.run(reader, FakeDrive(), 'dev2024', 60, clock=lambda: 0, emit=print, wall=NIGHT)
+
+
+def test_market_hours_stop_the_run_between_contracts():
+    """Weekday 09:00-17:15 IST belongs to option capture: nothing starts, no contract is fetched."""
+    reader = DayReader(expiries=OCTOBER)
+    morning = lambda: datetime(2026, 12, 9, 9, 0, tzinfo=archive.IST)
+    result = archive.run(reader, FakeDrive(), 'dev2024', 60, clock=lambda: 0, emit=print, wall=morning)
+    assert result['status'] == 'BUDGET_REACHED' and reader.calls == 1   # the expiry list only
+
+
+@pytest.mark.parametrize('stamp,busy', [('2026-12-09 08:59', False), ('2026-12-09 09:00', True),
+                                        ('2026-12-09 17:14', True), ('2026-12-09 17:15', False),
+                                        ('2026-12-12 11:00', False), ('2026-12-09 05:00+00:00', True)])
+def test_reserved_hours_are_weekday_market_hours_in_ist(stamp, busy):
+    """Saturday is free; a UTC time is judged in IST (05:00 UTC = 10:30 IST)."""
+    when = datetime.fromisoformat(stamp)
+    when = when if when.tzinfo else when.replace(tzinfo=archive.IST)
+    assert archive.reserved(when) is busy
+
+
+def test_expiry_without_expiry_day_bars_is_not_sealed():
+    """No contract traded on expiry day: the provider has not finished loading; no manifest."""
+    reader = FakeReader()
+    reader.minute = {k: v for k, v in reader.minute.items() if k[1] != date(2024, 10, 1)}
+    drive = FakeDrive()
+    with pytest.raises(HistoryError, match='NO_EXPIRY_DAY_BARS'):
+        archive.archive_expiry(reader, drive, EXPIRY, 'dev2024')
+    assert 'manifest' not in [f['kind'] for f in drive.files.values()]
+
+
+def test_workflow_name_and_label_pass_the_phone_alert_check():
+    """The alert refuses odd characters; this workflow's name and label must pass or failures go unseen."""
+    import run_failure_alert as alert
+    text = (Path(__file__).resolve().parents[1] / '.github/workflows/expired-nifty-archive.yml').read_text()
+    workflow = re.search(r'^name: (.+)$', text, re.MULTILINE)[1].strip()
+    env = dict(GITHUB_WORKFLOW=workflow, GITHUB_REPOSITORY='o/r', GITHUB_RUN_ID='1',
+               GITHUB_SERVER_URL='https://github.com', JOB_STATUS='failure')
+    assert workflow in alert.message(env, 'expired-archive', datetime(2026, 12, 8, tzinfo=archive.IST))
+    assert 'ALERT_LABEL: expired-archive' in text
 
 
 def test_pace_keeps_every_window_under_its_cap():
@@ -317,6 +441,14 @@ def test_settings_refuse_unconfirmed_or_out_of_range(env, code, capsys):
     assert json.loads(capsys.readouterr().out) == {'status': 'BLOCKED', 'code': code}
 
 
+def test_main_refuses_market_hours(monkeypatch, capsys):
+    """A daytime dispatch is refused before any call."""
+    monkeypatch.setattr(archive, 'reserved', lambda now: True)
+    env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'dev2024', 'ARCHIVE_MINUTES': '5'}
+    assert archive.main(env) == 1
+    assert json.loads(capsys.readouterr().out) == {'status': 'BLOCKED', 'code': 'MARKET_HOURS_RESERVED'}
+
+
 def test_settings_accept_the_workflow_values():
     """The workflow's values pass."""
     env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'dev2024', 'ARCHIVE_MINUTES': '300'}
@@ -329,6 +461,7 @@ def test_unexpected_error_prints_its_class_only(monkeypatch, capsys):
         raise RuntimeError(f'leak {PRICE} SECRET')
 
     monkeypatch.setattr(archive, 'credentials', boom)
+    monkeypatch.setattr(archive, 'reserved', lambda now: False)   # same result at any hour the suite runs
     env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'dev2024', 'ARCHIVE_MINUTES': '5'}
     assert archive.main(env) == 1
     out = capsys.readouterr().out
@@ -352,12 +485,17 @@ def test_main_runs_and_closes_drive(monkeypatch, capsys):
 
     monkeypatch.setattr(archive, 'credentials', lambda info: 'creds')
     monkeypatch.setattr(archive, 'DriveArchive', Drive)
+    monkeypatch.setattr(archive, 'reserved', lambda now: False)   # same result at any hour the suite runs
     monkeypatch.setattr(archive, 'ArchiveReader', lambda token, session, pace: FakeReader())
     env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'dev2024', 'ARCHIVE_MINUTES': '5'}
     assert archive.main(env) == 0
     lines = capsys.readouterr().out.strip().splitlines()
     assert json.loads(lines[-1])['status'] == 'STAGE_COMPLETE' and closed == [True]
     assert all(str(PRICE) not in line for line in lines)
+    # A failed expiry makes the run exit 1, so the phone alert fires.
+    monkeypatch.setattr(archive, 'ArchiveReader', lambda token, session, pace: FakeReader(contracts=[]))
+    assert archive.main(env) == 1
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])['status'] == 'STAGE_INCOMPLETE'
 
 
 def test_workflow_is_main_only_confirmed_single_and_least_privilege():

@@ -42,8 +42,17 @@ Both stages print counts and bar times only (contracts, rows, months, calls, bar
    (each run stops starting new expiries after 300 minutes).
 
 Rate: under the provider's Standard API limits (45/s, 450/min, 1,900 per 30 min). One run at a time.
-Errors print a fixed code; a failed candle call names its shape (`..._ON_DAY_RANGE`,
-`..._ON_1MINUTE_MONTH`).
+The job shares the Upstox token with option capture, so it refuses to start, and stops between
+contracts, on weekdays 09:00-17:15 IST (`MARKET_HOURS_RESERVED` / `BUDGET_REACHED`).
+
+Only expiries at least 5 days old are taken, and an expiry with no bar on its expiry day is refused
+(`NO_EXPIRY_DAY_BARS`): a sealed expiry is never re-read, so it must not be sealed half-loaded.
+
+Failures: an error in one expiry is printed (`EXPIRY_FAILED` + code) and the run moves to the next;
+the run then ends `STAGE_INCOMPLETE` with exit 1 (phone alert). Errors that would hit every expiry
+(auth, transport, retries exhausted, Drive) stop the run at once. A failed candle call names its
+shape (`..._ON_DAY_RANGE`, `..._ON_1MINUTE_MONTH`). The time budget is checked between contracts;
+parts already on Drive are reused by the next run.
 
 Limits of dev2024: 13 weeks around SEBI's Nov 2024 weekly-expiry change. It proves the pipeline; it is
 too short and too unusual to tune a strategy on.

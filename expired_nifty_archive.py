@@ -10,16 +10,17 @@ expiry is done and a rerun skips it.
 Stages: dev2024 = expiries up to 2024-12-31 (development data, outside the holdout); sealed = 2025+
 expiries, the frozen F&O holdout. Sealed files are written and verified, never read, until a
 pre-registered study opens them. Both stages print counts and bar times only, never a price.
-Exit 0 = clean stop (stage complete or time budget reached); 1 = fixed error code.
+Exit 0 = clean stop (stage complete, time up or market hours); 1 = fixed error code or a failed expiry.
 """
 from collections import deque
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import hashlib
 import io
 import json
 import os
 import time
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
@@ -42,6 +43,22 @@ STAGES = ('dev2024', 'sealed')
 COLUMNS = ['expiry', 'instrument_key', 'instrument_type', 'strike', 'interval',
            'ts', 'open', 'high', 'low', 'close', 'volume', 'oi']
 OPEN_MINUTE, LAST_MINUTE = 9 * 60 + 15, 15 * 60 + 29   # 09:15 and 15:29 IST bar starts
+IST = ZoneInfo('Asia/Kolkata')
+# An expiry is taken only this many days after it, so the provider has loaded its last bars:
+# a sealed expiry is never re-read, so a half-loaded one would stay half-loaded for good.
+MIN_AGE_DAYS = 5
+# Errors that would hit every expiry alike stop the run; any other error fails only its expiry.
+FATAL = ('AUTH', 'TRANSPORT_FAILED', 'RETRIES_EXHAUSTED', 'DRIVE_HTTP', 'DUPLICATE_DRIVE_BATCH')
+
+
+class BudgetReached(Exception):
+    """The run's time is up, or weekday market hours begin; finished parts are reused by the next run."""
+
+
+def reserved(now):
+    """Weekday 09:00-17:15 IST: the option capture's hours, when this job must not use the shared token."""
+    local = now.astimezone(IST)
+    return local.weekday() < 5 and (9, 0) <= (local.hour, local.minute) < (17, 15)
 
 
 class Pace:
@@ -97,11 +114,12 @@ def batch(expiry, part):
     return hashlib.sha256(f'{VERSION}|{expiry}|{part}'.encode()).hexdigest()
 
 
-def stage_expiries(days, stage):
-    """The stage's expiries, oldest first."""
+def stage_expiries(days, stage, today):
+    """The stage's expiries at least MIN_AGE_DAYS old (IST), oldest first."""
     if stage not in STAGES:
         raise HistoryError('INVALID_STAGE')
-    return [d for d in sorted(days) if (d < SEALED_FROM) == (stage == 'dev2024')]
+    last = today - timedelta(days=MIN_AGE_DAYS)
+    return [d for d in sorted(days) if (d < SEALED_FROM) == (stage == 'dev2024') and d <= last]
 
 
 def trading_months(day_rows, expiry):
@@ -124,15 +142,16 @@ def frame(contract, expiry, interval, rows):
     return out
 
 
-def minute_stats(rows):
-    """Times only: bars outside 09:15-15:29 IST, earliest/latest bar minute, most bars on one day."""
+def minute_stats(rows, expiry):
+    """Times only: bars outside 09:15-15:29 IST, earliest/latest bar minute, most bars on one day, bars on expiry day."""
     if not rows:
-        return dict(outside=0, earliest=None, latest=None, most_per_day=0)
+        return dict(outside=0, earliest=None, latest=None, most_per_day=0, on_expiry=0)
     local = pd.to_datetime([r[0] for r in rows], utc=True).tz_convert('Asia/Kolkata')
     minutes = local.hour * 60 + local.minute
     return dict(outside=int(((minutes < OPEN_MINUTE) | (minutes > LAST_MINUTE)).sum()),
                 earliest=int(minutes.min()), latest=int(minutes.max()),
-                most_per_day=int(pd.Series(local.date).value_counts().max()))
+                most_per_day=int(pd.Series(local.date).value_counts().max()),
+                on_expiry=int(sum(d == expiry for d in local.date)))
 
 
 def parquet(part):
@@ -161,8 +180,9 @@ def hhmm(minute):
     return None if minute is None else f'{minute // 60:02d}:{minute % 60:02d}'
 
 
-def archive_expiry(reader, drive, expiry, stage):
-    """Fetch, store and verify one expiry; returns the manifest (counts and times, never prices)."""
+def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
+    """Fetch, store and verify one expiry; returns the manifest (counts and times, never prices).
+    `over()` is checked before each contract: BudgetReached stops cleanly, parts so far are reused next run."""
     calls_before = reader.calls
     contracts = reader.contracts('option', expiry) + reader.contracts('future', expiry)
     keys = [c['instrument_key'] for c in contracts]
@@ -171,7 +191,7 @@ def archive_expiry(reader, drive, expiry, stage):
     contracts.sort(key=lambda c: (c['instrument_type'], c.get('strike_price') or 0, c['instrument_key']))
     parts, pending, pending_rows = [], [], 0
     stats = dict(empty_contracts=0, day_rows=0, minute_rows=0, months=0, outside_session=0,
-                 earliest=None, latest=None, most_per_day=0)
+                 earliest=None, latest=None, most_per_day=0, expiry_day_bars=0)
 
     def flush():
         """Write the pending contracts as the next verified part."""
@@ -196,6 +216,8 @@ def archive_expiry(reader, drive, expiry, stage):
                           drive_file_id=upload(drive, f'{prefix}-expired-nifty-{expiry}-contracts.parquet', data,
                                                batch(expiry, 'contracts'), 'data', 'application/vnd.apache.parquet'))
     for contract in contracts:
+        if over():
+            raise BudgetReached()
         key = contract['instrument_key']
         daily = fetch(reader, key, 'day', expiry - timedelta(days=LOOKBACK_DAYS), expiry)
         minute = []
@@ -205,8 +227,9 @@ def archive_expiry(reader, drive, expiry, stage):
         stats['empty_contracts'] += not daily
         stats['day_rows'] += len(daily)
         stats['minute_rows'] += len(minute)
-        times = minute_stats(minute)
+        times = minute_stats(minute, expiry)
         stats['outside_session'] += times['outside']
+        stats['expiry_day_bars'] += times['on_expiry']
         stats['most_per_day'] = max(stats['most_per_day'], times['most_per_day'])
         for field, pick in (('earliest', min), ('latest', max)):
             if times[field] is not None:
@@ -220,6 +243,9 @@ def archive_expiry(reader, drive, expiry, stage):
     if not stats['day_rows']:
         # A real expiry always traded; an all-empty answer (like a wrong interval) must not seal an empty expiry.
         raise HistoryError('NO_DATA_FOR_EXPIRY')
+    if not stats['expiry_day_bars']:
+        # Every expiry trades on its last day; none means the provider has not loaded that day yet.
+        raise HistoryError('NO_EXPIRY_DAY_BARS')
     flush()
     count = {t: sum(c['instrument_type'] == t for c in contracts) for t in ('CE', 'PE', 'FUT')}
     manifest = dict(
@@ -241,25 +267,42 @@ def summary(manifest):
     """One progress line: counts and bar times of one expiry."""
     return {k: manifest[k] for k in ('expiry', 'stage', 'contracts', 'empty_contracts', 'day_rows', 'minute_rows',
                                      'months', 'outside_session', 'earliest_minute_ist', 'latest_minute_ist',
-                                     'most_per_day', 'calls')} | {
+                                     'most_per_day', 'expiry_day_bars', 'calls')} | {
         'parts': len(manifest['parts']), 'bytes': sum(p['bytes'] for p in manifest['parts'])}
 
 
-def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print):
-    """Archive the stage's expiries oldest first until done or the time budget is spent."""
-    started, done, skipped = clock(), 0, 0
-    todo = stage_expiries(reader.expiries(), stage)
+def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=None):
+    """Archive the stage's expiries oldest first until done, out of time, or weekday market hours.
+    A failed expiry is reported and skipped so later ones still get archived; FATAL errors stop the run."""
+    wall = wall or (lambda: datetime.now(IST))
+    deadline = clock() + minutes * 60
+    done, skipped, failed = 0, 0, []
+    todo = stage_expiries(reader.expiries(), stage, wall().astimezone(IST).date())
+
+    def result(status):
+        return dict(status=status, stage=stage, expiries=len(todo), archived_now=done, already_done=skipped,
+                    failed=failed, calls=reader.calls, prices_printed=False)
+
+    def over():
+        return clock() > deadline or reserved(wall())
+
     for expiry in todo:
         if lookup(drive, batch(expiry, 'manifest'), 'manifest'):   # option capture's batch lookup
             skipped += 1
             continue
-        if clock() - started > minutes * 60:
-            return dict(status='BUDGET_REACHED', stage=stage, archived_now=done, already_done=skipped,
-                        remaining=len(todo) - done - skipped, calls=reader.calls, prices_printed=False)
-        emit(json.dumps(summary(archive_expiry(reader, drive, expiry, stage))))
-        done += 1
-    return dict(status='STAGE_COMPLETE', stage=stage, archived_now=done, already_done=skipped,
-                remaining=0, expiries=len(todo), calls=reader.calls, prices_printed=False)
+        try:
+            if over():
+                raise BudgetReached()
+            emit(json.dumps(summary(archive_expiry(reader, drive, expiry, stage, over))))
+            done += 1
+        except BudgetReached:
+            return result('BUDGET_REACHED')
+        except (HistoryError, ArchiveError) as error:
+            if str(error).startswith(FATAL):
+                raise
+            failed.append(dict(expiry=str(expiry), code=str(error)))
+            emit(json.dumps(dict(expiry=str(expiry), status='EXPIRY_FAILED', code=str(error))))
+    return result('STAGE_INCOMPLETE' if failed else 'STAGE_COMPLETE')
 
 
 def settings(env):
@@ -285,13 +328,16 @@ def main(env=None):
     drive = None
     try:
         stage, minutes = settings(env)
+        if reserved(datetime.now(IST)):
+            raise HistoryError('MARKET_HOURS_RESERVED')
         drive = DriveArchive(credentials(json.loads(env.get('DRIVE_OAUTH_TOKEN_JSON') or '{}')),
                              env.get('OPTION_CAPTURE_DRIVE_FOLDER_ID', ''))
         drive.check_folder()
         with requests.Session() as session:
             reader = ArchiveReader(env.get('UPSTOX_ANALYTICS_TOKEN', ''), session, Pace())
-            print(json.dumps(run(reader, drive, stage, minutes)))
-        return 0
+            result = run(reader, drive, stage, minutes)
+        print(json.dumps(result))
+        return 1 if result['failed'] else 0
     except (HistoryError, ArchiveError, CaptureError) as error:
         print(json.dumps({'status': 'BLOCKED', 'code': str(error)}))
         return 1

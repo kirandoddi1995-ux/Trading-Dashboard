@@ -1,4 +1,4 @@
-name: Expired NIFTY archive (1-minute, sealed for 2025+)
+name: Expired NIFTY archive (1-minute - sealed from 2025)
 # Saves every expired NIFTY option/future contract's daily and 1-minute candles to the option-capture
 # Drive folder, one verified batch per expiry, oldest first; reruns skip finished expiries.
 # dev2024 = expiries up to 2024 (development data); sealed = 2025+ (frozen F&O holdout: written, never read).
@@ -21,7 +21,7 @@ on:
         default: false
   schedule:
     # 18:30 IST nightly; runs only while the EXPIRED_ARCHIVE_NIGHTLY variable is true (sealed stage).
-    # Late GitHub starts are harmless: reruns resume, and five hours end well before 10:15 IST capture.
+    # Late GitHub starts are harmless: reruns resume, and a run stops on its own at 09:00 IST on weekdays.
     - cron: '0 13 * * *'
 permissions:
   contents: read
