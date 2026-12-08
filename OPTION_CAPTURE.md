@@ -34,25 +34,27 @@ for `CAPTURED`. These are **unvalidated capture-quality filters, not Greek toler
 or execution-approval thresholds**. Index value freshness is checked separately.
 
 Provider packet time is NOT proof of exchange book time or Greek calculation time;
-those field-level times stay unknown. Missing fields stay null, not zero. Protobuf
-default omissions stay unknown too; this can deliberately produce partial captures.
+those field-level times stay unknown. Missing fields stay null in the stored rows (raw
+values are never rewritten). For the completeness check, see "Proto3 zeros" below.
 Partial updates replace rather than merge fields, preventing fresh timestamps on
 old books. Partial/stale/crossed/incomplete samples and interrupted streams remain
 research records with reasons and a failing job, never fabricated completed chains.
-One exception (policy `iv_undefined_rule = same_day_mid_at_or_below_index_intrinsic`,
-8 Dec 2026): a same-day-expiry NIFTY-index option whose mid quote is at or below intrinsic
-value against the same snapshot's index spot (cash-settled on spot) has no implied
-volatility, so the provider sends no IV and no Greeks. When IV is absent on such a row it
-gets `notes = ["IV_UNDEFINED_AT_OR_BELOW_INTRINSIC"]` instead of the MISSING_IV/Greek reasons
-and does not fail the slot. It needs CE/PE, positive strike and spot, an uncrossed positive
-book and an expiry on the snapshot's IST date; it compares in paise; equity underlyings,
-later expiries, a missing OI, or a Greek missing beside a present IV still fail. Prices
-stay as received. First seen on the 8 Dec 11:45 expiry-day snapshot (26250/26300/26350 PE
-below spot intrinsic), which made the slot PARTIAL and DELAYED (it waited the full 60 s for
-a completeness that could not come); expiry Tuesdays would otherwise be missing from the
-same-time dataset. The rule is in the hashed policy, so files made before it keep their own
-policy hash and sample ids, and the audit/resume of the current policy cannot see them:
-merge such a policy change after a day's 17:00 audit and before the next 10:10 dispatch.
+Proto3 zeros (policy `provider_zero_rule = proto3_absent_is_zero_iv0_only_at_unit_delta`,
+8 Dec 2026). In the V3 proto, `iv` and the Greeks are doubles without presence: a zero is
+never sent, so "absent" and "0" are the same value by the schema. The check therefore reads
+an absent Greek inside a received `optionGreeks` message as 0 and an absent IV as 0; a
+missing `optionGreeks` message is still missing (that submessage has presence). IV 0 passes
+only beside delta +-1, the provider's own zero-time-value answer (deep in the money,
+mostly on expiry day): the row gets `notes = ["PROVIDER_ZERO_TIME_VALUE"]`. IV 0 with any
+other delta, a supplied invalid value (negative, NaN, text, bool) and a missing OI still
+fail the slot. Found on 8 Dec 2026: the 11:45 (26250/26300/26350 PE) and 15:00
+(25700-25900 CE) expiry-day snapshots came as IV absent + `{delta: +-1, rho}` and were
+PARTIAL and DELAYED (waited the full 60 s for completeness that could not come); replayed
+under this rule both files are complete, with the next expiry's 22 options untouched (all
+with IV and full Greeks). The rule is in the hashed policy, so files made before it keep
+their own policy hash and sample ids, and the audit/resume of the current policy cannot see
+them: merge such a policy change after a day's 17:00 audit and before the next 10:10
+dispatch.
 Every new file/manifest carries `scheduled_at`, `capture_delay_seconds`,
 `timing_quality` and `same_time_comparison_eligible`. Only complete captures within
 60 seconds of the target, including retained provider packet times, have the last

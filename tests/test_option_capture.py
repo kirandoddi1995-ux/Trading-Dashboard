@@ -117,10 +117,11 @@ def test_aligned_capture_retains_raw_units_and_unknown_conventions():
 
 @pytest.mark.parametrize('bad', ['missing_greek', 'missing_book', 'crossed', 'session', 'missing_key', 'stale'])
 def test_incomplete_data_is_retained_but_never_passed(bad):
+    """Missing Greeks message, empty or crossed book, closed session, absent key or stale packet: PARTIAL."""
     msg = message()
     option = msg['feeds']['NSE_FO|C']['fullFeed']['marketFF']
     if bad == 'missing_greek':
-        del option['optionGreeks']['gamma']
+        del option['optionGreeks']                  # no Greeks message at all = unknown
     elif bad == 'missing_book':
         option['marketLevel']['bidAskQuote'][0]['bidQ'] = 0
     elif bad == 'crossed':
@@ -423,93 +424,89 @@ def test_late_audit_audits_the_previous_weekday(monkeypatch, capsys, drive, now_
     assert out['status'] == 'DAY_INCOMPLETE' and out['audit_day'] == expected
 
 
-def _option_without_iv(kind='PE', strike=130, bid=29, ask=30, spot=100, drop=('iv', 'greeks'), expiry_days=0, iv=20):
-    """One snapshot whose option (kind/strike/book/expiry) lacks the dropped provider fields."""
-    chosen = selected()
-    expiry = int((NOW+timedelta(days=expiry_days, hours=5)).timestamp()*1000)   # 15:15 IST that day
-    chosen['NSE_FO|C'].update(instrument_type=kind, strike_price=strike, expiry=expiry)
+def _option(iv='keep', greeks='keep', oi='keep'):
+    """Snapshot of the fixture with the option's IV / Greeks message / OI replaced ('drop' = not sent)."""
     msg = message()
     option = msg['feeds']['NSE_FO|C']['fullFeed']['marketFF']
-    option['marketLevel']['bidAskQuote'][0].update(bidP=bid, askP=ask)
-    option['iv'] = iv
-    for field in drop:
-        del option['optionGreeks' if field == 'greeks' else field]
-    if spot is None:
-        del msg['feeds'][SPOT]
-    else:
-        msg['feeds'][SPOT]['fullFeed']['indexFF']['ltpc'] = dict(msg['feeds'][SPOT]['fullFeed']['indexFF']['ltpc'], ltp=spot)
-    buffer = core.SnapshotBuffer(chosen, CONFIG)
+    for field, value in (('iv', iv), ('optionGreeks', greeks), ('oi', oi)):
+        if value == 'drop':
+            del option[field]
+        elif value != 'keep':
+            option[field] = value
+    buffer = core.SnapshotBuffer(selected(), CONFIG)
     buffer.ingest(msg, NOW)
     result = buffer.snapshot(NOW)
     return result, next(r for r in result['rows'] if r['role'] == 'OPTION')
 
 
-@pytest.mark.parametrize('kind,strike,bid,ask,spot', [
-    ('PE', 130, 29, 30, 100),                 # mid 29.5 below intrinsic 30
-    ('PE', 130, 30, 30, 100),                 # mid exactly at intrinsic
-    ('CE', 70, 29, 30, 100),                  # deep ITM call
-    ('PE', 26250, 131.05, 131.4, 26109.2),    # the 8 Dec 2026 11:45 expiry-day row
-    ('PE', 26250, 140.8, 140.9, 26109.15),    # exact tie that binary floats would miss
+@pytest.mark.parametrize('greeks', [
+    {'delta': -1.0, 'rho': -0.1119},     # 8 Dec 2026 11:45, 26250 PE same-day expiry
+    {'delta': 1.0, 'rho': 0.0142},       # 8 Dec 2026 15:00, 25800 CE same-day expiry
 ])
-def test_missing_iv_at_or_below_intrinsic_is_a_note_not_a_defect(kind, strike, bid, ask, spot):
-    """No IV solves such a premium: the snapshot stays CAPTURED and the row records why IV/Greeks are absent."""
-    result, row = _option_without_iv(kind, strike, bid, ask, spot)
+def test_provider_zero_time_value_is_a_note_not_a_defect(greeks):
+    """Proto3 omits zeros: no IV + delta +-1 + no gamma/theta/vega is the provider's own 'no time value'.
+    The snapshot stays CAPTURED, the row says why, and the raw values stay exactly as received."""
+    result, row = _option(iv='drop', greeks=greeks)
     assert result['status'] == 'CAPTURED'
-    assert row['reasons'] == [] and row['notes'] == ['IV_UNDEFINED_AT_OR_BELOW_INTRINSIC']
-    assert row['iv_raw'] is None and row['greeks_raw'] is None
+    assert row['reasons'] == [] and row['notes'] == ['PROVIDER_ZERO_TIME_VALUE']
+    assert row['iv_raw'] is None and row['greeks_raw'] == greeks
 
 
-@pytest.mark.parametrize('case', ['time_value', 'call_otm', 'crossed', 'no_strike', 'missing_oi', 'no_spot',
-                                  'next_expiry', 'greek_only'])
-def test_missing_iv_stays_a_defect_unless_the_premium_is_at_or_below_intrinsic(case):
-    """Time value left, wrong side, crossed or unknown terms, no spot, a later expiry, or a Greek missing
-    beside a present IV: the slot still fails; missing OI always does."""
-    args = dict(time_value=dict(bid=31, ask=32), call_otm=dict(kind='CE', strike=130),
-                crossed=dict(bid=29.5, ask=29), no_strike=dict(strike=None),
-                missing_oi=dict(drop=('iv', 'greeks', 'oi')), no_spot=dict(spot=None),
-                next_expiry=dict(expiry_days=7), greek_only=dict(drop=('greeks',)))[case]
-    result, row = _option_without_iv(**args)
+def test_absent_greek_inside_a_received_greeks_message_is_zero():
+    """A zero Greek is not sent; with IV present the row is complete and carries no note."""
+    result, row = _option(greeks={'delta': 0.5, 'theta': -2.0})
+    assert result['status'] == 'CAPTURED' and row['reasons'] == [] and row['notes'] == []
+
+
+@pytest.mark.parametrize('iv,greeks,reasons', [
+    ('drop', {'delta': 0.6, 'gamma': 0.01, 'theta': -2, 'vega': 4}, ['MISSING_IV']),     # IV 0, time value left
+    (0, {'delta': 0.5, 'gamma': 0.01, 'theta': -2, 'vega': 4}, ['MISSING_IV']),          # explicit 0, same
+    ('drop', {'theta': -1.0}, ['MISSING_IV']),                                           # IV 0, delta 0 (not unit)
+    ('drop', {'delta': -0.95, 'rho': -0.1}, ['MISSING_IV']),                            # near, not at, the bound
+    ('drop', 'drop', ['MISSING_IV', 'MISSING_DELTA', 'MISSING_GAMMA', 'MISSING_THETA', 'MISSING_VEGA']),
+    (-1, {'delta': -1.0}, ['MISSING_IV']),
+    (True, {'delta': -1.0}, ['MISSING_IV']),
+    ('invalid', {'delta': -1.0}, ['MISSING_IV']),
+    ('NaN', {'delta': -1.0}, ['MISSING_IV']),
+    (20, {'delta': 'x', 'gamma': 0.01}, ['MISSING_DELTA']),
+    (20, {'delta': 0.5, 'gamma': float('nan')}, ['MISSING_GAMMA']),
+    (20, {'delta': 0.5, 'vega': True}, ['MISSING_VEGA']),
+])
+def test_iv_and_greek_defects_still_fail_the_slot(iv, greeks, reasons):
+    """IV 0 away from delta +-1, a missing Greeks message, or any supplied invalid value keeps the slot PARTIAL."""
+    result, row = _option(iv=iv, greeks=greeks)
     assert result['status'] == 'PARTIAL'
-    if case == 'missing_oi':
-        assert row['reasons'] == ['MISSING_OI'] and row['notes'] == ['IV_UNDEFINED_AT_OR_BELOW_INTRINSIC']
-    elif case == 'greek_only':
-        assert 'MISSING_GAMMA' in row['reasons'] and 'MISSING_IV' not in row['reasons'] and row['notes'] == []
-    else:
-        assert 'MISSING_IV' in row['reasons'] and 'MISSING_GAMMA' in row['reasons'] and row['notes'] == []
+    assert row['reasons'] == reasons and row['notes'] == []
+
+
+def test_missing_oi_counts_even_at_zero_time_value():
+    """OI has no zero-time-value excuse: absent OI fails the slot, the IV note is still recorded."""
+    result, row = _option(iv='drop', greeks={'delta': -1.0}, oi='drop')
+    assert result['status'] == 'PARTIAL'
+    assert row['reasons'] == ['MISSING_OI'] and row['notes'] == ['PROVIDER_ZERO_TIME_VALUE']
 
 
 def test_complete_rows_carry_empty_notes_and_the_rule_is_part_of_the_policy():
     """Normal rows get notes=[]; the rule is named in the hashed policy, so files record which rule judged them."""
     assert all(r['notes'] == [] for r in report()['rows'])
-    assert CONFIG['iv_undefined_rule'] == 'same_day_mid_at_or_below_index_intrinsic'
-    without_rule = {k: v for k, v in CONFIG.items() if k != 'iv_undefined_rule'}
+    assert CONFIG['provider_zero_rule'] == 'proto3_absent_is_zero_iv0_only_at_unit_delta'
+    without_rule = {k: v for k, v in CONFIG.items() if k != 'provider_zero_rule'}
     assert core.sample_identity(CONFIG, NOW.date(), '1015') != core.sample_identity(without_rule, NOW.date(), '1015')
 
 
-@pytest.mark.parametrize('drop,reasons', [((), []), (('oi',), ['MISSING_OI'])])
-def test_below_intrinsic_with_provider_iv_gets_no_note(drop, reasons):
-    """The note marks only an absent IV/Greek; a below-intrinsic row that has them is judged as usual."""
-    result, row = _option_without_iv(drop=drop)
-    assert row['notes'] == [] and row['reasons'] == reasons
-    assert result['status'] == ('CAPTURED' if not reasons else 'PARTIAL')
-
-
-@pytest.mark.parametrize('iv', [0, -1, True, 'invalid', 'NaN'])
-def test_below_intrinsic_with_invalid_provider_iv_stays_partial(iv):
-    """Supplied invalid IV keeps its failure reason even below intrinsic."""
-    result, row = _option_without_iv(drop=(), iv=iv)
-    assert result['status'] == 'PARTIAL'
-    assert row['reasons'] == ['MISSING_IV']
-    assert row['notes'] == []
-
-
-def test_rule_applies_only_to_index_underlyings():
-    """An equity spot's reference is its last trade, not freshness-checked like the index: never exempt."""
-    buffer = core.SnapshotBuffer({}, CONFIG)
-    buffer.quotes = {'NSE_EQ|ABC': dict(reference=100), SPOT: dict(reference=100)}
-    expiry = int((NOW+timedelta(hours=5)).timestamp()*1000)
-    contract = dict(instrument_type='PE', strike_price=130, expiry=expiry)
-    quote = dict(bid=29, ask=30)
-    assert buffer.at_or_below_intrinsic(dict(contract, underlying_key=SPOT), quote, NOW) is True
-    assert buffer.at_or_below_intrinsic(dict(contract, underlying_key='NSE_EQ|ABC'), quote, NOW) is False
-    assert buffer.at_or_below_intrinsic(dict(contract, underlying_key=SPOT, expiry='bad'), quote, NOW) is False
+def test_zero_time_value_survives_a_real_protobuf_round_trip():
+    """Through the real V3 protobuf: an explicit IV 0 and gamma/theta/vega 0 arrive as omitted fields."""
+    from google.protobuf.json_format import MessageToDict, ParseDict
+    from upstox_client.feeder.proto.MarketDataFeedV3_pb2 import FeedResponse
+    msg = message()
+    option = msg['feeds']['NSE_FO|C']['fullFeed']['marketFF']
+    option['iv'] = 0
+    option['optionGreeks'] = dict(delta=-1.0, gamma=0, theta=0, vega=0, rho=-0.11)
+    decoded = MessageToDict(ParseDict(msg, FeedResponse()))
+    sent = decoded['feeds']['NSE_FO|C']['fullFeed']['marketFF']
+    assert 'iv' not in sent and set(sent['optionGreeks']) == {'delta', 'rho'}
+    buffer = core.SnapshotBuffer(selected(), CONFIG)
+    buffer.ingest(decoded, NOW)
+    result = buffer.snapshot(NOW)
+    row = next(r for r in result['rows'] if r['role'] == 'OPTION')
+    assert result['status'] == 'CAPTURED' and row['notes'] == ['PROVIDER_ZERO_TIME_VALUE']

@@ -29,7 +29,7 @@ def policy(underlyings):
                 strikes_each_side=5, max_keys=MAX_KEYS, max_age_seconds=5,
                 max_skew_seconds=2, collection_seconds=60, max_archive_bytes=MAX_BYTES,
                 slot_lateness_seconds=600, mode='RESEARCH_ONLY',
-                iv_undefined_rule='same_day_mid_at_or_below_index_intrinsic')
+                provider_zero_rule='proto3_absent_is_zero_iv0_only_at_unit_delta')
 
 
 def timing_evidence(report, day, slot):
@@ -166,50 +166,44 @@ class SnapshotBuffer:
             self.quotes[key] = quote
             self.raw[key] = dict(currentTs=message.get('currentTs'), feed=message['feeds'][key])
 
-    def at_or_below_intrinsic(self, contract, quote, now):
-        """True when a same-day-expiry index option's mid is at or below intrinsic value against
-        this snapshot's index spot (cash-settled on spot, so no forward basis). Needs CE/PE, a
-        positive strike, spot and uncrossed book, and an expiry on `now`'s IST date. Compared in
-        paise, so binary float noise cannot flip an exact tie."""
-        underlying = contract.get('underlying_key') or ''
-        spot = (self.quotes.get(underlying) or {}).get('reference')
-        kind, strike = contract.get('instrument_type'), contract.get('strike_price')
-        if (not underlying.startswith('NSE_INDEX|') or kind not in ('CE', 'PE')
-                or not all(positive(v) for v in (spot, strike, quote.get('bid'), quote.get('ask')))):
-            return False
-        try:
-            expiry = datetime.fromtimestamp(float(contract['expiry'])/1000, timezone.utc).astimezone(IST).date()
-        except (KeyError, TypeError, ValueError, OverflowError):
-            return False
-        bid, ask = float(quote['bid']), float(quote['ask'])
-        if expiry != stamp(now).astimezone(IST).date() or bid > ask:
-            return False
-        intrinsic = float(spot)-float(strike) if kind == 'CE' else float(strike)-float(spot)
-        return round((bid+ask)/2 - intrinsic, 2) <= 0
+    def option_fields(self, q):
+        """(reasons, notes) for one option quote: IV, OI and the four Greeks.
 
-    def option_fields(self, contract, q, now):
-        """(missing-field reasons, notes) for one option quote: IV, OI and the four Greeks."""
-        missing = []
-        for f in ('iv', 'oi'):
-            value = q.get(f)
+        The V3 feed is proto3: IV and the Greeks are numbers without presence, so a zero is not
+        sent. Inside a received Greeks message an absent Greek therefore IS zero; a missing Greeks
+        message stays missing. An absent IV is zero too, and IV 0 passes only beside delta +-1:
+        the provider's own zero-time-value answer (deep in the money, mostly on expiry day),
+        noted as PROVIDER_ZERO_TIME_VALUE. A supplied invalid value (negative, NaN, text, bool)
+        and a missing OI always count.
+        """
+        def number(value, absent):
+            """A finite float; `absent` for None; None for bool, text or non-finite."""
+            if value is None:
+                return absent
+            if isinstance(value, bool):
+                return None
             try:
-                ok = value is not None and math.isfinite(float(value)) and float(value) >= 0
-            except (ValueError, TypeError):
-                ok = False
-            if not ok or (f == 'iv' and not positive(value)):
-                missing.append('MISSING_' + f.upper())
-        for f in ('delta', 'gamma', 'theta', 'vega'):
-            try:
-                if not math.isfinite(float((q.get('greeks') or {})[f])):
-                    raise ValueError
-            except (ValueError, TypeError, KeyError):
-                missing.append('MISSING_' + f.upper())
-        if q.get('iv') is None and self.at_or_below_intrinsic(contract, q, now):
-            # No volatility solves a premium at or below intrinsic value (deep in the money on
-            # expiry day), so the provider sends no IV and no Greeks: a recorded market fact, not
-            # a capture defect. Missing OI still counts; Greeks missing beside a present IV too.
-            return [m for m in missing if m == 'MISSING_OI'], ['IV_UNDEFINED_AT_OR_BELOW_INTRINSIC']
-        return missing, []
+                value = float(value)
+            except (TypeError, ValueError):
+                return None
+            return value if math.isfinite(value) else None
+        greeks = q.get('greeks') if isinstance(q.get('greeks'), dict) else None
+        values = {f: number(greeks.get(f), 0.0) if greeks is not None else None
+                  for f in ('delta', 'gamma', 'theta', 'vega')}
+        reasons, notes = [], []
+        iv = number(q.get('iv'), 0.0)
+        if iv is None or iv < 0:
+            reasons.append('MISSING_IV')
+        elif iv == 0:
+            if values['delta'] is not None and abs(values['delta']) == 1:
+                notes.append('PROVIDER_ZERO_TIME_VALUE')
+            else:
+                reasons.append('MISSING_IV')
+        oi = number(q.get('oi'), None)
+        if oi is None or oi < 0:
+            reasons.append('MISSING_OI')
+        reasons += ['MISSING_' + f.upper() for f, v in values.items() if v is None]
+        return reasons, notes
 
     def snapshot(self, now):
         """One research snapshot of every selected key at `now`: per-row reasons and notes.
@@ -251,7 +245,7 @@ class SnapshotBuffer:
                 reasons.append('CROSSED_BOOK')
             notes = []
             if contract['role'] == 'OPTION':
-                missing, notes = self.option_fields(contract, q, now)
+                missing, notes = self.option_fields(q)
                 reasons += missing
             rows.append(dict(instrument_key=key, underlying=contract['underlying_key'], role=contract['role'],
                 source_at=source.isoformat() if source else None,
