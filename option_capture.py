@@ -29,7 +29,7 @@ def policy(underlyings):
                 strikes_each_side=5, max_keys=MAX_KEYS, max_age_seconds=5,
                 max_skew_seconds=2, collection_seconds=60, max_archive_bytes=MAX_BYTES,
                 slot_lateness_seconds=600, mode='RESEARCH_ONLY',
-                iv_undefined_rule='mid_at_or_below_spot_intrinsic')
+                iv_undefined_rule='same_day_mid_at_or_below_index_intrinsic')
 
 
 def timing_evidence(report, day, slot):
@@ -166,20 +166,28 @@ class SnapshotBuffer:
             self.quotes[key] = quote
             self.raw[key] = dict(currentTs=message.get('currentTs'), feed=message['feeds'][key])
 
-    def at_or_below_intrinsic(self, contract, quote):
-        """True when the option's mid quote is at or below intrinsic value against this snapshot's
-        spot reference. Needs CE/PE, a positive strike and spot and an uncrossed positive book."""
-        spot = (self.quotes.get(contract.get('underlying_key')) or {}).get('reference')
+    def at_or_below_intrinsic(self, contract, quote, now):
+        """True when a same-day-expiry index option's mid is at or below intrinsic value against
+        this snapshot's index spot (cash-settled on spot, so no forward basis). Needs CE/PE, a
+        positive strike, spot and uncrossed book, and an expiry on `now`'s IST date. Compared in
+        paise, so binary float noise cannot flip an exact tie."""
+        underlying = contract.get('underlying_key') or ''
+        spot = (self.quotes.get(underlying) or {}).get('reference')
         kind, strike = contract.get('instrument_type'), contract.get('strike_price')
-        if kind not in ('CE', 'PE') or not all(positive(v) for v in (spot, strike, quote.get('bid'), quote.get('ask'))):
+        if (not underlying.startswith('NSE_INDEX|') or kind not in ('CE', 'PE')
+                or not all(positive(v) for v in (spot, strike, quote.get('bid'), quote.get('ask')))):
+            return False
+        try:
+            expiry = datetime.fromtimestamp(float(contract['expiry'])/1000, timezone.utc).astimezone(IST).date()
+        except (KeyError, TypeError, ValueError, OverflowError):
             return False
         bid, ask = float(quote['bid']), float(quote['ask'])
-        if bid > ask:
+        if expiry != stamp(now).astimezone(IST).date() or bid > ask:
             return False
         intrinsic = float(spot)-float(strike) if kind == 'CE' else float(strike)-float(spot)
-        return (bid+ask)/2 <= intrinsic
+        return round((bid+ask)/2 - intrinsic, 2) <= 0
 
-    def option_fields(self, contract, q):
+    def option_fields(self, contract, q, now):
         """(missing-field reasons, notes) for one option quote: IV, OI and the four Greeks."""
         missing = []
         for f in ('iv', 'oi'):
@@ -196,10 +204,10 @@ class SnapshotBuffer:
                     raise ValueError
             except (ValueError, TypeError, KeyError):
                 missing.append('MISSING_' + f.upper())
-        if any(m != 'MISSING_OI' for m in missing) and self.at_or_below_intrinsic(contract, q):
-            # No volatility solves a premium at or below intrinsic value (deep in the money,
-            # mostly on expiry day), so the provider sends no IV/Greeks: a recorded market
-            # fact, not a capture defect. Missing OI still counts.
+        if 'MISSING_IV' in missing and self.at_or_below_intrinsic(contract, q, now):
+            # No volatility solves a premium at or below intrinsic value (deep in the money on
+            # expiry day), so the provider sends no IV and no Greeks: a recorded market fact, not
+            # a capture defect. Missing OI still counts; Greeks missing beside a present IV too.
             return [m for m in missing if m == 'MISSING_OI'], ['IV_UNDEFINED_AT_OR_BELOW_INTRINSIC']
         return missing, []
 
@@ -243,7 +251,7 @@ class SnapshotBuffer:
                 reasons.append('CROSSED_BOOK')
             notes = []
             if contract['role'] == 'OPTION':
-                missing, notes = self.option_fields(contract, q)
+                missing, notes = self.option_fields(contract, q, now)
                 reasons += missing
             rows.append(dict(instrument_key=key, underlying=contract['underlying_key'], role=contract['role'],
                 source_at=source.isoformat() if source else None,

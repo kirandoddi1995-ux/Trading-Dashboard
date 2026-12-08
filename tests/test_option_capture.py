@@ -423,10 +423,11 @@ def test_late_audit_audits_the_previous_weekday(monkeypatch, capsys, drive, now_
     assert out['status'] == 'DAY_INCOMPLETE' and out['audit_day'] == expected
 
 
-def _option_without_iv(kind='PE', strike=130, bid=29, ask=30, spot=100, drop=('iv', 'greeks')):
-    """One snapshot whose option (kind/strike/book) lacks the dropped provider fields."""
+def _option_without_iv(kind='PE', strike=130, bid=29, ask=30, spot=100, drop=('iv', 'greeks'), expiry_days=0):
+    """One snapshot whose option (kind/strike/book/expiry) lacks the dropped provider fields."""
     chosen = selected()
-    chosen['NSE_FO|C'].update(instrument_type=kind, strike_price=strike)
+    expiry = int((NOW+timedelta(days=expiry_days, hours=5)).timestamp()*1000)   # 15:15 IST that day
+    chosen['NSE_FO|C'].update(instrument_type=kind, strike_price=strike, expiry=expiry)
     msg = message()
     option = msg['feeds']['NSE_FO|C']['fullFeed']['marketFF']
     option['marketLevel']['bidAskQuote'][0].update(bidP=bid, askP=ask)
@@ -447,6 +448,7 @@ def _option_without_iv(kind='PE', strike=130, bid=29, ask=30, spot=100, drop=('i
     ('PE', 130, 30, 30, 100),                 # mid exactly at intrinsic
     ('CE', 70, 29, 30, 100),                  # deep ITM call
     ('PE', 26250, 131.05, 131.4, 26109.2),    # the 8 Dec 2026 11:45 expiry-day row
+    ('PE', 26250, 140.8, 140.9, 26109.15),    # exact tie that binary floats would miss
 ])
 def test_missing_iv_at_or_below_intrinsic_is_a_note_not_a_defect(kind, strike, bid, ask, spot):
     """No IV solves such a premium: the snapshot stays CAPTURED and the row records why IV/Greeks are absent."""
@@ -456,17 +458,21 @@ def test_missing_iv_at_or_below_intrinsic_is_a_note_not_a_defect(kind, strike, b
     assert row['iv_raw'] is None and row['greeks_raw'] is None
 
 
-@pytest.mark.parametrize('case', ['time_value', 'call_otm', 'crossed', 'no_strike', 'missing_oi', 'no_spot'])
+@pytest.mark.parametrize('case', ['time_value', 'call_otm', 'crossed', 'no_strike', 'missing_oi', 'no_spot',
+                                  'next_expiry', 'greek_only'])
 def test_missing_iv_stays_a_defect_unless_the_premium_is_at_or_below_intrinsic(case):
-    """Time value left, wrong side, crossed or unknown terms, or no spot: missing IV still fails the slot;
-    missing OI always does."""
+    """Time value left, wrong side, crossed or unknown terms, no spot, a later expiry, or a Greek missing
+    beside a present IV: the slot still fails; missing OI always does."""
     args = dict(time_value=dict(bid=31, ask=32), call_otm=dict(kind='CE', strike=130),
                 crossed=dict(bid=29.5, ask=29), no_strike=dict(strike=None),
-                missing_oi=dict(drop=('iv', 'greeks', 'oi')), no_spot=dict(spot=None))[case]
+                missing_oi=dict(drop=('iv', 'greeks', 'oi')), no_spot=dict(spot=None),
+                next_expiry=dict(expiry_days=7), greek_only=dict(drop=('greeks',)))[case]
     result, row = _option_without_iv(**args)
     assert result['status'] == 'PARTIAL'
     if case == 'missing_oi':
         assert row['reasons'] == ['MISSING_OI'] and row['notes'] == ['IV_UNDEFINED_AT_OR_BELOW_INTRINSIC']
+    elif case == 'greek_only':
+        assert 'MISSING_GAMMA' in row['reasons'] and 'MISSING_IV' not in row['reasons'] and row['notes'] == []
     else:
         assert 'MISSING_IV' in row['reasons'] and 'MISSING_GAMMA' in row['reasons'] and row['notes'] == []
 
@@ -474,7 +480,9 @@ def test_missing_iv_stays_a_defect_unless_the_premium_is_at_or_below_intrinsic(c
 def test_complete_rows_carry_empty_notes_and_the_rule_is_part_of_the_policy():
     """Normal rows get notes=[]; the rule is named in the hashed policy, so files record which rule judged them."""
     assert all(r['notes'] == [] for r in report()['rows'])
-    assert CONFIG['iv_undefined_rule'] == 'mid_at_or_below_spot_intrinsic'
+    assert CONFIG['iv_undefined_rule'] == 'same_day_mid_at_or_below_index_intrinsic'
+    without_rule = {k: v for k, v in CONFIG.items() if k != 'iv_undefined_rule'}
+    assert core.sample_identity(CONFIG, NOW.date(), '1015') != core.sample_identity(without_rule, NOW.date(), '1015')
 
 
 @pytest.mark.parametrize('drop,reasons', [((), []), (('oi',), ['MISSING_OI'])])
@@ -483,3 +491,15 @@ def test_below_intrinsic_with_provider_iv_gets_no_note(drop, reasons):
     result, row = _option_without_iv(drop=drop)
     assert row['notes'] == [] and row['reasons'] == reasons
     assert result['status'] == ('CAPTURED' if not reasons else 'PARTIAL')
+
+
+def test_rule_applies_only_to_index_underlyings():
+    """An equity spot's reference is its last trade, not freshness-checked like the index: never exempt."""
+    buffer = core.SnapshotBuffer({}, CONFIG)
+    buffer.quotes = {'NSE_EQ|ABC': dict(reference=100), SPOT: dict(reference=100)}
+    expiry = int((NOW+timedelta(hours=5)).timestamp()*1000)
+    contract = dict(instrument_type='PE', strike_price=130, expiry=expiry)
+    quote = dict(bid=29, ask=30)
+    assert buffer.at_or_below_intrinsic(dict(contract, underlying_key=SPOT), quote, NOW) is True
+    assert buffer.at_or_below_intrinsic(dict(contract, underlying_key='NSE_EQ|ABC'), quote, NOW) is False
+    assert buffer.at_or_below_intrinsic(dict(contract, underlying_key=SPOT, expiry='bad'), quote, NOW) is False
