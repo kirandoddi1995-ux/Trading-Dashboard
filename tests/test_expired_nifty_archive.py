@@ -91,6 +91,7 @@ def parts(drive):
 def test_every_contract_saved_with_day_and_minute_bars_manifest_last():
     """Every contract, its daily and traded-month minute bars, counts and times; manifest after the part."""
     reader, drive = FakeReader(), FakeDrive()
+    reader.calls = 100   # calls of earlier expiries are not this expiry's
     manifest = archive.archive_expiry(reader, drive, EXPIRY, 'dev2024')
     kinds = [f['kind'] for f in drive.files.values()]
     assert kinds == ['data', 'manifest']
@@ -109,7 +110,7 @@ def test_every_contract_saved_with_day_and_minute_bars_manifest_last():
     # Minute months follow the daily bars, the last one cut at expiry.
     assert ('NSE_FO|1|03-10-2024', '1minute', date(2024, 9, 1), date(2024, 9, 30)) in reader.requests
     assert ('NSE_FO|1|03-10-2024', '1minute', date(2024, 10, 1), EXPIRY) in reader.requests
-    assert manifest['calls'] == reader.calls
+    assert manifest['calls'] == reader.calls - 100 == 8
 
 
 def test_sealed_stage_flags_files_and_summary_has_no_price():
@@ -133,6 +134,7 @@ def test_futures_are_archived_and_parts_split_by_whole_contracts(monkeypatch):
     drive = FakeDrive()
     manifest = archive.archive_expiry(reader, drive, EXPIRY, 'dev2024')
     assert manifest['contracts']['FUT'] == 1
+    assert manifest['empty_contracts'] == 1   # the future traded (daily bar) though no minute bar came back
     tables = parts(drive)
     # Sorted CE 25000 (6 rows), CE 26000 (none), FUT (1), PE (2): the 6-row contract fills part 0 alone.
     assert len(tables) == len(manifest['parts']) == 2
@@ -197,9 +199,9 @@ def test_rerun_reuses_identical_parts_and_detects_a_changed_provider_answer():
 
 def test_stage_split_at_2025_oldest_first():
     """dev2024 ends at 2024-12-31; sealed starts at 2025-01-01; both oldest first."""
-    days = [date(2025, 1, 2), date(2024, 12, 26), date(2024, 10, 3), date(2026, 12, 1)]
-    assert archive.stage_expiries(days, 'dev2024') == [date(2024, 10, 3), date(2024, 12, 26)]
-    assert archive.stage_expiries(days, 'sealed') == [date(2025, 1, 2), date(2026, 12, 1)]
+    days = [date(2025, 1, 2), date(2024, 12, 31), date(2025, 1, 1), date(2024, 10, 3), date(2026, 12, 1)]
+    assert archive.stage_expiries(days, 'dev2024') == [date(2024, 10, 3), date(2024, 12, 31)]
+    assert archive.stage_expiries(days, 'sealed') == [date(2025, 1, 1), date(2025, 1, 2), date(2026, 12, 1)]
     with pytest.raises(HistoryError, match='INVALID_STAGE'):
         archive.stage_expiries(days, 'all')
 
@@ -217,7 +219,7 @@ def test_run_skips_finished_expiries_and_stops_at_the_budget():
     days = [date(2024, 10, 3), date(2024, 10, 10), date(2024, 10, 17), date(2025, 1, 2)]
     drive, lines = FakeDrive(), []
     drive.put('m', b'{}', archive.batch(date(2024, 10, 3), 'manifest'), 'manifest', 'application/json')
-    ticks = iter([0, 0, 999])   # start, before 10 Oct, before 17 Oct (budget spent)
+    ticks = iter([0, 60, 61])   # start, before 10 Oct (exactly the budget: still starts), before 17 Oct (spent)
     result = archive.run(FakeReader(expiries=days), drive, 'dev2024', 1, clock=lambda: next(ticks), emit=lines.append)
     assert result['status'] == 'BUDGET_REACHED' and result['archived_now'] == 1 and result['already_done'] == 1
     assert result['remaining'] == 1 and len(lines) == 1 and json.loads(lines[0])['expiry'] == '2024-10-10'
@@ -235,12 +237,13 @@ def test_pace_keeps_every_window_under_its_cap():
         now[0] += seconds
 
     pace = archive.Pace(clock=lambda: now[0], sleep=sleep, limits=((1, 3), (10, 5)))
-    for _ in range(7):
+    sent = []
+    for _ in range(12):
         pace.wait()
-    sent = list(pace.sent)
+        sent.append(pace.sent[-1])   # the full history: the deque forgets requests older than 10 s
     for span, cap in ((1, 3), (10, 5)):
         assert all(sum(1 for t in sent if s <= t < s + span) <= cap for s in sent)
-    assert slept and sent[-1] >= 10
+    assert slept and sent[-1] >= 20 and sorted(sent) == sent
 
 
 def test_default_limits_stay_under_the_provider_limits():
