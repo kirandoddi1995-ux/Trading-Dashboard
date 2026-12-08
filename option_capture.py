@@ -29,7 +29,7 @@ def policy(underlyings):
                 strikes_each_side=5, max_keys=MAX_KEYS, max_age_seconds=5,
                 max_skew_seconds=2, collection_seconds=60, max_archive_bytes=MAX_BYTES,
                 slot_lateness_seconds=600, mode='RESEARCH_ONLY',
-                provider_zero_rule='proto3_absent_is_zero_iv0_only_at_unit_delta')
+                provider_zero_rule='proto3_zero_greeks_iv0_unsolved_at_signed_unit_delta')
 
 
 def timing_evidence(report, day, slot):
@@ -166,15 +166,19 @@ class SnapshotBuffer:
             self.quotes[key] = quote
             self.raw[key] = dict(currentTs=message.get('currentTs'), feed=message['feeds'][key])
 
-    def option_fields(self, q):
+    def option_fields(self, contract, q):
         """(reasons, notes) for one option quote: IV, OI and the four Greeks.
 
         The V3 feed is proto3: IV and the Greeks are numbers without presence, so a zero is not
-        sent. Inside a received Greeks message an absent Greek therefore IS zero; a missing Greeks
-        message stays missing. An absent IV is zero too, and IV 0 passes only beside delta +-1:
-        the provider's own zero-time-value answer (deep in the money, mostly on expiry day),
-        noted as PROVIDER_ZERO_TIME_VALUE. A supplied invalid value (negative, NaN, text, bool)
-        and a missing OI always count.
+        sent, and inside a received Greeks message an absent Greek IS zero. A missing Greeks
+        message, or one carrying none of delta/gamma/theta/vega (the provider sends `{}` when it
+        has no Greeks), stays missing. An absent IV is zero; IV 0 passes only beside the
+        provider's signed unit delta (+1 for a CE, -1 for a PE; Greeks arrive rounded to 4
+        decimals, so near-unit values are exactly +-1): its fallback when it could not solve IV
+        against its own underlying (seen on expiry day). Noted PROVIDER_IV_UNSOLVED; such rows'
+        IV/Greeks are not research values. A supplied invalid value (negative, NaN, text, bool)
+        and a missing OI (deliberately strict: no presence either, but never 0 on ATM+-5 strikes)
+        always count.
         """
         def number(value, absent):
             """A finite float; `absent` for None; None for bool, text or non-finite."""
@@ -187,16 +191,19 @@ class SnapshotBuffer:
             except (TypeError, ValueError):
                 return None
             return value if math.isfinite(value) else None
+        names = ('delta', 'gamma', 'theta', 'vega')
         greeks = q.get('greeks') if isinstance(q.get('greeks'), dict) else None
-        values = {f: number(greeks.get(f), 0.0) if greeks is not None else None
-                  for f in ('delta', 'gamma', 'theta', 'vega')}
+        if greeks is not None and not any(f in greeks for f in names):
+            greeks = None
+        values = {f: number(greeks.get(f), 0.0) if greeks is not None else None for f in names}
         reasons, notes = [], []
         iv = number(q.get('iv'), 0.0)
+        unit = {'CE': 1.0, 'PE': -1.0}.get(contract.get('instrument_type'))
         if iv is None or iv < 0:
             reasons.append('MISSING_IV')
         elif iv == 0:
-            if values['delta'] is not None and abs(values['delta']) == 1:
-                notes.append('PROVIDER_ZERO_TIME_VALUE')
+            if unit is not None and values['delta'] == unit:
+                notes.append('PROVIDER_IV_UNSOLVED')
             else:
                 reasons.append('MISSING_IV')
         oi = number(q.get('oi'), None)
@@ -245,7 +252,7 @@ class SnapshotBuffer:
                 reasons.append('CROSSED_BOOK')
             notes = []
             if contract['role'] == 'OPTION':
-                missing, notes = self.option_fields(q)
+                missing, notes = self.option_fields(contract, q)
                 reasons += missing
             rows.append(dict(instrument_key=key, underlying=contract['underlying_key'], role=contract['role'],
                 source_at=source.isoformat() if source else None,

@@ -39,22 +39,29 @@ values are never rewritten). For the completeness check, see "Proto3 zeros" belo
 Partial updates replace rather than merge fields, preventing fresh timestamps on
 old books. Partial/stale/crossed/incomplete samples and interrupted streams remain
 research records with reasons and a failing job, never fabricated completed chains.
-Proto3 zeros (policy `provider_zero_rule = proto3_absent_is_zero_iv0_only_at_unit_delta`,
-8 Dec 2026). In the V3 proto, `iv` and the Greeks are doubles without presence: a zero is
-never sent, so "absent" and "0" are the same value by the schema. The check therefore reads
-an absent Greek inside a received `optionGreeks` message as 0 and an absent IV as 0; a
-missing `optionGreeks` message is still missing (that submessage has presence). IV 0 passes
-only beside delta +-1, the provider's own zero-time-value answer (deep in the money,
-mostly on expiry day): the row gets `notes = ["PROVIDER_ZERO_TIME_VALUE"]`. IV 0 with any
-other delta, a supplied invalid value (negative, NaN, text, bool) and a missing OI still
-fail the slot. Found on 8 Dec 2026: the 11:45 (26250/26300/26350 PE) and 15:00
-(25700-25900 CE) expiry-day snapshots came as IV absent + `{delta: +-1, rho}` and were
-PARTIAL and DELAYED (waited the full 60 s for completeness that could not come); replayed
-under this rule both files are complete, with the next expiry's 22 options untouched (all
-with IV and full Greeks). The rule is in the hashed policy, so files made before it keep
-their own policy hash and sample ids, and the audit/resume of the current policy cannot see
-them: merge such a policy change after a day's 17:00 audit and before the next 10:10
-dispatch.
+Proto3 zeros (policy `provider_zero_rule =
+proto3_zero_greeks_iv0_unsolved_at_signed_unit_delta`, 8 Dec 2026). In the V3 proto, `iv`,
+`oi` and the Greeks are doubles without presence: a zero is never sent, so "absent" and "0"
+are the same value by the schema; `optionGreeks` itself has presence. The check reads an
+absent Greek inside a received `optionGreeks` message as 0. A missing message, or one with
+none of delta/gamma/theta/vega (the provider sends `{}` for futures), is still missing. An
+absent IV is 0, and IV 0 passes only beside the signed unit delta (+1 CE, -1 PE; Greeks
+arrive rounded to 4 decimals): the provider's fallback when it could not solve IV against
+its own underlying. Such rows get `notes = ["PROVIDER_IV_UNSOLVED"]` and their IV/Greeks are
+NOT research values (true delta can be ~0.9; prices were 9-17 points below and up to 2.4
+above index-spot intrinsic): research must exclude them from IV/Greek work and may
+recompute from prices. IV 0 with any other delta, a supplied invalid value (negative, NaN,
+text, bool) and a missing OI (deliberately strict: never 0 on ATM+-5 strikes) still fail.
+File contract: in such CAPTURED files `iv_raw` can be null and `greeks_raw` can lack keys;
+`notes` lives only in `_row_json` (adding a column would need a VERSION bump, because
+`verify()` rebuilds the columns). Found on 8 Dec 2026: the 11:45 (26250/26300/26350 PE)
+and 15:00 (25700-25900 CE) expiry-day snapshots came as IV absent + `{delta: +-1, rho}` and
+were PARTIAL and DELAYED (waited the full 60 s for completeness that could not come);
+replayed under this rule both files are complete, with the next expiry's 22 options
+untouched (all with IV and full Greeks). The rule is in the hashed policy, so files made
+before it keep their own policy hash and sample ids, and the audit/resume of the current
+policy cannot see them: merge such a policy change after a day's 17:00 audit and before
+the next 10:10 dispatch.
 Every new file/manifest carries `scheduled_at`, `capture_delay_seconds`,
 `timing_quality` and `same_time_comparison_eligible`. Only complete captures within
 60 seconds of the target, including retained provider packet times, have the last
