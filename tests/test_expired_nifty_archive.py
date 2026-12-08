@@ -85,6 +85,11 @@ class FakeDrive:
         changed = self.tamper and self.tamper in self.files[file_id]['name']
         return self.files[file_id]['data'] + (b'x' if changed else b'')
 
+    def metadata(self, file_id):
+        """Drive's own sha256 and trashed flag (a missing file has neither)."""
+        f = self.files.get(file_id)
+        return {} if f is None else {'sha256Checksum': digest(f['data']), 'trashed': f.get('trashed', False)}
+
 
 @pytest.fixture(autouse=True)
 def fake_lookup(monkeypatch):
@@ -270,7 +275,7 @@ OCTOBER = [date(2024, 10, 3), date(2024, 10, 10), date(2024, 10, 17), date(2025,
 def test_run_skips_finished_expiries_and_stops_at_the_budget():
     """Finished expiries are skipped; no new expiry starts after the budget; output has no price."""
     drive, lines, now = FakeDrive(), [], [0]
-    drive.put('m', b'{}', archive.batch(date(2024, 10, 3), 'manifest'), 'manifest', 'application/json')
+    archive.archive_expiry(DayReader(), drive, date(2024, 10, 3), 'dev2024')   # 3 Oct finished on an earlier night
 
     def emit(line):
         lines.append(line)
@@ -447,8 +452,10 @@ def test_default_limits_stay_under_the_provider_limits():
 
 
 class Response:
-    def __init__(self, body):
-        self.raw, self.status_code = json.dumps(body).encode(), 200
+    """A provider HTTP answer with a JSON body."""
+
+    def __init__(self, body, status=200):
+        self.raw, self.status_code = json.dumps(body).encode(), status
 
     def __enter__(self):
         return self
@@ -618,3 +625,111 @@ def test_exit_status_stays_red_while_an_expiry_is_failed_or_held(monkeypatch, ca
     monkeypatch.setattr(archive, 'ArchiveReader', lambda token, session, pace: FakeReader())
     env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'sealed', 'ARCHIVE_MINUTES': '5'}
     assert archive.main(env) == code
+
+
+@pytest.mark.parametrize('damage', ['manifest_bytes', 'part_trashed', 'part_missing', 'part_changed', 'wrong_stage'])
+def test_a_manifest_that_does_not_check_out_is_reported_every_run_not_counted_done(damage):
+    """Done means a manifest whose files Drive still holds with the recorded sha256; otherwise MANIFEST_UNVERIFIED,
+    every run, retry_failed included, and the expiry is not re-fetched."""
+    drive = FakeDrive()
+    archive.archive_expiry(DayReader(), drive, date(2024, 10, 3), 'dev2024')
+    manifest_id = next(i for i, f in drive.files.items() if f['kind'] == 'manifest')
+    part_id = json.loads(drive.files[manifest_id]['data'])['parts'][0]['drive_file_id']
+    if damage == 'manifest_bytes':
+        drive.files[manifest_id]['data'] = b'{"truncated'
+    elif damage == 'part_trashed':
+        drive.files[part_id]['trashed'] = True
+    elif damage == 'part_missing':
+        del drive.files[part_id]
+    elif damage == 'part_changed':
+        drive.files[part_id]['data'] += b'x'
+    else:
+        drive.files[manifest_id]['data'] = drive.files[manifest_id]['data'].replace(b'"dev2024"', b'"sealed"')
+    for retry in (False, True):
+        reader, lines = DayReader(expiries=OCTOBER[:1]), []
+        result = archive.run(reader, drive, 'dev2024', 60, clock=lambda: 0, emit=lines.append, wall=NIGHT,
+                             retry_failed=retry)
+        assert result['failed'] == [{'expiry': '2024-10-03', 'code': 'MANIFEST_UNVERIFIED'}]
+        assert result['status'] == 'STAGE_INCOMPLETE' and reader.calls == 1   # nothing re-fetched
+
+
+def test_a_checked_manifest_counts_as_done():
+    """An intact archive is skipped without a single provider call beyond the expiry list."""
+    drive = FakeDrive()
+    archive.archive_expiry(DayReader(), drive, date(2024, 10, 3), 'dev2024')
+    reader = DayReader(expiries=OCTOBER[:1])
+    result = archive.run(reader, drive, 'dev2024', 60, clock=lambda: 0, emit=print, wall=NIGHT)
+    assert result['status'] == 'STAGE_COMPLETE' and result['already_done'] == 1 and reader.calls == 1
+
+
+class Answer:
+    """One HTTP answer with a status code that records closing."""
+
+    def __init__(self, status):
+        self.status_code, self.closed = status, False
+
+    def close(self):
+        self.closed = True
+
+
+def test_every_send_is_paced_and_counted_and_a_429_is_waited_out(monkeypatch):
+    """Retries are sends too; a 429 waits a minute and sends again, up to one provider window, then gives up."""
+    waits, slept = [], []
+    pace = type('P', (), {'wait': lambda self: waits.append(1)})()
+    sent = [Answer(429), Answer(429), Answer(200)]
+    answers = iter(sent)
+    session = type('S', (), {'get': lambda self, url, **k: next(answers)})()
+    paced = archive.PacedSession(session, pace, sleep=slept.append)
+    assert paced.get('u').status_code == 200
+    assert paced.calls == len(waits) == 3 and slept == [60, 60]
+    assert [a.closed for a in sent] == [True, True, False]   # refused answers are released
+    monkeypatch.setattr(archive, 'RATE_WAIT_SECONDS', 120)
+    always = archive.PacedSession(type('S', (), {'get': lambda self, url, **k: Answer(429)})(), pace, sleep=slept.append)
+    assert always.get('u').status_code == 429 and always.calls == 3   # 0 s, 60 s, 120 s: then the base reader decides
+
+
+def test_reader_counts_the_base_readers_retries():
+    """A 500 then a 200: two sends, two pace waits, two calls in the manifest's count."""
+    waits = []
+    pace = type('P', (), {'wait': lambda self: waits.append(1)})()
+    body = {'status': 'success', 'data': {'candles': [bar('2024-10-03T09:15:00+05:30')]}}
+    replies = iter([Response(body, 500), Response(body)])
+    session = type('S', (), {'get': lambda self, url, **k: next(replies)})()
+    reader = archive.ArchiveReader('token', session, pace, sleep=lambda s: None)
+    assert len(reader.candles('NSE_FO|1|03-10-2024', '1minute', EXPIRY, EXPIRY)) == 1
+    assert reader.calls == len(waits) == 2
+
+
+def test_a_futures_list_error_keeps_the_options_and_names_the_code():
+    """A weekly expiry whose future request fails still archives its options; the code is in the manifest."""
+    reader = FakeReader()
+    plain = reader.contracts
+
+    def contracts(kind, expiry):
+        """The future list answers with a provider rejection."""
+        if kind == 'future':
+            raise HistoryError('PROVIDER_REJECTED_CHECK_ENTITLEMENT_OR_HISTORY')
+        return plain(kind, expiry)
+
+    reader.contracts = contracts
+    manifest = archive.archive_expiry(reader, FakeDrive(), EXPIRY, 'dev2024')
+    assert manifest['contracts'] == {'CE': 2, 'PE': 1, 'FUT': 0}
+    assert manifest['futures_error'] == 'PROVIDER_REJECTED_CHECK_ENTITLEMENT_OR_HISTORY'
+    assert archive.archive_expiry(FakeReader(), FakeDrive(), EXPIRY, 'dev2024')['futures_error'] is None
+
+
+def test_a_fatal_error_on_the_futures_list_still_stops():
+    """Auth or transport failures on the future list are not 'no future'."""
+    reader = FakeReader()
+
+    plain = reader.contracts
+
+    def contracts(kind, expiry):
+        """Only the future list fails, with an auth error; the option list would answer."""
+        if kind == 'future':
+            raise HistoryError('AUTH_OR_PLUS_ENTITLEMENT_REQUIRED')
+        return plain(kind, expiry)
+
+    reader.contracts = contracts
+    with pytest.raises(HistoryError, match='AUTH'):
+        archive.archive_expiry(reader, FakeDrive(), EXPIRY, 'dev2024')

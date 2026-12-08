@@ -39,6 +39,7 @@ LOOKBACK_DAYS = 366
 ROWS_PER_PART = 1_000_000
 # Under the provider's Standard API limits (50/s, 500/min, 2000/30 min), with margin for retries.
 LIMITS = ((1, 45), (60, 450), (1800, 1900))
+RATE_WAIT_SECONDS = 1800   # a 429 is waited out for up to one provider window
 STAGES = ('dev2024', 'sealed')
 COLUMNS = ['expiry', 'instrument_key', 'instrument_type', 'strike', 'interval',
            'ts', 'open', 'high', 'low', 'close', 'volume', 'oi']
@@ -84,17 +85,38 @@ class Pace:
             self.sleep(delay)
 
 
+class PacedSession:
+    """Wraps the HTTP session so EVERY send, the base reader's retries included, waits on the pace and is counted.
+    A 429 (the provider's per-user limit, which also counts an earlier run's or option capture's calls) waits a
+    minute and sends again, for up to RATE_WAIT_SECONDS, before the base reader sees it."""
+
+    def __init__(self, session, pace, sleep=time.sleep):
+        self.session, self.pace, self.sleep, self.calls = session, pace, sleep, 0
+
+    def get(self, url, **kwargs):
+        """One paced send; 429 answers are retried after a minute until the provider's 30-minute window clears."""
+        waited = 0
+        while True:
+            self.pace.wait()
+            self.calls += 1
+            response = self.session.get(url, **kwargs)
+            if response.status_code != 429 or waited >= RATE_WAIT_SECONDS:
+                return response
+            response.close()
+            self.sleep(60)
+            waited += 60
+
+
 class ArchiveReader(ProbeReader):
-    """The probe's identity-checked reader, paced, with validated candle downloads."""
+    """The probe's identity-checked reader over a PacedSession, with validated candle downloads."""
 
     def __init__(self, token, session, pace, sleep=time.sleep):
-        super().__init__(token, session, sleep)
-        self.pace, self.calls = pace, 0
+        super().__init__(token, PacedSession(session, pace, sleep), sleep)
 
-    def _get(self, path, params=None):
-        self.pace.wait()
-        self.calls += 1
-        return super()._get(path, params)
+    @property
+    def calls(self):
+        """Every HTTP send so far, retries included."""
+        return self.session.calls
 
     def candles(self, key, interval, start, end):
         """Candles of one expired key, checked for shape, positive OHLC, dates in range and no duplicates."""
@@ -184,7 +206,15 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
     """Fetch, store and verify one expiry; returns the manifest (counts and times, never prices).
     `over()` is checked before each contract: BudgetReached stops cleanly, parts so far are reused next run."""
     calls_before = reader.calls
-    contracts = reader.contracts('option', expiry) + reader.contracts('future', expiry)
+    try:
+        futures, futures_error = reader.contracts('future', expiry), None
+    except HistoryError as error:
+        # A weekly expiry has no future; the provider may say so with an error. Options still count;
+        # the code stays visible in the manifest (and FUT 0) in case a monthly future was lost.
+        if str(error).startswith(FATAL):
+            raise
+        futures, futures_error = [], str(error)
+    contracts = reader.contracts('option', expiry) + futures
     keys = [c['instrument_key'] for c in contracts]
     if not contracts or len(set(keys)) != len(keys):
         raise HistoryError('CONTRACTS_EMPTY_OR_DUPLICATED')
@@ -260,7 +290,7 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
         format=VERSION, underlying=KEY, expiry=str(expiry), stage=stage, sealed=stage == 'sealed',
         open_rule='PRE_REGISTERED_STUDY_ONLY' if stage == 'sealed' else 'DEVELOPMENT_DATA',
         prices_printed=False, intervals=['day', '1minute'], lookback_days=LOOKBACK_DAYS,
-        timestamps='PROVIDER_RAW_BAR_START', contracts=count, contracts_file=contracts_file,
+        timestamps='PROVIDER_RAW_BAR_START', contracts=count, futures_error=futures_error, contracts_file=contracts_file,
         code_version=os.environ.get('GITHUB_SHA', 'local'), calls=reader.calls - calls_before, parts=parts,
         **{k: v for k, v in stats.items() if k not in ('earliest', 'latest')},
         earliest_minute_ist=hhmm(stats['earliest']), latest_minute_ist=hhmm(stats['latest']))
@@ -275,8 +305,29 @@ def summary(manifest):
     """One progress line: counts and bar times of one expiry."""
     return {k: manifest[k] for k in ('expiry', 'stage', 'contracts', 'empty_contracts', 'day_rows', 'minute_rows',
                                      'months', 'outside_session', 'earliest_minute_ist', 'latest_minute_ist',
-                                     'most_per_day', 'expiry_day_bars', 'expiry_day_minute_gaps', 'calls')} | {
+                                     'most_per_day', 'expiry_day_bars', 'expiry_day_minute_gaps', 'futures_error',
+                                     'calls')} | {
         'parts': len(manifest['parts']), 'bytes': sum(p['bytes'] for p in manifest['parts'])}
+
+
+def finished(drive, expiry, stage):
+    """True when the expiry's manifest exists AND checks out: its own bytes parse as this expiry's manifest, and
+    every file it names is on Drive, not trashed, with the recorded sha256 (Drive's checksum, no download).
+    A manifest that exists but does not check out raises MANIFEST_UNVERIFIED, so the gap stays visible."""
+    manifest_id = lookup(drive, batch(expiry, 'manifest'), 'manifest')
+    if not manifest_id:
+        return False
+    try:
+        manifest = json.loads(drive.download(manifest_id))
+        files = [manifest['contracts_file'], *manifest['parts']]
+        ok = (manifest['format'] == VERSION and manifest['expiry'] == str(expiry) and manifest['stage'] == stage
+              and all(drive.metadata(f['drive_file_id']).get('sha256Checksum') == f['sha256']
+                      and not drive.metadata(f['drive_file_id']).get('trashed') for f in files))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        ok = False
+    if not ok:
+        raise ArchiveError('MANIFEST_UNVERIFIED')
+    return True
 
 
 def mark_failed(drive, expiry, stage, code):
@@ -305,7 +356,13 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=No
         return clock() > deadline or reserved(wall())
 
     for expiry in todo:
-        if lookup(drive, batch(expiry, 'manifest'), 'manifest'):   # option capture's batch lookup
+        try:
+            done_before = finished(drive, expiry, stage)
+        except ArchiveError as error:   # MANIFEST_UNVERIFIED: reported every run until someone repairs it
+            failed.append(dict(expiry=str(expiry), code=str(error)))
+            emit(json.dumps(dict(expiry=str(expiry), status='EXPIRY_FAILED', code=str(error))))
+            continue
+        if done_before:
             skipped += 1
             continue
         if not retry_failed and lookup(drive, batch(expiry, 'failed'), 'manifest'):
