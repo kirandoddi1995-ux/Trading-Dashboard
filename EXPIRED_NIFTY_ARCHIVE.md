@@ -22,12 +22,16 @@ Both stages print counts and bar times only (contracts, rows, months, calls, bar
 09:15-15:29 IST, earliest/latest bar minute, most bars on one day), never a price.
 
 ## Files
+- `...-<expiry>-contracts.parquet`: every contract's full provider record (key, type, strike, lot size,
+  tick size...). It is a data file, not manifest text, because strikes show where NIFTY traded.
 - `dev-` or `sealed-expired-nifty-<expiry>-partNNN.parquet`: columns `expiry, instrument_key,
   instrument_type, strike, interval (day|1minute), ts (provider bar start, raw), open, high, low,
-  close, volume, oi`. A contract is never split across parts (about 1,000,000 rows per part).
+  close, volume, oi`. A contract is never split across parts (about 1,000,000 rows per part). Written
+  without column min/max statistics, so no Parquet footer reveals a sealed price.
 - `...-<expiry>.manifest.json`: written last, after every part was downloaded back and matched its
-  sha256. A manifest means the expiry is done; reruns skip it. The manifest has no clock, so the same
-  provider answer gives the same bytes. A changed provider answer for an unfinished expiry stops the
+  sha256. A manifest means the expiry is done; reruns skip it. It holds counts, bar times, file
+  checksums and the commit (`code_version`), never a price or a strike. An expiry whose every contract
+  came back empty is refused (`NO_DATA_FOR_EXPIRY`), never marked done. A changed provider answer for an unfinished expiry stops the
   run with `DRIVE_COPY_DIFFERS_REVIEW_REQUIRED`.
 
 ## Running
@@ -40,6 +44,12 @@ Both stages print counts and bar times only (contracts, rows, months, calls, bar
 Rate: under the provider's Standard API limits (45/s, 450/min, 1,900 per 30 min). One run at a time.
 Errors print a fixed code; a failed candle call names its shape (`..._ON_DAY_RANGE`,
 `..._ON_1MINUTE_MONTH`).
+
+Limits of dev2024: 13 weeks around SEBI's Nov 2024 weekly-expiry change. It proves the pipeline; it is
+too short and too unusual to tune a strategy on.
+
+Not stored here (next step if a study needs it): NIFTY 50 spot and India VIX bars over the same window,
+under the same dev2024 / sealed split.
 
 Shortcut: long-dated contracts lose trading older than 366 days before expiry; widen `LOOKBACK_DAYS`
 if a study needs it.

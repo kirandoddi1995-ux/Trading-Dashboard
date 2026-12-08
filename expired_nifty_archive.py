@@ -27,6 +27,8 @@ import requests
 from download_nifty_history import HistoryError, candles
 from drive_archive import MAX_BYTES, ArchiveError, DriveArchive, credentials, digest, exact_json
 from expired_archive_probe import ProbeReader
+from option_capture import CaptureError
+from option_capture_archive import lookup
 from nifty_futures_history import KEY
 
 VERSION = 'expired-nifty-archive-v1'
@@ -136,7 +138,8 @@ def minute_stats(rows):
 def parquet(part):
     """Zstd Parquet bytes of one part, round-trip checked and within the Drive transport limit."""
     buffer = io.BytesIO()
-    part.to_parquet(buffer, index=False, compression='zstd')
+    # No column min/max statistics: a footer must not reveal sealed prices to any metadata tool.
+    part.to_parquet(buffer, index=False, compression='zstd', write_statistics=False)
     data = buffer.getvalue()
     if not pd.read_parquet(io.BytesIO(data)).equals(part):
         raise ArchiveError('PARQUET_ROUNDTRIP_FAILED')
@@ -177,11 +180,21 @@ def archive_expiry(reader, drive, expiry, stage):
             return
         part = pd.concat(pending, ignore_index=True)
         data, index = parquet(part), len(parts)
-        name = f'{"sealed" if stage == "sealed" else "dev"}-expired-nifty-{expiry}-part{index:03d}.parquet'
+        name = f'{prefix}-expired-nifty-{expiry}-part{index:03d}.parquet'
         file_id = upload(drive, name, data, batch(expiry, f'part{index}'), 'data', 'application/vnd.apache.parquet')
         parts.append(dict(name=name, drive_file_id=file_id, sha256=digest(data), rows=len(part), bytes=len(data)))
         pending, pending_rows = [], 0
 
+    prefix = 'sealed' if stage == 'sealed' else 'dev'
+    # Strikes show where NIFTY traded, so the contract list is a sealed data file, not manifest text.
+    listing = pd.DataFrame(dict(
+        instrument_key=[c['instrument_key'] for c in contracts], instrument_type=[c['instrument_type'] for c in contracts],
+        provider_contract=[json.dumps(c, sort_keys=True) for c in contracts]))
+    data = parquet(listing)
+    contracts_file = dict(name=f'{prefix}-expired-nifty-{expiry}-contracts.parquet', sha256=digest(data),
+                          rows=len(listing), bytes=len(data),
+                          drive_file_id=upload(drive, f'{prefix}-expired-nifty-{expiry}-contracts.parquet', data,
+                                               batch(expiry, 'contracts'), 'data', 'application/vnd.apache.parquet'))
     for contract in contracts:
         key = contract['instrument_key']
         daily = fetch(reader, key, 'day', expiry - timedelta(days=LOOKBACK_DAYS), expiry)
@@ -204,21 +217,22 @@ def archive_expiry(reader, drive, expiry, stage):
         pending += [frame(contract, expiry, interval, rows_) for interval, rows_ in (('day', daily), ('1minute', minute))
                     if rows_]
         pending_rows += rows
+    if not stats['day_rows']:
+        # A real expiry always traded; an all-empty answer (like a wrong interval) must not seal an empty expiry.
+        raise HistoryError('NO_DATA_FOR_EXPIRY')
     flush()
     count = {t: sum(c['instrument_type'] == t for c in contracts) for t in ('CE', 'PE', 'FUT')}
     manifest = dict(
         format=VERSION, underlying=KEY, expiry=str(expiry), stage=stage, sealed=stage == 'sealed',
         open_rule='PRE_REGISTERED_STUDY_ONLY' if stage == 'sealed' else 'DEVELOPMENT_DATA',
         prices_printed=False, intervals=['day', '1minute'], lookback_days=LOOKBACK_DAYS,
-        timestamps='PROVIDER_RAW_BAR_START', contracts=count,
-        contract_list=[[c['instrument_key'], c['instrument_type'], c.get('strike_price'), c.get('lot_size')]
-                       for c in contracts],
-        calls=reader.calls - calls_before, parts=parts,
+        timestamps='PROVIDER_RAW_BAR_START', contracts=count, contracts_file=contracts_file,
+        code_version=os.environ.get('GITHUB_SHA', 'local'), calls=reader.calls - calls_before, parts=parts,
         **{k: v for k, v in stats.items() if k not in ('earliest', 'latest')},
         earliest_minute_ist=hhmm(stats['earliest']), latest_minute_ist=hhmm(stats['latest']))
     # No clock in the manifest: the same provider answer gives the same bytes, so a rerun is a no-op.
     data = exact_json(manifest).encode()
-    manifest_id = upload(drive, f'{"sealed" if stage == "sealed" else "dev"}-expired-nifty-{expiry}.manifest.json',
+    manifest_id = upload(drive, f'{prefix}-expired-nifty-{expiry}.manifest.json',
                          data, batch(expiry, 'manifest'), 'manifest', 'application/json')
     return {**manifest, 'drive_manifest_id': manifest_id}
 
@@ -236,7 +250,7 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print):
     started, done, skipped = clock(), 0, 0
     todo = stage_expiries(reader.expiries(), stage)
     for expiry in todo:
-        if drive.find(batch(expiry, 'manifest'), 'manifest'):
+        if lookup(drive, batch(expiry, 'manifest'), 'manifest'):   # option capture's batch lookup
             skipped += 1
             continue
         if clock() - started > minutes * 60:
@@ -278,7 +292,7 @@ def main(env=None):
             reader = ArchiveReader(env.get('UPSTOX_ANALYTICS_TOKEN', ''), session, Pace())
             print(json.dumps(run(reader, drive, stage, minutes)))
         return 0
-    except (HistoryError, ArchiveError) as error:
+    except (HistoryError, ArchiveError, CaptureError) as error:
         print(json.dumps({'status': 'BLOCKED', 'code': str(error)}))
         return 1
     except Exception as error:  # never a traceback that could echo response text or a value

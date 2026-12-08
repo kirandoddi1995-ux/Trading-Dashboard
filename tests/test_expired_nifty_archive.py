@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 import pandas as pd
+import pyarrow.parquet as pq
 import pytest
 
 import expired_nifty_archive as archive
@@ -83,9 +84,16 @@ class FakeDrive:
         return self.files[file_id]['data'] + (b'x' if self.tamper else b'')
 
 
+@pytest.fixture(autouse=True)
+def fake_lookup(monkeypatch):
+    """run() asks Drive through option capture's lookup; route it to the fake's find."""
+    monkeypatch.setattr(archive, 'lookup', lambda drive, batch_id, kind: drive.find(batch_id, kind))
+
+
 def parts(drive):
-    """The stored data parts as DataFrames."""
-    return [pd.read_parquet(io.BytesIO(f['data'])) for f in drive.files.values() if f['kind'] == 'data']
+    """The stored candle parts as DataFrames (the contract list file excluded)."""
+    return [pd.read_parquet(io.BytesIO(f['data'])) for f in drive.files.values()
+            if f['kind'] == 'data' and not f['name'].endswith('-contracts.parquet')]
 
 
 def test_every_contract_saved_with_day_and_minute_bars_manifest_last():
@@ -93,8 +101,9 @@ def test_every_contract_saved_with_day_and_minute_bars_manifest_last():
     reader, drive = FakeReader(), FakeDrive()
     reader.calls = 100   # calls of earlier expiries are not this expiry's
     manifest = archive.archive_expiry(reader, drive, EXPIRY, 'dev2024')
-    kinds = [f['kind'] for f in drive.files.values()]
-    assert kinds == ['data', 'manifest']
+    names = [f['name'] for f in drive.files.values()]
+    assert names == ['dev-expired-nifty-2024-10-03-contracts.parquet', 'dev-expired-nifty-2024-10-03-part000.parquet',
+                     'dev-expired-nifty-2024-10-03.manifest.json']   # manifest last
     table = parts(drive)[0]
     assert list(table.columns) == archive.COLUMNS
     assert len(table) == 3 + 5 and set(table.interval) == {'day', '1minute'}
@@ -103,7 +112,10 @@ def test_every_contract_saved_with_day_and_minute_bars_manifest_last():
     assert manifest['outside_session'] == 1 and manifest['earliest_minute_ist'] == '09:08'
     assert manifest['latest_minute_ist'] == '15:29' and manifest['most_per_day'] == 2
     assert manifest['sealed'] is False and manifest['open_rule'] == 'DEVELOPMENT_DATA'
-    assert manifest['parts'][0]['sha256'] == digest(next(iter(drive.files.values()))['data'])
+    assert manifest['parts'][0]['sha256'] == digest(list(drive.files.values())[1]['data'])
+    listing = pd.read_parquet(io.BytesIO(list(drive.files.values())[0]['data']))
+    assert manifest['contracts_file']['rows'] == len(listing) == 3
+    assert json.loads(listing.provider_contract[0])['lot_size'] == 75   # full provider metadata kept
     # The no-trade contract costs one daily call and no minute call.
     assert [r for r in reader.requests if r[0] == 'NSE_FO|3|03-10-2024'] == [
         ('NSE_FO|3|03-10-2024', 'day', date(2023, 10, 3), EXPIRY)]
@@ -123,6 +135,12 @@ def test_sealed_stage_flags_files_and_summary_has_no_price():
     assert str(PRICE) not in line and str(PRICE + 1) not in line and str(PRICE - 1) not in line
     manifest_bytes = next(f['data'] for f in drive.files.values() if f['kind'] == 'manifest')
     assert str(PRICE).encode() not in manifest_bytes
+    assert b'25000' not in manifest_bytes and b'26000' not in manifest_bytes   # strikes show where NIFTY traded
+    for f in drive.files.values():
+        if f['kind'] == 'data':   # no footer min/max statistics that would reveal sealed prices
+            meta = pq.ParquetFile(io.BytesIO(f['data'])).metadata
+            assert all(meta.row_group(g).column(c).statistics is None
+                       for g in range(meta.num_row_groups) for c in range(meta.num_columns))
 
 
 def test_futures_are_archived_and_parts_split_by_whole_contracts(monkeypatch):
@@ -145,12 +163,12 @@ def test_futures_are_archived_and_parts_split_by_whole_contracts(monkeypatch):
     assert pd.isna(tables[1][tables[1].instrument_type == 'FUT'].strike).all()
 
 
-def test_expiry_without_any_trade_still_gets_a_manifest():
-    """No bars at all: a manifest and no part, so the expiry counts as done."""
+def test_expiry_without_any_bar_is_never_marked_done():
+    """An all-empty answer (as a wrong interval gave) stops without a manifest, so a rerun tries again."""
     drive = FakeDrive()
-    manifest = archive.archive_expiry(FakeReader(daily={}, minute={}), drive, EXPIRY, 'dev2024')
-    assert manifest['parts'] == [] and manifest['empty_contracts'] == 3
-    assert [f['kind'] for f in drive.files.values()] == ['manifest']
+    with pytest.raises(HistoryError, match='NO_DATA_FOR_EXPIRY'):
+        archive.archive_expiry(FakeReader(daily={}, minute={}), drive, EXPIRY, 'dev2024')
+    assert 'manifest' not in [f['kind'] for f in drive.files.values()]
 
 
 @pytest.mark.parametrize('contracts', [[], [contract('1', 'CE', 1), contract('1', 'CE', 1)]])
@@ -189,7 +207,7 @@ def test_rerun_reuses_identical_parts_and_detects_a_changed_provider_answer():
     drive = FakeDrive()
     archive.archive_expiry(FakeReader(), drive, EXPIRY, 'dev2024')
     archive.archive_expiry(FakeReader(), drive, EXPIRY, 'dev2024')
-    assert len(drive.files) == 2
+    assert len(drive.files) == 3
     drive.files = {i: f for i, f in drive.files.items() if f['kind'] == 'data'}   # crash before the manifest
     changed = FakeReader()
     changed.daily['NSE_FO|2|03-10-2024'] = [bar('2024-10-01T00:00:00+05:30', 99.0)]
@@ -367,3 +385,20 @@ def test_part_over_the_drive_limit_stops(monkeypatch):
     with pytest.raises(ArchiveError, match='PART_TOO_LARGE'):
         archive.archive_expiry(FakeReader(), drive, EXPIRY, 'dev2024')
     assert drive.files == {}
+
+
+def test_manifest_records_the_code_version(monkeypatch):
+    """The manifest names the commit that wrote it (local outside Actions)."""
+    monkeypatch.setenv('GITHUB_SHA', 'abc123')
+    assert archive.archive_expiry(FakeReader(), FakeDrive(), EXPIRY, 'dev2024')['code_version'] == 'abc123'
+    monkeypatch.delenv('GITHUB_SHA')
+    assert archive.archive_expiry(FakeReader(), FakeDrive(), EXPIRY, 'dev2024')['code_version'] == 'local'
+
+
+def test_part_closed_by_a_no_trade_contract_leaves_nothing_pending(monkeypatch):
+    """A big contract, then only no-trade contracts: the last part is the big one, no empty part."""
+    monkeypatch.setattr(archive, 'ROWS_PER_PART', 3)
+    drive = FakeDrive()
+    reader = FakeReader(contracts=[contract('1', 'CE', 25000), contract('3', 'CE', 26000)])
+    manifest = archive.archive_expiry(reader, drive, EXPIRY, 'dev2024')
+    assert [p['rows'] for p in manifest['parts']] == [6]
