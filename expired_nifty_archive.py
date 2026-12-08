@@ -280,10 +280,12 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=No
     todo = stage_expiries(reader.expiries(), stage, wall().astimezone(IST).date())
 
     def result(status):
+        """The run's final line: counts only."""
         return dict(status=status, stage=stage, expiries=len(todo), archived_now=done, already_done=skipped,
                     failed=failed, calls=reader.calls, prices_printed=False)
 
     def over():
+        """Time is up, or weekday market hours have begun."""
         return clock() > deadline or reserved(wall())
 
     for expiry in todo:
