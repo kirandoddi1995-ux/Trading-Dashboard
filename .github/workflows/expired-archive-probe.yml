@@ -1,0 +1,34 @@
+name: Expired NIFTY data probe (counts only)
+# Step 1 of the sealed expired-data archive: how deep Upstox Plus expired NIFTY data goes.
+# Prints dates and counts only (2025/2026 is the frozen F&O holdout: no prices, no files).
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_probe:
+        description: Run the count-only probe (read-only Upstox calls, nothing stored)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: expired-archive-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    # Only reviewed code on main may receive the token.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - name: Count-only probe (no orders, no database, no files)
+        env:
+          PROBE_CONFIRMED: ${{ inputs.confirm_probe == true && 'true' || 'false' }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python expired_archive_probe.py
