@@ -19,6 +19,7 @@ class CaptureError(ValueError):
 
 
 def policy(underlyings):
+    """The hashed research policy: universe (1-3 NSE keys), selection, freshness, timing and IV rule."""
     if (not isinstance(underlyings, list) or not 1 <= len(underlyings) <= 3
             or any(not isinstance(k, str) or not (k == 'NSE_INDEX|Nifty 50' or
                    (k.startswith('NSE_EQ|') and k[7:].isalnum())) for k in underlyings)
@@ -27,7 +28,8 @@ def policy(underlyings):
     return dict(version=VERSION, underlyings=sorted(underlyings), expiries=2,
                 strikes_each_side=5, max_keys=MAX_KEYS, max_age_seconds=5,
                 max_skew_seconds=2, collection_seconds=60, max_archive_bytes=MAX_BYTES,
-                slot_lateness_seconds=600, mode='RESEARCH_ONLY')
+                slot_lateness_seconds=600, mode='RESEARCH_ONLY',
+                provider_zero_rule='proto3_zero_greeks_iv0_unsolved_at_signed_unit_delta')
 
 
 def timing_evidence(report, day, slot):
@@ -164,7 +166,58 @@ class SnapshotBuffer:
             self.quotes[key] = quote
             self.raw[key] = dict(currentTs=message.get('currentTs'), feed=message['feeds'][key])
 
+    def option_fields(self, contract, q):
+        """(reasons, notes) for one option quote: IV, OI and the four Greeks.
+
+        The V3 feed is proto3: IV and the Greeks are numbers without presence, so a zero is not
+        sent, and inside a received Greeks message an absent Greek IS zero. A missing Greeks
+        message, or one carrying none of delta/gamma/theta/vega (the provider sends `{}` when it
+        has no Greeks), stays missing. An absent IV is zero; IV 0 passes only beside the
+        provider's signed unit delta (+1 for a CE, -1 for a PE; Greeks arrive rounded to 4
+        decimals, so near-unit values are exactly +-1): its fallback when it could not solve IV
+        against its own underlying (seen on expiry day). Noted PROVIDER_IV_UNSOLVED; such rows'
+        IV/Greeks are not research values. A supplied invalid value (negative, NaN, text, bool)
+        and a missing OI (deliberately strict: no presence either, but never 0 on ATM+-5 strikes)
+        always count.
+        """
+        def number(value, absent):
+            """A finite float; `absent` for None; None for bool, text or non-finite."""
+            if value is None:
+                return absent
+            if isinstance(value, bool):
+                return None
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                return None
+            return value if math.isfinite(value) else None
+        names = ('delta', 'gamma', 'theta', 'vega')
+        greeks = q.get('greeks') if isinstance(q.get('greeks'), dict) else None
+        if greeks is not None and not any(f in greeks for f in names):
+            greeks = None
+        values = {f: number(greeks.get(f), 0.0) if greeks is not None else None for f in names}
+        reasons, notes = [], []
+        iv = number(q.get('iv'), 0.0)
+        unit = {'CE': 1.0, 'PE': -1.0}.get(contract.get('instrument_type'))
+        if iv is None or iv < 0:
+            reasons.append('MISSING_IV')
+        elif iv == 0:
+            if unit is not None and values['delta'] == unit:
+                notes.append('PROVIDER_IV_UNSOLVED')
+            else:
+                reasons.append('MISSING_IV')
+        oi = number(q.get('oi'), None)
+        if oi is None or oi < 0:
+            reasons.append('MISSING_OI')
+        reasons += ['MISSING_' + f.upper() for f, v in values.items() if v is None]
+        return reasons, notes
+
     def snapshot(self, now):
+        """One research snapshot of every selected key at `now`: per-row reasons and notes.
+
+        CAPTURED only when every packet is fresh, the instruments are within the skew limit
+        and no row has a reason; otherwise PARTIAL. Values are kept as received.
+        """
         now = stamp(now)
         rows, times = [], []
         for key, contract in sorted(self.selected.items()):
@@ -197,21 +250,10 @@ class SnapshotBuffer:
                 reasons.append('BOOK_INCOMPLETE')
             elif float(q['bid']) > float(q['ask']):
                 reasons.append('CROSSED_BOOK')
+            notes = []
             if contract['role'] == 'OPTION':
-                for f in ('iv', 'oi'):
-                    value = q.get(f)
-                    try:
-                        ok = value is not None and math.isfinite(float(value)) and float(value) >= 0
-                    except (ValueError, TypeError):
-                        ok = False
-                    if not ok or (f == 'iv' and not positive(value)):
-                        reasons.append('MISSING_' + f.upper())
-                for f in ('delta', 'gamma', 'theta', 'vega'):
-                    try:
-                        if not math.isfinite(float((q.get('greeks') or {})[f])):
-                            raise ValueError
-                    except (ValueError, TypeError, KeyError):
-                        reasons.append('MISSING_' + f.upper())
+                missing, notes = self.option_fields(contract, q)
+                reasons += missing
             rows.append(dict(instrument_key=key, underlying=contract['underlying_key'], role=contract['role'],
                 source_at=source.isoformat() if source else None,
                 received_at=received.isoformat() if received else None,
@@ -221,7 +263,7 @@ class SnapshotBuffer:
                 reference=q.get('reference'), last_trade_at=q.get('last_trade_at'),
                 iv_raw=q.get('iv'), oi=q.get('oi'), volume=q.get('volume'),
                 greeks_raw=q.get('greeks'), exchange_at=None, greek_calculated_at=None,
-                contract=contract, provider=self.raw.get(key), reasons=reasons))
+                contract=contract, provider=self.raw.get(key), reasons=reasons, notes=notes))
         aligned = bool(times) and (max(times)-min(times)).total_seconds() <= self.config['max_skew_seconds']
         if not aligned:
             for row in rows:
