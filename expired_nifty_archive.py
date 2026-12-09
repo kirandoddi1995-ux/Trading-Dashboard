@@ -4,8 +4,8 @@ GUIDE 7 Dec 2026, option A. For every listed expiry (oldest first, in case the p
 months) and every contract the provider lists for it (all strikes: picking strikes would need
 prices), the job saves the contract's daily candles of its last LOOKBACK_DAYS and its 1-minute
 candles for every month in which it traded. Rows go to Drive as Parquet parts, each downloaded back
-and checked against its sha256; the expiry's manifest is written last, so a manifest means the
-expiry is done and a rerun skips it.
+and checked against its sha256; the expiry's manifest is written last, and a rerun skips the expiry
+only once its manifest and every file it names check out against Drive (finished()).
 
 Stages: dev2024 = expiries up to 2024-12-31 (development data, outside the holdout); sealed = 2025+
 expiries, the frozen F&O holdout. Sealed files are written and verified, never read, until a

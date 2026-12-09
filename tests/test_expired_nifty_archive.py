@@ -764,7 +764,7 @@ def test_drive_failing_while_checking_a_manifest_stops_the_run():
                                   'HTTP_REJECTED_CHECK_ENTITLEMENT_OR_HISTORY'])
 def test_a_broken_future_list_fails_the_expiry_closed(code):
     """Only an empty future list means "no future" (the probe's weekly answer); any error fails the expiry,
-    so a lost monthly future can never be sealed away unnoticed."""
+    so an error never hides a future."""
     reader = FakeReader()
     plain = reader.contracts
 

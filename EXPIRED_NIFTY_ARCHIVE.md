@@ -78,7 +78,8 @@ numbers before any sealed run.
 
 Futures: the provider's future list decides. An empty list means the expiry has no future (weekly
 expiries; the probe saw exactly that). Any error on the future list fails the expiry (marked, alert),
-so a lost monthly future is never sealed away unnoticed. No calendar rule guesses which expiry is the
+so an error never hides a future. An empty answer for a monthly expiry would be the provider's own data:
+it shows as `FUT: 0` in that expiry's summary line and manifest, and is not caught automatically. No calendar rule guesses which expiry is the
 monthly one: holidays move expiries, and the newest month is not finished yet. If the first dev2024
 run shows weekly expiries answering with an error instead, that answer gets handled from that evidence.
 
