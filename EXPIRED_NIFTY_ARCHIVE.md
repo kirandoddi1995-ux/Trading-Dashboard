@@ -40,8 +40,10 @@ Both stages print counts and bar times only (contracts, rows, months, calls, bar
 - `...-<expiry>.manifest.json`: written last, after every part was downloaded back and matched its
   sha256. It holds counts, bar times, file checksums and the commit (`code_version`), never a price or
   a strike. `expiry_day_minute_gaps` counts contracts with a daily bar on expiry day but no 1-minute bar
-  that day (dev2024 shows whether that is normal). An expiry whose every contract came back empty is
-  refused (`NO_DATA_FOR_EXPIRY`), never marked done.
+  that day (dev2024: none). An expiry whose every contract came back empty is refused
+  (`NO_DATA_FOR_EXPIRY`), and so is one where more than half the contracts have no bar at all
+  (`SPARSE_EXPIRY`); both are marked and held, never marked done. `multi_bar_days` counts dates with
+  more than one daily bar.
 - Done = checked: each run counts an expiry as done only after re-checking its manifest. Its bytes must
   parse as this expiry's manifest, and every file it names must be on Drive, not trashed, with the
   recorded sha256 (Drive's checksum; only when Drive has none are the bytes downloaded and hashed, never
@@ -97,7 +99,11 @@ rows, about 100 MB (7 MB a weekly expiry, 22 MB a monthly one), 6,984 calls in 1
 errors; a one-month 1-minute range is accepted; weekly future lists came back empty, the November
 monthly had its future. Bars outside 09:15-15:29 (up to 19:14) are the Diwali Muhurat evening
 sessions. The two monthly expiries (31 Oct, 26 Dec) failed on odd daily bars under the old
-all-or-nothing check; they are retried with `quality_flags` (tick retry_failed).
+all-or-nothing check and were archived by the retry with `quality_flags` (run 48347522901): 31 Oct is
+healthy (230 options + the future, 3.1 M minute bars, 363 zero-price bars flagged). 26 Dec 2024 is a
+provider gap: 280 of 282 contracts without a bar; the one strike with data (27000 CE/PE) has two daily
+bars a day (03:30 and 09:15 IST). It was archived before `SPARSE_EXPIRY` existed and stays as a
+documented gap in the development data; the guard keeps any such expiry out of the sealed stage.
 
 Limits of dev2024: 13 weeks around SEBI's Nov 2024 weekly-expiry change. It proves the pipeline; it is
 too short and too unusual to tune a strategy on.
