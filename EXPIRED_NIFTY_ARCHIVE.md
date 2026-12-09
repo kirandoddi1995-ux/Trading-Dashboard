@@ -31,8 +31,10 @@ Both stages print counts and bar times only (contracts, rows, months, calls, bar
 - `...-<expiry>.manifest.json`: written last, after every part was downloaded back and matched its
   sha256. Each run counts an expiry as done only after re-checking its manifest: its bytes parse as this
   expiry's manifest and every file it names is on Drive, not trashed, with the recorded sha256 (Drive's
-  checksum, no download). A manifest that fails this is reported every run as `MANIFEST_UNVERIFIED`
-  (exit 1), retry_failed included, until it is repaired. It holds counts, bar times, file
+  checksum; when Drive has none, the bytes are hashed, never parsed). A manifest that fails this is
+  reported every run as `MANIFEST_UNVERIFIED` (exit 1), retry_failed included, until it is repaired:
+  in Drive, move that expiry's `.manifest.json` (and any part file that changed) to the trash, then run
+  again; the expiry is fetched and written afresh. A Drive outage during the check stops the run. It holds counts, bar times, file
   checksums and the commit (`code_version`), never a price or a strike. An expiry whose every contract
   came back empty is refused (`NO_DATA_FOR_EXPIRY`), never marked done. `expiry_day_minute_gaps` counts
   contracts with a daily bar on expiry day but no 1-minute bar that day (dev2024 shows whether that is
@@ -52,7 +54,8 @@ Both stages print counts and bar times only (contracts, rows, months, calls, bar
 
 Rate: under the provider's Standard API limits (45/s, 450/min, 1,900 per 30 min), counting every send,
 retries included. One run at a time. The provider's limit is per user, so it also counts an earlier
-run's or option capture's calls: a 429 answer waits a minute and sends again, for up to 30 minutes.
+run's or option capture's calls: a 429 answer waits a minute and sends again, for up to 30 minutes in
+total across retries; the wait also stops for the time budget and market hours.
 The job shares the Upstox token with option capture, so it refuses to start, and stops between
 contracts, on weekdays 09:00-17:15 IST (`MARKET_HOURS_RESERVED` / `BUDGET_REACHED`).
 
@@ -72,9 +75,10 @@ Limit: an expiry needing more calls than one run allows (about 19,000 in 300 min
 The probe's expiries had 198-316 contracts (about 1,000-1,500 calls each); dev2024 shows the real
 numbers before any sealed run.
 
-Weekly expiries have no future. An empty future list is normal; a provider error on the future list
-(other than auth, transport or retries) is kept as `futures_error` in the manifest and the options are
-archived anyway. On a monthly expiry, FUT 0 with a `futures_error` means the future was lost: check it.
+Futures: only the monthly expiry (the last listed expiry of its month) has one. On a weekly expiry an
+empty future list, or a provider rejection of the request (`HTTP_REJECTED...`/`PROVIDER_REJECTED...`,
+kept as `futures_error`), means no future and the options are archived. Any other fault (identity,
+JSON, size) fails the expiry, and a monthly expiry without its future fails (`MONTHLY_FUTURE_MISSING`).
 
 Limits of dev2024: 13 weeks around SEBI's Nov 2024 weekly-expiry change. It proves the pipeline; it is
 too short and too unusual to tune a strategy on.

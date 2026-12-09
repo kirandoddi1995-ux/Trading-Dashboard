@@ -50,6 +50,8 @@ IST = ZoneInfo('Asia/Kolkata')
 MIN_AGE_DAYS = 5
 # Errors that would hit every expiry alike stop the run; any other error fails only its expiry.
 FATAL = ('AUTH', 'TRANSPORT_FAILED', 'RETRIES_EXHAUSTED', 'DRIVE_HTTP', 'DUPLICATE_DRIVE_BATCH')
+# Provider rejections that, on a weekly expiry's future list, mean "this expiry has no future".
+NO_FUTURE_CODES = ('HTTP_REJECTED', 'PROVIDER_REJECTED')
 
 
 class BudgetReached(Exception):
@@ -92,19 +94,25 @@ class PacedSession:
 
     def __init__(self, session, pace, sleep=time.sleep):
         self.session, self.pace, self.sleep, self.calls = session, pace, sleep, 0
+        self.waited, self.over = 0, lambda: False   # run() sets over: time up or market hours
 
     def get(self, url, **kwargs):
-        """One paced send; 429 answers are retried after a minute until the provider's 30-minute window clears."""
-        waited = 0
+        """One paced send; 429 answers are retried after a minute until the provider's 30-minute window clears.
+        The wait adds up across the base reader's retries until a non-429 answer, so one window is the total."""
         while True:
             self.pace.wait()
             self.calls += 1
             response = self.session.get(url, **kwargs)
-            if response.status_code != 429 or waited >= RATE_WAIT_SECONDS:
+            if response.status_code != 429:
+                self.waited = 0
                 return response
+            if self.waited >= RATE_WAIT_SECONDS:
+                return response   # the base reader's last retries then end in RETRIES_EXHAUSTED (FATAL)
             response.close()
+            if self.over():
+                raise BudgetReached()
             self.sleep(60)
-            waited += 60
+            self.waited += 60
 
 
 class ArchiveReader(ProbeReader):
@@ -202,18 +210,20 @@ def hhmm(minute):
     return None if minute is None else f'{minute // 60:02d}:{minute % 60:02d}'
 
 
-def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
+def archive_expiry(reader, drive, expiry, stage, over=lambda: False, monthly=False):
     """Fetch, store and verify one expiry; returns the manifest (counts and times, never prices).
     `over()` is checked before each contract: BudgetReached stops cleanly, parts so far are reused next run."""
     calls_before = reader.calls
     try:
         futures, futures_error = reader.contracts('future', expiry), None
     except HistoryError as error:
-        # A weekly expiry has no future; the provider may say so with an error. Options still count;
-        # the code stays visible in the manifest (and FUT 0) in case a monthly future was lost.
-        if str(error).startswith(FATAL):
+        # A weekly expiry has no future, and the provider may say so by rejecting the request. Only that
+        # rejection, only on a weekly expiry, means "no future"; anything else (identity, JSON, size) fails closed.
+        if monthly or not str(error).startswith(NO_FUTURE_CODES):
             raise
         futures, futures_error = [], str(error)
+    if monthly and not futures:
+        raise HistoryError('MONTHLY_FUTURE_MISSING')
     contracts = reader.contracts('option', expiry) + futures
     keys = [c['instrument_key'] for c in contracts]
     if not contracts or len(set(keys)) != len(keys):
@@ -325,7 +335,11 @@ def finished(drive, expiry, stage):
             if str(error) != 'DRIVE_HTTP_404':
                 raise   # Drive itself failing is FATAL for the run, not a fault of this expiry
             return False
-        return info.get('sha256Checksum') == entry['sha256'] and not info.get('trashed')
+        if info.get('trashed'):
+            return False
+        if 'sha256Checksum' not in info:   # Drive gives it only "if available": hash the bytes (never parsed)
+            return digest(drive.download(entry['drive_file_id'])) == entry['sha256']
+        return info['sha256Checksum'] == entry['sha256']
 
     try:
         manifest = json.loads(drive.download(manifest_id))
@@ -353,7 +367,10 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=No
     wall = wall or (lambda: datetime.now(IST))
     deadline = clock() + minutes * 60
     done, skipped, held, failed = 0, 0, [], []
-    todo = stage_expiries(reader.expiries(), stage, wall().astimezone(IST).date())
+    listed = reader.expiries()
+    todo = stage_expiries(listed, stage, wall().astimezone(IST).date())
+    # The monthly expiry is the last listed expiry of its month; only it has a future.
+    monthly = {max(d for d in listed if (d.year, d.month) == (e.year, e.month)) for e in listed}
 
     def result(status):
         """The run's final line: counts only."""
@@ -363,6 +380,9 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=No
     def over():
         """Time is up, or weekday market hours have begun."""
         return clock() > deadline or reserved(wall())
+
+    if isinstance(getattr(reader, 'session', None), PacedSession):
+        reader.session.over = over   # also checked while a 429 is waited out
 
     for expiry in todo:
         try:
@@ -382,7 +402,7 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=No
         try:
             if over():
                 raise BudgetReached()
-            emit(json.dumps(summary(archive_expiry(reader, drive, expiry, stage, over))))
+            emit(json.dumps(summary(archive_expiry(reader, drive, expiry, stage, over, expiry in monthly))))
             done += 1
         except BudgetReached:
             return result('BUDGET_REACHED')
