@@ -42,8 +42,8 @@ Both stages print counts and bar times only (contracts, rows, months, calls, bar
   a strike. `expiry_day_minute_gaps` counts contracts with a daily bar on expiry day but no 1-minute bar
   that day (dev2024: none). An expiry whose every contract came back empty is refused
   (`NO_DATA_FOR_EXPIRY`), and so is one where more than half the contracts have no bar at all
-  (`SPARSE_EXPIRY`); both are marked and held, never marked done. `multi_bar_days` counts dates with
-  more than one daily bar.
+  (`SPARSE_EXPIRY_<empty>_OF_<contracts>`); both are marked and held, never marked done.
+  `multi_bar_contract_days` counts (contract, IST date) pairs with more than one daily bar.
 - Done = checked: each run counts an expiry as done only after re-checking its manifest. Its bytes must
   parse as this expiry's manifest, and every file it names must be on Drive, not trashed, with the
   recorded sha256 (Drive's checksum; only when Drive has none are the bytes downloaded and hashed, never

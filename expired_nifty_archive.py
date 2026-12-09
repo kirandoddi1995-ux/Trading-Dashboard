@@ -272,7 +272,7 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
     parts, pending, pending_rows = [], [], 0
     stats = dict(empty_contracts=0, day_rows=0, minute_rows=0, months=0, outside_session=0,
                  earliest=None, latest=None, most_per_day=0, expiry_day_bars=0, expiry_day_minute_gaps=0,
-                 flagged_rows={rule: 0 for rule, _ in FLAGS}, multi_bar_days=0)
+                 flagged_rows={rule: 0 for rule, _ in FLAGS}, multi_bar_contract_days=0)
 
     def flush():
         """Write the pending contracts as the next verified part."""
@@ -311,8 +311,8 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
             minute += fetch(reader, key, '1minute', first, last)
             stats['months'] += 1
         stats['empty_contracts'] += not daily
-        # Count only: dates with more than one daily bar (26 Dec 2024 had two a day, stamped 03:30 and 09:15).
-        stats['multi_bar_days'] += int((pd.Series([pd.Timestamp(r[0]).tz_convert(IST).date() for r in daily])
+        # Count only: (contract, IST date) pairs with more than one daily bar (26 Dec 2024: two a day, 03:30 and 09:15).
+        stats['multi_bar_contract_days'] += int((pd.Series([pd.Timestamp(r[0]).tz_convert(IST).date() for r in daily])
                                         .value_counts() > 1).sum()) if daily else 0
         stats['day_rows'] += len(daily)
         stats['minute_rows'] += len(minute)
@@ -336,7 +336,8 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
         pending_rows += rows
     if stats['day_rows'] and stats['empty_contracts'] > MAX_EMPTY_SHARE * len(contracts):
         # Never seal a mostly empty answer: marked and held, retried on request once the provider repairs it.
-        raise HistoryError('SPARSE_EXPIRY')
+        # The counts (never a value) are in the code, so a healthy expiry wrongly caught is visible without opening it.
+        raise HistoryError(f"SPARSE_EXPIRY_{stats['empty_contracts']}_OF_{len(contracts)}")
     if not stats['day_rows']:
         # A real expiry always traded; an all-empty answer (like a wrong interval) must not seal an empty expiry.
         raise HistoryError('NO_DATA_FOR_EXPIRY')
@@ -366,7 +367,7 @@ def summary(manifest):
     return {k: manifest[k] for k in ('expiry', 'stage', 'contracts', 'empty_contracts', 'day_rows', 'minute_rows',
                                      'months', 'outside_session', 'earliest_minute_ist', 'latest_minute_ist',
                                      'most_per_day', 'expiry_day_bars', 'expiry_day_minute_gaps', 'flagged_rows',
-                                     'multi_bar_days',
+                                     'multi_bar_contract_days',
                                      'calls')} | {
         'parts': len(manifest['parts']), 'bytes': sum(p['bytes'] for p in manifest['parts'])}
 
