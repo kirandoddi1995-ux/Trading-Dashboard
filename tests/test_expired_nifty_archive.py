@@ -870,7 +870,10 @@ def body(*rows):
 @pytest.mark.parametrize('row,flags', [
     (['2024-10-03T09:15:00+05:30', 5, 6, 4, 5, 10, 100], 0),
     (['2024-10-03T09:15:00+05:30', 0, 6, 0, 5, 10, 100], 1),          # a zero price
-    (['2024-10-03T09:15:00+05:30', 5, 6, 5.5, 5, 10, 100], 2),        # low above the close
+    (['2024-10-03T09:15:00+05:30', 5, 6, 5.5, 5, 10, 100], 2),        # low above open and close
+    (['2024-10-03T09:15:00+05:30', 4, 6, 4.5, 5, 10, 100], 2),        # low above the open only
+    (['2024-10-03T09:15:00+05:30', 6, 7, 5.5, 5, 10, 100], 2),        # low above the close only
+    (['2024-10-03T09:15:00+05:30', 6, 5.5, 4, 5, 10, 100], 4),        # high below the open only
     (['2024-10-03T09:15:00+05:30', 5, 5.5, 4, 6, 10, 100], 4),        # high below the close
     (['2024-10-03T09:15:00+05:30', 5, 6, 4, 5, 0, 0], 0),             # zero volume / OI is normal
     (['2024-10-03T09:15:00+05:30', 5, 6, 4, 5, -1, 100], 8),
@@ -893,6 +896,7 @@ def test_odd_numbers_are_kept_with_flags_not_rejected(row, flags):
     (['2024-10-03T09:15:00+05:30', None, 6, 4, 5, 10, 100], 'INVALID_CANDLE_NUMBER'),
     (['2024-10-03T09:15:00+05:30', float('nan'), 6, 4, 5, 10, 100], 'INVALID_CANDLE_NUMBER'),
     (['2024-10-03T09:15:00+05:30', 5, float('inf'), 4, 5, 10, 100], 'INVALID_CANDLE_NUMBER'),
+    (['2024-10-03T09:15:00+05:30', 10 ** 400, 6, 4, 5, 10, 100], 'INVALID_CANDLE_NUMBER'),
     (['2024-10-04T09:15:00+05:30', 5, 6, 4, 5, 10, 100], 'CANDLE_OUTSIDE_RANGE')])
 def test_what_cannot_be_stored_faithfully_still_stops(row, code):
     """Shape, numbers, a zone-less time and the asked range stay strict: each has its own code."""
@@ -923,3 +927,4 @@ def test_flagged_bars_are_stored_and_counted_never_printed():
     table = parts(drive)[0]
     assert table.quality_flags.dtype == 'int64' and sorted(table.quality_flags.tolist()) == [0] * 7 + [3]
     assert str(PRICE) not in json.dumps(archive.summary(manifest))
+    assert str(PRICE) not in archive.exact_json(manifest)   # the manifest file's bytes too

@@ -157,7 +157,10 @@ def archive_candles(body, start, end):
             raise HistoryError('INVALID_CANDLE_TIME') from None
         if any(isinstance(x, (bool, str)) or not isinstance(x, (int, float)) for x in row[1:]):
             raise HistoryError('INVALID_CANDLE_NUMBER')
-        values = [float(x) for x in row[1:]]
+        try:
+            values = [float(x) for x in row[1:]]
+        except OverflowError:   # a JSON integer too large for a float
+            raise HistoryError('INVALID_CANDLE_NUMBER') from None
         if not all(math.isfinite(x) for x in values):
             raise HistoryError('INVALID_CANDLE_NUMBER')
         if not start <= ts.tz_convert(IST).date() <= end:
