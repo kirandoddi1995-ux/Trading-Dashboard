@@ -29,16 +29,17 @@ Both stages print counts and bar times only (contracts, rows, months, calls, bar
   close, volume, oi`. A contract is never split across parts (about 1,000,000 rows per part). Written
   without column min/max statistics, so no Parquet footer reveals a sealed price.
 - `...-<expiry>.manifest.json`: written last, after every part was downloaded back and matched its
-  sha256. Each run counts an expiry as done only after re-checking its manifest: its bytes parse as this
-  expiry's manifest and every file it names is on Drive, not trashed, with the recorded sha256 (Drive's
-  checksum; when Drive has none, the bytes are hashed, never parsed). A manifest that fails this is
-  reported every run as `MANIFEST_UNVERIFIED` (exit 1), retry_failed included, until it is repaired:
-  in Drive, move that expiry's `.manifest.json` (and any part file that changed) to the trash, then run
-  again; the expiry is fetched and written afresh. A Drive outage during the check stops the run. It holds counts, bar times, file
-  checksums and the commit (`code_version`), never a price or a strike. An expiry whose every contract
-  came back empty is refused (`NO_DATA_FOR_EXPIRY`), never marked done. `expiry_day_minute_gaps` counts
-  contracts with a daily bar on expiry day but no 1-minute bar that day (dev2024 shows whether that is
-  normal).
+  sha256. It holds counts, bar times, file checksums and the commit (`code_version`), never a price or
+  a strike. `expiry_day_minute_gaps` counts contracts with a daily bar on expiry day but no 1-minute bar
+  that day (dev2024 shows whether that is normal). An expiry whose every contract came back empty is
+  refused (`NO_DATA_FOR_EXPIRY`), never marked done.
+- Done = checked: each run counts an expiry as done only after re-checking its manifest. Its bytes must
+  parse as this expiry's manifest, and every file it names must be on Drive, not trashed, with the
+  recorded sha256 (Drive's checksum; only when Drive has none are the bytes downloaded and hashed, never
+  parsed). A manifest that fails this, or a file gone meanwhile, is reported every run as
+  `MANIFEST_UNVERIFIED` (exit 1), retry_failed included. Repair: in Drive, move that expiry's
+  `.manifest.json` (and any part file that changed) to the trash, then run again; the expiry is fetched
+  and written afresh. A Drive outage during the check stops the run.
 - Every data file's Drive identity includes its sha256, so a rerun after a changed provider answer writes
   new files instead of stalling; only the manifest names the files that count, and an earlier attempt's
   files are harmless leftovers.
@@ -75,12 +76,11 @@ Limit: an expiry needing more calls than one run allows (about 19,000 in 300 min
 The probe's expiries had 198-316 contracts (about 1,000-1,500 calls each); dev2024 shows the real
 numbers before any sealed run.
 
-Futures: only the monthly expiry (the last listed expiry of its month) has one. On a weekly expiry an
-empty future list, or a provider rejection of the request (`HTTP_REJECTED...`/`PROVIDER_REJECTED...`,
-kept as `futures_error`), means no future and the options are archived. Any other fault (identity,
-JSON, size) fails the expiry, and a monthly expiry without its future fails (`MONTHLY_FUTURE_MISSING`).
-Only finished months are judged (a later month's expiry is listed): the newest month's last listed
-expiry may still be a weekly one.
+Futures: the provider's future list decides. An empty list means the expiry has no future (weekly
+expiries; the probe saw exactly that). Any error on the future list fails the expiry (marked, alert),
+so a lost monthly future is never sealed away unnoticed. No calendar rule guesses which expiry is the
+monthly one: holidays move expiries, and the newest month is not finished yet. If the first dev2024
+run shows weekly expiries answering with an error instead, that answer gets handled from that evidence.
 
 Limits of dev2024: 13 weeks around SEBI's Nov 2024 weekly-expiry change. It proves the pipeline; it is
 too short and too unusual to tune a strategy on.

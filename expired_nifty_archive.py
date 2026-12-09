@@ -50,8 +50,6 @@ IST = ZoneInfo('Asia/Kolkata')
 MIN_AGE_DAYS = 5
 # Errors that would hit every expiry alike stop the run; any other error fails only its expiry.
 FATAL = ('AUTH', 'TRANSPORT_FAILED', 'RETRIES_EXHAUSTED', 'DRIVE_HTTP', 'DUPLICATE_DRIVE_BATCH')
-# Provider rejections that, on a weekly expiry's future list, mean "this expiry has no future".
-NO_FUTURE_CODES = ('HTTP_REJECTED', 'PROVIDER_REJECTED')
 
 
 class BudgetReached(Exception):
@@ -210,21 +208,13 @@ def hhmm(minute):
     return None if minute is None else f'{minute // 60:02d}:{minute % 60:02d}'
 
 
-def archive_expiry(reader, drive, expiry, stage, over=lambda: False, monthly=False):
+def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
     """Fetch, store and verify one expiry; returns the manifest (counts and times, never prices).
     `over()` is checked before each contract: BudgetReached stops cleanly, parts so far are reused next run."""
     calls_before = reader.calls
-    try:
-        futures, futures_error = reader.contracts('future', expiry), None
-    except HistoryError as error:
-        # A weekly expiry has no future, and the provider may say so by rejecting the request. Only that
-        # rejection, only on a weekly expiry, means "no future"; anything else (identity, JSON, size) fails closed.
-        if monthly or not str(error).startswith(NO_FUTURE_CODES):
-            raise
-        futures, futures_error = [], str(error)
-    if monthly and not futures:
-        raise HistoryError('MONTHLY_FUTURE_MISSING')
-    contracts = reader.contracts('option', expiry) + futures
+    # The provider's future list decides: an empty list is "no future" (weekly expiries; seen in the probe).
+    # Any error on it fails the expiry (visible, marked, retried on request); no calendar guess of "monthly".
+    contracts = reader.contracts('option', expiry) + reader.contracts('future', expiry)
     keys = [c['instrument_key'] for c in contracts]
     if not contracts or len(set(keys)) != len(keys):
         raise HistoryError('CONTRACTS_EMPTY_OR_DUPLICATED')
@@ -300,7 +290,7 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False, monthly=Fal
         format=VERSION, underlying=KEY, expiry=str(expiry), stage=stage, sealed=stage == 'sealed',
         open_rule='PRE_REGISTERED_STUDY_ONLY' if stage == 'sealed' else 'DEVELOPMENT_DATA',
         prices_printed=False, intervals=['day', '1minute'], lookback_days=LOOKBACK_DAYS,
-        timestamps='PROVIDER_RAW_BAR_START', contracts=count, futures_error=futures_error, contracts_file=contracts_file,
+        timestamps='PROVIDER_RAW_BAR_START', contracts=count, contracts_file=contracts_file,
         code_version=os.environ.get('GITHUB_SHA', 'local'), calls=reader.calls - calls_before, parts=parts,
         **{k: v for k, v in stats.items() if k not in ('earliest', 'latest')},
         earliest_minute_ist=hhmm(stats['earliest']), latest_minute_ist=hhmm(stats['latest']))
@@ -315,26 +305,21 @@ def summary(manifest):
     """One progress line: counts and bar times of one expiry."""
     return {k: manifest[k] for k in ('expiry', 'stage', 'contracts', 'empty_contracts', 'day_rows', 'minute_rows',
                                      'months', 'outside_session', 'earliest_minute_ist', 'latest_minute_ist',
-                                     'most_per_day', 'expiry_day_bars', 'expiry_day_minute_gaps', 'futures_error',
-                                     'calls')} | {
+                                     'most_per_day', 'expiry_day_bars', 'expiry_day_minute_gaps', 'calls')} | {
         'parts': len(manifest['parts']), 'bytes': sum(p['bytes'] for p in manifest['parts'])}
 
 
 def finished(drive, expiry, stage):
     """True when the expiry's manifest exists AND checks out: its own bytes parse as this expiry's manifest, and
-    every file it names is on Drive, not trashed, with the recorded sha256 (Drive's checksum, no download).
-    A manifest that exists but does not check out raises MANIFEST_UNVERIFIED, so the gap stays visible."""
+    every file it names is on Drive, not trashed, with the recorded sha256 (Drive's checksum; only when Drive
+    has none are the bytes downloaded and hashed, never parsed). A manifest that exists but does not check out
+    raises MANIFEST_UNVERIFIED, so the gap stays visible; a file gone meanwhile (404) counts as not checking out."""
     manifest_id = lookup(drive, batch(expiry, 'manifest'), 'manifest')
     if not manifest_id:
         return False
     def intact(entry):
-        """Drive holds this file, not trashed, with the recorded sha256; a deleted file (404) is not intact."""
-        try:
-            info = drive.metadata(entry['drive_file_id'])
-        except ArchiveError as error:
-            if str(error) != 'DRIVE_HTTP_404':
-                raise   # Drive itself failing is FATAL for the run, not a fault of this expiry
-            return False
+        """Drive holds this file, not trashed, with the recorded sha256."""
+        info = drive.metadata(entry['drive_file_id'])
         if info.get('trashed'):
             return False
         if 'sha256Checksum' not in info:   # Drive gives it only "if available": hash the bytes (never parsed)
@@ -348,6 +333,10 @@ def finished(drive, expiry, stage):
               and all(intact(f) for f in files))
     except (ValueError, KeyError, TypeError, AttributeError):
         ok = False
+    except ArchiveError as error:
+        if str(error) != 'DRIVE_HTTP_404':
+            raise   # Drive itself failing is FATAL for the run, not a fault of this expiry
+        ok = False   # a file deleted, or gone between the lookup and the read
     if not ok:
         raise ArchiveError('MANIFEST_UNVERIFIED')
     return True
@@ -367,13 +356,7 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=No
     wall = wall or (lambda: datetime.now(IST))
     deadline = clock() + minutes * 60
     done, skipped, held, failed = 0, 0, [], []
-    listed = reader.expiries()
-    todo = stage_expiries(listed, stage, wall().astimezone(IST).date())
-    # The monthly expiry is the last listed expiry of its month; only it has a future. A month counts only once
-    # it is over (a later month's expiry is listed): the newest month's last listed expiry may be a weekly one.
-    newest = max(((d.year, d.month) for d in listed), default=None)
-    monthly = {max(d for d in listed if (d.year, d.month) == (e.year, e.month)) for e in listed
-               if (e.year, e.month) != newest}
+    todo = []
 
     def result(status):
         """The run's final line: counts only."""
@@ -385,7 +368,11 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=No
         return clock() > deadline or reserved(wall())
 
     if isinstance(getattr(reader, 'session', None), PacedSession):
-        reader.session.over = over   # also checked while a 429 is waited out
+        reader.session.over = over   # also checked while a 429 is waited out, the expiry list call included
+    try:
+        todo = stage_expiries(reader.expiries(), stage, wall().astimezone(IST).date())
+    except BudgetReached:
+        return result('BUDGET_REACHED')
 
     for expiry in todo:
         try:
@@ -405,7 +392,7 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=No
         try:
             if over():
                 raise BudgetReached()
-            emit(json.dumps(summary(archive_expiry(reader, drive, expiry, stage, over, expiry in monthly))))
+            emit(json.dumps(summary(archive_expiry(reader, drive, expiry, stage, over))))
             done += 1
         except BudgetReached:
             return result('BUDGET_REACHED')

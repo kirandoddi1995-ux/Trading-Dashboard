@@ -83,7 +83,9 @@ class FakeDrive:
         return file_id
 
     def download(self, file_id):
-        """Stored bytes, one byte longer for files whose name holds the tamper fragment."""
+        """Stored bytes, one byte longer for files whose name holds the tamper fragment; gone = 404."""
+        if file_id not in self.files:
+            raise ArchiveError('DRIVE_HTTP_404')
         changed = self.tamper and self.tamper in self.files[file_id]['name']
         return self.files[file_id]['data'] + (b'x' if changed else b'')
 
@@ -644,7 +646,8 @@ def test_exit_status_stays_red_while_an_expiry_is_failed_or_held(monkeypatch, ca
 
 
 @pytest.mark.parametrize('damage', ['manifest_bytes', 'part_trashed', 'part_missing', 'part_changed', 'wrong_stage',
-                                    'wrong_format', 'wrong_expiry', 'part_changed_no_checksum'])
+                                    'wrong_format', 'wrong_expiry', 'part_changed_no_checksum',
+                                    'part_trashed_no_checksum'])
 def test_a_manifest_that_does_not_check_out_is_reported_every_run_not_counted_done(damage):
     """Done means a manifest whose files Drive still holds with the recorded sha256; otherwise MANIFEST_UNVERIFIED,
     every run, retry_failed included, and the expiry is not re-fetched."""
@@ -662,6 +665,9 @@ def test_a_manifest_that_does_not_check_out_is_reported_every_run_not_counted_do
         drive.files[part_id]['data'] += b'x'
     elif damage == 'part_changed_no_checksum':
         drive.files[part_id]['data'] += b'x'
+        drive.no_checksum = True
+    elif damage == 'part_trashed_no_checksum':
+        drive.files[part_id]['trashed'] = True
         drive.no_checksum = True
     elif damage == 'wrong_format':
         drive.files[manifest_id]['data'] = drive.files[manifest_id]['data'].replace(archive.VERSION.encode(), b'v0')
@@ -727,24 +733,6 @@ def test_reader_counts_the_base_readers_retries():
     assert reader.calls == len(waits) == 2
 
 
-def test_a_futures_list_error_keeps_the_options_and_names_the_code():
-    """A weekly expiry whose future request fails still archives its options; the code is in the manifest."""
-    reader = FakeReader()
-    plain = reader.contracts
-
-    def contracts(kind, expiry):
-        """The future list answers with a provider rejection."""
-        if kind == 'future':
-            raise HistoryError('PROVIDER_REJECTED_CHECK_ENTITLEMENT_OR_HISTORY')
-        return plain(kind, expiry)
-
-    reader.contracts = contracts
-    manifest = archive.archive_expiry(reader, FakeDrive(), EXPIRY, 'dev2024')
-    assert manifest['contracts'] == {'CE': 2, 'PE': 1, 'FUT': 0}
-    assert manifest['futures_error'] == 'PROVIDER_REJECTED_CHECK_ENTITLEMENT_OR_HISTORY'
-    assert archive.archive_expiry(FakeReader(), FakeDrive(), EXPIRY, 'dev2024')['futures_error'] is None
-
-
 def test_a_fatal_error_on_the_futures_list_still_stops():
     """Auth or transport failures on the future list are not 'no future'."""
     reader = FakeReader()
@@ -771,9 +759,12 @@ def test_drive_failing_while_checking_a_manifest_stops_the_run():
         archive.run(DayReader(expiries=OCTOBER), drive, 'dev2024', 60, clock=lambda: 0, emit=print, wall=NIGHT)
 
 
-@pytest.mark.parametrize('code', ['CONTRACT_IDENTITY_UNVERIFIED', 'INVALID_JSON', 'RESPONSE_TOO_LARGE'])
+@pytest.mark.parametrize('code', ['CONTRACT_IDENTITY_UNVERIFIED', 'INVALID_JSON', 'RESPONSE_TOO_LARGE',
+                                  'PROVIDER_REJECTED_CHECK_ENTITLEMENT_OR_HISTORY',
+                                  'HTTP_REJECTED_CHECK_ENTITLEMENT_OR_HISTORY'])
 def test_a_broken_future_list_fails_the_expiry_closed(code):
-    """Only a provider rejection on a weekly expiry means "no future"; identity, JSON or size faults fail."""
+    """Only an empty future list means "no future" (the probe's weekly answer); any error fails the expiry,
+    so a lost monthly future can never be sealed away unnoticed."""
     reader = FakeReader()
     plain = reader.contracts
 
@@ -786,39 +777,6 @@ def test_a_broken_future_list_fails_the_expiry_closed(code):
     reader.contracts = contracts
     with pytest.raises(HistoryError, match=code):
         archive.archive_expiry(reader, FakeDrive(), EXPIRY, 'dev2024')
-
-
-def test_a_monthly_expiry_must_have_its_future():
-    """On the month's last expiry a rejected or empty future list fails; a future present passes."""
-    rejecting = FakeReader()
-    plain = rejecting.contracts
-
-    def contracts(kind, expiry):
-        """The future list is rejected."""
-        if kind == 'future':
-            raise HistoryError('HTTP_REJECTED_CHECK_ENTITLEMENT_OR_HISTORY')
-        return plain(kind, expiry)
-
-    rejecting.contracts = contracts
-    with pytest.raises(HistoryError, match='HTTP_REJECTED'):
-        archive.archive_expiry(rejecting, FakeDrive(), EXPIRY, 'dev2024', monthly=True)
-    with pytest.raises(HistoryError, match='MONTHLY_FUTURE_MISSING'):
-        archive.archive_expiry(FakeReader(), FakeDrive(), EXPIRY, 'dev2024', monthly=True)
-    manifest = archive.archive_expiry(FakeReader(futures=[contract('9', 'FUT')]), FakeDrive(), EXPIRY, 'dev2024',
-                                      monthly=True)
-    assert manifest['contracts']['FUT'] == 1
-
-
-def test_run_marks_the_last_listed_expiry_of_each_finished_month_monthly():
-    """Weekly expiries pass without a future; a finished month's last listed expiry needs one; the newest
-    month is not finished (its last listed expiry may be a weekly one, as 1 Dec 2026 was on 8 Dec)."""
-    reader = FakeReader(expiries=[date(2024, 10, 3), date(2024, 10, 31), date(2024, 11, 7)])   # no future anywhere
-    reader.daily = {}
-    plain = DayReader.candles
-    reader.candles = lambda key, interval, start, end: plain(reader, key, interval, start, end)
-    result = archive.run(reader, FakeDrive(), 'dev2024', 60, clock=lambda: 0, emit=print, wall=NIGHT)
-    assert result['archived_now'] == 2   # 3 Oct (weekly) and 7 Nov (newest month, not judged)
-    assert result['failed'] == [{'expiry': '2024-10-31', 'code': 'MONTHLY_FUTURE_MISSING'}]
 
 
 def test_429_waits_add_up_across_the_base_readers_retries(monkeypatch):
@@ -835,13 +793,13 @@ def test_429_waits_add_up_across_the_base_readers_retries(monkeypatch):
 
 def test_a_429_wait_stops_for_time_or_market_hours():
     """While waiting out a 429, over() is checked: the run stops cleanly instead of waiting past its budget."""
-    pace = type('P', (), {'wait': lambda self: None})()
+    pace, slept = type('P', (), {'wait': lambda self: None})(), []
     paced = archive.PacedSession(type('S', (), {'get': lambda self, url, **k: Answer(429)})(), pace,
-                                 sleep=lambda s: None)
+                                 sleep=slept.append)
     paced.over = lambda: True
     with pytest.raises(archive.BudgetReached):
         paced.get('u')
-    assert paced.calls == 1
+    assert paced.calls == 1 and slept == []   # stopped before sleeping
 
 
 def test_a_non_429_answer_resets_the_wait():
@@ -854,10 +812,45 @@ def test_a_non_429_answer_resets_the_wait():
     assert paced.get('u').status_code == 200 and paced.waited == 0 and paced.calls == 4
 
 
-def test_run_hands_its_stop_check_to_the_paced_session():
-    """The run's over() reaches the HTTP layer, so a 429 wait respects time and market hours."""
+@pytest.mark.parametrize('late', ['market_hours', 'deadline'])
+def test_run_hands_its_stop_check_to_the_paced_session(late):
+    """The run's over() reaches the HTTP layer, so a 429 wait respects market hours and the time budget."""
     reader = DayReader(expiries=OCTOBER[:1])
     reader.session = archive.PacedSession(None, None)
+    now = [0]
+    wall = (lambda: datetime(2026, 12, 9, 9, 30, tzinfo=archive.IST)) if late == 'market_hours' else NIGHT
+    archive.run(reader, FakeDrive(), 'dev2024', 1, clock=lambda: now[0], emit=print, wall=wall)
+    assert reader.session.over() is (late == 'market_hours')
+    now[0] = 61
+    assert reader.session.over() is True
+
+
+def test_a_stop_while_fetching_the_expiry_list_ends_the_run_cleanly():
+    """A 429 wait on the very first call that runs into market hours stops cleanly, not as UNEXPECTED."""
+    reader = DayReader(expiries=OCTOBER)
+
+    def expiries():
+        """The paced session gave up waiting."""
+        raise archive.BudgetReached()
+
+    reader.expiries = expiries
+    result = archive.run(reader, FakeDrive(), 'dev2024', 60, clock=lambda: 0, emit=print, wall=NIGHT)
+    assert result['status'] == 'BUDGET_REACHED' and result['expiries'] == 0
+
+
+def test_a_manifest_gone_between_lookup_and_read_is_unverified(monkeypatch):
+    """Drive answered the lookup, then the file was gone (404): not done, reported, not a crash."""
+    monkeypatch.setattr(archive, 'lookup', lambda drive, batch_id, kind: 'gone' if kind == 'manifest' else None)
+    result = archive.run(DayReader(expiries=OCTOBER[:1]), FakeDrive(), 'dev2024', 60, clock=lambda: 0, emit=print,
+                         wall=NIGHT)
+    assert result['failed'] == [{'expiry': '2024-10-03', 'code': 'MANIFEST_UNVERIFIED'}]
+
+
+def test_the_stop_check_is_in_place_before_the_first_provider_call():
+    """The expiry list call can wait out a 429 too, so the stop check must already be installed."""
+    reader, seen = DayReader(expiries=OCTOBER), []
+    reader.session = archive.PacedSession(None, None)
+    reader.expiries = lambda: (seen.append(reader.session.over()), OCTOBER)[1]
     morning = lambda: datetime(2026, 12, 9, 9, 30, tzinfo=archive.IST)
     archive.run(reader, FakeDrive(), 'dev2024', 60, clock=lambda: 0, emit=print, wall=morning)
-    assert reader.session.over() is True
+    assert seen == [True]
