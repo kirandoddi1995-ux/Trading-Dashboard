@@ -11,12 +11,25 @@ from urllib.parse import quote
 
 import requests
 
-from download_nifty_history import (HistoryError, candles, check_session, encoded,
-                                    immutable, sha)
+import pandas as pd
+
+from download_nifty_history import HistoryError, candles, encoded, immutable, sha
 
 BASE = 'https://api.upstox.com/v2/expired-instruments'
 KEY = 'NSE_INDEX|Nifty 50'
 MAX_RESPONSE = 8 * 1024 * 1024
+INTERVAL = '1minute'
+
+
+def check_session(rows, day):
+    """1-minute bar starts of one NSE session (375 from 09:15 IST) against the rows; download_nifty_history's
+    check is 5-minute and hash-pinned, so this is its 1-minute twin."""
+    index = pd.DatetimeIndex([pd.Timestamp(row[0]).tz_convert("Asia/Kolkata") for row in rows])
+    expected = pd.date_range(pd.Timestamp(str(day) + " 09:15", tz="Asia/Kolkata"), periods=375, freq="1min")
+    return {"version": "nifty-futures-session-v1", "date": str(day), "status": "PASS" if index.equals(expected) else "FAIL",
+            "count": len(rows), "missing": [t.isoformat() for t in expected.difference(index)],
+            "unexpected": [t.isoformat() for t in index.difference(expected)], "rows_sha256": sha(encoded(rows)),
+            "meaning": "STRUCTURAL_START_TIME_CHECK_NOT_INDEPENDENT_PRICE_VERIFICATION"}
 
 
 def development_range(start, end, expiry):
@@ -66,6 +79,7 @@ class Reader:
         raise HistoryError('RETRIES_EXHAUSTED')
 
     def probe(self, start, end, expiry):
+        """One development-range month of a verified NIFTY future: provider contract plus 1-minute candles."""
         development_range(start, end, expiry)
         body = self._get('/future/contract', {'instrument_key': KEY, 'expiry_date': str(expiry)})
         data = body.get('data')
@@ -80,8 +94,9 @@ class Reader:
                 or key.rsplit('|', 1)[1] != expiry.strftime('%d-%m-%Y')
                 or type(contract.get('lot_size')) is not int or contract['lot_size'] <= 0):
             raise HistoryError('CONTRACT_IDENTITY_UNVERIFIED')
-        # Never construct expired keys from symbols or a presumed expiry weekday.
-        history = self._get(f'/historical-candle/{quote(key, safe="")}/5minute/{end}/{start}')
+        # Never construct expired keys from symbols or a presumed expiry weekday. Expired candles
+        # accept only 1minute/30minute/day/week/month (UDAPI1020); 5minute came back empty.
+        history = self._get(f'/historical-candle/{quote(key, safe="")}/{INTERVAL}/{end}/{start}')
         rows = candles(history, start, end)
         if not rows:
             raise HistoryError('EMPTY_HISTORY_NOT_VERIFIED_COVERAGE')
@@ -90,7 +105,7 @@ class Reader:
                 'provider_source': BASE,
                 'contract_sha256': sha(encoded(contract)), 'candles': rows,
                 'rows_sha256': sha(encoded(rows)), 'row_count': len(rows),
-                'start': str(start), 'end': str(end), 'interval': '5minute',
+                'start': str(start), 'end': str(end), 'interval': INTERVAL,
                 'timestamp_basis': 'BAR_START_DOCUMENTED_NOT_INDEPENDENTLY_VERIFIED',
                 'lot_size_authority': 'PROVIDER_METADATA_REQUIRES_DATED_NSE_RECONCILIATION',
                 'replay_ready': False, 'fill_evidence': False, 'approval_authority': False,
@@ -98,6 +113,7 @@ class Reader:
 
 
 def main(argv=None):
+    """Offline preview by default; with --confirm-network, saves one verified gzip outside the repository."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--start', required=True, type=date.fromisoformat)
     parser.add_argument('--end', required=True, type=date.fromisoformat)
@@ -111,7 +127,7 @@ def main(argv=None):
         if root.is_relative_to(Path(__file__).resolve().parent):
             raise HistoryError('PRIVATE_OUTPUT_MUST_BE_OUTSIDE_REPOSITORY')
         if not args.confirm_network:
-            print(json.dumps({'status': 'PREVIEW', 'network_calls': 0, 'interval': '5minute',
+            print(json.dumps({'status': 'PREVIEW', 'network_calls': 0, 'interval': INTERVAL,
                               'start': str(args.start), 'end': str(args.end), 'expiry': str(args.expiry),
                               'approval_authority': False}))
             return 0
