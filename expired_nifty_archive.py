@@ -25,7 +25,9 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
 
-from download_nifty_history import HistoryError, candles
+import math
+
+from download_nifty_history import HistoryError
 from drive_archive import MAX_BYTES, ArchiveError, DriveArchive, credentials, digest, exact_json
 from expired_archive_probe import ProbeReader
 from option_capture import CaptureError
@@ -42,7 +44,11 @@ LIMITS = ((1, 45), (60, 450), (1800, 1900))
 RATE_WAIT_SECONDS = 1800   # a 429 is waited out for up to one provider window
 STAGES = ('dev2024', 'sealed')
 COLUMNS = ['expiry', 'instrument_key', 'instrument_type', 'strike', 'interval',
-           'ts', 'open', 'high', 'low', 'close', 'volume', 'oi']
+           'ts', 'open', 'high', 'low', 'close', 'volume', 'oi', 'quality_flags']
+# Price-sanity rules only FLAG a bar (bit in `quality_flags`): the archive keeps the provider's answer as given. Seen in the
+# first dev2024 run: two monthly expiries had such bars and the old all-or-nothing check lost the whole expiry.
+FLAGS = (('NON_POSITIVE_PRICE', 1), ('LOW_ABOVE_OPEN_OR_CLOSE', 2), ('HIGH_BELOW_OPEN_OR_CLOSE', 4),
+         ('NEGATIVE_VOLUME', 8), ('NEGATIVE_OI', 16))
 OPEN_MINUTE, LAST_MINUTE = 9 * 60 + 15, 15 * 60 + 29   # 09:15 and 15:29 IST bar starts
 IST = ZoneInfo('Asia/Kolkata')
 # An expiry is taken only this many days after it, so the provider has loaded its last bars:
@@ -125,8 +131,45 @@ class ArchiveReader(ProbeReader):
         return self.session.calls
 
     def candles(self, key, interval, start, end):
-        """Candles of one expired key, checked for shape, positive OHLC, dates in range and no duplicates."""
-        return candles(self._get(f'/historical-candle/{quote(key, safe="")}/{interval}/{end}/{start}'), start, end)
+        """Candles of one expired key: strict on shape, numbers, time and range; price-sanity rules flagged."""
+        return archive_candles(self._get(f'/historical-candle/{quote(key, safe="")}/{interval}/{end}/{start}'),
+                               start, end)
+
+
+def archive_candles(body, start, end):
+    """Provider candles as [ts, open, high, low, close, volume, oi, quality_flags], sorted by time.
+    Stops (fixed code) on anything that cannot be stored faithfully: shape, a non-number, a time without zone,
+    a date outside the asked range, two bars at one time. Keeps, with a flag bit per broken rule (FLAGS), bars
+    whose numbers are odd: a zero price, a low above open/close, a high below them, negative volume or OI."""
+    data = body.get('data') if isinstance(body, dict) else None
+    rows = data.get('candles') if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise HistoryError('INVALID_CANDLES')
+    found = {}
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 7 or not isinstance(row[0], str):
+            raise HistoryError('INVALID_CANDLE_SHAPE')
+        try:
+            ts = pd.Timestamp(row[0])
+            if pd.isna(ts) or ts.tzinfo is None:
+                raise ValueError()
+        except (TypeError, ValueError, OverflowError):
+            raise HistoryError('INVALID_CANDLE_TIME') from None
+        if any(isinstance(x, (bool, str)) or not isinstance(x, (int, float)) for x in row[1:]):
+            raise HistoryError('INVALID_CANDLE_NUMBER')
+        values = [float(x) for x in row[1:]]
+        if not all(math.isfinite(x) for x in values):
+            raise HistoryError('INVALID_CANDLE_NUMBER')
+        if not start <= ts.tz_convert(IST).date() <= end:
+            raise HistoryError('CANDLE_OUTSIDE_RANGE')
+        opening, high, low, close, volume, oi = values
+        flags = ((min(opening, high, low, close) <= 0) * 1 | (low > min(opening, close)) * 2
+                 | (high < max(opening, close)) * 4 | (volume < 0) * 8 | (oi < 0) * 16)
+        identity = ts.tz_convert('UTC').isoformat()
+        if identity in found:
+            raise HistoryError('DUPLICATE_OR_REVISED_TIMESTAMP')
+        found[identity] = [row[0], *values, int(flags)]
+    return [found[key] for key in sorted(found)]
 
 
 def fetch(reader, key, interval, start, end):
@@ -160,7 +203,8 @@ def trading_months(day_rows, expiry):
 def frame(contract, expiry, interval, rows):
     """Provider candle rows of one contract and interval as archive columns (raw provider timestamps)."""
     out = pd.DataFrame(rows, columns=COLUMNS[5:])
-    out[COLUMNS[5:][1:]] = out[COLUMNS[5:][1:]].astype('float64')
+    out[COLUMNS[6:12]] = out[COLUMNS[6:12]].astype('float64')
+    out['quality_flags'] = out['quality_flags'].astype('int64')
     strike = contract.get('strike_price')
     out.insert(0, 'interval', interval)
     out.insert(0, 'strike', float(strike) if isinstance(strike, (int, float)) and not isinstance(strike, bool) else float('nan'))
@@ -221,7 +265,8 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
     contracts.sort(key=lambda c: (c['instrument_type'], c.get('strike_price') or 0, c['instrument_key']))
     parts, pending, pending_rows = [], [], 0
     stats = dict(empty_contracts=0, day_rows=0, minute_rows=0, months=0, outside_session=0,
-                 earliest=None, latest=None, most_per_day=0, expiry_day_bars=0, expiry_day_minute_gaps=0)
+                 earliest=None, latest=None, most_per_day=0, expiry_day_bars=0, expiry_day_minute_gaps=0,
+                 flagged_rows={rule: 0 for rule, _ in FLAGS})
 
     def flush():
         """Write the pending contracts as the next verified part."""
@@ -262,6 +307,8 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
         stats['empty_contracts'] += not daily
         stats['day_rows'] += len(daily)
         stats['minute_rows'] += len(minute)
+        for rule, bit in FLAGS:   # counts only
+            stats['flagged_rows'][rule] += sum(1 for r in daily + minute if r[7] & bit)
         times = minute_stats(minute, expiry)
         stats['outside_session'] += times['outside']
         stats['expiry_day_bars'] += times['on_expiry']
@@ -289,7 +336,8 @@ def archive_expiry(reader, drive, expiry, stage, over=lambda: False):
     manifest = dict(
         format=VERSION, underlying=KEY, expiry=str(expiry), stage=stage, sealed=stage == 'sealed',
         open_rule='PRE_REGISTERED_STUDY_ONLY' if stage == 'sealed' else 'DEVELOPMENT_DATA',
-        prices_printed=False, intervals=['day', '1minute'], lookback_days=LOOKBACK_DAYS,
+        prices_printed=False, intervals=['day', '1minute'], lookback_days=LOOKBACK_DAYS, columns=COLUMNS,
+        flag_bits=dict(FLAGS),   # a manifest without `columns` predates quality_flags (12 columns)
         timestamps='PROVIDER_RAW_BAR_START', contracts=count, contracts_file=contracts_file,
         code_version=os.environ.get('GITHUB_SHA', 'local'), calls=reader.calls - calls_before, parts=parts,
         **{k: v for k, v in stats.items() if k not in ('earliest', 'latest')},
@@ -305,7 +353,8 @@ def summary(manifest):
     """One progress line: counts and bar times of one expiry."""
     return {k: manifest[k] for k in ('expiry', 'stage', 'contracts', 'empty_contracts', 'day_rows', 'minute_rows',
                                      'months', 'outside_session', 'earliest_minute_ist', 'latest_minute_ist',
-                                     'most_per_day', 'expiry_day_bars', 'expiry_day_minute_gaps', 'calls')} | {
+                                     'most_per_day', 'expiry_day_bars', 'expiry_day_minute_gaps', 'flagged_rows',
+                                     'calls')} | {
         'parts': len(manifest['parts']), 'bytes': sum(p['bytes'] for p in manifest['parts'])}
 
 

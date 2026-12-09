@@ -26,8 +26,17 @@ Both stages print counts and bar times only (contracts, rows, months, calls, bar
   tick size...). It is a data file, not manifest text, because strikes show where NIFTY traded.
 - `dev-` or `sealed-expired-nifty-<expiry>-partNNN-<12 hex>.parquet` (the hex is the file's sha256 start): columns `expiry, instrument_key,
   instrument_type, strike, interval (day|1minute), ts (provider bar start, raw), open, high, low,
-  close, volume, oi`. A contract is never split across parts (about 1,000,000 rows per part). Written
-  without column min/max statistics, so no Parquet footer reveals a sealed price.
+  close, volume, oi, quality_flags`. A contract is never split across parts (about 1,000,000 rows per
+  part). Written without column min/max statistics, so no Parquet footer reveals a sealed price.
+- `quality_flags` (bit mask, 0 = clean): 1 zero/negative price, 2 low above open or close, 4 high below
+  open or close, 8 negative volume, 16 negative OI. The archive keeps the provider's bar as given and
+  only marks it; the manifest counts flagged bars per rule (`flagged_rows`). A manifest without a
+  `columns` field predates this column (the first 11 dev2024 expiries: 12 columns, no flags; those
+  expiries had no bar that broke a rule, or they would have failed).
+- Still refused (each its own code): a row of the wrong shape (`INVALID_CANDLE_SHAPE`), a time without
+  a zone (`INVALID_CANDLE_TIME`), a value that is not a finite number (`INVALID_CANDLE_NUMBER`), a bar
+  outside the asked dates (`CANDLE_OUTSIDE_RANGE`), two bars at one instant
+  (`DUPLICATE_OR_REVISED_TIMESTAMP`).
 - `...-<expiry>.manifest.json`: written last, after every part was downloaded back and matched its
   sha256. It holds counts, bar times, file checksums and the commit (`code_version`), never a price or
   a strike. `expiry_day_minute_gaps` counts contracts with a daily bar on expiry day but no 1-minute bar
@@ -82,6 +91,13 @@ so an error never hides a future. An empty answer for a monthly expiry would be 
 it shows as `FUT: 0` in that expiry's summary line and manifest, and is not caught automatically. No calendar rule guesses which expiry is the
 monthly one: holidays move expiries, and the newest month is not finished yet. If the first dev2024
 run shows weekly expiries answering with an error instead, that answer gets handled from that evidence.
+
+First dev2024 run (9 Dec 2026, run 48294706914): 11 of 13 expiries archived, about 9.5 million 1-minute
+rows, about 100 MB (7 MB a weekly expiry, 22 MB a monthly one), 6,984 calls in 1 h 40 min, no rate
+errors; a one-month 1-minute range is accepted; weekly future lists came back empty, the November
+monthly had its future. Bars outside 09:15-15:29 (up to 19:14) are the Diwali Muhurat evening
+sessions. The two monthly expiries (31 Oct, 26 Dec) failed on odd daily bars under the old
+all-or-nothing check; they are retried with `quality_flags` (tick retry_failed).
 
 Limits of dev2024: 13 weeks around SEBI's Nov 2024 weekly-expiry change. It proves the pipeline; it is
 too short and too unusual to tune a strategy on.

@@ -25,8 +25,14 @@ def contract(token, kind, strike=None, expiry=EXPIRY):
                 instrument_type=kind, strike_price=strike, segment='NSE_FO', lot_size=75)
 
 
-def bar(stamp, price=PRICE):
+def raw(stamp, price=PRICE):
+    """One candle as the provider sends it: [time, open, high, low, close, volume, oi]."""
     return [stamp, price, price + 1, price - 1, price, 10, 100]
+
+
+def bar(stamp, price=PRICE, flags=0):
+    """One candle as the archive reader returns it: the provider's row plus its flag bits."""
+    return [*raw(stamp, price), flags]
 
 
 class FakeReader:
@@ -498,12 +504,12 @@ def test_reader_paces_each_call_and_validates_candles():
     """Each call waits on the pace; candles outside the asked dates are refused."""
     waits = []
     pace = type('P', (), {'wait': lambda self: waits.append(1)})()
-    session = Session({'status': 'success', 'data': {'candles': [bar('2024-10-03T09:15:00+05:30')]}})
+    session = Session({'status': 'success', 'data': {'candles': [raw('2024-10-03T09:15:00+05:30')]}})
     reader = archive.ArchiveReader('token', session, pace)
     rows = reader.candles('NSE_FO|1|03-10-2024', '1minute', EXPIRY, EXPIRY)
     assert len(rows) == 1 and reader.calls == 1 and waits == [1]
     assert session.urls[0].endswith('/historical-candle/NSE_FO%7C1%7C03-10-2024/1minute/2024-10-03/2024-10-03')
-    with pytest.raises(HistoryError, match='INVALID_CANDLE_VALUES'):
+    with pytest.raises(HistoryError, match='CANDLE_OUTSIDE_RANGE'):
         reader.candles('NSE_FO|1|03-10-2024', '1minute', date(2024, 10, 4), date(2024, 10, 4))
 
 
@@ -725,7 +731,7 @@ def test_reader_counts_the_base_readers_retries():
     """A 500 then a 200: two sends, two pace waits, two calls in the manifest's count."""
     waits = []
     pace = type('P', (), {'wait': lambda self: waits.append(1)})()
-    body = {'status': 'success', 'data': {'candles': [bar('2024-10-03T09:15:00+05:30')]}}
+    body = {'status': 'success', 'data': {'candles': [raw('2024-10-03T09:15:00+05:30')]}}
     replies = iter([Response(body, 500), Response(body)])
     session = type('S', (), {'get': lambda self, url, **k: next(replies)})()
     reader = archive.ArchiveReader('token', session, pace, sleep=lambda s: None)
@@ -854,3 +860,66 @@ def test_the_stop_check_is_in_place_before_the_first_provider_call():
     morning = lambda: datetime(2026, 12, 9, 9, 30, tzinfo=archive.IST)
     archive.run(reader, FakeDrive(), 'dev2024', 60, clock=lambda: 0, emit=print, wall=morning)
     assert seen == [True]
+
+
+def body(*rows):
+    """A provider answer holding these candle rows."""
+    return {'status': 'success', 'data': {'candles': list(rows)}}
+
+
+@pytest.mark.parametrize('row,flags', [
+    (['2024-10-03T09:15:00+05:30', 5, 6, 4, 5, 10, 100], 0),
+    (['2024-10-03T09:15:00+05:30', 0, 6, 0, 5, 10, 100], 1),          # a zero price
+    (['2024-10-03T09:15:00+05:30', 5, 6, 5.5, 5, 10, 100], 2),        # low above the close
+    (['2024-10-03T09:15:00+05:30', 5, 5.5, 4, 6, 10, 100], 4),        # high below the close
+    (['2024-10-03T09:15:00+05:30', 5, 6, 4, 5, 0, 0], 0),             # zero volume / OI is normal
+    (['2024-10-03T09:15:00+05:30', 5, 6, 4, 5, -1, 100], 8),
+    (['2024-10-03T09:15:00+05:30', 5, 6, 4, 5, 10, -1], 16),
+    (['2024-10-03T09:15:00+05:30', 0, 0, 0, 0, -1, -1], 1 | 8 | 16)])
+def test_odd_numbers_are_kept_with_flags_not_rejected(row, flags):
+    """The archive keeps the provider's bar as given and marks each broken sanity rule."""
+    kept = archive.archive_candles(body(row), EXPIRY, EXPIRY)
+    assert kept == [[row[0], *[float(x) for x in row[1:]], flags]]
+
+
+@pytest.mark.parametrize('row,code', [
+    (['2024-10-03T09:15:00+05:30', 5, 6, 4, 5, 10], 'INVALID_CANDLE_SHAPE'),
+    ([1, 5, 6, 4, 5, 10, 100], 'INVALID_CANDLE_SHAPE'),
+    ('not a row', 'INVALID_CANDLE_SHAPE'),
+    (['2024-10-03T09:15:00', 5, 6, 4, 5, 10, 100], 'INVALID_CANDLE_TIME'),       # no time zone
+    (['yesterday', 5, 6, 4, 5, 10, 100], 'INVALID_CANDLE_TIME'),
+    (['2024-10-03T09:15:00+05:30', '5', 6, 4, 5, 10, 100], 'INVALID_CANDLE_NUMBER'),
+    (['2024-10-03T09:15:00+05:30', True, 6, 4, 5, 10, 100], 'INVALID_CANDLE_NUMBER'),
+    (['2024-10-03T09:15:00+05:30', None, 6, 4, 5, 10, 100], 'INVALID_CANDLE_NUMBER'),
+    (['2024-10-03T09:15:00+05:30', float('nan'), 6, 4, 5, 10, 100], 'INVALID_CANDLE_NUMBER'),
+    (['2024-10-03T09:15:00+05:30', 5, float('inf'), 4, 5, 10, 100], 'INVALID_CANDLE_NUMBER'),
+    (['2024-10-04T09:15:00+05:30', 5, 6, 4, 5, 10, 100], 'CANDLE_OUTSIDE_RANGE')])
+def test_what_cannot_be_stored_faithfully_still_stops(row, code):
+    """Shape, numbers, a zone-less time and the asked range stay strict: each has its own code."""
+    with pytest.raises(HistoryError, match=f'^{code}$'):
+        archive.archive_candles(body(row), EXPIRY, EXPIRY)
+
+
+def test_two_bars_at_one_instant_stop_and_order_is_by_time():
+    """The same instant in another offset is a duplicate; otherwise bars come back sorted by time."""
+    late, early = raw('2024-10-03T09:16:00+05:30'), raw('2024-10-03T09:15:00+05:30')
+    assert [r[0] for r in archive.archive_candles(body(late, early), EXPIRY, EXPIRY)] == [early[0], late[0]]
+    with pytest.raises(HistoryError, match='DUPLICATE_OR_REVISED_TIMESTAMP'):
+        archive.archive_candles(body(early, raw('2024-10-03T03:45:00+00:00')), EXPIRY, EXPIRY)
+    for broken in ({}, {'data': None}, {'data': {'candles': 'x'}}, None):
+        with pytest.raises(HistoryError, match='INVALID_CANDLES'):
+            archive.archive_candles(broken, EXPIRY, EXPIRY)
+
+
+def test_flagged_bars_are_stored_and_counted_never_printed():
+    """A flagged bar reaches the Parquet part with its bits; the manifest counts it per rule; no value printed."""
+    reader = FakeReader()
+    reader.daily['NSE_FO|2|03-10-2024'] = [bar('2024-10-01T00:00:00+05:30', flags=1 | 2)]
+    drive = FakeDrive()
+    manifest = archive.archive_expiry(reader, drive, EXPIRY, 'dev2024')
+    assert manifest['flagged_rows'] == {'NON_POSITIVE_PRICE': 1, 'LOW_ABOVE_OPEN_OR_CLOSE': 1,
+                                        'HIGH_BELOW_OPEN_OR_CLOSE': 0, 'NEGATIVE_VOLUME': 0, 'NEGATIVE_OI': 0}
+    assert manifest['columns'] == archive.COLUMNS and manifest['flag_bits']['NEGATIVE_OI'] == 16
+    table = parts(drive)[0]
+    assert table.quality_flags.dtype == 'int64' and sorted(table.quality_flags.tolist()) == [0] * 7 + [3]
+    assert str(PRICE) not in json.dumps(archive.summary(manifest))
