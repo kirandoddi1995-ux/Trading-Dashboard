@@ -809,14 +809,15 @@ def test_a_monthly_expiry_must_have_its_future():
     assert manifest['contracts']['FUT'] == 1
 
 
-def test_run_marks_the_last_listed_expiry_of_each_month_monthly():
-    """Weekly expiries pass without a future; the month's last listed expiry needs one."""
-    reader = FakeReader(expiries=[date(2024, 10, 3), date(2024, 10, 31)])   # no future listed anywhere
+def test_run_marks_the_last_listed_expiry_of_each_finished_month_monthly():
+    """Weekly expiries pass without a future; a finished month's last listed expiry needs one; the newest
+    month is not finished (its last listed expiry may be a weekly one, as 1 Dec 2026 was on 8 Dec)."""
+    reader = FakeReader(expiries=[date(2024, 10, 3), date(2024, 10, 31), date(2024, 11, 7)])   # no future anywhere
     reader.daily = {}
     plain = DayReader.candles
     reader.candles = lambda key, interval, start, end: plain(reader, key, interval, start, end)
     result = archive.run(reader, FakeDrive(), 'dev2024', 60, clock=lambda: 0, emit=print, wall=NIGHT)
-    assert result['archived_now'] == 1
+    assert result['archived_now'] == 2   # 3 Oct (weekly) and 7 Nov (newest month, not judged)
     assert result['failed'] == [{'expiry': '2024-10-31', 'code': 'MONTHLY_FUTURE_MISSING'}]
 
 

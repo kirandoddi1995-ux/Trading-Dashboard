@@ -79,6 +79,8 @@ Futures: only the monthly expiry (the last listed expiry of its month) has one. 
 empty future list, or a provider rejection of the request (`HTTP_REJECTED...`/`PROVIDER_REJECTED...`,
 kept as `futures_error`), means no future and the options are archived. Any other fault (identity,
 JSON, size) fails the expiry, and a monthly expiry without its future fails (`MONTHLY_FUTURE_MISSING`).
+Only finished months are judged (a later month's expiry is listed): the newest month's last listed
+expiry may still be a weekly one.
 
 Limits of dev2024: 13 weeks around SEBI's Nov 2024 weekly-expiry change. It proves the pipeline; it is
 too short and too unusual to tune a strategy on.

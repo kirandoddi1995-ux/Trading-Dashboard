@@ -369,8 +369,11 @@ def run(reader, drive, stage, minutes, clock=time.monotonic, emit=print, wall=No
     done, skipped, held, failed = 0, 0, [], []
     listed = reader.expiries()
     todo = stage_expiries(listed, stage, wall().astimezone(IST).date())
-    # The monthly expiry is the last listed expiry of its month; only it has a future.
-    monthly = {max(d for d in listed if (d.year, d.month) == (e.year, e.month)) for e in listed}
+    # The monthly expiry is the last listed expiry of its month; only it has a future. A month counts only once
+    # it is over (a later month's expiry is listed): the newest month's last listed expiry may be a weekly one.
+    newest = max(((d.year, d.month) for d in listed), default=None)
+    monthly = {max(d for d in listed if (d.year, d.month) == (e.year, e.month)) for e in listed
+               if (e.year, e.month) != newest}
 
     def result(status):
         """The run's final line: counts only."""
