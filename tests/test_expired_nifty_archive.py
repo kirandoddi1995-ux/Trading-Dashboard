@@ -928,3 +928,54 @@ def test_flagged_bars_are_stored_and_counted_never_printed():
     assert table.quality_flags.dtype == 'int64' and sorted(table.quality_flags.tolist()) == [0] * 7 + [3]
     assert str(PRICE) not in json.dumps(archive.summary(manifest))
     assert str(PRICE) not in archive.exact_json(manifest)   # the manifest file's bytes too
+
+
+def test_a_mostly_empty_expiry_is_refused_not_sealed():
+    """26 Dec 2024: 280 of 282 contracts came back without a bar. More than half empty = SPARSE_EXPIRY, no manifest;
+    exactly half still passes (a normal expiry has far fewer untraded strikes)."""
+    sparse = FakeReader()
+    del sparse.daily['NSE_FO|2|03-10-2024']   # 2 of 3 contracts now empty
+    drive = FakeDrive()
+    with pytest.raises(HistoryError, match='^SPARSE_EXPIRY_2_OF_3$'):
+        archive.archive_expiry(sparse, drive, EXPIRY, 'dev2024')
+    assert 'manifest' not in [f['kind'] for f in drive.files.values()]
+    half = FakeReader(contracts=[contract('1', 'CE', 25000), contract('3', 'CE', 26000)])   # 1 of 2 empty
+    assert archive.archive_expiry(half, FakeDrive(), EXPIRY, 'dev2024')['empty_contracts'] == 1
+
+
+def test_a_sparse_expiry_is_marked_held_and_later_ones_still_archived():
+    """The run goes on, the sparse expiry is marked (retry_failed tries it again) and the exit stays red."""
+    reader, current = DayReader(expiries=OCTOBER), []
+    plain_candles, plain_contracts = reader.candles, reader.contracts
+
+    def contracts(kind, expiry):
+        """Remember which expiry is being archived."""
+        current.append(expiry)
+        return plain_contracts(kind, expiry)
+
+    def candles(key, interval, start, end):
+        """On 10 Oct only the first contract answers (3 of 4 empty, like 26 Dec 2024)."""
+        if current[-1] == date(2024, 10, 10) and key != 'NSE_FO|1|03-10-2024':
+            return []
+        return plain_candles(key, interval, start, end)
+
+    reader.contracts, reader.candles = contracts, candles
+    drive = FakeDrive()
+    result = archive.run(reader, drive, 'dev2024', 60, clock=lambda: 0, emit=print, wall=NIGHT)
+    assert result['failed'] == [{'expiry': '2024-10-10', 'code': 'SPARSE_EXPIRY_3_OF_4'}] and result['archived_now'] == 2
+    assert result['status'] == 'STAGE_INCOMPLETE'
+    assert any(f['name'].endswith('2024-10-10.failed.json') for f in drive.files.values())
+
+
+def test_contract_days_with_more_than_one_daily_bar_are_counted():
+    """26 Dec 2024 had two daily bars a day (03:30 and 09:15 IST); the manifest counts such (contract, IST date)
+    pairs across all contracts. A UTC stamp is judged by its IST date. Values are untouched."""
+    reader = FakeReader()
+    reader.daily['NSE_FO|1|03-10-2024'] = [bar('2024-09-30T22:00:00+00:00'),   # 1 Oct 03:30 IST...
+                                           bar('2024-10-01T03:45:00+00:00')]   # ...and 1 Oct 09:15 IST
+    reader.daily['NSE_FO|2|03-10-2024'] = [bar('2024-10-01T03:30:00+05:30'), bar('2024-10-01T09:15:00+05:30'),
+                                           bar('2024-10-02T03:30:00+05:30')]
+    manifest = archive.archive_expiry(reader, FakeDrive(), EXPIRY, 'dev2024')
+    assert manifest['multi_bar_contract_days'] == 2 and manifest['day_rows'] == 5
+    assert archive.archive_expiry(FakeReader(), FakeDrive(), EXPIRY, 'dev2024')['multi_bar_contract_days'] == 0
+    assert 'multi_bar_contract_days' in archive.summary(manifest)
