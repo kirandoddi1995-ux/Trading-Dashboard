@@ -432,6 +432,18 @@ def test_main_refuses_market_hours(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)['code'] == 'MARKET_HOURS_RESERVED'
 
 
+@pytest.mark.parametrize('trigger,code', [('schedule', 0), ('workflow_dispatch', 1)])
+def test_late_scheduled_start_skips_cleanly_but_a_daytime_dispatch_is_refused(monkeypatch, capsys, trigger, code):
+    """A nightly trigger delivered in market hours skips before any call (exit 0); a daytime dispatch is refused."""
+    monkeypatch.setattr(archive, 'reserved', lambda now: True)
+    monkeypatch.setattr(archive, 'DriveArchive', lambda *a: pytest.fail('no Drive before the hours check'))
+    assert archive.main({'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'sealed', 'INDEX_ARCHIVE_MINUTES': '15',
+                         'ARCHIVE_TRIGGER': trigger}) == code
+    lines = capsys.readouterr().out.splitlines()
+    assert json.loads(lines[-1])['status'] == ('SKIPPED_MARKET_HOURS' if code == 0 else 'BLOCKED')
+    assert lines[0].startswith('::warning::') == (code == 0)   # skips stay visible in the run list
+
+
 def test_unexpected_error_prints_its_class_only(monkeypatch, capsys):
     """An unexpected error prints its class, never its text."""
     monkeypatch.setattr(archive, 'reserved', lambda now: False)

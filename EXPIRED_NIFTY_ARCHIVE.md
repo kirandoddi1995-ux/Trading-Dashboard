@@ -147,3 +147,11 @@ provider history goes back that far, and 2022-2024 is development data). Upstox 
 
 Shortcut: long-dated contracts lose trading older than 366 days before expiry; widen `LOOKBACK_DAYS`
 if a study needs it.
+
+## Late or dropped GitHub triggers (10 Dec 2026)
+GitHub delivered the first nightly trigger (18:30 IST, 9 Dec) at 09:27 IST the next morning, inside market hours: the
+run refused (MARKET_HOURS_RESERVED) and alerted. Now a SCHEDULED start inside weekday 09:00-17:15 IST exits 0 with
+`SKIPPED_MARKET_HOURS` (both steps); a manual dispatch there still refuses with exit 1. A second trigger at 22:00 IST
+covers a dropped or late 18:30 one; if the 18:30 run is still going, it waits behind it (one run at a time) and then
+continues the remaining expiries.
+

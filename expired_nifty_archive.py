@@ -492,6 +492,13 @@ def main(env=None):
     try:
         stage, minutes, retry_failed = settings(env)
         if reserved(datetime.now(IST)):
+            if env.get('ARCHIVE_TRIGGER') == 'schedule':
+                # GitHub started the nightly late (seen 10 Dec: 18:30 IST trigger at 09:27): nothing may run
+                # now, the next trigger resumes; not a failure, so no phone alert.
+                # A warning annotation keeps repeated skips visible in the run list (no phone alert).
+                print('::warning::Started late inside weekday market hours; skipped, the next trigger resumes')
+                print(json.dumps({'status': 'SKIPPED_MARKET_HOURS', 'prices_printed': False}))
+                return 0
             raise HistoryError('MARKET_HOURS_RESERVED')
         drive = DriveArchive(credentials(json.loads(env.get('DRIVE_OAUTH_TOKEN_JSON') or '{}')),
                              env.get('OPTION_CAPTURE_DRIVE_FOLDER_ID', ''))

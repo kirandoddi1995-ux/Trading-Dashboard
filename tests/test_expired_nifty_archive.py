@@ -533,6 +533,25 @@ def test_main_refuses_market_hours(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out) == {'status': 'BLOCKED', 'code': 'MARKET_HOURS_RESERVED'}
 
 
+@pytest.mark.parametrize('trigger,code', [('schedule', 0), ('workflow_dispatch', 1), ('', 1)])
+def test_late_scheduled_start_skips_cleanly_but_a_daytime_dispatch_is_refused(monkeypatch, capsys, trigger, code):
+    """GitHub may deliver the nightly trigger in market hours: that run skips (exit 0, no alert) before any call."""
+    monkeypatch.setattr(archive, 'reserved', lambda now: True)
+    monkeypatch.setattr(archive, 'DriveArchive', lambda *a: pytest.fail('no Drive before the hours check'))
+    env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'sealed', 'ARCHIVE_MINUTES': '300', 'ARCHIVE_TRIGGER': trigger}
+    assert archive.main(env) == code
+    lines = capsys.readouterr().out.splitlines()
+    assert json.loads(lines[-1])['status'] == ('SKIPPED_MARKET_HOURS' if code == 0 else 'BLOCKED')
+    assert lines[0].startswith('::warning::') == (code == 0)   # skips stay visible in the run list
+
+
+def test_workflow_has_a_backup_trigger_and_tells_each_step_the_trigger():
+    """A dropped or late 18:30 trigger is covered at 22:00 IST; both steps know whether the run was scheduled."""
+    text = (Path(__file__).resolve().parents[1] / '.github/workflows/expired-nifty-archive.yml').read_text()
+    assert "- cron: '0 13 * * *'\n    - cron: '30 16 * * *'" in text
+    assert text.count('ARCHIVE_TRIGGER: ${{ github.event_name }}') == 2
+
+
 def test_settings_accept_the_workflow_values():
     """The workflow's values pass."""
     env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'dev2024', 'ARCHIVE_MINUTES': '300'}
