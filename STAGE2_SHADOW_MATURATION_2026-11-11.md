@@ -109,7 +109,7 @@ Shadow-only. Never places, sizes or recommends an order. Off unless the reposito
 - Upstox: 1 NIFTY daily request per run; per stock-day 1 daily + 1 one-minute request (ending at the
   exit session; both scans of a stock-day share them); 1 NIFTY one-minute request per decision
   window (shared by every stock with that window); 1 corporate-actions request per stock; each after a 0.2 s
-  pause; at most 60 decisions (241 requests) and 300 s per run (checked between decisions; a budget stop makes the run PARTIAL, the rest is
+  pause; at most 60 decisions (241 requests) and 600 s per run (300 s until 10 Dec 2026, when a full batch outgrew it) (checked between decisions; a budget stop makes the run PARTIAL, the rest is
   retried). With the shadow step's 151 requests a scan stays below half of Upstox's documented 1000 requests
   per 30 minutes per API (25/s, 250/min); capacity 120
   decisions a day against ~39 new passes a day. A lost lease stops the run before any write; a
@@ -469,7 +469,7 @@ and disposition precedence (`invalid_levels` / `outside_levels` before `open`, k
   archived rows).
 - A rescale under 0.1% (a dividend-sized adjustment) passes the anchor; the 0.5% entry-range checks and the
   events guard still apply.
-- The 300 s budget is soft: a single decision can run long on request timeouts and retries.
+- The 600 s budget is soft: a single decision can run long on request timeouts and retries.
 - A minute range over 29 days (suspended or illiquid stock with missing bars) makes more chunk requests (up
   to 3 for about 60 days), unpaced, and its NIFTY window the same.
 - `storage_policy.BUDGETS` gives `prediction_targets` 2 MB (advisory, no gate): at ~80 rows a day that is
