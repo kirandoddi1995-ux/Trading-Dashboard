@@ -85,7 +85,8 @@ def batch(slug, month, part):
 
 def day_stats(rows, month):
     """Counts and bar times only: sessions with and without bars against NSE's cash calendar, odd days, flags."""
-    local = pd.to_datetime([r[0] for r in rows], utc=True).tz_convert(IST)
+    # ISO8601: each provider stamp parsed on its own (one month may mix '09:15:00' and '09:16:00.000').
+    local = pd.to_datetime([r[0] for r in rows], format='ISO8601', utc=True).tz_convert(IST)
     per_day = pd.Series(local.date).value_counts()
     days = [month + timedelta(days=i) for i in range((next_month(month) - month).days)]
     regular = [d for d in days if cash_session(d)['kind'] == 'REGULAR']
@@ -223,12 +224,13 @@ def run(reader, drive, stage_name, minutes, clock=time.monotonic, emit=print, wa
                 fail(slug, month, str(error))
                 seen = True
                 continue
-            if lookup(drive, batch(slug, month, 'failed'), 'manifest'):
-                if not retry_failed:
-                    held.append(f'{slug} {month:%Y-%m}')
-                    seen = True
-                    continue
-                seen = True   # a recorded failure: an empty answer now is a gap, never the start of history
+            # A recorded failure: an empty answer now is a gap, never the start of history; but a non-empty one may
+            # still be the month this index's history begins (`seen` tracks EARLIER months only).
+            marked = bool(lookup(drive, batch(slug, month, 'failed'), 'manifest'))
+            if marked and not retry_failed:
+                held.append(f'{slug} {month:%Y-%m}')
+                seen = True
+                continue
             if month.year not in ANNUAL:
                 waiting.append(f'{slug} {month:%Y-%m}')
                 continue
@@ -242,7 +244,7 @@ def run(reader, drive, stage_name, minutes, clock=time.monotonic, emit=print, wa
             except (HistoryError, ArchiveError) as error:
                 if str(error).startswith(FATAL):
                     raise
-                if str(error) == 'NO_DATA_FOR_MONTH' and not seen:
+                if str(error) == 'NO_DATA_FOR_MONTH' and not seen and not marked:
                     before_history[slug] += 1
                     continue
                 fail(slug, month, str(error))

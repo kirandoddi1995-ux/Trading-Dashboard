@@ -125,6 +125,16 @@ def test_mostly_empty_month_is_refused_with_counts_unless_history_begins_there()
                                  *NIFTY, even)['missing_sessions'] == exactly_half
 
 
+def test_a_month_mixing_stamp_precision_is_counted_like_any_other():
+    """'09:15:00' and '09:16:00.000' in one month are both bar starts: counts as for a uniform month."""
+    rows = month_rows(DEV, per_day=375)
+    for row in rows[1::2]:
+        row[0] = row[0].replace(':00+05:30', ':00.000+05:30')
+    manifest = archive.archive_month(FakeReader(lambda k, f: rows), FakeDrive(), *NIFTY, DEV)
+    assert (manifest['missing_sessions'], manifest['short_days'], manifest['outside_session']) == (0, 0, 0)
+    assert manifest['earliest_minute_ist'] == '09:15' and manifest['latest_minute_ist'] == '15:29'
+
+
 def test_empty_month_is_never_stored():
     """An empty answer writes nothing."""
     drive = FakeDrive()
@@ -314,6 +324,21 @@ def test_retried_month_that_comes_back_empty_stays_a_failure():
                           retry_failed=True)
     assert retried['failed'] == [dict(index='indiavix', month='2022-01', code='NO_DATA_FOR_MONTH')]
     assert retried['before_history']['indiavix'] == 0 and retried['status'] == 'INCOMPLETE'
+
+
+def test_retried_first_month_of_history_keeps_its_part_month_exception():
+    """A failed first VIX month retried with a late-starting answer is stored as the start of history, as a fresh
+    run would store it (only an EMPTY retried answer is a failure)."""
+    late = month_rows(date(2022, 1, 1), skip=len(regular_days(date(2022, 1, 1))) // 2 + 2)   # sparse: history starts late
+    answers = {'vix': HistoryError('INVALID_CANDLE_TIME')}
+    reader = FakeReader(lambda k, f: answers['vix'] if (k, f) == (VIX[0], date(2022, 1, 1)) else month_rows(f))
+    drive = FakeDrive()
+    archive.run(reader, drive, 'sealed', 15, wall=wall(date(2022, 2, 5)), emit=lambda line: None)
+    answers['vix'] = late
+    retried = archive.run(reader, drive, 'sealed', 15, wall=wall(date(2022, 2, 5)), emit=lambda line: None,
+                          retry_failed=True)
+    assert retried['failed'] == [] and retried['archived_now'] == 1
+    assert manifests(drive)[('indiavix', '2022-01')]['first_month_of_history'] is True
 
 
 def test_vix_month_stored_by_an_earlier_run_makes_a_later_empty_month_a_failure():

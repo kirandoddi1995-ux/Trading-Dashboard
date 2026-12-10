@@ -827,6 +827,24 @@ def test_a_429_wait_stops_for_time_or_market_hours():
     assert paced.calls == 1 and slept == []   # stopped before sleeping
 
 
+def test_a_429_wait_that_runs_into_market_hours_sends_nothing_more():
+    """A 429 at 08:59:30 waits a minute: if that reaches 09:00 IST (or the deadline), no request follows the wait."""
+    pace, slept = type('P', (), {'wait': lambda self: None})(), []
+    paced = archive.PacedSession(type('S', (), {'get': lambda self, url, **k: Answer(429)})(), pace,
+                                 sleep=slept.append)
+    paced.over = lambda: bool(slept)   # false before the wait, true once it has slept
+    with pytest.raises(archive.BudgetReached):
+        paced.get('u')
+    assert paced.calls == 1 and slept == [60]
+
+
+def test_minute_stats_read_stamps_of_mixed_precision():
+    """One answer may mix '09:15:00' and '09:16:00.000' stamps: each is parsed on its own, none is lost."""
+    rows = [bar('2024-10-03T09:15:00+05:30'), bar('2024-10-03T09:16:00.000+05:30'), bar('2024-10-03T15:29:00+05:30')]
+    stats = archive.minute_stats(rows, EXPIRY)
+    assert (stats['earliest'], stats['latest'], stats['on_expiry'], stats['outside']) == (555, 929, 3, 0)
+
+
 def test_a_non_429_answer_resets_the_wait():
     """The wait budget is for one stretch of 429s; an answer in between starts it again."""
     sent = iter([Answer(429), Answer(200), Answer(429), Answer(200)])

@@ -136,9 +136,6 @@ provider history goes back that far, and 2022-2024 is development data). Upstox 
   next run; a month with a failure record counts as data, so a retried empty answer stays a failure. An index with no data in any due month is listed in
   `no_history` (exit 1): a wrong request answered empty must never look complete. (On dev2024 runs this also
   fires if India VIX has no data before 2025.)
-- Known calendar error (pinned `nifty_session_calendar.py`, pre-existing): NSE moved the 2023 Bakri Id holiday to
-  28 Jun 2023, but the calendar still closes 29 Jun, so the 2023-06 manifests show one false missing session and
-  one false other-day. Fix together with the 2027 holiday update (pinned file, supersession record).
 - A month whose year NSE's calendar does not cover yet (`ANNUAL`) waits, unfetched, in `waiting_calendar` (exit 1)
   until the year is added.
 - 15-minute cap (`INDEX_ARCHIVE_MINUTES`); the expired step runs after it even if it failed (the job still turns
