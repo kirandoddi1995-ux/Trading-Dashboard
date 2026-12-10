@@ -1051,6 +1051,16 @@ def test_the_budget_stops_the_run_as_partial(monkeypatch):
     assert [s[0] for s in repo.saved] == ["obs-1", "obs-1"]          # obs-2 untouched: retried later
 
 
+def test_budget_fits_a_full_batch_so_only_a_slow_provider_makes_a_run_partial():
+    """A full batch at 8 s a decision (slowest seen ~7 s) fits the budget; the job's 45 minutes fit the scan's and
+    the maturation's budgets with 10 minutes to spare for setup and the scan itself."""
+    import equity_stage2_collector
+    assert m.BUDGET_SECONDS >= m.MAX_DECISIONS_PER_RUN * 8.0
+    text = (Path(__file__).resolve().parents[1] / ".github/workflows/scheduled-collector.yml").read_text()
+    assert "timeout-minutes: 45" in text
+    assert m.BUDGET_SECONDS + equity_stage2_collector.DEFAULT_BUDGET_SECONDS + 10 * 60 <= 45 * 60
+
+
 def test_no_pending_decisions_makes_no_request(monkeypatch):
     """Nothing old enough: no NIFTY request."""
     summary, _, fetch = _run(monkeypatch, [])

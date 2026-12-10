@@ -151,7 +151,10 @@ VERSION_PREFIX = "stage2-shadow"
 SHADOW_LABEL_VERSION = "net-excess-app-contract-v2"
 ENTRY_QUALITY = "app_contract_first_minute_in_entry_window"
 MAX_DECISIONS_PER_RUN = 60   # <= 241 requests a run: Upstox allows 1000 per 30 min per API
-BUDGET_SECONDS = 300.0
+# The cap above limits throughput quietly (leftovers wait for the next run); this budget is the loud guard
+# against a slow or stuck provider. It must fit a full batch: a completed decision took 4-7 s in Dec 2026
+# (10 Dec: 55 in 302 s stopped the 300 s budget with work left; the 10:07 run labels each day's passes).
+BUDGET_SECONDS = 600.0
 FIRST_ELIGIBLE_DAYS = 22   # 15 sessions after the decision day, the run day's bar excluded
 EARLY_SETTLE_SESSIONS = 5  # completed sessions after an early exit before it is stored (late adjustments)
 EARLY_LAST_DAYS = 21       # 15 sessions after a session day end at least this many days later: an
