@@ -600,7 +600,7 @@ def test_workflow_is_main_only_confirmed_single_and_least_privilege():
     assert set(re.findall(r'secrets\.([A-Z_]+)', text)) == {
         'UPSTOX_ANALYTICS_TOKEN', 'DRIVE_OAUTH_TOKEN_JSON', 'OPTION_CAPTURE_DRIVE_FOLDER_ID',
         'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'}
-    assert 'DATABASE_URL' not in text and 'timeout-minutes: 345' in text
+    assert 'DATABASE_URL' not in text and 'timeout-minutes: 360' in text
 
 
 def test_part_over_the_drive_limit_stops(monkeypatch):

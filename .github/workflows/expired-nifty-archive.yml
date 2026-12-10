@@ -2,6 +2,7 @@ name: Expired NIFTY archive (1-minute - sealed from 2025)
 # Saves every expired NIFTY option/future contract's daily and 1-minute candles to the option-capture
 # Drive folder, one verified batch per expiry, oldest first; reruns skip finished expiries.
 # dev2024 = expiries up to 2024 (development data); sealed = 2025+ (frozen F&O holdout: written, never read).
+# First step: NIFTY 50 + India VIX 1-minute bars per month, same split (index_minute_archive.py).
 # Logs carry counts and bar times only, never a price.
 on:
   workflow_dispatch:
@@ -40,7 +41,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || vars.EXPIRED_ARCHIVE_NIGHTLY == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 345
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v5
         with:
@@ -49,7 +50,23 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install -r requirements.txt -r requirements-archive.txt
+      # NIFTY 50 + India VIX 1-minute bars per month (index_minute_archive.py; same dev / sealed split). Small:
+      # the first run stores every month since January 2022, later runs re-check them and add each ended month.
+      - name: Archive NIFTY 50 and India VIX 1-minute candles (no orders, no database)
+        id: index
+        env:
+          ARCHIVE_CONFIRMED: ${{ (github.event_name == 'schedule' || inputs.confirm_archive == true) && 'true' || 'false' }}
+          # Sealed index months only after the dev months were reviewed (variable) AND on a sealed run.
+          ARCHIVE_STAGE: ${{ vars.INDEX_ARCHIVE_SEALED == 'true' && (github.event_name == 'schedule' || inputs.stage == 'sealed') && 'sealed' || 'dev2024' }}
+          INDEX_ARCHIVE_MINUTES: '15'
+          ARCHIVE_RETRY_FAILED: ${{ github.event_name == 'workflow_dispatch' && inputs.retry_failed == true && 'true' || 'false' }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          DRIVE_OAUTH_TOKEN_JSON: ${{ secrets.DRIVE_OAUTH_TOKEN_JSON }}
+          OPTION_CAPTURE_DRIVE_FOLDER_ID: ${{ secrets.OPTION_CAPTURE_DRIVE_FOLDER_ID }}
+        run: python index_minute_archive.py
       - name: Archive expired NIFTY candles (no orders, no database)
+        # Runs even when the index step failed (its failure still turns the job red and alerts); never after a cancel.
+        if: ${{ !cancelled() && (success() || steps.index.outcome == 'failure') }}
         env:
           ARCHIVE_CONFIRMED: ${{ (github.event_name == 'schedule' || inputs.confirm_archive == true) && 'true' || 'false' }}
           ARCHIVE_STAGE: ${{ github.event_name == 'schedule' && 'sealed' || inputs.stage }}
