@@ -120,6 +120,8 @@ class PacedSession:
                 raise BudgetReached()
             self.sleep(60)
             self.waited += 60
+            if self.over():   # the wait itself may have run into market hours or past the deadline
+                raise BudgetReached()
 
 
 class ArchiveReader(ProbeReader):
@@ -224,7 +226,8 @@ def minute_stats(rows, expiry):
     """Times only: bars outside 09:15-15:29 IST, earliest/latest bar minute, most bars on one day, bars on expiry day."""
     if not rows:
         return dict(outside=0, earliest=None, latest=None, most_per_day=0, on_expiry=0)
-    local = pd.to_datetime([r[0] for r in rows], utc=True).tz_convert('Asia/Kolkata')
+    # ISO8601: each provider stamp parsed on its own (one answer may mix '09:15:00' and '09:16:00.000').
+    local = pd.to_datetime([r[0] for r in rows], format='ISO8601', utc=True).tz_convert('Asia/Kolkata')
     minutes = local.hour * 60 + local.minute
     return dict(outside=int(((minutes < OPEN_MINUTE) | (minutes > LAST_MINUTE)).sum()),
                 earliest=int(minutes.min()), latest=int(minutes.max()),
@@ -492,6 +495,13 @@ def main(env=None):
     try:
         stage, minutes, retry_failed = settings(env)
         if reserved(datetime.now(IST)):
+            if env.get('ARCHIVE_TRIGGER') == 'schedule':
+                # GitHub started the nightly late (seen 10 Dec: 18:30 IST trigger at 09:27): nothing may run
+                # now, the next trigger resumes; not a failure, so no phone alert.
+                # A warning annotation keeps repeated skips visible in the run list (no phone alert).
+                print('::warning::Started late inside weekday market hours; skipped, the next trigger resumes')
+                print(json.dumps({'status': 'SKIPPED_MARKET_HOURS', 'prices_printed': False}))
+                return 0
             raise HistoryError('MARKET_HOURS_RESERVED')
         drive = DriveArchive(credentials(json.loads(env.get('DRIVE_OAUTH_TOKEN_JSON') or '{}')),
                              env.get('OPTION_CAPTURE_DRIVE_FOLDER_ID', ''))

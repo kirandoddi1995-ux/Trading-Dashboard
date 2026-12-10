@@ -108,8 +108,47 @@ documented gap in the development data; the guard keeps any such expiry out of t
 Limits of dev2024: 13 weeks around SEBI's Nov 2024 weekly-expiry change. It proves the pipeline; it is
 too short and too unusual to tune a strategy on.
 
-Not stored here (next step if a study needs it): NIFTY 50 spot and India VIX bars over the same window,
-under the same dev2024 / sealed split.
+## NIFTY 50 and India VIX 1-minute bars (index_minute_archive.py, first step of the same workflow)
+
+Weekly expiries have no future and IV or moneyness work needs the spot, so the underlying and the volatility
+index are kept beside the contracts, from January 2022 (wider than the contracts' October 2024 start: the spot's
+provider history goes back that far, and 2022-2024 is development data). Upstox V3 (`/v3/historical-candle/<key>/minutes/1/<to>/<from>`, keys
+`NSE_INDEX|Nifty 50` and `NSE_INDEX|India VIX`) serves 1-minute history from January 2022, one month per request.
+
+- One Drive batch per index-month: `<dev|sealed>-index-<nifty50|indiavix>-<YYYY-MM>-<sha12>.parquet` (columns
+  instrument_key, timestamp, open, high, low, close, volume, oi, quality_flags; raw provider bar starts), then
+  `<...>-<YYYY-MM>.manifest.json` last. Months up to 2024-12 are `dev`; 2025+ are `sealed` (written and verified,
+  never read before a pre-registered study). The same strict candle rules and quality_flags bits as above.
+- A month is due 5 days after it ends (IST date; MIN_AGE_DAYS, as for expiries). Every run re-checks stored months
+  against Drive (MANIFEST_UNVERIFIED if one does not check out) and adds the due ones; a new month costs one call per
+  index.
+- Stages, as for expiries: dev2024 = months up to 2024-12, sealed = all due months. Sealed index months are written
+  only when the repo variable `INDEX_ARCHIVE_SEALED` is `true` (Kiran sets it after the dev months' counts are
+  reviewed) AND the run is sealed (nightly, or a dispatch with stage sealed); otherwise the step runs dev2024.
+- Manifest counts only, against NSE's cash calendar (`nifty_session_calendar`): expected_sessions,
+  missing_sessions, short_days (< 375 bars), long_days, other_days_with_bars (closed or special days), fewest /
+  most bars per day, outside_session, flagged_rows, earliest / latest bar minute, calls, bytes.
+- Refused (marked failed and held, like an expiry): SPARSE_MONTH_<missing>_OF_<expected> (more than half the
+  regular sessions without a bar), any strict candle code. Not refused: the month where an index's history begins
+  (`first_month_of_history: true`), whose missing sessions are counted only.
+- NIFTY 50's history is known to start in January 2022, so any empty or sparse NIFTY 50 month is a failure.
+  Empty months before India VIX's history begins are counted in `before_history`, not failed, and asked again
+  next run; a month with a failure record counts as data, so a retried empty answer stays a failure. An index with no data in any due month is listed in
+  `no_history` (exit 1): a wrong request answered empty must never look complete. (On dev2024 runs this also
+  fires if India VIX has no data before 2025.)
+- A month whose year NSE's calendar does not cover yet (`ANNUAL`) waits, unfetched, in `waiting_calendar` (exit 1)
+  until the year is added.
+- 15-minute cap (`INDEX_ARCHIVE_MINUTES`); the expired step runs after it even if it failed (the job still turns
+  red and alerts). Calls: ~118 on the first run, then 2 a month plus the empty months before India VIX's history
+  begins; they share the provider's 2,000 / 30 min window with the expired step, whose 429 wait covers an overlap.
 
 Shortcut: long-dated contracts lose trading older than 366 days before expiry; widen `LOOKBACK_DAYS`
 if a study needs it.
+
+## Late or dropped GitHub triggers (10 Dec 2026)
+GitHub delivered the first nightly trigger (18:30 IST, 9 Dec) at 09:27 IST the next morning, inside market hours: the
+run refused (MARKET_HOURS_RESERVED) and alerted. Now a SCHEDULED start inside weekday 09:00-17:15 IST exits 0 with
+`SKIPPED_MARKET_HOURS` (both steps); a manual dispatch there still refuses with exit 1. A second trigger at 22:00 IST
+covers a dropped or late 18:30 one; if the 18:30 run is still going, it waits behind it (one run at a time) and then
+continues the remaining expiries.
+

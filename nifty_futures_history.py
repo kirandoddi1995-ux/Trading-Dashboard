@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -40,15 +40,23 @@ def development_range(start, end, expiry):
 
 
 class Reader:
+    base = BASE   # index_minute_archive's reader points the same bounded GET at the V3 candle API
+
     def __init__(self, token, session, sleep=time.sleep):
         if not isinstance(token, str) or not token or any(c.isspace() for c in token):
             raise HistoryError('AUTH_REQUIRED')
         self.token, self.session, self.sleep = token, session, sleep
 
     def _get(self, path, params=None):
+        """Bounded GET of base + path: fixed error codes only, 3 tries on 429 / 5xx / transport errors.
+        The bearer token goes only to https://api.upstox.com, whatever `base` a subclass sets."""
+        parts = urlsplit(self.base + path)
+        if (parts.scheme, parts.hostname, parts.port, parts.username) != ('https', 'api.upstox.com', None, None) \
+                or not path.startswith('/'):
+            raise HistoryError('BASE_NOT_ALLOWED')
         for attempt in range(3):
             try:
-                with self.session.get(BASE + path, params=params,
+                with self.session.get(self.base + path, params=params,
                         headers={'Authorization': 'Bearer ' + self.token, 'Accept': 'application/json'},
                         verify=True, allow_redirects=False, timeout=(5, 30), stream=True) as response:
                     if response.status_code in (401, 403):

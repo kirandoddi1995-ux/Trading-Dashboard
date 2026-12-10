@@ -533,6 +533,25 @@ def test_main_refuses_market_hours(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out) == {'status': 'BLOCKED', 'code': 'MARKET_HOURS_RESERVED'}
 
 
+@pytest.mark.parametrize('trigger,code', [('schedule', 0), ('workflow_dispatch', 1), ('', 1)])
+def test_late_scheduled_start_skips_cleanly_but_a_daytime_dispatch_is_refused(monkeypatch, capsys, trigger, code):
+    """GitHub may deliver the nightly trigger in market hours: that run skips (exit 0, no alert) before any call."""
+    monkeypatch.setattr(archive, 'reserved', lambda now: True)
+    monkeypatch.setattr(archive, 'DriveArchive', lambda *a: pytest.fail('no Drive before the hours check'))
+    env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'sealed', 'ARCHIVE_MINUTES': '300', 'ARCHIVE_TRIGGER': trigger}
+    assert archive.main(env) == code
+    lines = capsys.readouterr().out.splitlines()
+    assert json.loads(lines[-1])['status'] == ('SKIPPED_MARKET_HOURS' if code == 0 else 'BLOCKED')
+    assert lines[0].startswith('::warning::') == (code == 0)   # skips stay visible in the run list
+
+
+def test_workflow_has_a_backup_trigger_and_tells_each_step_the_trigger():
+    """A dropped or late 18:30 trigger is covered at 22:00 IST; both steps know whether the run was scheduled."""
+    text = (Path(__file__).resolve().parents[1] / '.github/workflows/expired-nifty-archive.yml').read_text()
+    assert "- cron: '0 13 * * *'\n    - cron: '30 16 * * *'" in text
+    assert text.count('ARCHIVE_TRIGGER: ${{ github.event_name }}') == 2
+
+
 def test_settings_accept_the_workflow_values():
     """The workflow's values pass."""
     env = {'ARCHIVE_CONFIRMED': 'true', 'ARCHIVE_STAGE': 'dev2024', 'ARCHIVE_MINUTES': '300'}
@@ -600,7 +619,7 @@ def test_workflow_is_main_only_confirmed_single_and_least_privilege():
     assert set(re.findall(r'secrets\.([A-Z_]+)', text)) == {
         'UPSTOX_ANALYTICS_TOKEN', 'DRIVE_OAUTH_TOKEN_JSON', 'OPTION_CAPTURE_DRIVE_FOLDER_ID',
         'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'}
-    assert 'DATABASE_URL' not in text and 'timeout-minutes: 345' in text
+    assert 'DATABASE_URL' not in text and 'timeout-minutes: 360' in text
 
 
 def test_part_over_the_drive_limit_stops(monkeypatch):
@@ -806,6 +825,24 @@ def test_a_429_wait_stops_for_time_or_market_hours():
     with pytest.raises(archive.BudgetReached):
         paced.get('u')
     assert paced.calls == 1 and slept == []   # stopped before sleeping
+
+
+def test_a_429_wait_that_runs_into_market_hours_sends_nothing_more():
+    """A 429 at 08:59:30 waits a minute: if that reaches 09:00 IST (or the deadline), no request follows the wait."""
+    pace, slept = type('P', (), {'wait': lambda self: None})(), []
+    paced = archive.PacedSession(type('S', (), {'get': lambda self, url, **k: Answer(429)})(), pace,
+                                 sleep=slept.append)
+    paced.over = lambda: bool(slept)   # false before the wait, true once it has slept
+    with pytest.raises(archive.BudgetReached):
+        paced.get('u')
+    assert paced.calls == 1 and slept == [60]
+
+
+def test_minute_stats_read_stamps_of_mixed_precision():
+    """One answer may mix '09:15:00' and '09:16:00.000' stamps: each is parsed on its own, none is lost."""
+    rows = [bar('2024-10-03T09:15:00+05:30'), bar('2024-10-03T09:16:00.000+05:30'), bar('2024-10-03T15:29:00+05:30')]
+    stats = archive.minute_stats(rows, EXPIRY)
+    assert (stats['earliest'], stats['latest'], stats['on_expiry'], stats['outside']) == (555, 929, 3, 0)
 
 
 def test_a_non_429_answer_resets_the_wait():
