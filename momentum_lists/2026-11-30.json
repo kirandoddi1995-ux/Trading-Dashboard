@@ -1,5 +1,6 @@
 {
  "cutoff": "2026-11-30",
+ "f1_run": "2026-12-14",
  "failed": {},
  "fo_eligible": 182,
  "fo_sha256": "077b0215b547b9e17e30e91297cc691b7617750cb56e4f168128d6cd742bda5f",
@@ -832,10 +833,108 @@
   "TMCV",
   "VAML"
  ],
+ "official": {
+  "basis": "announcement",
+  "constituents_url": "https://nsearchives.nseindia.com/content/indices/ind_nifty200Momentum30_list.csv",
+  "excluded": [
+   "ADANIENSOL",
+   "ADANIGREEN",
+   "ADANIPOWER",
+   "BHARATFORG",
+   "BSE",
+   "CGPOWER",
+   "CUMMINSIND",
+   "GVT&D",
+   "HINDALCO",
+   "IDEA",
+   "KEI",
+   "LTF",
+   "NATIONALUM",
+   "NTPC",
+   "POLYCAB",
+   "POWERINDIA",
+   "SAIL",
+   "SHRIRAMFIN",
+   "TATASTEEL",
+   "VEDL"
+  ],
+  "included": [
+   "AUROPHARMA",
+   "BOSCHLTD",
+   "DIVISLAB",
+   "DLF",
+   "ETERNAL",
+   "ICICIBANK",
+   "INDHOTEL",
+   "KALYANKJIL",
+   "KOTAKBANK",
+   "MAHABANK",
+   "MARICO",
+   "MOTILALOFS",
+   "NYKAA",
+   "PAYTM",
+   "PHOENIXLTD",
+   "PNB",
+   "RADICO",
+   "TECHM",
+   "TVSMOTOR",
+   "UNIONBANK"
+  ],
+  "symbols": [
+   "ABB",
+   "ABCAPITAL",
+   "AUROPHARMA",
+   "BHEL",
+   "BOSCHLTD",
+   "DIVISLAB",
+   "DLF",
+   "ETERNAL",
+   "FEDERALBNK",
+   "GLENMARK",
+   "ICICIBANK",
+   "INDHOTEL",
+   "KALYANKJIL",
+   "KOTAKBANK",
+   "LAURUSLABS",
+   "MAHABANK",
+   "MARICO",
+   "MCX",
+   "MOTHERSON",
+   "MOTILALOFS",
+   "NYKAA",
+   "PAYTM",
+   "PHOENIXLTD",
+   "PNB",
+   "RADICO",
+   "SOLARINDS",
+   "TECHM",
+   "TORNTPHARM",
+   "TVSMOTOR",
+   "UNIONBANK"
+  ],
+  "symbols_sha256": "9fee370ceecb20532e11e82eb07c7e3185b69aa91e55eebfd5062f400487d1fd",
+  "url": "https://www.niftyindices.com/Press_Release/ind_prs11122026.pdf"
+ },
  "ranked": 180,
  "short_history": [],
  "status": "COMPLETE",
  "variant_A": {
+  "f1": {
+   "extra": [
+    "APOLLOHOSP",
+    "COFORGE",
+    "PRESTIGE",
+    "SBIN"
+   ],
+   "missed": {
+    "ABB": 41,
+    "ABCAPITAL": 32,
+    "BHEL": 35,
+    "SOLARINDS": 34
+   },
+   "overlap": 26,
+   "pass": true
+  },
   "next": [
    "TITAN",
    "ABCAPITAL",
@@ -1431,6 +1530,32 @@
   ]
  },
  "variant_B": {
+  "f1": {
+   "extra": [
+    "ADANIPORTS",
+    "APARINDS",
+    "APLAPOLLO",
+    "BAJAJ-AUTO",
+    "BHARATFORG",
+    "BSE",
+    "COFORGE",
+    "IDEA",
+    "ZYDUSLIFE"
+   ],
+   "missed": {
+    "ABB": 56,
+    "ABCAPITAL": 36,
+    "DLF": 46,
+    "GLENMARK": 34,
+    "ICICIBANK": 49,
+    "KALYANKJIL": 37,
+    "MARICO": 41,
+    "MOTILALOFS": 38,
+    "PNB": 40
+   },
+   "overlap": 21,
+   "pass": false
+  },
   "next": [
    "POWERINDIA",
    "ADANIENSOL",
