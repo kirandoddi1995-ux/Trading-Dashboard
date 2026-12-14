@@ -112,11 +112,13 @@ def test_wrong_derivatives_close_and_cas_block() -> None:
     cas = replace(evidence, kind='CAS_EQUITY')
     assert 'AUCTION_AND_CONTINUOUS_BARS_REQUIRE_SEPARATE_POLICY' in analyze_close(day, cas.kind, cas).blockers
     assert analyze_close(date(2026, 8, 2), 'EQUITY_DERIVATIVES').regular_reference_close == '15:30'
+    assert analyze_close(date(2026, 12, 7), 'CAS_EQUITY').regular_reference_close.startswith('15:15 continuous')
 
 
 @cast(Callable[[Callable[[str, str, str], None]], Callable[[str, str, str], None]],
       pytest.mark.parametrize('day,close,wrong', [('2026-08-03', '15:40', '15:30'), ('2026-12-04', '15:40', '15:45'),
-                                                 ('2026-12-07', '15:45', '15:40'), ('2027-03-01', '15:45', '15:40')]))
+                                                 ('2026-12-07', '15:45', '15:40'), ('2026-12-07', '15:45', '15:30'),
+                                                 ('2027-03-01', '15:45', '15:40')]))
 def test_derivatives_close_follows_nse_dates(day: str, close: str, wrong: str) -> None:
     """Derivatives reference close: 15:30, then 15:40 from 3 Aug 2026, then 15:45 from 7 Dec 2026."""
     d = date.fromisoformat(day)
@@ -125,6 +127,7 @@ def test_derivatives_close_follows_nse_dates(day: str, close: str, wrong: str) -
                           'https://example.invalid/synthetic', 'a' * 64, True)
     bad = replace(ok, closing=at(day, wrong))
     assert analyze_close(d, ok.kind, ok).status == 'SOURCE_WINDOW_REVIEWED'
+    assert analyze_close(d, ok.kind, ok).full_five_minute_windows == (close == '15:45') * 78 + (close == '15:40') * 77
     assert 'REFERENCE_TIMING_CONFLICT_REQUIRES_REVIEW' in analyze_close(d, bad.kind, bad).blockers
 
 
