@@ -115,7 +115,11 @@ def analyze_close(day: date, kind: Kind, evidence: CalendarEvidence | None = Non
 
     if kind not in ('CASH_INDEX', 'CAS_EQUITY', 'EQUITY_DERIVATIVES'):
         raise ValueError('OVERNIGHT_SOURCE_KIND_INVALID')
-    reference = '15:40' if kind == 'EQUITY_DERIVATIVES' and day >= date(2026, 8, 3) else '15:30'
+    reference = '15:30'
+    if kind == 'EQUITY_DERIVATIVES':
+        # NSE: 15:40 from 3 Aug 2026, 15:45 from 7 Dec 2026. Index derivatives on their expiry
+        # day stop at 15:30; that case is not a Kind here, so it needs dated evidence (blocked).
+        reference = '15:45' if day >= date(2026, 12, 7) else '15:40' if day >= date(2026, 8, 3) else '15:30'
     if kind == 'CAS_EQUITY':
         reference = '15:15 continuous; 15:35 NSE auction confirmation; separate post-close session'
     blockers = []

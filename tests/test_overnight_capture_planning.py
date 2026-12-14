@@ -114,6 +114,20 @@ def test_wrong_derivatives_close_and_cas_block() -> None:
     assert analyze_close(date(2026, 8, 2), 'EQUITY_DERIVATIVES').regular_reference_close == '15:30'
 
 
+@cast(Callable[[Callable[[str, str, str], None]], Callable[[str, str, str], None]],
+      pytest.mark.parametrize('day,close,wrong', [('2026-08-03', '15:40', '15:30'), ('2026-12-04', '15:40', '15:45'),
+                                                 ('2026-12-07', '15:45', '15:40'), ('2027-03-01', '15:45', '15:40')]))
+def test_derivatives_close_follows_nse_dates(day: str, close: str, wrong: str) -> None:
+    """Derivatives reference close: 15:30, then 15:40 from 3 Aug 2026, then 15:45 from 7 Dec 2026."""
+    d = date.fromisoformat(day)
+    assert analyze_close(d, 'EQUITY_DERIVATIVES').regular_reference_close == close
+    ok = CalendarEvidence(d, 'EQUITY_DERIVATIVES', at(day, '09:15'), at(day, close),
+                          'https://example.invalid/synthetic', 'a' * 64, True)
+    bad = replace(ok, closing=at(day, wrong))
+    assert analyze_close(d, ok.kind, ok).status == 'SOURCE_WINDOW_REVIEWED'
+    assert 'REFERENCE_TIMING_CONFLICT_REQUIRES_REVIEW' in analyze_close(d, bad.kind, bad).blockers
+
+
 def test_offline_upstox_timing_segment_mapping() -> None:
     day = date(2026, 10, 14)
     rows = [{'exchange': code, 'start_time': int(at(str(day), '09:15').timestamp() * 1000),
