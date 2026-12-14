@@ -1,0 +1,74 @@
+"""Rule-based market regime label for one session (offline research, describes, never trades).
+
+Why: studies and live records need one point-in-time conditioning variable (trend x volatility) so results can be split by market
+condition. No model is fitted. The constants below are plain conventions (50-day average, 20-day realised volatility, 252-session
+percentile window, terciles); changing them for any study needs a pre-registration, and no rule may act on the label without one.
+
+Input: oldest-first daily closes of the index ending on the session being labelled (the last value IS that session, nothing later),
+and optionally oldest-first India VIX closes. VIX is used for the volatility state when given, else 20-day realised volatility (unscaled: only its rank matters).
+Trend: BULL = close above its 50-day average and that average above its value 20 sessions earlier; BEAR = the mirror; else SIDEWAYS.
+Volatility: where today's level sits among the previous 252 sessions' levels: below 1/3 LOW, from 2/3 HIGH, else MID.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+TREND_WINDOW, SLOPE_LAG, RV_WINDOW, PCT_WINDOW = 50, 20, 20, 252
+
+
+class RegimeError(ValueError):
+    """Malformed series (never includes the values)."""
+
+
+def _series(values, name):
+    """Oldest-first float array of finite positive numbers; booleans and non-numbers are refused."""
+    try:
+        if any(isinstance(v, bool) for v in values):
+            raise TypeError
+        array = np.asarray(list(values), dtype=float)
+    except (TypeError, ValueError):
+        raise RegimeError(f"{name} must be a list of numbers") from None
+    if array.ndim != 1 or not np.all(np.isfinite(array)) or np.any(array <= 0):
+        raise RegimeError(f"{name} must be finite and positive")
+    return array
+
+
+def _trend(closes):
+    """BULL, BEAR or SIDEWAYS from the close vs its 50-day average and that average vs 20 sessions earlier; None if too short."""
+    if len(closes) < TREND_WINDOW + SLOPE_LAG:
+        return None
+    now = closes[-TREND_WINDOW:].mean()
+    before = closes[-TREND_WINDOW - SLOPE_LAG:-SLOPE_LAG].mean()
+    if closes[-1] > now and now > before:
+        return "BULL"
+    return "BEAR" if closes[-1] < now and now < before else "SIDEWAYS"
+
+
+def _percentile(level, history):
+    """Share of the previous values at or below the current level."""
+    return float(np.mean(history <= level))
+
+
+def _vol_state(pct):
+    """LOW below one third, HIGH from two thirds, else MID."""
+    return "LOW" if pct < 1 / 3 else "HIGH" if pct >= 2 / 3 else "MID"
+
+
+def regime_label(closes, vix=None) -> dict:
+    """{"trend", "vol", "vol_source", "vol_percentile", "label", "status"}; status is OK or INSUFFICIENT_HISTORY."""
+    closes = _series(closes, "closes")
+    if vix is not None:
+        levels, source = _series(vix, "vix"), "VIX"
+    else:
+        if len(closes) < RV_WINDOW + 1:
+            levels, source = np.array([]), "REALISED"
+        else:
+            returns = np.diff(np.log(closes))
+            windows = np.lib.stride_tricks.sliding_window_view(returns, RV_WINDOW)
+            levels, source = windows.std(axis=1), "REALISED"
+    trend = _trend(closes)
+    pct = _percentile(levels[-1], levels[-PCT_WINDOW - 1:-1]) if len(levels) > PCT_WINDOW else None
+    vol = None if pct is None else _vol_state(pct)
+    ok = trend is not None and vol is not None
+    return {"trend": trend, "vol": vol, "vol_source": source, "vol_percentile": pct,
+            "label": f"{trend}_{vol}" if ok else None, "status": "OK" if ok else "INSUFFICIENT_HISTORY"}
