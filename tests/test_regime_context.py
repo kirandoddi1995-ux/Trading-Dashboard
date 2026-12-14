@@ -109,5 +109,5 @@ def test_exact_window_edges_give_no_label():
 
 def test_equal_averages_with_a_low_close_is_sideways_not_bear():
     """BEAR needs the 50-day average strictly below its value 20 sessions earlier; equal averages give SIDEWAYS."""
-    closes = [12.0] * 20 + [10.0] * 30 + [235 / 19] * 19 + [5.0]
+    closes = [12.0] * 20 + [10.0] * 30 + [12.0] * 18 + [19.0] + [5.0]
     assert regime_label(closes)["trend"] == "SIDEWAYS"
