@@ -1,0 +1,90 @@
+"""Model-free forward and basis reference from one option-capture snapshot (offline research).
+
+Why: the spot index can sit tens of points away from the forward that option and future quotes agree on
+(14 Dec 2026, 10:15 -> 11:45: spot -12 pts, near-month future +7 pts, option-implied forwards about flat).
+F&O studies must reference the forward, not spot, and store the gap.
+
+No carry, rate or dividend is assumed. The forward for an expiry is the median of K + C_mid - P_mid over the
+strikes quoted two-sided on both the call and the put. The result reports numbers and structural flags only;
+any accept/reject threshold on `range_pts` belongs in a pre-registration, not here.
+
+Rows are the `_row_json` objects of an `option-capture-v1` file (keys `role`, `bid`, `ask`, `reference`,
+`contract.instrument_type|strike_price|expiry_date`). Input rows are never modified.
+"""
+from __future__ import annotations
+
+import math
+import statistics
+from collections.abc import Iterable, Mapping
+
+MIN_PAIRS = 3  # fewer pairs than this and a median says nothing about dispersion
+
+
+class ForwardReferenceError(ValueError):
+    """Malformed or ambiguous snapshot rows (never includes row contents)."""
+
+
+def _num(value):
+    """A finite float, or None. Booleans and non-numbers are rejected, not coerced."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _mid(row):
+    """Bid/ask mid when the book is two-sided and not crossed, else None."""
+    bid, ask = _num(row.get("bid")), _num(row.get("ask"))
+    return (bid + ask) / 2 if bid and ask and 0 < bid <= ask else None
+
+
+def _read_rows(rows):
+    """Split rows into (spot, futures, option legs by expiry then strike, count of legs without a mid)."""
+    spot, futures, legs, skipped = None, [], {}, 0
+    for row in rows:
+        if not isinstance(row, Mapping) or not isinstance(row.get("contract"), Mapping):
+            raise ForwardReferenceError("Row is not a capture row")
+        role, contract = row.get("role"), row["contract"]
+        if role == "SPOT":
+            if spot is not None:
+                raise ForwardReferenceError("More than one SPOT row")
+            spot = _num(row.get("reference"))
+        elif role == "FUTURE":
+            mid = _mid(row)
+            price = mid if mid is not None else _num(row.get("reference"))
+            futures.append({"expiry": contract.get("expiry_date"), "price": price,
+                            "price_source": "mid" if mid is not None else "reference"})
+        elif role == "OPTION":
+            kind, strike, expiry = contract.get("instrument_type"), _num(contract.get("strike_price")), contract.get("expiry_date")
+            if kind not in {"CE", "PE"} or strike is None or not expiry:
+                raise ForwardReferenceError("Option row lacks type, strike or expiry")
+            slot = legs.setdefault(expiry, {}).setdefault(strike, {})
+            if kind in slot:
+                raise ForwardReferenceError("Duplicate option leg")
+            slot[kind] = _mid(row)
+            skipped += slot[kind] is None
+    return spot, futures, legs, skipped
+
+
+def _expiry_summary(strikes, spot):
+    """Median parity forward over the strikes with a usable call and put, plus dispersion and a status flag."""
+    forwards = [k + s["CE"] - s["PE"] for k, s in strikes.items() if s.get("CE") is not None and s.get("PE") is not None]
+    forward = statistics.median(forwards) if forwards else None
+    return {"pairs": len(forwards), "forward": forward,
+            "range_pts": max(forwards) - min(forwards) if forwards else None,
+            "forward_minus_spot": None if forward is None or spot is None else forward - spot,
+            "status": "NO_PAIRS" if not forwards else "THIN" if len(forwards) < MIN_PAIRS else "OK"}
+
+
+def forward_reference(rows: Iterable[Mapping]) -> dict:
+    """Spot, futures and per-expiry option-implied forwards of one snapshot.
+
+    Returns {"spot", "futures": [{"expiry", "price", "price_source", "basis"}],
+    "expiries": {expiry: {"pairs", "forward", "range_pts", "forward_minus_spot", "status"}},
+    "skipped_legs"}. status is OK, THIN (< MIN_PAIRS pairs) or NO_PAIRS. skipped_legs counts option
+    legs without a usable two-sided quote, so thin or empty books are visible, not silent.
+    """
+    spot, futures, legs, skipped = _read_rows(rows)
+    for future in futures:
+        future["basis"] = None if spot is None or future["price"] is None else future["price"] - spot
+    expiries = {expiry: _expiry_summary(strikes, spot) for expiry, strikes in sorted(legs.items())}
+    return {"spot": spot, "futures": futures, "expiries": expiries, "skipped_legs": skipped}
