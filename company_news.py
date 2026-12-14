@@ -19,6 +19,8 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 
+from news_sentiment import annotate, summarise
+
 RESULTS = re.compile(r"\b(q[1-4]|quarter(ly)?|results?|profit|earnings|revenue|ebitda|net income|fy2\d)\b", re.I)
 POLICY = re.compile(r"\b(rbi|sebi|government|govt|ministry|policy|budget|tariff|gst|duty|cabinet|regulat\w*|ban|"
                     r"subsid\w*|export curb|minister)\b", re.I)
@@ -70,7 +72,7 @@ def parse(xml_text: str | bytes, now: dt.datetime) -> list[dict]:
         seen.add(key)
         items.append({"time": published, "title": title, "source": source, "link": item.findtext("link", ""),
                       "tag": tag(title)})
-    return sorted(items, key=lambda i: i["time"], reverse=True)[:LIMIT]
+    return annotate(sorted(items, key=lambda i: i["time"], reverse=True)[:LIMIT])
 
 
 def flags(items: list[dict], now: dt.datetime) -> list[str]:
@@ -80,7 +82,7 @@ def flags(items: list[dict], now: dt.datetime) -> list[str]:
 
 
 def headlines(client, company: str, symbol: str, now: dt.datetime) -> dict:
-    """Fetch and parse; {"items", "flags"} or {"unavailable": reason} (never an empty 'all clear' on failure)."""
+    """Fetch and parse; {"items", "flags", "sentiment"} or {"unavailable": reason} (never an empty 'all clear' on failure)."""
     try:
         response = client.get(url(company, symbol), timeout=15, stream=True)
         try:
@@ -95,4 +97,4 @@ def headlines(client, company: str, symbol: str, now: dt.datetime) -> dict:
         items = parse(data, now)   # bytes: the XML declaration decides the encoding
     except Exception as exc:  # a news outage must not break the page; it is shown as unavailable
         return {"unavailable": type(exc).__name__}
-    return {"items": items, "flags": flags(items, now)}
+    return {"items": items, "flags": flags(items, now), "sentiment": summarise(items, now)}
