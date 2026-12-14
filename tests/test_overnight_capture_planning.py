@@ -105,6 +105,7 @@ def test_source_specific_windows(kind: str, close: str, slots: int) -> None:
 
 
 def test_wrong_derivatives_close_and_cas_block() -> None:
+    """A wrong derivatives close and any CAS evidence are blocked; CAS keeps its own reference."""
     day = date(2026, 10, 14)
     evidence = CalendarEvidence(day, 'EQUITY_DERIVATIVES', at(str(day), '09:15'), at(str(day), '15:30'),
                                 'https://example.invalid/synthetic', 'a' * 64, True)
