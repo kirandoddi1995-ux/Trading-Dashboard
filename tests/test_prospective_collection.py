@@ -793,6 +793,7 @@ def test_target_maturation_is_partial_when_the_dispositions_cannot_be_written(mo
 
 
 def test_close_run_keeps_committed_stages_when_one_global_quote_returns_400(monkeypatch):
+    """A failed global quote marks the close run PARTIAL while every other stage, including the regime label, still commits."""
     class RunRepository(MemoryRepository):
         def __init__(self):
             super().__init__()
@@ -864,10 +865,12 @@ def test_close_run_keeps_committed_stages_when_one_global_quote_returns_400(monk
         }],
     )
     monkeypatch.setattr(collector, "collect_company_profiles", profiles)
+    monkeypatch.setattr(collector, "collect_regime", lambda *args, **kwargs: {"status": "SUCCESS", "stored": 1})
 
     result = collector.run("close")
 
     assert result["status"] == "PARTIAL"
+    assert result["prospective_shadow"]["market_regime"]["status"] == "SUCCESS"
     assert result["prospective_shadow"]["global_cues"]["status"] == "FAILED"
     assert result["prospective_shadow"]["company_profiles"]["status"] == "SUCCESS"
     assert repo.commits == [
@@ -875,7 +878,7 @@ def test_close_run_keeps_committed_stages_when_one_global_quote_returns_400(monk
         "institutional_flows", "company_profiles",
     ]
     assert repo.finished[-1][1]["status"] == "PARTIAL"
-    assert repo.finished[-1][1]["record_count"] == 16
+    assert repo.finished[-1][1]["record_count"] == 17  # includes the stored regime label
     assert "error_kind" not in repo.finished[-1][1]
     assert repo.finished[-1][1]["metadata"]["targets"] == {"stored": 2, "failed": 0}
     assert any(
