@@ -971,3 +971,77 @@ def test_target_maturation_counts_an_attempt_once_when_a_write_fails(monkeypatch
     assert (result["status"], result["attempted"], result["failed"], result["stored"]) == ("PARTIAL", 1, 1, 0)
     assert not [row for row in repo.ledger if row["event_type"] == "OUTCOME_MATURED"]
     assert [r[2] for r in written] == ["failed"]
+
+
+def test_order_book_stores_live_levels_when_upstox_pads_empty_ones():
+    """Real depth pads absent levels with price 0 / quantity 0: they are ignored, the book is stored raw and the features use the live levels only."""
+    now = dt.datetime(2026, 9, 7, 5, 0, tzinfo=UTC)
+    repo = MemoryRepository()
+    padded = quote(100, 99, 1000, now)
+    pad = {"price": 0, "quantity": 0, "orders": 0}
+    padded["market_depth"] = {"buy": [{"price": 99.9, "quantity": 300, "orders": 4}, {"price": 99.8, "quantity": 100, "orders": 2}] + [pad] * 3,
+                              "sell": [{"price": 100.1, "quantity": 100, "orders": 3}] + [pad] * 4}
+    result = store_order_books(ProspectiveFeatureWriter(repo), {"NSE_EQ|AAA": padded}, ["NSE_EQ|AAA"])
+    assert result["stored"] == 1 and result["derived_stored"] == 2 and result["derived_rejected"] == 0 and result["rejected"] == 0
+    values = {row["feature_name"].split("@")[0]: row["value"] for row in repo.features}
+    assert values["order_book_imbalance_d5"] == pytest.approx((400 - 100) / 500)
+    assert len(values["order_book_depth_d5"]["depth"]["buy"]) == 5            # the raw snapshot is kept untouched
+
+
+def test_order_book_one_sided_or_empty_book_is_a_named_warning_not_a_crash():
+    """No live orders on a side (circuit limit) is skipped with DEPTH_ONE_SIDED; nothing is stored for it."""
+    now = dt.datetime(2026, 9, 7, 5, 0, tzinfo=UTC)
+    repo = MemoryRepository()
+    pad = {"price": 0, "quantity": 0, "orders": 0}
+    one_sided = quote(100, 99, 1000, now)
+    one_sided["market_depth"] = {"buy": [{"price": 99.9, "quantity": 300}] + [pad] * 4, "sell": [pad] * 5}
+    result = store_order_books(ProspectiveFeatureWriter(repo), {"NSE_EQ|AAA": one_sided}, ["NSE_EQ|AAA"])
+    assert result["stored"] == 0 and result["rejected"] == 1 and repo.features == []
+    assert [args[2] for args, _ in repo.quality_events] == ["DEPTH_ONE_SIDED"]
+
+
+def test_scan_stores_order_books_for_shortlisted_symbols(monkeypatch):
+    """Regression: the scan passed trading symbols where instrument keys were needed, so no depth was ever found (DEPTH_MISSING every scan)."""
+    now = dt.datetime(2026, 9, 7, 10, 0, tzinfo=collector.IST)
+    universe = [{"instrument_key": "NSE_EQ|AAA", "trading_symbol": "AAA"}, {"instrument_key": "NSE_EQ|BBB", "trading_symbol": "BBB"}]
+    quotes = {"NSE_EQ|AAA": quote(105, 100, 1800, now.astimezone(UTC)), "NSE_EQ|BBB": quote(98, 100, 1200, now.astimezone(UTC))}
+    repo = MemoryRepository()
+    monkeypatch.setenv("PROSPECTIVE_DATA_LICENSE_ACK", "true")
+    monkeypatch.setenv("SCHEDULED_STAGE1_TOP_N", "1")
+    monkeypatch.setattr(collector, "fetch_nse_universe", lambda client: universe)
+    monkeypatch.setattr(collector, "fetch_full_quotes", lambda client, token, keys: quotes)
+    monkeypatch.setattr(collector, "fetch_nse_exchange_status", lambda client, token: {"exchange": "NSE", "status": "NORMAL_OPEN"})
+    result = collector._scheduled_stage1(repo, object(), "token", "run-1", now=now)
+    shadow = result["order_book_shadow"]
+    assert shadow["status"] == "SUCCESS" and shadow["stored"] == 1 and shadow["missing_depth"] == 0
+    assert {row["instrument_key"] for row in repo.features} == {"NSE_EQ|AAA"}
+    assert not any(args[2] == "DEPTH_MISSING" for args, _ in repo.quality_events)
+
+
+def test_order_book_level_with_price_zero_but_quantity_is_malformed_not_padding():
+    """Only price 0 AND quantity 0 is padding: a zero price with orders behind it is rejected as invalid, not silently dropped."""
+    now = dt.datetime(2026, 9, 7, 5, 0, tzinfo=UTC)
+    repo = MemoryRepository()
+    bad = quote(100, 99, 1000, now)
+    bad["market_depth"] = {"buy": [{"price": 0, "quantity": 50}], "sell": [{"price": 100.1, "quantity": 100}]}
+    result = store_order_books(ProspectiveFeatureWriter(repo), {"NSE_EQ|AAA": bad}, ["NSE_EQ|AAA"])
+    assert result["stored"] == 0 and result["rejected"] == 1
+    assert [args[2] for args, _ in repo.quality_events] == ["DEPTH_SCHEMA_OR_RANGE_INVALID"]
+
+
+def test_order_book_empty_side_zero_best_quantity_and_non_mapping_level_are_warnings_not_crashes():
+    """A side that is [] or None, zero quantity at both best levels, or a non-mapping level never crashes the scan."""
+    now = dt.datetime(2026, 9, 7, 5, 0, tzinfo=UTC)
+    cases = {
+        "A": {"buy": [{"price": 99, "quantity": 5}], "sell": []},
+        "B": {"buy": [{"price": 99, "quantity": 0}], "sell": [{"price": 100, "quantity": 0}]},
+        "C": {"buy": [{"price": 99, "quantity": 5}, None], "sell": [{"price": 100, "quantity": 5}]},
+    }
+    quotes = {}
+    for name, depth in cases.items():
+        q = quote(100, 99, 1000, now)
+        q["market_depth"] = depth
+        quotes[f"NSE_EQ|{name}"] = q
+    repo = MemoryRepository()
+    result = store_order_books(ProspectiveFeatureWriter(repo), quotes, list(quotes))
+    assert result["stored"] == 0 and result["rejected"] == 3

@@ -415,7 +415,9 @@ def _scheduled_stage1(repo, client, token: str, run_id: str, *, now=None, lease=
     shadow = {"status": "DISABLED", "reason": "Licence acknowledgement not configured"}
     try:
         require_licence_acknowledgement()
-        shadow = store_order_books(ProspectiveFeatureWriter(repo), fresh_quotes, selected)
+        # quotes are keyed by instrument key; `selected` holds trading symbols (looking them up directly found no depth for 3 months)
+        shadow = store_order_books(ProspectiveFeatureWriter(repo), fresh_quotes,
+                                   [instrument_dict[ticker] for ticker in selected if instrument_dict.get(ticker)])
         shadow["status"] = "SUCCESS"
     except LicenseAcknowledgementRequired as exc:
         repo.record_quality_event(

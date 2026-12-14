@@ -25,7 +25,7 @@
       {
         "predecessor_legacy_sha256": "6be0f30152472309f3e83378f6053ed9f1a8b09e2c10be4aecef5343d7554dde",
         "reason": "PRODUCTION_LABEL_SUCCESSOR_2026-11-16.md",
-        "successor_raw_sha256": "e2626d13bcfdcc199fcef336bafe0df73d69e73da06fae14f7041b2a2c5bc8a4"
+        "successor_raw_sha256": "9b1c4ba4c38a33f9bfc468466d1c81032dd6f8a5ab4ccde55db79db9dfa63074"
       }
     ],
     "tests/test_archive_commissioning_hold.py": [
