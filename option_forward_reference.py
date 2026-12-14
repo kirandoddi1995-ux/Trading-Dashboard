@@ -10,7 +10,8 @@ any accept/reject threshold on `range_pts` belongs in a pre-registration, not he
 
 Rows are the `_row_json` objects of an `option-capture-v1` file (keys `role`, `bid`, `ask`, `reference`,
 `contract.instrument_type|strike_price|expiry_date`, the date as ISO YYYY-MM-DD so string order is chronological).
-Input rows are never modified. A reference or strike of 0 or less counts as missing.
+Input rows are never modified. A reference or strike of 0 or less counts as missing; rows whose `reasons` hold
+a BLOCKING_REASONS entry give no price.
 """
 from __future__ import annotations
 
@@ -19,6 +20,10 @@ import statistics
 from collections.abc import Iterable, Mapping
 
 MIN_PAIRS = 3  # fewer pairs than this and a median says nothing about dispersion
+# Capture reasons that make a row's price untrustworthy (stale, out of step, broken book); IV/OI/Greek gaps do not.
+BLOCKING_REASONS = frozenset({
+    "STALE_OR_FUTURE_PACKET", "CROSS_INSTRUMENT_SKEW", "CROSSED_BOOK", "BOOK_INCOMPLETE", "MISSING_PACKET",
+    "SESSION_UNVERIFIED", "REFERENCE_MISSING", "STALE_INDEX_VALUE", "INDEX_TIME_MISSING"})
 
 
 class ForwardReferenceError(ValueError):
@@ -38,30 +43,58 @@ def _positive(value):
     return number if number is not None and number > 0 else None
 
 
+def _strike(value):
+    """Strike as a positive finite float; numeric strings are accepted because the producer casts with float()."""
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return None
+    return _positive(value)
+
+
+def _blocked(row):
+    """True when the capture flagged the row's price as stale, out of step or from a broken book."""
+    reasons = row.get("reasons")
+    return isinstance(reasons, (list, tuple, set, frozenset)) and not BLOCKING_REASONS.isdisjoint(reasons)
+
+
 def _mid(row):
-    """Bid/ask mid when the book is two-sided and not crossed, else None."""
+    """Bid/ask mid when the book is two-sided, not crossed, not flagged and the sum is finite, else None."""
     bid, ask = _num(row.get("bid")), _num(row.get("ask"))
-    return (bid + ask) / 2 if bid and ask and 0 < bid <= ask else None
+    mid = (bid + ask) / 2 if bid and ask and 0 < bid <= ask and not _blocked(row) else None
+    return mid if mid is not None and math.isfinite(mid) else None
+
+
+def _select_underlying(rows, underlying):
+    """Rows of one underlying. With none named, a snapshot of several underlyings is refused, not mixed."""
+    rows = list(rows)
+    if any(not isinstance(row, Mapping) for row in rows):
+        raise ForwardReferenceError("Row is not a capture row")
+    names = {row.get("underlying") for row in rows}
+    if underlying is None and len(names) > 1:
+        raise ForwardReferenceError("Several underlyings in one snapshot: pass underlying")
+    return rows if underlying is None else [row for row in rows if row.get("underlying") == underlying]
 
 
 def _read_rows(rows):
     """Split rows into (spot, futures, option legs by expiry then strike, count of legs without a mid)."""
     spot, seen_spot, futures, legs, skipped = None, False, [], {}, 0
     for row in rows:
-        if not isinstance(row, Mapping) or not isinstance(row.get("contract"), Mapping):
+        if not isinstance(row.get("contract"), Mapping):
             raise ForwardReferenceError("Row is not a capture row")
         role, contract = row.get("role"), row["contract"]
         if role == "SPOT":
             if seen_spot:
                 raise ForwardReferenceError("More than one SPOT row")
-            seen_spot, spot = True, _positive(row.get("reference"))
+            seen_spot, spot = True, None if _blocked(row) else _positive(row.get("reference"))
         elif role == "FUTURE":
             mid = _mid(row)
-            price = mid if mid is not None else _positive(row.get("reference"))
+            price = mid if mid is not None else None if _blocked(row) else _positive(row.get("reference"))
             futures.append({"expiry": contract.get("expiry_date"), "price": price,
                             "price_source": "mid" if mid is not None else "reference"})
         elif role == "OPTION":
-            kind, strike, expiry = contract.get("instrument_type"), _positive(contract.get("strike_price")), contract.get("expiry_date")
+            kind, strike, expiry = contract.get("instrument_type"), _strike(contract.get("strike_price")), contract.get("expiry_date")
             if kind not in {"CE", "PE"} or strike is None or not expiry:
                 raise ForwardReferenceError("Option row lacks type, strike or expiry")
             slot = legs.setdefault(expiry, {}).setdefault(strike, {})
@@ -82,15 +115,18 @@ def _expiry_summary(strikes, spot):
             "status": "NO_PAIRS" if not forwards else "THIN" if len(forwards) < MIN_PAIRS else "OK"}
 
 
-def forward_reference(rows: Iterable[Mapping]) -> dict:
-    """Spot, futures and per-expiry option-implied forwards of one snapshot.
+def forward_reference(rows: Iterable[Mapping], underlying: str | None = None) -> dict:
+    """Spot, futures and per-expiry option-implied forwards of one underlying in a snapshot.
+
+    `underlying` picks one underlying's rows (the `underlying` key of each row); leave it None for a
+    single-underlying snapshot. Rows the capture flagged stale, out of step or crossed give no price.
 
     Returns {"spot", "futures": [{"expiry", "price", "price_source", "basis"}],
     "expiries": {expiry: {"pairs", "forward", "range_pts", "forward_minus_spot", "status"}},
     "skipped_legs"}. status is OK, THIN (< MIN_PAIRS pairs) or NO_PAIRS. skipped_legs counts option
     legs without a usable two-sided quote, so thin or empty books are visible, not silent.
     """
-    spot, futures, legs, skipped = _read_rows(rows)
+    spot, futures, legs, skipped = _read_rows(_select_underlying(rows, underlying))
     for future in futures:
         future["basis"] = None if spot is None or future["price"] is None else future["price"] - spot
     expiries = {expiry: _expiry_summary(strikes, spot) for expiry, strikes in sorted(legs.items())}

@@ -153,3 +153,67 @@ def test_expiries_are_reported_in_date_order():
     """Rows given latest-expiry first still come back earliest expiry first."""
     rows = _chain("2026-12-22", 26000.0, STRIKES) + _chain("2026-12-15", 26000.0, STRIKES)
     assert list(forward_reference(rows)["expiries"]) == ["2026-12-15", "2026-12-22"]
+
+
+def _tag(rows, **extra):
+    """Copies of the rows with extra capture keys (underlying, reasons) added."""
+    return [{**r, **extra} for r in rows]
+
+
+def test_two_underlyings_need_a_selector_and_each_gives_its_own_forward():
+    """A multi-underlying snapshot is refused without `underlying`; with it each underlying is read on its own."""
+    a = _tag([_row("SPOT", reference=25900.0)] + _chain("E", 25920.0, STRIKES), underlying="NIFTY")
+    b = _tag([_row("SPOT", reference=1000.0)] + _chain("E", 1010.0, [990.0, 1000.0, 1010.0]), underlying="RELIANCE")
+    with pytest.raises(ForwardReferenceError):
+        forward_reference(a + b)
+    assert math.isclose(forward_reference(a + b, underlying="NIFTY")["expiries"]["E"]["forward"], 25920.0)
+    out = forward_reference(a + b, underlying="RELIANCE")
+    assert out["spot"] == 1000.0 and math.isclose(out["expiries"]["E"]["forward"], 1010.0)
+    with pytest.raises(ForwardReferenceError):  # a duplicate SPOT inside one underlying still raises
+        forward_reference(a + [_row("SPOT", reference=1.0) | {"underlying": "NIFTY"}], underlying="NIFTY")
+
+
+def test_numeric_string_strike_is_accepted_but_junk_strings_are_not():
+    """The producer casts strikes with float(), so "25900" is a valid strike; "abc" and "" are malformed."""
+    rows = _chain("E", 26000.0, STRIKES)
+    for r in rows:
+        r["contract"]["strike_price"] = str(r["contract"]["strike_price"])
+    assert forward_reference(rows)["expiries"]["E"]["pairs"] == 5
+    for bad in ("abc", "", "nan", "-5"):
+        with pytest.raises(ForwardReferenceError):
+            forward_reference([_row("OPTION", kind="CE", strike=bad, expiry="E", bid=1.0, ask=2.0)])
+
+
+def test_huge_quotes_do_not_overflow_into_an_infinite_mid():
+    """Two finite quotes whose sum overflows give no mid, so no infinite forward is reported."""
+    big = 1.7e308
+    out = forward_reference(_chain("E", 26000.0, STRIKES[:2]) + [_row("OPTION", kind="CE", strike=1.0, expiry="E", bid=big, ask=big),
+                                                                  _row("OPTION", kind="PE", strike=1.0, expiry="E", bid=1.0, ask=2.0)])
+    near = out["expiries"]["E"]
+    assert near["pairs"] == 2 and math.isfinite(near["forward"]) and out["skipped_legs"] == 1
+
+
+@pytest.mark.parametrize("reason", ["STALE_OR_FUTURE_PACKET", "CROSS_INSTRUMENT_SKEW", "CROSSED_BOOK", "BOOK_INCOMPLETE"])
+def test_flagged_rows_give_no_price_but_data_gap_reasons_do_not_block(reason):
+    """A stale/skewed/broken-book leg is dropped and counted; a missing-IV or missing-Greek flag does not matter."""
+    rows = _chain("E", 26000.0, STRIKES)
+    rows[0]["reasons"] = [reason]
+    out = forward_reference(rows)
+    assert (out["expiries"]["E"]["pairs"], out["skipped_legs"]) == (4, 1)
+    rows[0]["reasons"] = ["MISSING_IV", "MISSING_DELTA", "MISSING_OI"]
+    assert forward_reference(rows)["expiries"]["E"]["pairs"] == 5
+
+
+def test_flagged_spot_and_future_give_no_reference():
+    """A spot or future the capture marked stale is not used as a reference, so no basis is invented."""
+    rows = [_row("SPOT", reference=25900.0) | {"reasons": ["STALE_INDEX_VALUE"]},
+            _row("FUTURE", kind="FUT", strike=0.0, expiry="F", bid=25990.0, ask=25992.0, reference=25991.0) | {"reasons": ["STALE_OR_FUTURE_PACKET"]}]
+    out = forward_reference(rows)
+    assert out["spot"] is None and out["futures"][0]["price"] is None and out["futures"][0]["basis"] is None
+
+
+def test_two_underlyings_without_spot_rows_are_still_refused():
+    """The refusal comes from the underlying check itself, not from the duplicate-SPOT check."""
+    rows = _tag(_chain("E", 26000.0, STRIKES), underlying="A") + _tag(_chain("E", 1010.0, [990.0, 1000.0, 1010.0]), underlying="B")
+    with pytest.raises(ForwardReferenceError):
+        forward_reference(rows)
