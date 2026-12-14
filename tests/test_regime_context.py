@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from regime_context import PCT_WINDOW, RegimeError, regime_label
+from regime_context import PCT_WINDOW, RV_WINDOW, SLOPE_LAG, TREND_WINDOW, RegimeError, regime_label
 
 
 def _walk(days, drift, wiggle, start=100.0):
@@ -16,7 +16,7 @@ def test_steady_rise_is_bull_steady_fall_is_bear_flat_is_sideways():
     """The trend state follows the close vs its 50-day average and that average vs 20 sessions earlier."""
     assert regime_label(_walk(300, 0.002, 0.001))["trend"] == "BULL"
     assert regime_label(_walk(300, -0.002, 0.001))["trend"] == "BEAR"
-    assert regime_label(_walk(300, 0.0, 0.001))["trend"] == "SIDEWAYS"
+    assert regime_label([100.0] * 300)["trend"] == "SIDEWAYS"
 
 
 def test_calm_then_wild_realised_vol_is_high_and_wild_then_calm_is_low():
@@ -67,7 +67,7 @@ def test_malformed_series_raise_without_echoing_values(bad):
 
 def test_inputs_are_not_modified_and_result_is_deterministic():
     """The same inputs give the same label and the lists are left as given."""
-    closes, vix = _walk(300, 0.001, 0.001), [15.0] * 300
+    closes, vix = _walk(300, 0.001, 0.001), list(np.linspace(10, 30, 300))
     before = (list(closes), list(vix))
     assert regime_label(closes, vix) == regime_label(closes, vix) and (closes, vix) == before
 
@@ -137,3 +137,81 @@ def test_equal_averages_with_a_low_close_is_sideways_not_bear():
     """BEAR needs the 50-day average strictly below its value 20 sessions earlier; equal averages give SIDEWAYS."""
     closes = [12.0] * 20 + [10.0] * 30 + [12.0] * 18 + [19.0] + [5.0]
     assert regime_label(closes)["trend"] == "SIDEWAYS"
+
+
+def _noisy(days, sigma, seed=1, drift=0.0005):
+    """Closes from seeded normal daily log returns (windows differ from each other, so percentiles are meaningful)."""
+    return list(100 * np.exp(np.cumsum(np.random.default_rng(seed).normal(drift, sigma, days))))
+
+
+def test_constants_are_pinned():
+    """Changing any convention needs a pre-registration, so the literal values are asserted here."""
+    assert (TREND_WINDOW, SLOPE_LAG, RV_WINDOW, PCT_WINDOW) == (50, 20, 20, 252)
+
+
+def test_a_shock_on_the_last_day_is_in_todays_realised_volatility():
+    """Calm history plus one 10% jump on the final session is HIGH only if the final return is in today's window."""
+    calm = _noisy(300, 0.004)
+    shocked = regime_label(calm + [calm[-1] * 1.10])
+    assert shocked["vol"] == "HIGH" and shocked["vol_percentile"] == 1.0
+    assert regime_label(calm + [calm[-1] * 1.10, calm[-1] * 1.10 * 1.0005])["vol_percentile"] >= 0.9  # still in the window a day later
+
+
+def test_vix_decides_the_state_even_when_the_index_says_the_opposite():
+    """Wild recent index moves with a falling VIX: VIX path gives LOW, realised path gives HIGH."""
+    closes = _noisy(280, 0.003) + [c * 1.0 for c in _noisy(20, 0.04, seed=2)]
+    closes = [float(c) for c in closes]
+    assert regime_label(closes)["vol"] == "HIGH"
+    out = regime_label(closes, list(np.linspace(30, 10, 300)))
+    assert (out["vol"], out["vol_source"]) == ("LOW", "VIX")
+
+
+def test_percentile_looks_back_exactly_252_sessions():
+    """Old values before the 252-session window must not count: 400 very low old VIX values would push a window-edge level to HIGH."""
+    ramp = list(np.linspace(10, 30, PCT_WINDOW))
+    level_with_168_below = (ramp[167] + ramp[168]) / 2
+    closes = _walk(300, 0.001, 0.001)
+    assert regime_label(closes, [1.0] * 400 + ramp + [level_with_168_below])["vol"] == "HIGH"       # 168/252 = two thirds
+    level_with_167_below = (ramp[166] + ramp[167]) / 2
+    assert regime_label(closes, [1.0] * 400 + ramp + [level_with_167_below])["vol"] == "MID"       # 167/252, not lifted by the old lows
+    assert regime_label(closes, [50.0] * 400 + ramp + [level_with_168_below])["vol"] == "HIGH"      # old highs do not lower it either
+
+
+def test_trend_needs_exactly_seventy_sessions():
+    """69 closes give no trend, 70 do."""
+    assert regime_label(_walk(69, 0.002, 0.001))["trend"] is None
+    assert regime_label(_walk(70, 0.002, 0.001))["trend"] == "BULL"
+
+
+def test_equal_averages_with_a_high_close_is_sideways_not_bull():
+    """BULL needs the 50-day average strictly above its value 20 sessions earlier; equal averages give SIDEWAYS."""
+    closes = [8.0] * 20 + [10.0] * 30 + [8.0] * 18 + [4.0] + [12.0]
+    assert regime_label(closes)["trend"] == "SIDEWAYS"
+
+
+def test_trend_missing_with_volatility_present_gives_no_label():
+    """60 closes with a long VIX list: the volatility state is there, the trend is not, so no label and not OK."""
+    out = regime_label(_walk(60, 0.001, 0.001), list(np.linspace(10, 30, 300)))
+    assert out["trend"] is None and out["vol"] == "HIGH" and out["label"] is None and out["status"] == "INSUFFICIENT_HISTORY"
+
+
+def test_full_labels_and_empty_fields_when_short():
+    """Whole labels are asserted, and a short history leaves the percentile empty."""
+    up = regime_label(_walk(300, 0.002, 0.001), list(np.linspace(30, 10, 300)))
+    assert (up["label"], up["status"]) == ("BULL_LOW", "OK")
+    down = regime_label(_walk(300, -0.002, 0.001), list(np.linspace(10, 30, 253))[:126] + list(np.linspace(10, 30, 253))[126:] + [20.0])
+    assert down["label"] == "BEAR_MID"
+    short = regime_label(_walk(30, 0.001, 0.001))
+    assert short["vol_percentile"] is None and short["vol_source"] == "REALISED" and short["label"] is None
+    assert regime_label(_walk(30, 0.001, 0.001), [10.0, 11.0])["vol_source"] == "VIX"
+
+
+def test_empty_none_and_ragged_inputs_are_handled():
+    """Empty lists are insufficient history; non-iterables and ragged lists raise RegimeError; an empty VIX list is still the VIX path."""
+    assert regime_label([])["status"] == "INSUFFICIENT_HISTORY"
+    assert regime_label(_walk(300, 0.001, 0.001), [])["vol_source"] == "VIX"
+    for bad in (None, 5, [[1.0, 2.0], [3.0]]):
+        with pytest.raises(RegimeError):
+            regime_label(bad)
+    assert regime_label(np.array(_walk(300, 0.001, 0.001)))["trend"] == "BULL"
+    assert regime_label([100, 101, 102])["status"] == "INSUFFICIENT_HISTORY"
