@@ -33,16 +33,17 @@ def test_vix_is_used_when_given_and_overrides_realised_vol():
     closes = _walk(300, 0.001, 0.001)
     vix = [12.0] * 280 + [30.0] * 20
     out = regime_label(closes, vix)
-    assert (out["vol_source"], out["vol"], out["vol_percentile"]) == ("VIX", "HIGH", 1.0)
+    assert (out["vol_source"], out["vol"]) == ("VIX", "HIGH") and out["vol_percentile"] == pytest.approx(242.5 / 252)
 
 
 def test_tercile_edges():
     """A level equal to the top third's edge counts HIGH; one just below stays MID; the very lowest is LOW."""
     history = list(np.linspace(10, 30, PCT_WINDOW))
     closes = _walk(300, 0.001, 0.001)
-    edge = PCT_WINDOW * 2 // 3  # 168 of 252 values at or below = exactly two thirds
-    assert regime_label(closes, history + [history[edge - 2]])["vol"] == "MID"
-    assert regime_label(closes, history + [history[edge - 1]])["vol"] == "HIGH"
+    mid = lambda i: (history[i] + history[i + 1]) / 2  # a level between two history values: no ties
+    edge = PCT_WINDOW * 2 // 3  # 168 of 252 values below = exactly two thirds
+    assert regime_label(closes, history + [mid(edge - 2)])["vol"] == "MID"      # 167 below
+    assert regime_label(closes, history + [mid(edge - 1)])["vol"] == "HIGH"     # 168 below
     assert regime_label(closes, history + [1.0])["vol"] == "LOW"
 
 
@@ -54,7 +55,7 @@ def test_short_history_reports_insufficient_not_a_guess():
     assert no_vol["trend"] is not None and no_vol["vol"] is None and no_vol["status"] == "INSUFFICIENT_HISTORY"
 
 
-@pytest.mark.parametrize("bad", [[1.0, float("nan")], [1.0, 0.0], [1.0, -2.0], [1.0, float("inf")], [True, 2.0], ["a", 2.0], [[1.0], [2.0]]])
+@pytest.mark.parametrize("bad", [[1.0, float("nan")], [1.0, 0.0], [1.0, -2.0], [1.0, float("inf")], [True, 2.0], ["a", 2.0], [[1.0], [2.0]], [None, 2.0]])
 def test_malformed_series_raise_without_echoing_values(bad):
     """NaN, inf, zero, negative, boolean and non-numeric inputs are refused with a digit-free message."""
     with pytest.raises(RegimeError) as err:
@@ -71,11 +72,34 @@ def test_inputs_are_not_modified_and_result_is_deterministic():
     assert regime_label(closes, vix) == regime_label(closes, vix) and (closes, vix) == before
 
 
-def test_label_uses_only_data_up_to_the_session():
-    """Changing sessions after the labelled one cannot change its label (no look-ahead)."""
-    closes = _walk(320, 0.001, 0.002)
-    later = closes[:300] + [999.0] * 20
-    assert regime_label(later[:300]) == regime_label(closes[:300])
+def test_ties_count_half_and_a_flat_history_gives_no_volatility_state():
+    """A level equal to every previous value ranks 0.5 only when the history has spread; a flat or stale history gives no state."""
+    closes = _walk(300, 0.001, 0.001)
+    spread = [10.0] * 126 + [20.0] * 126
+    assert regime_label(closes, spread + [10.0])["vol_percentile"] == pytest.approx(63 / 252)   # 0 below + half of 126 equal
+    flat = regime_label(closes, [15.0] * (PCT_WINDOW + 1))
+    assert flat["vol"] is None and flat["vol_percentile"] is None and flat["status"] == "INSUFFICIENT_HISTORY"
+    frozen_index = regime_label([100.0] * 320)
+    assert frozen_index["vol"] is None and frozen_index["label"] is None
+
+
+def test_vix_dated_differently_from_the_closes_is_misaligned():
+    """When VIX is used, its last date must equal the last close's date; undated use (both None) is allowed."""
+    closes, vix = _walk(300, 0.001, 0.001), [12.0] * 280 + [30.0] * 20
+    assert regime_label(closes, vix, asof="2026-12-12", vix_asof="2026-12-12")["status"] == "OK"
+    off = regime_label(closes, vix, asof="2026-12-12", vix_asof="2026-12-11")
+    assert off["status"] == "MISALIGNED" and off["label"] is None
+    assert regime_label(closes, vix)["status"] == "OK"
+    assert regime_label(closes, asof="2026-12-12", vix_asof="2026-12-11")["status"] == "OK"   # realised vol: dates not compared
+
+
+def test_iterators_work_and_odd_numbers_and_strings_are_refused():
+    """Generators are read once and fully; huge ints, numeric strings and numpy booleans raise RegimeError."""
+    closes = _walk(300, 0.001, 0.001)
+    assert regime_label(iter(closes)) == regime_label(closes)
+    for bad in ([10 ** 400, 1.0], ["1", "2"], [np.bool_(True), 2.0], [b"1"]):
+        with pytest.raises(RegimeError):
+            regime_label(bad)
 
 
 def test_a_close_equal_to_its_average_or_a_mixed_signal_is_sideways():
@@ -92,7 +116,8 @@ def test_exact_one_third_is_mid_and_lowest_level_has_percentile_zero():
     """84 of 252 previous values at or below is exactly one third (MID); a level under all of them ranks 0.0, not counting itself."""
     history = list(np.linspace(10, 30, PCT_WINDOW))
     closes = _walk(300, 0.001, 0.001)
-    assert regime_label(closes, history + [history[83]])["vol"] == "MID"
+    assert regime_label(closes, history + [(history[83] + history[84]) / 2])["vol"] == "MID"   # 84 below = one third
+    assert regime_label(closes, history + [(history[82] + history[83]) / 2])["vol"] == "LOW"   # 83 below
     low = regime_label(closes, history + [1.0])
     assert low["vol_percentile"] == 0.0 and low["vol"] == "LOW"
 
@@ -100,8 +125,9 @@ def test_exact_one_third_is_mid_and_lowest_level_has_percentile_zero():
 def test_exact_window_edges_give_no_label():
     """252 volatility values are not enough (need 252 previous plus today); 20 closes are too few for realised volatility."""
     closes = _walk(300, 0.001, 0.001)
-    assert regime_label(closes, [15.0] * PCT_WINDOW)["vol"] is None
-    assert regime_label(closes, [15.0] * (PCT_WINDOW + 1))["vol"] is not None
+    ramp = list(np.linspace(10, 30, PCT_WINDOW + 1))
+    assert regime_label(closes, ramp[:PCT_WINDOW])["vol"] is None
+    assert regime_label(closes, ramp)["vol"] == "HIGH"
     assert regime_label(_walk(20, 0.001, 0.001))["status"] == "INSUFFICIENT_HISTORY"
     assert regime_label(_walk(PCT_WINDOW + 20, 0.001, 0.001))["vol"] is None      # 272 closes = 252 returns windows: still one short
     assert regime_label(_walk(PCT_WINDOW + 21, 0.001, 0.001))["vol"] is not None

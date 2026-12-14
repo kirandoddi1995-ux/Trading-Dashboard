@@ -7,7 +7,9 @@ percentile window, terciles); changing them for any study needs a pre-registrati
 Input: oldest-first daily closes of the index ending on the session being labelled (the last value IS that session, nothing later),
 and optionally oldest-first India VIX closes. VIX is used for the volatility state when given, else 20-day realised volatility (unscaled: only its rank matters).
 Trend: BULL = close above its 50-day average and that average above its value 20 sessions earlier; BEAR = the mirror; else SIDEWAYS.
-Volatility: where today's level sits among the previous 252 sessions' levels: below 1/3 LOW, from 2/3 HIGH, else MID.
+Volatility: mid-rank percentile of today's level among the previous 252 sessions' levels (ties count half): below 1/3 LOW, from 2/3 HIGH,
+else MID. A history with no spread (all equal, e.g. a stale feed) gives no volatility state, not HIGH.
+`asof` / `vix_asof` are the dates of the last close and last VIX value; when VIX is used and they differ the status is MISALIGNED.
 """
 from __future__ import annotations
 
@@ -23,10 +25,11 @@ class RegimeError(ValueError):
 def _series(values, name):
     """Oldest-first float array of finite positive numbers; booleans and non-numbers are refused."""
     try:
-        if any(isinstance(v, bool) for v in values):
+        values = list(values)
+        if any(isinstance(v, bool) or not isinstance(v, (int, float, np.integer, np.floating)) for v in values):
             raise TypeError
-        array = np.asarray(list(values), dtype=float)
-    except (TypeError, ValueError):
+        array = np.asarray(values, dtype=float)
+    except (TypeError, ValueError, OverflowError):
         raise RegimeError(f"{name} must be a list of numbers") from None
     if array.ndim != 1 or not np.all(np.isfinite(array)) or np.any(array <= 0):
         raise RegimeError(f"{name} must be finite and positive")
@@ -45,8 +48,10 @@ def _trend(closes):
 
 
 def _percentile(level, history):
-    """Share of the previous values at or below the current level."""
-    return float(np.mean(history <= level))
+    """Mid-rank share of the previous values below the current level (equal values count half); None if the history is flat."""
+    if np.ptp(history) == 0:
+        return None
+    return float((np.sum(history < level) + 0.5 * np.sum(history == level)) / len(history))
 
 
 def _vol_state(pct):
@@ -54,8 +59,8 @@ def _vol_state(pct):
     return "LOW" if pct < 1 / 3 else "HIGH" if pct >= 2 / 3 else "MID"
 
 
-def regime_label(closes, vix=None) -> dict:
-    """{"trend", "vol", "vol_source", "vol_percentile", "label", "status"}; status is OK or INSUFFICIENT_HISTORY."""
+def regime_label(closes, vix=None, *, asof=None, vix_asof=None) -> dict:
+    """{"trend", "vol", "vol_source", "vol_percentile", "label", "status"}; status is OK, INSUFFICIENT_HISTORY or MISALIGNED."""
     closes = _series(closes, "closes")
     if vix is not None:
         levels, source = _series(vix, "vix"), "VIX"
@@ -69,6 +74,8 @@ def regime_label(closes, vix=None) -> dict:
     trend = _trend(closes)
     pct = _percentile(levels[-1], levels[-PCT_WINDOW - 1:-1]) if len(levels) > PCT_WINDOW else None
     vol = None if pct is None else _vol_state(pct)
-    ok = trend is not None and vol is not None
+    misaligned = vix is not None and asof != vix_asof
+    ok = trend is not None and vol is not None and not misaligned
     return {"trend": trend, "vol": vol, "vol_source": source, "vol_percentile": pct,
-            "label": f"{trend}_{vol}" if ok else None, "status": "OK" if ok else "INSUFFICIENT_HISTORY"}
+            "label": f"{trend}_{vol}" if ok else None,
+            "status": "MISALIGNED" if misaligned else "OK" if ok else "INSUFFICIENT_HISTORY"}
