@@ -9,9 +9,13 @@ and optionally oldest-first India VIX closes. VIX is used for the volatility sta
 Trend: BULL = close above its 50-day average and that average above its value 20 sessions earlier; BEAR = the mirror; else SIDEWAYS.
 Volatility: mid-rank percentile of today's level among the previous 252 sessions' levels (ties count half): below 1/3 LOW, from 2/3 HIGH,
 else MID. A history with no spread (all equal, e.g. a stale feed) gives no volatility state, not HIGH.
-`asof` / `vix_asof` are the dates of the last close and last VIX value; when VIX is used and they differ the status is MISALIGNED.
+VIX must be one value per session with no gaps (the 252-value window is counted in observations, not dates).
+`asof` / `vix_asof` (date, datetime, Timestamp or ISO string) are the dates of the last close and last VIX value; when VIX is used and they differ the status is MISALIGNED.
 """
 from __future__ import annotations
+
+import datetime as dt
+from decimal import Decimal
 
 import numpy as np
 
@@ -23,10 +27,10 @@ class RegimeError(ValueError):
 
 
 def _series(values, name):
-    """Oldest-first float array of finite positive numbers; booleans and non-numbers are refused."""
+    """Oldest-first float array of finite positive numbers (Decimal allowed); booleans and non-numbers are refused."""
     try:
         values = list(values)
-        if any(isinstance(v, bool) or not isinstance(v, (int, float, np.integer, np.floating)) for v in values):
+        if any(isinstance(v, bool) or not isinstance(v, (int, float, Decimal, np.integer, np.floating)) for v in values):
             raise TypeError
         array = np.asarray(values, dtype=float)
     except (TypeError, ValueError, OverflowError):
@@ -34,6 +38,16 @@ def _series(values, name):
     if array.ndim != 1 or not np.all(np.isfinite(array)) or np.any(array <= 0):
         raise RegimeError(f"{name} must be finite and positive")
     return array
+
+
+def _day(value, name):
+    """A session date as dt.date from a date, datetime / pandas Timestamp or ISO string (None stays None)."""
+    if value is None:
+        return None
+    try:
+        return value.date() if isinstance(value, dt.datetime) else value if isinstance(value, dt.date) else dt.date.fromisoformat(value[:10])
+    except (TypeError, ValueError):
+        raise RegimeError(f"{name} must be a date") from None
 
 
 def _trend(closes):
@@ -74,7 +88,7 @@ def regime_label(closes, vix=None, *, asof=None, vix_asof=None) -> dict:
     trend = _trend(closes)
     pct = _percentile(levels[-1], levels[-PCT_WINDOW - 1:-1]) if len(levels) > PCT_WINDOW else None
     vol = None if pct is None else _vol_state(pct)
-    misaligned = vix is not None and asof != vix_asof
+    misaligned = vix is not None and _day(asof, "asof") != _day(vix_asof, "vix_asof")
     ok = trend is not None and vol is not None and not misaligned
     return {"trend": trend, "vol": vol, "vol_source": source, "vol_percentile": pct,
             "label": f"{trend}_{vol}" if ok else None,

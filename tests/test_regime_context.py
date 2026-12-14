@@ -215,3 +215,24 @@ def test_empty_none_and_ragged_inputs_are_handled():
             regime_label(bad)
     assert regime_label(np.array(_walk(300, 0.001, 0.001)))["trend"] == "BULL"
     assert regime_label([100, 101, 102])["status"] == "INSUFFICIENT_HISTORY"
+
+
+def test_decimal_values_are_accepted():
+    """Database numerics arrive as Decimal: same answer as floats."""
+    from decimal import Decimal
+    closes, vix = _walk(300, 0.002, 0.001), list(np.linspace(30, 10, 300))
+    assert regime_label([Decimal(str(c)) for c in closes], [Decimal(str(v)) for v in vix]) == regime_label(closes, vix)
+
+
+def test_equivalent_date_types_are_aligned_and_bad_dates_refused():
+    """A Timestamp-like datetime, a date and an ISO string for one session align; a different day or junk does not."""
+    import datetime as dt
+    closes, vix = _walk(300, 0.002, 0.001), list(np.linspace(30, 10, 300))
+    day = dt.date(2026, 12, 11)
+    for other in (dt.datetime(2026, 12, 11, 0, 0), "2026-12-11", "2026-12-11 00:00:00"):
+        assert regime_label(closes, vix, asof=day, vix_asof=other)["status"] == "OK"
+    assert regime_label(closes, vix, asof=day, vix_asof="2026-12-10")["status"] == "MISALIGNED"
+    with pytest.raises(RegimeError):
+        regime_label(closes, vix, asof=day, vix_asof="junk")
+    with pytest.raises(RegimeError):
+        regime_label(closes, vix, asof=5, vix_asof=day)
