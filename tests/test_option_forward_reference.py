@@ -60,11 +60,22 @@ def test_unusable_quotes_are_skipped_counted_and_drop_the_pair():
 def test_thin_and_empty_books_are_flagged_not_hidden():
     """Fewer than MIN_PAIRS pairs is THIN; calls only is NO_PAIRS; neither is silently reported as OK."""
     assert MIN_PAIRS == 3
+    exactly_enough = forward_reference(_chain("E", 26000.0, STRIKES[:3]))["expiries"]["E"]
+    assert (exactly_enough["pairs"], exactly_enough["status"]) == (3, "OK")
     thin = forward_reference(_chain("E", 26000.0, STRIKES[:2]))["expiries"]["E"]
     assert (thin["pairs"], thin["status"]) == (2, "THIN") and math.isclose(thin["forward"], 26000.0)
     calls_only = [r for r in _chain("E", 26000.0, STRIKES) if r["contract"]["instrument_type"] == "CE"]
     assert forward_reference(calls_only)["expiries"]["E"]["status"] == "NO_PAIRS"
     assert forward_reference([])["expiries"] == {}
+
+
+def test_locked_book_has_a_mid_but_crossed_book_does_not():
+    """bid == ask is a valid (locked) quote and gives a mid; bid > ask never does."""
+    locked = _chain("E", 26000.0, STRIKES[:3], half_spread=0.0)
+    out = forward_reference(locked)
+    assert out["skipped_legs"] == 0 and out["expiries"]["E"]["pairs"] == 3 and math.isclose(out["expiries"]["E"]["forward"], 26000.0)
+    locked[0]["bid"] = locked[0]["ask"] + 1.0
+    assert forward_reference(locked)["skipped_legs"] == 1
 
 
 def test_futures_use_mid_when_two_sided_else_reference_and_basis_needs_spot():
@@ -80,6 +91,10 @@ def test_futures_use_mid_when_two_sided_else_reference_and_basis_needs_spot():
 
 @pytest.mark.parametrize("rows", [
     [_row("SPOT", reference=1.0), _row("SPOT", reference=2.0)],
+    [_row("SPOT", reference=None), _row("SPOT", reference=25900.0)],
+    [_row("OPTION", kind="CE", strike=0.0, expiry="E", bid=1.0, ask=2.0)],
+    [_row("OPTION", kind="CE", strike=1.0, expiry="", bid=1.0, ask=2.0)],
+    [_row("OPTION", kind="CE", strike=1.0, expiry="E"), _row("OPTION", kind="CE", strike=1.0, expiry="E", bid=1.0, ask=2.0)],
     _chain("E", 26000.0, STRIKES[:1]) * 2,
     [_row("OPTION", kind="XX", strike=1.0, expiry="E", bid=1.0, ask=2.0)],
     [_row("OPTION", kind="CE", strike=None, expiry="E", bid=1.0, ask=2.0)],
@@ -100,3 +115,41 @@ def test_input_rows_are_not_modified_and_other_roles_are_ignored():
     before = copy.deepcopy(rows)
     out = forward_reference(rows)
     assert rows == before and out["expiries"]["E"]["pairs"] == 5
+    assert out["futures"] == [] and out["spot"] == 25900.0
+
+
+def test_zero_or_negative_reference_is_missing_not_a_price():
+    """A reference of 0 or less (spot or future) is treated as absent, so no basis or forward gap is invented."""
+    out = forward_reference([_row("SPOT", reference=0.0), _row("FUTURE", kind="FUT", strike=0.0, expiry="F", reference=-5.0)])
+    assert out["spot"] is None and out["futures"][0]["price"] is None and out["futures"][0]["basis"] is None
+
+
+def test_even_pair_count_uses_the_middle_of_the_two_central_forwards():
+    """With four distinct forwards the median is their midpoint, not the lower or upper central value."""
+    rows = (_chain("E", 26000.0, [25800.0]) + _chain("E", 26000.0, [25850.0])
+            + _chain("E", 26010.0, [25900.0]) + _chain("E", 26010.0, [25950.0]))
+    assert math.isclose(forward_reference(rows)["expiries"]["E"]["forward"], 26005.0)
+
+
+def test_one_bad_put_leg_drops_only_its_strike():
+    """A single unusable put removes that strike's pair; the other four pairs still give the same forward."""
+    rows = _chain("E", 26000.0, STRIKES)
+    rows[5]["bid"] = None  # PE leg of the third strike
+    out = forward_reference(rows)
+    near = out["expiries"]["E"]
+    assert (near["pairs"], near["status"], out["skipped_legs"]) == (4, "OK", 1) and math.isclose(near["forward"], 26000.0)
+
+
+def test_gap_to_spot_is_none_when_no_pair_exists_and_future_without_price_has_no_basis():
+    """With a spot present, no pairs gives no forward gap; a future with neither mid nor reference gives no basis."""
+    calls_only = [r for r in _chain("E", 26000.0, STRIKES) if r["contract"]["instrument_type"] == "CE"]
+    out = forward_reference([_row("SPOT", reference=25900.0)] + calls_only
+                            + [_row("FUTURE", kind="FUT", strike=0.0, expiry="F", reference=None)])
+    assert out["expiries"]["E"]["forward_minus_spot"] is None
+    assert out["futures"] == [{"expiry": "F", "price": None, "price_source": "reference", "basis": None}]
+
+
+def test_expiries_are_reported_in_date_order():
+    """Rows given latest-expiry first still come back earliest expiry first."""
+    rows = _chain("2026-12-22", 26000.0, STRIKES) + _chain("2026-12-15", 26000.0, STRIKES)
+    assert list(forward_reference(rows)["expiries"]) == ["2026-12-15", "2026-12-22"]

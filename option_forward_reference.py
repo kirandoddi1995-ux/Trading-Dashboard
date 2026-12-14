@@ -9,7 +9,8 @@ strikes quoted two-sided on both the call and the put. The result reports number
 any accept/reject threshold on `range_pts` belongs in a pre-registration, not here.
 
 Rows are the `_row_json` objects of an `option-capture-v1` file (keys `role`, `bid`, `ask`, `reference`,
-`contract.instrument_type|strike_price|expiry_date`). Input rows are never modified.
+`contract.instrument_type|strike_price|expiry_date`, the date as ISO YYYY-MM-DD so string order is chronological).
+Input rows are never modified. A reference or strike of 0 or less counts as missing.
 """
 from __future__ import annotations
 
@@ -31,6 +32,12 @@ def _num(value):
     return float(value) if math.isfinite(value) else None
 
 
+def _positive(value):
+    """A finite float above zero, or None: references and strikes of 0 or less mean "missing", not a price."""
+    number = _num(value)
+    return number if number is not None and number > 0 else None
+
+
 def _mid(row):
     """Bid/ask mid when the book is two-sided and not crossed, else None."""
     bid, ask = _num(row.get("bid")), _num(row.get("ask"))
@@ -39,22 +46,22 @@ def _mid(row):
 
 def _read_rows(rows):
     """Split rows into (spot, futures, option legs by expiry then strike, count of legs without a mid)."""
-    spot, futures, legs, skipped = None, [], {}, 0
+    spot, seen_spot, futures, legs, skipped = None, False, [], {}, 0
     for row in rows:
         if not isinstance(row, Mapping) or not isinstance(row.get("contract"), Mapping):
             raise ForwardReferenceError("Row is not a capture row")
         role, contract = row.get("role"), row["contract"]
         if role == "SPOT":
-            if spot is not None:
+            if seen_spot:
                 raise ForwardReferenceError("More than one SPOT row")
-            spot = _num(row.get("reference"))
+            seen_spot, spot = True, _positive(row.get("reference"))
         elif role == "FUTURE":
             mid = _mid(row)
-            price = mid if mid is not None else _num(row.get("reference"))
+            price = mid if mid is not None else _positive(row.get("reference"))
             futures.append({"expiry": contract.get("expiry_date"), "price": price,
                             "price_source": "mid" if mid is not None else "reference"})
         elif role == "OPTION":
-            kind, strike, expiry = contract.get("instrument_type"), _num(contract.get("strike_price")), contract.get("expiry_date")
+            kind, strike, expiry = contract.get("instrument_type"), _positive(contract.get("strike_price")), contract.get("expiry_date")
             if kind not in {"CE", "PE"} or strike is None or not expiry:
                 raise ForwardReferenceError("Option row lacks type, strike or expiry")
             slot = legs.setdefault(expiry, {}).setdefault(strike, {})
