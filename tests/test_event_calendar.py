@@ -60,7 +60,8 @@ def test_results_rows_become_events_known_only_from_collection_time():
 
 
 @pytest.mark.parametrize("snap,source", [([{"result_date": "2027-01-22"}], "s"), ([{"ticker": "X"}], "s"),
-                                         ([{"ticker": "X", "result_date": "soon"}], "s"), ([{"ticker": "X", "result_date": "2027-01-22"}], " ")])
+                                         ([{"ticker": "X", "result_date": "soon"}], "s"),
+                                         ([{"ticker": "X", "result_date": "2027-01-22T99:99:99Z"}], "s"), ([{"ticker": "X", "result_date": "2027-01-22garbage"}], "s"), ([{"ticker": "X", "result_date": "2027-01-22"}], " ")])
 def test_bad_results_rows_or_missing_source_are_refused(snap, source):
     """A row without a ticker or a real date, or a snapshot without a source, raises ValueError and yields nothing."""
     with pytest.raises(ValueError):
@@ -126,3 +127,12 @@ def test_a_row_that_is_not_a_mapping_raises_value_error():
     """A bare string in the snapshot is a bad row (ValueError), not an AttributeError."""
     with pytest.raises(ValueError):
         ec.results_events(["TCS"], collected_at=dt.datetime(2026, 12, 14, tzinfo=IST), source="s")
+
+
+def test_march_2026_expiry_moved_by_circular_is_known_from_its_publication_not_1_jan():
+    """NSE/FAOP/71876 (18 Dec 2025) moved the 31 Mar 2026 expiry to 30 Mar, so it is knowable on 30 Dec 2025."""
+    decision = dt.datetime(2025, 12, 30, 12, 0, tzinfo=ec.IST)
+    out = ec.distance_features(decision, ec.nifty_expiry_events(), id_contains="NIFTY_MONTHLY_EXPIRY_20260330")
+    assert out[ec.EXPIRY]["minutes_to_known_event"] == 129810
+    before = dt.datetime(2025, 12, 17, 12, 0, tzinfo=ec.IST)
+    assert ec.distance_features(before, ec.nifty_expiry_events(), id_contains="NIFTY_MONTHLY_EXPIRY_20260330")[ec.EXPIRY]["known_event_ids"] == []

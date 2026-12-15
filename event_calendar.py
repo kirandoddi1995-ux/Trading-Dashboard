@@ -27,6 +27,9 @@ EXPIRY_PUBLISHED = dt.datetime(2025, 6, 25, 23, 59, tzinfo=IST)  # circular date
 FIRST_TUESDAY_EXPIRY = dt.date(2025, 9, 2)
 LAST_SUPPORTED_DAY = dt.date(2026, 12, 31)
 EXPIRY, RESULTS = "NSE_INDEX_EXPIRY", "RESULTS_DATE"
+# Circular that moved one expiry, by new expiry date: NSE/FAOP/71876 of 18 Dec 2025 (time of day unknown -> end of day).
+# Moved expiries without a verified circular stay at the conservative 1 Jan of their year.
+MOVED_EXPIRY_PUBLISHED = {dt.date(2026, 3, 30): dt.datetime(2025, 12, 18, 23, 59, tzinfo=IST)}
 CATEGORIES = ("RBI_POLICY", "UNION_BUDGET", "MACRO_RELEASE", EXPIRY, RESULTS)
 
 
@@ -54,7 +57,7 @@ def nifty_expiry_events(last: dt.date = LAST_SUPPORTED_DAY) -> list[CalendarEven
         at = dt.datetime.combine(day, dt.time(15, 30), IST)
         known = EXPIRY_PUBLISHED
         if day != tuesday:  # a holiday moved it: knowable only once that year's holiday list is out (bounded by 1 Jan)
-            known = max(known, dt.datetime(tuesday.year, 1, 1, tzinfo=IST))
+            known = max(known, MOVED_EXPIRY_PUBLISHED.get(day, dt.datetime(tuesday.year, 1, 1, tzinfo=IST)))
         events.append(CalendarEvent(f"NIFTY_{kind}_EXPIRY_{day:%Y%m%d}", EXPIRY, _aware(at), _aware(known),
                                     _aware(known), EXPIRY_SOURCE))
         tuesday += dt.timedelta(days=7)
@@ -72,7 +75,10 @@ def results_events(snapshot, *, collected_at, source: str) -> list[CalendarEvent
             raise ValueError("Results row needs ticker and an ISO result_date")
         ticker = str(row.get("ticker") or "").strip().upper()
         try:
-            day = dt.date.fromisoformat(str(row["result_date"])[:10])
+            raw = str(row["result_date"]).strip()
+            if len(raw) > 10:  # a timestamp must parse in full, so "2027-01-22T99:99:99Z" and trailing junk are rejected
+                dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            day = dt.date.fromisoformat(raw[:10])
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError("Results row needs ticker and an ISO result_date") from exc
         if not ticker:
