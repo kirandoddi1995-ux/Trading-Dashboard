@@ -83,9 +83,9 @@ def test_order_cost_follows_the_delivery_levies():
     base = {"brokerage": 20.0, "slippage": 0.0005}
     assert paper.order_cost(100_000, "BUY", **base) == round(fees + 100_000 * (0.001 + 0.0005 + 0.00015), 2)
     assert paper.order_cost(100_000, "SELL", **base) == round(fees + 100_000 * (0.001 + 0.0005), 2)
-    assert paper.order_cost(100_000, "BUY", **base) == 192.22
-    assert paper.order_cost(100_000, "SELL", **base, dp_charge=20) == 197.22
-    assert paper.order_cost(100_000, "BUY", **base, dp_charge=20) == 192.22
+    assert paper.order_cost(100_000, "BUY", **base) == 192.34
+    assert paper.order_cost(100_000, "SELL", **base, dp_charge=20) == 197.34
+    assert paper.order_cost(100_000, "BUY", **base, dp_charge=20) == 192.34
     for bad in ((0, "BUY"), (-1, "SELL"), (100, "HOLD")):
         with pytest.raises(ValueError):
             paper.order_cost(*bad, **base)
@@ -95,6 +95,13 @@ def test_order_cost_follows_the_delivery_levies():
 
 
 # --- which list, when ------------------------------------------------------------------------------------------
+
+def test_nse_cash_charge_is_the_circular_total():
+    """NSE cash charge since 1 Mar 2026 (NSE/FA/73061): 306.99 + IPFT 0.01 = 307 rupees per crore each side."""
+    assert paper.EXCHANGE == pytest.approx(307 / 10_000_000)
+    assert paper.order_cost(10_000_000, "BUY", brokerage=0.0, slippage=0.0) == pytest.approx(
+        10_000_000 * (paper.STT + paper.STAMP_BUY) + (307 + 10) * 1.18, abs=0.01)
+
 
 def test_reviews_are_30_nov_2026_then_every_31_may_and_30_nov_before_today():
     """A review on today's date is not listed yet (its rank runs the next morning)."""
