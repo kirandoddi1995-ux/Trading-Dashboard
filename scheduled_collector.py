@@ -458,6 +458,25 @@ def _scheduled_stage1(repo, client, token: str, run_id: str, *, now=None, lease=
     }
 
 
+def _scan_regime_label(repo, client, token) -> dict:
+    """Store the market regime label from the last completed session with each scan (the close run, which used to do it, is off).
+
+    Cheap (two history fetches, one small row) and point in time: available_at is receipt time. Two scans a day add two rows for
+    the same session; readers take the earliest. A failure here is a named quality event and never fails the scan.
+    """
+    try:
+        require_licence_acknowledgement()
+        return collect_regime(repo, ProspectiveFeatureWriter(repo), client, token, fetch_daily_history)
+    except LicenseAcknowledgementRequired:
+        return {"status": "DISABLED", "stored": 0}
+    except Exception as exc:  # contained: a research label must not fail the scan
+        repo.record_quality_event(
+            "prospective_regime", "ERROR", "REGIME_STAGE_FAILED",
+            f"Regime label stage failed: {type(exc).__name__}", {},
+        )
+        return {"status": "FAILED", "stored": 0}
+
+
 def _post_close_shadow(repo, client, token: str) -> dict:
     """Post-close shadow stages (flows, global cues, regime label, company profiles); one failing stage never stops the others."""
     try:
@@ -1191,6 +1210,10 @@ def run(mode: str, *, nav_file=None) -> dict:
                 record_count += int(scan_result.get("scanner_observations", 0))
                 record_count += int((scan_result.get("stage2_shadow") or {}).get("scanner_observations", 0))
                 record_count += int((scan_result.get("stage2_maturation") or {}).get("stored", 0))
+                lease.assert_valid()
+                regime_result = _scan_regime_label(repo, client, token)
+                result["market_regime"] = regime_result
+                record_count += int(regime_result.get("stored", 0))
             if mode == "global":
                 lease.assert_valid()
                 global_result = _global_cue_shadow(

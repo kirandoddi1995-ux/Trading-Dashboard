@@ -207,3 +207,29 @@ def test_live_run_stamps_availability_after_the_fetches_not_before(monkeypatch):
     result, repo, _ = run(nifty, vix, now=None)
     assert result["status"] == "SUCCESS"
     assert repo.features[0]["available_at"] == NOW + dt.timedelta(seconds=2)
+
+
+def test_scan_stores_the_regime_label_and_contains_every_failure(monkeypatch):
+    """The scan-time regime stage stores via collect_regime, reports DISABLED without a licence, and never raises."""
+    repo = MemoryRepository()
+    monkeypatch.setenv("PROSPECTIVE_DATA_LICENSE_ACK", "true")
+    monkeypatch.setattr(collector, "collect_regime", lambda *args: {"status": "SUCCESS", "stored": 1})
+    assert collector._scan_regime_label(repo, object(), "t") == {"status": "SUCCESS", "stored": 1}
+
+    def boom(*args):
+        """Simulated stage failure."""
+        raise RuntimeError("history down")
+
+    monkeypatch.setattr(collector, "collect_regime", boom)
+    assert collector._scan_regime_label(repo, object(), "t") == {"status": "FAILED", "stored": 0}
+    assert codes(repo) == ["REGIME_STAGE_FAILED"]
+    monkeypatch.delenv("PROSPECTIVE_DATA_LICENSE_ACK")
+    assert collector._scan_regime_label(repo, object(), "t") == {"status": "DISABLED", "stored": 0}
+
+
+def test_run_in_scan_mode_calls_the_regime_stage_and_counts_its_row(monkeypatch):
+    """Static guard: run() wires _scan_regime_label into scan mode and adds its stored count to record_count."""
+    import inspect
+    source = inspect.getsource(collector.run)
+    assert "_scan_regime_label(repo, client, token)" in source
+    assert 'result["market_regime"] = regime_result' in source and 'record_count += int(regime_result.get("stored", 0))' in source

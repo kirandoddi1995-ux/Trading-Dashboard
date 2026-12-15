@@ -341,6 +341,7 @@ def test_order_book_quality_rejects_crossed_depth_before_storage():
         writer, {"NSE_EQ|AAA": valid, "NSE_EQ|BBB": crossed},
         ["NSE_EQ|AAA", "NSE_EQ|BBB"],
     )
+    assert result.pop("seconds") >= 0
     assert result == {
         "stored": 1, "rejected": 1, "missing_depth": 0,
         "derived_stored": 2, "derived_rejected": 0, "not_attempted": 0,
@@ -1126,4 +1127,5 @@ def test_order_book_storage_stops_at_its_time_budget_and_says_so():
     repo = MemoryRepository()
     result = store_order_books(ProspectiveFeatureWriter(repo), quotes, list(quotes), budget_seconds=250, clock=lambda: next(ticks))
     assert result["stored"] == 2 and result["not_attempted"] == 4
+    assert result["seconds"] > 250   # every scan now reports how long order-book storage took, so a slowdown is visible at once
     assert [args[2] for args, _ in repo.quality_events] == ["ORDER_BOOK_BUDGET_EXHAUSTED"]

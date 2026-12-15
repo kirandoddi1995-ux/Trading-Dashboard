@@ -620,7 +620,7 @@ def store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Map
     return {
         "stored": stored, "rejected": rejected, "missing_depth": missing,
         "derived_stored": derived_stored, "derived_rejected": derived_rejected,
-        "not_attempted": not_attempted, "consumed_by_scoring": False,
+        "not_attempted": not_attempted, "seconds": round(clock() - started, 1), "consumed_by_scoring": False,
     }
 
 
