@@ -139,11 +139,59 @@ def test_helpers_pick_the_expected_inputs():
     assert osc.previous_close(pd.DataFrame({"Close": [0.0]}, index=pd.DatetimeIndex([dt.date(2026, 12, 14)])), today) is None
 
 
-def test_a_rejected_store_is_reported_as_failed(monkeypatch):
-    """When the shared writer rejects a feature the stage is FAILED with a quality event, not SUCCESS."""
-    monkeypatch.setattr(osc, "publish_research_features", lambda *args, **kwargs: {"stored": 2, "rejected": 1})
+def test_store_problems_keep_the_count_of_completed_writes(monkeypatch):
+    """A rejected write, a raising write and a failing event sink never erase the rows already committed."""
+    real = osc.publish_research_features
+
+    def second_rejects(writer, *, instrument_key, values, effective_at, available_at):
+        """Reject only the straddle feature; store the rest through the real path."""
+        if "atm_straddle_expected_move_pct" in values:
+            return {"stored": 0, "rejected": 1, "consumed_by_scoring": False}
+        return real(writer, instrument_key=instrument_key, values=values, effective_at=effective_at, available_at=available_at)
+
+    monkeypatch.setattr(osc, "publish_research_features", second_rejects)
     result, repo, _ = run()
-    assert result["status"] == "FAILED" and result["rejected"] == 1 and codes(repo) == ["OPTION_STORE_REJECTED"]
+    assert (result["status"], result["stored"], result["rejected"]) == ("PARTIAL", 2, 1) and codes(repo) == ["OPTION_STORE_REJECTED"]
+
+    def second_raises(writer, *, instrument_key, values, effective_at, available_at):
+        """Raise on the second feature after the first one was committed."""
+        if "atm_straddle_expected_move_pct" in values:
+            raise RuntimeError("db down")
+        return real(writer, instrument_key=instrument_key, values=values, effective_at=effective_at, available_at=available_at)
+
+    monkeypatch.setattr(osc, "publish_research_features", second_raises)
+    result, repo, _ = run()
+    assert (result["status"], result["stored"]) == ("PARTIAL", 2) and codes(repo) == ["OPTION_STORE_FAILED", "OPTION_STORE_REJECTED"]
+
+    def always_raises(*args, **kwargs):
+        """Every write fails."""
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(osc, "publish_research_features", always_raises)
+    result, _, _ = run()
+    assert (result["status"], result["stored"], result["rejected"]) == ("FAILED", 0, 3)
+    monkeypatch.setattr(osc, "publish_research_features", second_rejects)
+    repo = MemoryRepository()
+
+    def sink_down(*args, **kwargs):
+        """The quality-event sink fails."""
+        raise RuntimeError("sink down")
+
+    repo.record_quality_event = sink_down
+    result = osc.collect_option_features(repo, ProspectiveFeatureWriter(repo), Provider(), object(), "t",
+                                         lambda *args: daily(24900.0), now=NOW)
+    assert (result["status"], result["stored"]) == ("PARTIAL", 2)
+
+
+def test_a_missing_feature_is_partial_with_its_reason_recorded():
+    """No previous OI: the ATM features store, the OI label is missing, status is PARTIAL and the reason is a quality event."""
+    rows = chain()
+    for row in rows:
+        for leg in ("call_options", "put_options"):
+            row[leg]["market_data"].pop("prev_oi")
+    result, repo, _ = run(Provider(rows=rows))
+    assert result["status"] == "PARTIAL" and result["stored"] == 2 and result["missing"] == ["oi_buildup_state"]
+    assert codes(repo) == ["OPTION_FEATURES_PARTIAL"] and "previous open interest" in repo.quality_events[0][0][3]
 
 
 def test_live_receipt_time_is_stamped_after_the_fetches(monkeypatch):
@@ -234,3 +282,12 @@ def test_run_in_scan_mode_calls_the_option_stage_and_counts_its_rows():
     assert "_scan_option_features(repo, client, token)" in source
     assert 'result["option_features"] = option_result' in source and 'record_count += int(option_result.get("stored", 0))' in source
     assert source.index("_scan_regime_label(repo") < source.index("_scan_option_features(repo")
+    assert 'scan_result.get("status") == "SKIPPED"' in source
+
+
+def test_run_status_is_partial_when_the_option_stage_failed_or_partial():
+    """FAILED and PARTIAL option results make the run PARTIAL; DISABLED, OUTSIDE_WINDOW, SKIPPED and SUCCESS do not."""
+    for status, expected in (("FAILED", "PARTIAL"), ("PARTIAL", "PARTIAL"), ("SUCCESS", "SUCCESS"),
+                             ("DISABLED", "SUCCESS"), ("OUTSIDE_WINDOW", "SUCCESS"), ("SKIPPED", "SUCCESS")):
+        assert collector.close_run_status({"option_features": {"status": status}}) == expected
+    assert collector.close_run_status({}) == "SUCCESS"

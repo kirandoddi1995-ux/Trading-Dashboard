@@ -1069,6 +1069,7 @@ def close_run_status(result: Mapping) -> str:
         or result.get("prospective_shadow", {}).get("status") in bad
         or result.get("global_cue_shadow", {}).get("status") in bad
         or result.get("corporate_actions", {}).get("failed", 0)
+        or result.get("option_features", {}).get("status") in bad
         or any((result.get("scheduled_stage1", {}).get(step) or {}).get("status") in bad
                for step in ("stage2_shadow", "stage2_maturation", "order_book_shadow"))
     ) else "SUCCESS"
@@ -1251,7 +1252,9 @@ def run(mode: str, *, nav_file=None) -> dict:
                 result["market_regime"] = regime_result
                 record_count += int(regime_result.get("stored", 0))
                 lease.assert_valid()
-                option_result = _scan_option_features(repo, client, token)
+                # A confirmed holiday (or other stage-1 skip) means no live chain: do not call the provider at all.
+                option_result = ({"status": "SKIPPED", "stored": 0} if scan_result.get("status") == "SKIPPED"
+                                 else _scan_option_features(repo, client, token))
                 result["option_features"] = option_result
                 record_count += int(option_result.get("stored", 0))
             if mode == "global":

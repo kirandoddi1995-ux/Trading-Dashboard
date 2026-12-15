@@ -356,3 +356,17 @@ def test_atm_straddle_picks_the_strike_nearest_spot():
             rows.append(row)
     out = atm_expected_move_features(pd.DataFrame(rows), as_of=now)
     assert out["values"]["atm_straddle_expected_move_pct"] == pytest.approx(200.0 / 25000 * 100)
+
+
+def test_oi_buildup_refuses_incomplete_nearest_expiry_totals_and_never_falls_back():
+    """One nearest-expiry row without previous OI makes the label unavailable; the complete far expiry is not substituted."""
+    now = dt.datetime(2026, 9, 7, 8, tzinfo=UTC)
+    rows = [{**option_row(key="a", available_at=now, open_interest=120), "previous_open_interest": 100},
+            {**option_row(key="b", available_at=now, open_interest=10), "previous_open_interest": float("nan")},
+            {**option_row(key="far", available_at=now, years=0.3, open_interest=100), "previous_open_interest": 100}]
+    out = oi_buildup_features(pd.DataFrame(rows), as_of=now, underlying_return=0.01)
+    assert out["status"] == "UNAVAILABLE" and out["values"] == {}
+    assert "finite non-negative" in out["failures"][0]
+    rows[1]["previous_open_interest"] = 100
+    complete = oi_buildup_features(pd.DataFrame(rows), as_of=now, underlying_return=0.01)
+    assert complete["values"]["oi_buildup_state"] == 3.0 and complete["diagnostics"]["rows"] == 2

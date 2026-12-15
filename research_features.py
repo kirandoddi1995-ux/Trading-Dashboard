@@ -634,24 +634,28 @@ def oi_buildup_features(surface: pd.DataFrame, *, as_of, underlying_return) -> d
     else:
         for column in ("years", "open_interest", "previous_open_interest"):
             valid[column] = pd.to_numeric(valid[column], errors="coerce")
-        valid = valid[valid["years"].gt(0) & valid["open_interest"].ge(0) & valid["previous_open_interest"].ge(0)]
+        valid = valid[np.isfinite(valid["years"]) & valid["years"].gt(0)]
         if valid.empty:
-            failures.append("No rows with valid current and previous open interest")
+            failures.append("No rows with a positive time to expiry")
         else:
             near = valid[np.isclose(valid["years"], float(valid["years"].min()))]
-            now, before = float(near["open_interest"].sum()), float(near["previous_open_interest"].sum())
-            if before <= 0:
-                failures.append("Previous open interest total must be positive")
+            oi = near[["open_interest", "previous_open_interest"]].to_numpy(dtype=float)
+            if not (np.isfinite(oi).all() and (oi >= 0).all()):
+                failures.append("Every nearest-expiry row needs finite non-negative current and previous open interest")
             else:
-                change = now / before - 1.0
-                diagnostics.update({"oi_change_pct": change * 100.0, "rows": int(len(near))})
-                if change == 0 or ret == 0:
-                    values["oi_buildup_state"] = 0.0
+                now, before = float(oi[:, 0].sum()), float(oi[:, 1].sum())
+                if before <= 0:
+                    failures.append("Previous open interest total must be positive")
                 else:
-                    name = {(True, True): "LONG_BUILDUP", (False, True): "SHORT_BUILDUP",
-                            (True, False): "SHORT_COVERING", (False, False): "LONG_UNWINDING"}[(ret > 0, change > 0)]
-                    values["oi_buildup_state"] = float(OI_BUILDUP_CODES[name])
-                    diagnostics["label"] = name
+                    change = now / before - 1.0
+                    diagnostics.update({"oi_change_pct": change * 100.0, "rows": int(len(near))})
+                    if change == 0 or ret == 0:
+                        values["oi_buildup_state"] = 0.0
+                    else:
+                        name = {(True, True): "LONG_BUILDUP", (False, True): "SHORT_BUILDUP",
+                                (True, False): "SHORT_COVERING", (False, False): "LONG_UNWINDING"}[(ret > 0, change > 0)]
+                        values["oi_buildup_state"] = float(OI_BUILDUP_CODES[name])
+                        diagnostics["label"] = name
     return {
         "status": "PASS" if values else "UNAVAILABLE", "values": values, "failures": failures,
         "diagnostics": diagnostics, "pit_verified": True, "consumed_by_scoring": False,

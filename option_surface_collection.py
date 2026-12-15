@@ -18,12 +18,21 @@ from research_features import atm_expected_move_features, oi_buildup_features, p
 
 IST = ZoneInfo("Asia/Kolkata")
 NIFTY_KEY = "NSE_INDEX|Nifty 50"
+EXPECTED_FEATURES = ("atm_iv_expected_move_pct", "atm_straddle_expected_move_pct", "oi_buildup_state")
 HISTORY_DAYS = 10  # enough to span a long weekend plus holidays when looking for the previous close
+
+
+def _event(repo, level: str, code: str, message: str) -> None:
+    """Record a quality event; a failing event sink never replaces the stage result or its stored counts."""
+    try:
+        repo.record_quality_event("prospective_option_surface", level, code, message, {})
+    except Exception:  # the sink may be the very thing that failed; completed writes must still be reported
+        pass
 
 
 def _fail(repo, code: str, status: str, detail) -> dict:
     """Record a loud quality event and return the failing stage result."""
-    repo.record_quality_event("prospective_option_surface", "ERROR", code, f"Option features not stored: {detail}", {})
+    _event(repo, "ERROR", code, f"Option features not stored: {detail}")
     return {"status": status, "stored": 0, "reason": code}
 
 
@@ -100,10 +109,22 @@ def collect_option_features(repo, writer, fetch_json, client, token, fetch_daily
         return _fail(repo, "OPTION_FEATURES_FAILED", "FAILED", type(exc).__name__)
     if not values:
         return _fail(repo, "OPTION_FEATURES_UNAVAILABLE", "NOT_COMPUTED", "; ".join(failures) or "no value")
-    published = publish_research_features(writer, instrument_key=NIFTY_KEY, values=values,
-                                          effective_at=received, available_at=received)
-    if published["rejected"]:
-        repo.record_quality_event("prospective_option_surface", "ERROR", "OPTION_STORE_REJECTED",
-                                  f"{published['rejected']} option features rejected by quality or storage", {})
-    return {"status": "SUCCESS" if not published["rejected"] else "FAILED", "stored": published["stored"],
-            "rejected": published["rejected"], "expiry": expiry, "features": sorted(values)}
+    stored = rejected = 0
+    for name, value in values.items():  # one write at a time: a later failure must not erase the count of earlier commits
+        try:
+            published = publish_research_features(writer, instrument_key=NIFTY_KEY, values={name: value},
+                                                  effective_at=received, available_at=received)
+            stored += published["stored"]
+            rejected += published["rejected"]
+        except Exception as exc:
+            rejected += 1
+            _event(repo, "ERROR", "OPTION_STORE_FAILED", f"Writing {name} failed: {type(exc).__name__}")
+    if rejected:
+        _event(repo, "ERROR", "OPTION_STORE_REJECTED", f"{rejected} option features rejected by quality or storage")
+    missing = [name for name in EXPECTED_FEATURES if name not in values]
+    if missing:
+        _event(repo, "WARNING", "OPTION_FEATURES_PARTIAL",
+               f"Not computed: {', '.join(missing)}" + (f" ({'; '.join(failures)})" if failures else ""))
+    status = "SUCCESS" if not (rejected or missing) else ("PARTIAL" if stored else "FAILED")
+    return {"status": status, "stored": stored, "rejected": rejected, "expiry": expiry, "features": sorted(values),
+            "missing": missing}
