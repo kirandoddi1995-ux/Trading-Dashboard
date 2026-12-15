@@ -36,6 +36,7 @@ from amfi_ingestion import (
     load_amfi_open_nav,
 )
 from prediction_validation import TARGET_VERSION
+from option_surface_collection import collect_option_features
 from regime_collection import collect_regime
 from production_repository import ProductionRepository
 from decision_evidence import DecisionEvidenceSpine
@@ -474,6 +475,38 @@ def _scan_regime_label(repo, client, token) -> dict:
             repo.record_quality_event(
                 "prospective_regime", "ERROR", "REGIME_STAGE_FAILED",
                 f"Regime label stage failed: {type(exc).__name__}", {},
+            )
+        except Exception:  # the event sink may be the very thing that failed; the committed scan still stands
+            pass
+        return {"status": "FAILED", "stored": 0}
+
+
+def _scan_option_features(repo, client, token, *, now=None) -> dict:
+    """Store NIFTY expected-move and OI-buildup research features during market hours (one chain, three small rows).
+
+    Outside the scan window the chain has no live quotes, so it is skipped. A failure is a named quality event and never fails the scan.
+    """
+    if not is_nse_scan_window(now):
+        return {"status": "OUTSIDE_WINDOW", "stored": 0}
+
+    def fetch_json(path, params):
+        """GET a provider path and return its data payload (raises on HTTP errors)."""
+        response = client.get(f"{UPSTOX_API}{path}", params=params, headers=auth_headers(token), timeout=(5, 20))
+        if response.status_code in {401, 403}:
+            raise PermissionError("Upstox rejected the Analytics Token")
+        response.raise_for_status()
+        return response.json().get("data") or []
+
+    try:
+        require_licence_acknowledgement()
+        return collect_option_features(repo, ProspectiveFeatureWriter(repo), fetch_json, client, token, fetch_daily_history)
+    except LicenseAcknowledgementRequired:
+        return {"status": "DISABLED", "stored": 0}
+    except Exception as exc:  # contained: a research feature must not fail the scan
+        try:
+            repo.record_quality_event(
+                "prospective_option_surface", "ERROR", "OPTION_STAGE_FAILED",
+                f"Option feature stage failed: {type(exc).__name__}", {},
             )
         except Exception:  # the event sink may be the very thing that failed; the committed scan still stands
             pass
@@ -1036,6 +1069,7 @@ def close_run_status(result: Mapping) -> str:
         or result.get("prospective_shadow", {}).get("status") in bad
         or result.get("global_cue_shadow", {}).get("status") in bad
         or result.get("corporate_actions", {}).get("failed", 0)
+        or result.get("option_features", {}).get("status") in bad
         or any((result.get("scheduled_stage1", {}).get(step) or {}).get("status") in bad
                for step in ("stage2_shadow", "stage2_maturation", "order_book_shadow"))
     ) else "SUCCESS"
@@ -1217,6 +1251,12 @@ def run(mode: str, *, nav_file=None) -> dict:
                 regime_result = _scan_regime_label(repo, client, token)
                 result["market_regime"] = regime_result
                 record_count += int(regime_result.get("stored", 0))
+                lease.assert_valid()
+                # A confirmed holiday (or other stage-1 skip) means no live chain: do not call the provider at all.
+                option_result = ({"status": "SKIPPED", "stored": 0} if scan_result.get("status") == "SKIPPED"
+                                 else _scan_option_features(repo, client, token))
+                result["option_features"] = option_result
+                record_count += int(option_result.get("stored", 0))
             if mode == "global":
                 lease.assert_valid()
                 global_result = _global_cue_shadow(
