@@ -419,7 +419,7 @@ def _scheduled_stage1(repo, client, token: str, run_id: str, *, now=None, lease=
         # quotes are keyed by instrument key; `selected` holds trading symbols (looking them up directly found no depth for 3 months)
         shadow = store_order_books(ProspectiveFeatureWriter(repo), fresh_quotes,
                                    [instrument_dict[ticker] for ticker in selected if instrument_dict.get(ticker)])
-        shadow["status"] = "SUCCESS"
+        shadow["status"] = "PARTIAL" if shadow.get("not_attempted") else "SUCCESS"   # a budget stop is not a clean run
     except LicenseAcknowledgementRequired as exc:
         repo.record_quality_event(
             "prospective_features", "WARNING", "LICENSE_ACK_REQUIRED", str(exc),
@@ -456,6 +456,28 @@ def _scheduled_stage1(repo, client, token: str, run_id: str, *, now=None, lease=
         "order_book_shadow": shadow, "stage2_shadow": stage2_shadow,
         "stage2_maturation": stage2_maturation,
     }
+
+
+def _scan_regime_label(repo, client, token) -> dict:
+    """Store the market regime label from the last completed session with each scan (the close run, which used to do it, is off).
+
+    Cheap (two history fetches, one small row) and point in time: available_at is receipt time. Two scans a day add two rows for
+    the same session; readers take the earliest. A failure here is a named quality event and never fails the scan.
+    """
+    try:
+        require_licence_acknowledgement()
+        return collect_regime(repo, ProspectiveFeatureWriter(repo), client, token, fetch_daily_history)
+    except LicenseAcknowledgementRequired:
+        return {"status": "DISABLED", "stored": 0}
+    except Exception as exc:  # contained: a research label must not fail the scan
+        try:
+            repo.record_quality_event(
+                "prospective_regime", "ERROR", "REGIME_STAGE_FAILED",
+                f"Regime label stage failed: {type(exc).__name__}", {},
+            )
+        except Exception:  # the event sink may be the very thing that failed; the committed scan still stands
+            pass
+        return {"status": "FAILED", "stored": 0}
 
 
 def _post_close_shadow(repo, client, token: str) -> dict:
@@ -1015,7 +1037,7 @@ def close_run_status(result: Mapping) -> str:
         or result.get("global_cue_shadow", {}).get("status") in bad
         or result.get("corporate_actions", {}).get("failed", 0)
         or any((result.get("scheduled_stage1", {}).get(step) or {}).get("status") in bad
-               for step in ("stage2_shadow", "stage2_maturation"))
+               for step in ("stage2_shadow", "stage2_maturation", "order_book_shadow"))
     ) else "SUCCESS"
 
 
@@ -1191,6 +1213,10 @@ def run(mode: str, *, nav_file=None) -> dict:
                 record_count += int(scan_result.get("scanner_observations", 0))
                 record_count += int((scan_result.get("stage2_shadow") or {}).get("scanner_observations", 0))
                 record_count += int((scan_result.get("stage2_maturation") or {}).get("stored", 0))
+                lease.assert_valid()
+                regime_result = _scan_regime_label(repo, client, token)
+                result["market_regime"] = regime_result
+                record_count += int(regime_result.get("stored", 0))
             if mode == "global":
                 lease.assert_valid()
                 global_result = _global_cue_shadow(

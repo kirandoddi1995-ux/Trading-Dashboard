@@ -365,12 +365,43 @@ def fetch_institutional_flows(client, token: str) -> list[dict]:
     return rows
 
 
+class _CachedRegistry(FeatureRegistry):
+    """FeatureRegistry that asks the database about each definition once per writer.
+
+    Without this every stored row re-read and re-appended its definition, ~5 new database connections per row: a scan storing
+    ~420 order-book rows took 35 minutes and hit the 45-minute job limit. Definitions are immutable, so caching is safe.
+    """
+
+    def __init__(self, *args, **kwargs):
+        """Create the registry with empty per-definition caches."""
+        super().__init__(*args, **kwargs)
+        self._registered: dict = {}
+        self._definitions: dict = {}
+
+    def register(self, definition: FeatureDefinition, *, registered_at=None) -> dict:
+        """Register once per (name, version); later calls return the first result without touching the database."""
+        key = repr(definition)   # the whole definition: a changed definition under the same version still reaches the conflict check
+        if key not in self._registered:
+            self._registered[key] = super().register(definition, registered_at=registered_at)
+        return self._registered[key]
+
+    def definition(self, name: str, version: str):
+        """Stored definition for (name, version), read once and then remembered when found."""
+        key = (str(name), str(version))
+        if key not in self._definitions:
+            found = super().definition(name, version)
+            if found is None:
+                return None
+            self._definitions[key] = found
+        return self._definitions[key]
+
+
 class ProspectiveFeatureWriter:
     """Register, quality-check, then append one shadow feature observation."""
 
     def __init__(self, repository):
         self.repository = repository
-        self.registry = FeatureRegistry(repository.append_evidence_event, repository)
+        self.registry = _CachedRegistry(repository.append_evidence_event, repository)
         self.quality = FeatureQualityMonitor(
             self.registry, repository.append_evidence_event, metrics=get_registry(),
         )
@@ -480,13 +511,26 @@ def _live_levels(levels) -> list:
     return out
 
 
+ORDER_BOOK_BUDGET_SECONDS = 600   # a scan must finish well inside the 45-minute job limit; unfinished symbols are counted, not hung on
+
+
 def store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Mapping],
-                      keys: Iterable[str]) -> dict:
+                      keys: Iterable[str], *, budget_seconds: float = ORDER_BOOK_BUDGET_SECONDS,
+                      clock=time.monotonic) -> dict:
     """Store raw D5 depth and derived imbalance / microprice for each INSTRUMENT KEY (not trading symbol) found in `quotes`.
     Empty padding levels are ignored for validation and features; the raw snapshot is stored as received. Missing, malformed,
     crossed, one-sided or unstamped books are counted and written as quality events, never stored half-valid."""
-    stored = rejected = missing = derived_stored = derived_rejected = 0
-    for key in keys:
+    stored = rejected = missing = derived_stored = derived_rejected = not_attempted = 0
+    started, keys = clock(), list(keys)
+    for position, key in enumerate(keys):
+        if clock() - started > budget_seconds:
+            not_attempted = len(keys) - position
+            writer.repository.record_quality_event(
+                "prospective_order_book", "WARNING", "ORDER_BOOK_BUDGET_EXHAUSTED",
+                f"Order-book storage stopped after {budget_seconds:.0f}s; {not_attempted} shortlisted symbols not stored",
+                {"not_attempted": not_attempted},
+            )
+            break
         quote = dict(quotes.get(key) or {})
         depth = quote.get("market_depth") or quote.get("depth")
         if not isinstance(depth, Mapping):
@@ -576,7 +620,7 @@ def store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Map
     return {
         "stored": stored, "rejected": rejected, "missing_depth": missing,
         "derived_stored": derived_stored, "derived_rejected": derived_rejected,
-        "consumed_by_scoring": False,
+        "not_attempted": not_attempted, "seconds": round(clock() - started, 1), "consumed_by_scoring": False,
     }
 
 
