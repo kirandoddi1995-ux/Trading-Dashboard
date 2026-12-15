@@ -467,6 +467,8 @@ CORPORATE_ACTIONS = FeatureDefinition(
 
 def _live_levels(levels) -> list:
     """Depth levels without Upstox's empty padding (price 0 and quantity 0); anything else, even malformed, is kept for validation."""
+    if levels and not isinstance(levels, (list, tuple)):
+        return levels   # not a list of levels: left for validation to reject
     out = []
     for level in levels or []:
         try:

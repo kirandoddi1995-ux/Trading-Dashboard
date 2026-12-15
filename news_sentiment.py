@@ -85,7 +85,7 @@ def _negated(words: list[str], i: int) -> bool:
 def score_headline(title: str) -> dict:
     """{"score": float in (-1, 1), "label", "hits": [words or phrases], "raw": float}; empty or non-text -> neutral, no hits."""
     text = title.lower().replace("52-week", "fiftytwoweek").replace("52 week", "fiftytwoweek") if isinstance(title, str) else ""
-    words = TOKEN.findall(text)
+    words = TOKEN.findall(text.replace("\u2019", "'").replace("\u2018", "'"))   # typographic apostrophes in RSS titles keep "isn't" one word
     raw, hits, i = 0.0, [], 0
     while i < len(words):
         weight, span, name = _unit(words, i)

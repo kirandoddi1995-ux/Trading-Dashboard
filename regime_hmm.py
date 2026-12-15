@@ -4,8 +4,8 @@ Descriptive research tool, never used for scoring or orders (`consumed_by_scorin
 deterministic (quantile-based start, no random numbers) and states are sorted by variance, so state 0 is always the calmest.
 
 Point in time: `filter_probabilities` uses only returns up to each day (forward pass) and starts from the model's long-run state
-distribution, so the probability for day t does not change when later days are appended and does not depend on where the
-window starts. The PARAMETERS come from the whole fitted sample: filtering the training days themselves is not out of sample.
+distribution, so the probability for day t does not change when later days are appended. It DOES depend on where the series
+starts (each call restarts from that prior), so compare results only for the same history start. The PARAMETERS come from the whole fitted sample: filtering the training days themselves is not out of sample.
 Do not use smoothed probabilities for anything that claims to be known at the time.
 
 Loud failure: fewer than MIN_OBSERVATIONS finite returns, constant data, or a fit that does not converge returns a status other
@@ -137,7 +137,7 @@ def fit_hmm(returns, n_states: int = 2) -> dict:
 
 def filter_probabilities(returns, model: dict) -> np.ndarray:
     """T x K probability of each state given returns up to and including that day (forward pass only: point in time)."""
-    if model.get("status") not in ("OK", "NOT_CONVERGED"):
+    if model.get("status") != "OK":   # a non-converged fit is for a human to inspect, never for inference
         raise ValueError("model was not fitted")
     x = _series(returns)
     if x is None or len(x) == 0:

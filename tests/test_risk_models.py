@@ -239,7 +239,7 @@ def test_extra_edges_for_shrinkage_loss_probability_solver_flag_risk_free_and_st
 
 
 def test_review_fixes_hmm_inputs_start_prior_collapse_and_empty():
-    """Float or list state counts and many-column tables are BAD_INPUT; a single column works; the filter does not depend on the window start;
+    """Float or list state counts and many-column tables are BAD_INPUT; a single column works; the filter is shaped T x K and sums to 1 (it does depend on the window start);
     a series with many exact zeros is DEGENERATE or fits sanely (never an OK CALM state at the variance floor); empty filter input raises."""
     x = two_regime_returns()
     for bad in (2.0, [2], True, "2"):
@@ -318,3 +318,23 @@ def test_review_fix_edges_prior_nan_parameters_and_cap_after_renormalising(monke
     monkeypatch.undo()
     monkeypatch.setattr(po, "minimize", lambda *a, **k: types.SimpleNamespace(success=True, x=np.array([0.5, 0.2, 0.2999995])))
     assert po.optimise(sample_returns(), cap=0.5)["status"] == "SOLVER_FAILED"
+
+
+def test_review_fixes_numpy_integers_overflow_and_non_converged_filter():
+    """NumPy integer arguments behave like Python ints; compounding overflow is NUMERICAL_FAILURE, not OK; a non-converged model cannot filter."""
+    x = np.random.default_rng(1).normal(0.0005, 0.01, 400)
+    same = mc.simulate(x, 252, n_paths=50, block=5, seed=1)
+    assert mc.simulate(x, np.uint64(252), n_paths=np.int64(50), block=np.uint8(5), seed=np.int64(1)) == same
+    assert mc.simulate(np.full(120, 1.0), 2000, n_paths=1, block=1)["status"] == "NUMERICAL_FAILURE"
+    original = hmm.MAX_ITERATIONS
+    try:
+        hmm.MAX_ITERATIONS = 1
+        weak = hmm.fit_hmm(two_regime_returns())
+    finally:
+        hmm.MAX_ITERATIONS = original
+    assert weak["status"] == "NOT_CONVERGED"
+    with pytest.raises(ValueError):
+        hmm.filter_probabilities([0.0, 0.01], weak)
+    stationary = np.array([[0.99, 0.01], [0.01, 0.99]])
+    model = {"status": "OK", "transition": stationary.tolist(), "mean": [0.0, 0.0], "variance": [0.000049, 0.0004]}
+    assert not np.isclose(hmm.filter_probabilities([0.06, 0.0], model)[-1][1], hmm.filter_probabilities([0.0], model)[-1][1])

@@ -73,6 +73,7 @@ def build_regime(nifty, vix) -> dict:
 
 def collect_regime(repo, writer, client, token, fetch_daily, *, now=None) -> dict:
     """Fetch, label and store one regime record. Returns {"status": SUCCESS | NOT_COMPUTED | FAILED, ...}; never raises on data problems."""
+    injected = now is not None   # tests pass a fixed clock; live runs stamp receipt after the fetches finish
     now = now or dt.datetime.now(dt.timezone.utc)
     today = now.astimezone(IST).date()
     start = today - dt.timedelta(days=HISTORY_DAYS)
@@ -88,6 +89,7 @@ def collect_regime(repo, writer, client, token, fetch_daily, *, now=None) -> dic
         vix = None
     if now.astimezone(IST).time() < dt.time(15, 30):  # today's candle is still in progress: label the last completed session
         nifty, vix = _completed(nifty, today), _completed(vix, today)
+    received = now if injected else dt.datetime.now(dt.timezone.utc)
     result = build_regime(nifty, vix)
     if vix is not None and len(vix) and result.get("status") == "OK" and result.get("vol_source") == "REALISED":
         repo.record_quality_event("prospective_regime", "WARNING", "REGIME_VIX_NOT_USED",
@@ -101,7 +103,7 @@ def collect_regime(repo, writer, client, token, fetch_daily, *, now=None) -> dic
     value = {key: result[key] for key in ("label", "trend", "vol", "vol_source", "vol_percentile", "status", "asof", "sessions_used")}
     value.update(consumed_by_scoring=False, snapshot_semantics="collector_receipt_time")
     stored = writer.record(instrument_key=NIFTY_KEY, definition=REGIME_LABEL, value=value,
-                           effective_at=effective, available_at=now, observed_at=now)
+                           effective_at=effective, available_at=received, observed_at=received)
     if not stored.get("stored"):
         return _fail(repo, "REGIME_STORE_REJECTED", "FAILED", "feature quality or storage rejected the record")
     return {"status": "SUCCESS", "stored": 1, "label": result["label"], "asof": value["asof"], "vol_source": value["vol_source"]}

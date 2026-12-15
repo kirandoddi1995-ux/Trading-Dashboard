@@ -170,3 +170,9 @@ def test_neutral_headlines_have_no_hits_and_failure_words_are_not_negators():
         assert ns.score_headline(title)["hits"] == [], title
     assert ns.score_headline("Acme fails audit probe")["raw"] == -2.0
     assert ns.score_headline("Acme win")["label"] == "POSITIVE" and ns.score_headline("Acme job cuts")["label"] == "NEGATIVE"
+
+
+def test_typographic_apostrophe_keeps_the_negator():
+    """RSS titles use U+2019: "isn’t weak" must score like "isn't weak" (positive), not split into "isn" and "t"."""
+    straight, curly = ns.score_headline("Acme isn't weak"), ns.score_headline("Acme isn’t weak")
+    assert straight["score"] == curly["score"] > 0

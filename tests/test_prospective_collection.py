@@ -1048,3 +1048,34 @@ def test_order_book_empty_side_zero_best_quantity_and_non_mapping_level_are_warn
     repo = MemoryRepository()
     result = store_order_books(ProspectiveFeatureWriter(repo), quotes, list(quotes))
     assert result["stored"] == 0 and result["rejected"] == 3
+
+
+def test_order_book_non_list_side_is_rejected_and_later_keys_still_run():
+    """A depth side that is a number (not a list) is counted as invalid, and the next symbol is still processed."""
+    now = dt.datetime(2026, 9, 7, 5, 0, tzinfo=UTC)
+    bad = quote(100, 99, 1000, now)
+    bad["market_depth"] = {"buy": 1, "sell": [{"price": 100.1, "quantity": 100}]}
+    quotes = {"NSE_EQ|BAD": bad, "NSE_EQ|OK": quote(100, 99, 1000, now)}
+    repo = MemoryRepository()
+    result = store_order_books(ProspectiveFeatureWriter(repo), quotes, list(quotes))
+    assert result["rejected"] == 1 and result["stored"] == 1
+
+
+def test_scan_survives_order_book_storage_failure(monkeypatch):
+    """If order-book storage raises after the Stage-1 batch is committed, the scan records a named error and carries on."""
+    now = dt.datetime(2026, 9, 7, 10, 0, tzinfo=collector.IST)
+    universe = [{"instrument_key": "NSE_EQ|AAA", "trading_symbol": "AAA"}]
+    repo = MemoryRepository()
+    monkeypatch.setenv("PROSPECTIVE_DATA_LICENSE_ACK", "true")
+    monkeypatch.setattr(collector, "fetch_nse_universe", lambda client: universe)
+    monkeypatch.setattr(collector, "fetch_full_quotes", lambda client, token, keys: {"NSE_EQ|AAA": quote(105, 100, 1800, now.astimezone(UTC))})
+    monkeypatch.setattr(collector, "fetch_nse_exchange_status", lambda client, token: {"exchange": "NSE", "status": "NORMAL_OPEN"})
+
+    def boom(*args, **kwargs):
+        """Simulated repository failure."""
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(collector, "store_order_books", boom)
+    result = collector._scheduled_stage1(repo, object(), "token", "run-1", now=now)
+    assert result["order_book_shadow"]["status"] == "FAILED"
+    assert any(args[2] == "ORDER_BOOK_STAGE_FAILED" for args, _ in repo.quality_events)

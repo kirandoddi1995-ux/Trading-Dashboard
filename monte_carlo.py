@@ -19,7 +19,7 @@ CAVEAT = "Resamples this history only: no regime change, no event not already in
 def simulate(returns, horizon: int, *, n_paths: int = 10_000, block: int = 5, seed: int = 0) -> dict:
     """{"status", "terminal": {quantile: return}, "probability_of_loss", "expected_shortfall_5": mean of worst 5% terminal returns,
     "max_drawdown": {"median", "p95"} (drawdown as a positive fraction), "paths", "horizon", "block", "caveat",
-    "consumed_by_scoring": False}. Returns are simple daily returns (0.01 = +1%). Status OK, INSUFFICIENT_HISTORY or BAD_INPUT."""
+    "consumed_by_scoring": False}. Returns are simple daily returns (0.01 = +1%). Status OK, INSUFFICIENT_HISTORY, NUMERICAL_FAILURE (compounding overflowed) or BAD_INPUT."""
     out = {"status": "BAD_INPUT", "horizon": horizon, "paths": n_paths, "block": block, "caveat": CAVEAT, "consumed_by_scoring": False}
     try:
         x = np.asarray(returns, dtype=float)
@@ -30,6 +30,7 @@ def simulate(returns, horizon: int, *, n_paths: int = 10_000, block: int = 5, se
     ints = all(isinstance(v, (int, np.integer)) and not isinstance(v, bool) for v in (horizon, n_paths, block, seed))
     if x.ndim != 1 or not ints or horizon < 1 or n_paths < 1 or block < 1 or seed < 0:
         return out
+    horizon, n_paths, block, seed = int(horizon), int(n_paths), int(block), int(seed)   # numpy ints would wrap in the arithmetic below
     if n_paths * (-(-horizon // block)) * block > MAX_CELLS:      # the index array is paths x blocks x block, the real memory cost
         return out
     if not np.all(np.isfinite(x)) or np.any(x <= -1.0):
@@ -43,6 +44,8 @@ def simulate(returns, horizon: int, *, n_paths: int = 10_000, block: int = 5, se
     sample = x[index.reshape(n_paths, -1)[:, :horizon]]
     wealth = np.cumprod(1.0 + sample, axis=1)
     peak = np.maximum.accumulate(np.concatenate([np.ones((n_paths, 1)), wealth], axis=1), axis=1)[:, 1:]
+    if not np.all(np.isfinite(wealth)):   # compounding overflowed: NaN/inf summaries must not be labelled OK
+        return {**out, "status": "NUMERICAL_FAILURE", "n_obs": len(x)}
     drawdown = 1.0 - wealth / peak
     terminal = wealth[:, -1] - 1.0
     worst = np.sort(terminal)[: max(1, int(np.ceil(0.05 * n_paths)))]

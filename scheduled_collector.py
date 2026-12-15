@@ -424,6 +424,11 @@ def _scheduled_stage1(repo, client, token: str, run_id: str, *, now=None, lease=
         repo.record_quality_event(
             "prospective_features", "WARNING", "LICENSE_ACK_REQUIRED", str(exc),
         )
+    except Exception as exc:  # secondary research rows: the committed Stage-1 batch must not turn into a FAILED scan
+        shadow = {"status": "FAILED", "error_type": type(exc).__name__}
+        repo.record_quality_event(
+            "prospective_order_book", "ERROR", "ORDER_BOOK_STAGE_FAILED", f"Order-book storage failed: {type(exc).__name__}", {},
+        )
     # Shadow Stage-2 (off unless SCHEDULED_STAGE2_SHADOW is on) runs only after all
     # Stage-1 evidence above is committed, writes its own batch and rows, and
     # returns a summary instead of raising (except when the lease is lost).

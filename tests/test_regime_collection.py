@@ -188,3 +188,22 @@ def test_an_in_progress_candle_before_the_close_is_ignored():
     nifty, vix = frame(rising(400), end=dt.date(2026, 12, 15)), frame(rising(400, 15.0), end=dt.date(2026, 12, 15))
     assert run(nifty, vix, now=early)[0]["asof"] == "2026-12-14"
     assert run(nifty, vix, now=late)[0]["asof"] == "2026-12-15"
+
+
+def test_live_run_stamps_availability_after_the_fetches_not_before(monkeypatch):
+    """Without an injected clock, available_at/observed_at are taken after both network calls, never at entry."""
+    ticks = iter([NOW, NOW + dt.timedelta(seconds=2)])
+
+    class Clock(dt.datetime):
+        """datetime whose now() walks through a scripted sequence."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """Next scripted instant."""
+            return next(ticks)
+
+    monkeypatch.setattr(rc.dt, "datetime", Clock)
+    nifty, vix = frame(rising(300)), frame([15 + (i % 7) for i in range(300)])
+    result, repo, _ = run(nifty, vix, now=None)
+    assert result["status"] == "SUCCESS"
+    assert repo.features[0]["available_at"] == NOW + dt.timedelta(seconds=2)
