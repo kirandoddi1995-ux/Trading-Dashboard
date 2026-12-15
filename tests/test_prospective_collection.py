@@ -14,6 +14,7 @@ from prospective_collection import (
     COMPANY_PROFILE,
     CueInstrumentSelection,
     LicenseAcknowledgementRequired,
+    ORDER_BOOK_D5,
     ProspectiveFeatureWriter,
     fetch_global_instruments,
     fetch_global_quotes,
@@ -328,6 +329,7 @@ def test_provider_archival_requires_explicit_operator_acknowledgement(monkeypatc
 
 
 def test_order_book_quality_rejects_crossed_depth_before_storage():
+    """A crossed book is rejected and named before storage; the valid book next to it is still stored."""
     now = dt.datetime(2026, 9, 7, 5, 0, tzinfo=UTC)
     repo = MemoryRepository()
     writer = ProspectiveFeatureWriter(repo)
@@ -341,7 +343,7 @@ def test_order_book_quality_rejects_crossed_depth_before_storage():
     )
     assert result == {
         "stored": 1, "rejected": 1, "missing_depth": 0,
-        "derived_stored": 2, "derived_rejected": 0,
+        "derived_stored": 2, "derived_rejected": 0, "not_attempted": 0,
         "consumed_by_scoring": False,
     }
     assert len(repo.features) == 3
@@ -1079,3 +1081,49 @@ def test_scan_survives_order_book_storage_failure(monkeypatch):
     result = collector._scheduled_stage1(repo, object(), "token", "run-1", now=now)
     assert result["order_book_shadow"]["status"] == "FAILED"
     assert any(args[2] == "ORDER_BOOK_STAGE_FAILED" for args, _ in repo.quality_events)
+
+
+class CountingRepository(MemoryRepository):
+    """MemoryRepository that counts ledger reads and registration appends (each is a new database connection in production)."""
+
+    def __init__(self):
+        """Start with zero counters."""
+        super().__init__()
+        self.reads = 0
+
+    def events(self, aggregate_id):
+        """Count one ledger read."""
+        self.reads += 1
+        return super().events(aggregate_id)
+
+
+def test_writer_asks_the_database_about_a_definition_once_not_once_per_row():
+    """Regression: ~5 connections per stored row made a 140-symbol order-book scan take 35 minutes (job limit 45)."""
+    now = dt.datetime(2026, 9, 7, 5, 0, tzinfo=UTC)
+    repo = CountingRepository()
+    quotes = {f"NSE_EQ|S{i}": quote(100, 99, 1000, now) for i in range(10)}
+    result = store_order_books(ProspectiveFeatureWriter(repo), quotes, list(quotes))
+    assert result["stored"] == 10 and result["derived_stored"] == 20
+    assert repo.reads <= 8, repo.reads   # 3 definitions: a few reads each, never per row
+
+
+def test_a_changed_definition_under_the_same_version_still_hits_the_conflict_check():
+    """Caching must not hide a redefinition made under an already registered version."""
+    import dataclasses
+    from decision_evidence import EvidenceContractError
+    now = dt.datetime(2026, 9, 7, 5, 0, tzinfo=UTC)
+    writer = ProspectiveFeatureWriter(MemoryRepository())
+    writer.registry.register(ORDER_BOOK_D5, registered_at=now)
+    with pytest.raises(EvidenceContractError):
+        writer.registry.register(dataclasses.replace(ORDER_BOOK_D5, computation_logic="changed"), registered_at=now)
+
+
+def test_order_book_storage_stops_at_its_time_budget_and_says_so():
+    """A slow database cannot hold the scan past its budget: remaining symbols are counted and a named warning is written."""
+    now = dt.datetime(2026, 9, 7, 5, 0, tzinfo=UTC)
+    quotes = {f"NSE_EQ|S{i}": quote(100, 99, 1000, now) for i in range(6)}
+    ticks = iter(range(0, 1000, 100))   # each clock() call advances 100 s
+    repo = MemoryRepository()
+    result = store_order_books(ProspectiveFeatureWriter(repo), quotes, list(quotes), budget_seconds=250, clock=lambda: next(ticks))
+    assert result["stored"] == 2 and result["not_attempted"] == 4
+    assert [args[2] for args, _ in repo.quality_events] == ["ORDER_BOOK_BUDGET_EXHAUSTED"]
