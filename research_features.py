@@ -148,6 +148,18 @@ RESEARCH_FEATURE_DEFINITIONS = (
         maximum_age_seconds=120, minimum=0, maximum=1000,
     ),
     FeatureDefinition(
+        "atm_straddle_expected_move_pct", "1", "float", "prospective-option-surface",
+        "Nearest-expiry same-strike ATM call mid plus put mid as a percent of the spot implied by that strike and log-moneyness",
+        "Uses only first-received, pricing-valid rows available by feature time; call and put must share one strike within the ATM bound",
+        maximum_age_seconds=120, minimum=0, maximum=100,
+    ),
+    FeatureDefinition(
+        "oi_buildup_state", "1", "float", "prospective-option-surface",
+        "Nearest-expiry total open interest change against the previous session, paired with the supplied underlying return: 1 long buildup, 2 short buildup, 3 short covering, 4 long unwinding, 0 no change in price or OI",
+        "Uses only first-received valid rows available by feature time; the underlying return must be known by that time; descriptive label, not a forecast",
+        maximum_age_seconds=120, minimum=0, maximum=4,
+    ),
+    FeatureDefinition(
         "iv_skew_steepness", "1", "float", "prospective-option-surface",
         "Nearest-expiry OTM-wing executable-mid model IV percentage-point slope against log strike/spot moneyness",
         "Uses only first-received, IV/no-arbitrage-valid OTM puts below spot and calls above spot available by feature time",
@@ -552,6 +564,24 @@ def iv_surface_shape_features(surface: pd.DataFrame, *, as_of,
     }
 
 
+def _atm_straddle_pct(nearest: pd.DataFrame, bound: float) -> float | None:
+    """ATM call mid plus put mid as percent of spot, or None unless both sit on one strike with valid mids."""
+    if "mid" not in nearest.columns:
+        return None
+    rows = nearest.assign(mid=pd.to_numeric(nearest["mid"], errors="coerce"))
+    rows = rows[np.isfinite(rows["mid"]) & rows["mid"].gt(0) & rows["log_moneyness"].abs().le(bound)]
+    best = None
+    for strike, group in rows.groupby("strike"):
+        call, put = group[group["option_type"].eq("CE")], group[group["option_type"].eq("PE")]
+        if call.empty or put.empty:
+            continue
+        gap = float(group["log_moneyness"].abs().min())
+        if best is None or gap < best[0]:
+            spot = float(strike) / math.exp(float(group["log_moneyness"].iloc[0]))
+            best = (gap, (float(call["mid"].iloc[0]) + float(put["mid"].iloc[0])) / spot * 100.0)
+    return best[1] if best else None
+
+
 def atm_expected_move_features(surface: pd.DataFrame, *, as_of,
                                maximum_atm_log_moneyness=0.05) -> dict:
     """One-standard-deviation move to the nearest expiry, in percent of spot: ATM model IV x sqrt(years)."""
@@ -579,6 +609,49 @@ def atm_expected_move_features(surface: pd.DataFrame, *, as_of,
         else:
             values["atm_iv_expected_move_pct"] = float(np.mean(atm_iv) * math.sqrt(years))
             diagnostics.update({"years": years, "atm_iv_pct": float(np.mean(atm_iv))})
+        straddle = _atm_straddle_pct(nearest, float(maximum_atm_log_moneyness))
+        if straddle is not None:
+            values["atm_straddle_expected_move_pct"] = straddle
+    return {
+        "status": "PASS" if values else "UNAVAILABLE", "values": values, "failures": failures,
+        "diagnostics": diagnostics, "pit_verified": True, "consumed_by_scoring": False,
+    }
+
+
+OI_BUILDUP_CODES = {"LONG_BUILDUP": 1, "SHORT_BUILDUP": 2, "SHORT_COVERING": 3, "LONG_UNWINDING": 4}
+
+
+def oi_buildup_features(surface: pd.DataFrame, *, as_of, underlying_return) -> dict:
+    """Four-way OI buildup label from nearest-expiry OI change and the supplied underlying return (descriptive only)."""
+    valid, validation_rejected = _pit_option_surface(surface, as_of=as_of)
+    diagnostics = {"validation_rejected": validation_rejected}
+    failures, values = [], {}
+    ret = pd.to_numeric(pd.Series([underlying_return]), errors="coerce").iloc[0]
+    if "previous_open_interest" not in valid.columns:
+        failures.append("Surface has no previous_open_interest column")
+    elif not np.isfinite(ret):
+        failures.append("Underlying return must be a finite number")
+    else:
+        for column in ("years", "open_interest", "previous_open_interest"):
+            valid[column] = pd.to_numeric(valid[column], errors="coerce")
+        valid = valid[valid["years"].gt(0) & valid["open_interest"].ge(0) & valid["previous_open_interest"].ge(0)]
+        if valid.empty:
+            failures.append("No rows with valid current and previous open interest")
+        else:
+            near = valid[np.isclose(valid["years"], float(valid["years"].min()))]
+            now, before = float(near["open_interest"].sum()), float(near["previous_open_interest"].sum())
+            if before <= 0:
+                failures.append("Previous open interest total must be positive")
+            else:
+                change = now / before - 1.0
+                diagnostics.update({"oi_change_pct": change * 100.0, "rows": int(len(near))})
+                if change == 0 or ret == 0:
+                    values["oi_buildup_state"] = 0.0
+                else:
+                    name = {(True, True): "LONG_BUILDUP", (False, True): "SHORT_BUILDUP",
+                            (True, False): "SHORT_COVERING", (False, False): "LONG_UNWINDING"}[(ret > 0, change > 0)]
+                    values["oi_buildup_state"] = float(OI_BUILDUP_CODES[name])
+                    diagnostics["label"] = name
     return {
         "status": "PASS" if values else "UNAVAILABLE", "values": values, "failures": failures,
         "diagnostics": diagnostics, "pit_verified": True, "consumed_by_scoring": False,

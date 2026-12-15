@@ -7,6 +7,7 @@ import pytest
 from research_features import (
     RESEARCH_DEFINITIONS_BY_NAME,
     atm_expected_move_features,
+    oi_buildup_features,
     iv_surface_shape_features,
     option_oi_skew_features,
     publish_research_features,
@@ -291,3 +292,67 @@ def test_atm_expected_move_publishes_through_the_registered_feature_path():
                                     effective_at=now, available_at=now)
     assert out == {"stored": 1, "rejected": 0, "consumed_by_scoring": False}
     assert calls[0]["definition"].name == "atm_iv_expected_move_pct"
+
+
+def test_atm_straddle_form_uses_same_strike_mids_as_percent_of_spot():
+    """Call mid 130 + put mid 120 at strike 25000 with spot 25000 is a 1.0% straddle; split strikes or missing mids give no straddle value."""
+    now = dt.datetime(2026, 9, 7, 8, tzinfo=UTC)
+    ce = option_row(key="ce", available_at=now, option_type="CE", strike=25000, years=0.05)
+    pe = option_row(key="pe", available_at=now, option_type="PE", strike=25000, years=0.05, delta=-0.5)
+    ce["mid"], pe["mid"] = 130.0, 120.0
+    out = atm_expected_move_features(pd.DataFrame([ce, pe]), as_of=now)
+    assert out["values"]["atm_straddle_expected_move_pct"] == pytest.approx(1.0)
+    assert "atm_straddle_expected_move_pct" in RESEARCH_DEFINITIONS_BY_NAME
+    split = {**pe, "strike": 25050}
+    assert "atm_straddle_expected_move_pct" not in atm_expected_move_features(pd.DataFrame([ce, split]), as_of=now)["values"]
+    nomid = {**ce, "mid": None}
+    assert "atm_straddle_expected_move_pct" not in atm_expected_move_features(pd.DataFrame([nomid, pe]), as_of=now)["values"]
+
+
+def test_oi_buildup_maps_price_and_oi_direction_to_the_four_labels():
+    """Up/up long buildup, down/up short buildup, up/down short covering, down/down long unwinding; zero change gives state 0."""
+    now = dt.datetime(2026, 9, 7, 8, tzinfo=UTC)
+
+    def surface(now_oi, before_oi):
+        """Two near-expiry rows plus a far-expiry row that must be ignored."""
+        rows = [option_row(key=f"k{i}", available_at=now, open_interest=now_oi) for i in range(2)]
+        rows.append(option_row(key="far", available_at=now, years=0.3, open_interest=1))
+        for row in rows:
+            row["previous_open_interest"] = before_oi if row["years"] < 0.2 else 5000
+        return pd.DataFrame(rows)
+
+    expected = {(0.01, 1200): ("LONG_BUILDUP", 1), (-0.01, 1200): ("SHORT_BUILDUP", 2),
+                (0.01, 800): ("SHORT_COVERING", 3), (-0.01, 800): ("LONG_UNWINDING", 4)}
+    for (ret, oi), (label, code) in expected.items():
+        out = oi_buildup_features(surface(oi, 1000), as_of=now, underlying_return=ret)
+        assert out["values"]["oi_buildup_state"] == code and out["diagnostics"]["label"] == label
+        assert out["diagnostics"]["oi_change_pct"] == pytest.approx((oi / 1000 - 1) * 100)
+        assert out["consumed_by_scoring"] is False
+    flat = oi_buildup_features(surface(1000, 1000), as_of=now, underlying_return=0.01)
+    assert flat["values"]["oi_buildup_state"] == 0.0
+    assert "oi_buildup_state" in RESEARCH_DEFINITIONS_BY_NAME
+
+
+def test_oi_buildup_refuses_missing_inputs_and_future_data():
+    """No previous OI column, a non-finite return, zero previous OI or a future row never yields a label."""
+    now = dt.datetime(2026, 9, 7, 8, tzinfo=UTC)
+    base = pd.DataFrame([{**option_row(key="a", available_at=now), "previous_open_interest": 1000}])
+    assert oi_buildup_features(base.drop(columns="previous_open_interest"), as_of=now, underlying_return=0.01)["status"] == "UNAVAILABLE"
+    assert oi_buildup_features(base, as_of=now, underlying_return=float("nan"))["status"] == "UNAVAILABLE"
+    zero = base.assign(previous_open_interest=0)
+    assert oi_buildup_features(zero, as_of=now, underlying_return=0.01)["values"] == {}
+    with pytest.raises(ValueError, match="unavailable at feature time"):
+        oi_buildup_features(base.assign(available_at=now + dt.timedelta(seconds=1)), as_of=now, underlying_return=0.01)
+
+
+def test_atm_straddle_picks_the_strike_nearest_spot():
+    """With two complete call/put strikes inside the bound, the one closest to spot sets the straddle."""
+    now = dt.datetime(2026, 9, 7, 8, tzinfo=UTC)
+    rows = []
+    for strike, lm, mid in ((25000, 0.0, 100.0), (25100, 0.004, 50.0)):
+        for side in ("CE", "PE"):
+            row = option_row(key=f"{side}{strike}", available_at=now, option_type=side, strike=strike, log_moneyness=lm)
+            row["mid"] = mid
+            rows.append(row)
+    out = atm_expected_move_features(pd.DataFrame(rows), as_of=now)
+    assert out["values"]["atm_straddle_expected_move_pct"] == pytest.approx(200.0 / 25000 * 100)
