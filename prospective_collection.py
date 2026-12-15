@@ -465,8 +465,26 @@ CORPORATE_ACTIONS = FeatureDefinition(
 )
 
 
+def _live_levels(levels) -> list:
+    """Depth levels without Upstox's empty padding (price 0 and quantity 0); anything else, even malformed, is kept for validation."""
+    if levels and not isinstance(levels, (list, tuple)):
+        return levels   # not a list of levels: left for validation to reject
+    out = []
+    for level in levels or []:
+        try:
+            if isinstance(level, Mapping) and float(level.get("price", 1)) == 0 and float(level.get("quantity", 1)) == 0:
+                continue
+        except (TypeError, ValueError):
+            pass
+        out.append(level)
+    return out
+
+
 def store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Mapping],
                       keys: Iterable[str]) -> dict:
+    """Store raw D5 depth and derived imbalance / microprice for each INSTRUMENT KEY (not trading symbol) found in `quotes`.
+    Empty padding levels are ignored for validation and features; the raw snapshot is stored as received. Missing, malformed,
+    crossed, one-sided or unstamped books are counted and written as quality events, never stored half-valid."""
     stored = rejected = missing = derived_stored = derived_rejected = 0
     for key in keys:
         quote = dict(quotes.get(key) or {})
@@ -474,14 +492,30 @@ def store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Map
         if not isinstance(depth, Mapping):
             missing += 1
             continue
-        buys = depth.get("buy") or depth.get("bids")
-        sells = depth.get("sell") or depth.get("asks")
+        buys = _live_levels(depth.get("buy") or depth.get("bids"))
+        sells = _live_levels(depth.get("sell") or depth.get("asks"))
+        if (depth.get("buy") or depth.get("bids") or depth.get("sell") or depth.get("asks")) and not (buys and sells):
+            rejected += 1   # Upstox pads absent levels with price 0, quantity 0: a side with none left has no market on it
+            writer.repository.record_quality_event(
+                "prospective_order_book", "WARNING", "DEPTH_ONE_SIDED",
+                "Skipped a D5 snapshot with no live orders on at least one side (for example at a circuit limit)",
+                {"instrument_key": key},
+            )
+            continue
         try:
             bid = float((buys or [])[0]["price"])
             ask = float((sells or [])[0]["price"])
             quantities = [float(level.get("quantity", 0)) for level in list(buys) + list(sells)]
             valid_book = bid > 0 and ask > 0 and bid <= ask and all(qty >= 0 for qty in quantities)
-        except (TypeError, ValueError, IndexError, KeyError):
+            if valid_book and float(buys[0].get("quantity", 0)) + float(sells[0].get("quantity", 0)) <= 0:
+                rejected += 1   # best levels hold no quantity: nothing to derive from
+                writer.repository.record_quality_event(
+                    "prospective_order_book", "WARNING", "DEPTH_ONE_SIDED",
+                    "Skipped a D5 snapshot whose best bid and ask hold no quantity",
+                    {"instrument_key": key},
+                )
+                continue
+        except (TypeError, ValueError, IndexError, KeyError, AttributeError):
             valid_book = False
         if not valid_book:
             rejected += 1

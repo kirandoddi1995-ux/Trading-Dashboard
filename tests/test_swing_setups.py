@@ -175,6 +175,7 @@ def test_radar_page_states(monkeypatch):
     # headlines for the first pick (FIRE): its flag and table; the tables survive the selectbox rerun
     assert scanned.selectbox[0].options == ["FIRE", "FORM"]
     assert scanned.warning[2].value == "Flags: RECENT_RESULTS" and "Q2 profit up" in scanned.dataframe[2].value.to_string()
+    assert any("Headline tone" in c.value and "POSITIVE (+0.50, 1 headlines, few headlines)" in c.value for c in scanned.caption)
     switched = scanned.selectbox[0].select("FORM").run()
     assert not switched.exception and len(switched.dataframe) == 2
     assert "Headlines are unavailable right now (HTTPError)" in switched.warning[2].value
@@ -264,7 +265,8 @@ def test_radar_page_failed_rescan_drops_the_kept_tables(monkeypatch):
 
 NOW = dt.datetime(2026, 12, 6, 6, 0, tzinfo=dt.timezone.utc)
 NEWS = {"FIRE": {"items": [{"time": NOW, "title": "Q2 profit up", "source": "X", "link": "", "tag": "RESULTS"}],
-                 "flags": ["RECENT_RESULTS"]}}
+                 "flags": ["RECENT_RESULTS"],
+                 "sentiment": {"status": "LOW_COVERAGE", "score": 0.5, "label": "POSITIVE", "used": 1}}}
 RSS = """<?xml version="1.0"?><rss version="2.0"><channel>
 <item><title>Acme Q2 profit jumps 30% - Paper</title><source>Paper</source><link>l1</link><pubDate>Sat, 05 Dec 2026 10:00:00 GMT</pubDate></item>
 <item><title>Acme Q2 profit jumps 30% - Wire</title><source>Wire</source><link>l2</link><pubDate>Sat, 05 Dec 2026 09:00:00 GMT</pubDate></item>

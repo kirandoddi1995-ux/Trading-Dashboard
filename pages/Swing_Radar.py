@@ -120,4 +120,9 @@ if result is not None:
         else:
             if news["flags"]:
                 st.warning("Flags: " + ", ".join(news["flags"]))
+            tone = news.get("sentiment")
+            if tone and tone["status"] != "NO_HEADLINES":
+                st.caption(f"Headline tone (word-list score, shown only, never a signal): {tone['label']} "
+                           f"({tone['score']:+.2f}, {tone['used']} headlines" +
+                           (", few headlines" if tone["status"] == "LOW_COVERAGE" else "") + ")")
             st.dataframe(pd.DataFrame(news["items"]), hide_index=True, use_container_width=True)

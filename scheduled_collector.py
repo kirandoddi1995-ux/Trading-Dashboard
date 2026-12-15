@@ -36,6 +36,7 @@ from amfi_ingestion import (
     load_amfi_open_nav,
 )
 from prediction_validation import TARGET_VERSION
+from regime_collection import collect_regime
 from production_repository import ProductionRepository
 from decision_evidence import DecisionEvidenceSpine
 from equity_stage2_collector import run_shadow_stage2
@@ -415,11 +416,18 @@ def _scheduled_stage1(repo, client, token: str, run_id: str, *, now=None, lease=
     shadow = {"status": "DISABLED", "reason": "Licence acknowledgement not configured"}
     try:
         require_licence_acknowledgement()
-        shadow = store_order_books(ProspectiveFeatureWriter(repo), fresh_quotes, selected)
+        # quotes are keyed by instrument key; `selected` holds trading symbols (looking them up directly found no depth for 3 months)
+        shadow = store_order_books(ProspectiveFeatureWriter(repo), fresh_quotes,
+                                   [instrument_dict[ticker] for ticker in selected if instrument_dict.get(ticker)])
         shadow["status"] = "SUCCESS"
     except LicenseAcknowledgementRequired as exc:
         repo.record_quality_event(
             "prospective_features", "WARNING", "LICENSE_ACK_REQUIRED", str(exc),
+        )
+    except Exception as exc:  # secondary research rows: the committed Stage-1 batch must not turn into a FAILED scan
+        shadow = {"status": "FAILED", "error_type": type(exc).__name__}
+        repo.record_quality_event(
+            "prospective_order_book", "ERROR", "ORDER_BOOK_STAGE_FAILED", f"Order-book storage failed: {type(exc).__name__}", {},
         )
     # Shadow Stage-2 (off unless SCHEDULED_STAGE2_SHADOW is on) runs only after all
     # Stage-1 evidence above is committed, writes its own batch and rows, and
@@ -451,6 +459,7 @@ def _scheduled_stage1(repo, client, token: str, run_id: str, *, now=None, lease=
 
 
 def _post_close_shadow(repo, client, token: str) -> dict:
+    """Post-close shadow stages (flows, global cues, regime label, company profiles); one failing stage never stops the others."""
     try:
         require_licence_acknowledgement()
     except LicenseAcknowledgementRequired as exc:
@@ -502,6 +511,15 @@ def _post_close_shadow(repo, client, token: str) -> dict:
         }
 
     try:
+        regime = collect_regime(repo, writer, client, token, fetch_daily_history)
+    except Exception as exc:
+        repo.record_quality_event(
+            "prospective_regime", "ERROR", "REGIME_STAGE_FAILED",
+            f"Market-regime stage failed: {type(exc).__name__}",
+        )
+        regime = {"status": "FAILED", "stored": 0, "error_kind": type(exc).__name__}
+
+    try:
         profiles = collect_company_profiles(
             repo, client, token,
             limit=max(1, int(os.environ.get("PROFILE_COLLECTION_LIMIT", "25"))),
@@ -519,7 +537,7 @@ def _post_close_shadow(repo, client, token: str) -> dict:
     failures = (
         flows.get("rejected", 0) + flows.get("missing", 0)
         + global_cues.get("rejected", 0) + global_cues.get("missing_quotes", 0)
-        + profiles.get("failed", 0)
+        + profiles.get("failed", 0) + int(regime.get("status") != "SUCCESS")
     )
     stage_failed = any(
         stage.get("status") == "FAILED"
@@ -528,7 +546,7 @@ def _post_close_shadow(repo, client, token: str) -> dict:
     return {
         "status": "PARTIAL" if failures or stage_failed else "SUCCESS",
         "institutional_flows": flows, "global_cues": global_cues,
-        "company_profiles": profiles, "failures": failures,
+        "company_profiles": profiles, "market_regime": regime, "failures": failures,
     }
 
 
@@ -1211,6 +1229,7 @@ def run(mode: str, *, nav_file=None) -> dict:
                     int(shadow_result.get("institutional_flows", {}).get("stored", 0))
                     + int(shadow_result.get("global_cues", {}).get("stored", 0))
                     + int(shadow_result.get("company_profiles", {}).get("stored", 0))
+                    + int(shadow_result.get("market_regime", {}).get("stored", 0))
                 )
             if mode in {"weekly", "all"}:
                 lease.assert_valid()
