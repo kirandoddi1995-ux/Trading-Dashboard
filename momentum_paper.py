@@ -36,8 +36,9 @@ momentum_list.py and this display never changes it):
   (shown). Price returns only (no dividends), as F2 and NSE's price-return index. A one-day move beyond
   momentum_list.JUMP while held is flagged (a missed corporate-action adjustment would distort the value), and stays
   flagged after the stock is sold.
-- Costs (equity delivery; rates checked 4 Dec 2026): STT 0.1% on buy and on sell; stamp duty 0.015% on buy;
-  NSE transaction charge 0.00297%; SEBI fee 0.0001%; GST 18% on brokerage + transaction charge + SEBI fee;
+- Costs (equity delivery; rates checked 4 Dec 2026, NSE charge corrected 15 Dec 2026): STT 0.1% on buy and on sell;
+  stamp duty 0.015% on buy; NSE transaction charge + IPFT 0.00307% (NSE circular NSE/FA/73061, from 1 Mar 2026);
+  SEBI fee 0.0001%; GST 18% on brokerage + transaction charge + SEBI fee;
   inputs: brokerage per order, slippage per side, depository (DP) charge per sell order (incl. GST).
   Sources: https://www.nseindia.com/static/invest/first-time-investor-sebi-turnover-fees-stt-other-levies ,
   https://www.nseindia.com/static/invest/first-time-investor-stamp-duty-charges-taxes , NSE circular
@@ -62,7 +63,7 @@ import momentum_list as ml
 
 STT = 0.001                  # both sides, delivery
 STAMP_BUY = 0.00015
-EXCHANGE = 0.0000297         # NSE equity transaction charge
+EXCHANGE = 0.0000307         # NSE cash charge, total: 306.99 + IPFT 0.01 rupees per crore (NSE/FA/73061, from 1 Mar 2026)
 SEBI = 0.000001              # 10 rupees per crore
 GST = 0.18                   # on brokerage + exchange + SEBI
 DEFAULT_CAPITAL = 2_000_000.0  # ~66,700 rupees per name: the dearest names of the first list fit one share
