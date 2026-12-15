@@ -1129,3 +1129,38 @@ def test_order_book_storage_stops_at_its_time_budget_and_says_so():
     assert result["stored"] == 2 and result["not_attempted"] == 4
     assert result["seconds"] > 250   # every scan now reports how long order-book storage took, so a slowdown is visible at once
     assert [args[2] for args, _ in repo.quality_events] == ["ORDER_BOOK_BUDGET_EXHAUSTED"]
+
+
+def test_budget_stopped_order_book_storage_makes_the_run_partial(monkeypatch):
+    """A budget stop (symbols not attempted) is PARTIAL in the shadow summary and in the run status, so the failure alert can fire."""
+    now = dt.datetime(2026, 9, 7, 10, 0, tzinfo=collector.IST)
+    universe = [{"instrument_key": "NSE_EQ|AAA", "trading_symbol": "AAA"}]
+    repo = MemoryRepository()
+    monkeypatch.setenv("PROSPECTIVE_DATA_LICENSE_ACK", "true")
+    monkeypatch.setattr(collector, "fetch_nse_universe", lambda client: universe)
+    monkeypatch.setattr(collector, "fetch_full_quotes", lambda client, token, keys: {"NSE_EQ|AAA": quote(105, 100, 1800, now.astimezone(UTC))})
+    monkeypatch.setattr(collector, "fetch_nse_exchange_status", lambda client, token: {"exchange": "NSE", "status": "NORMAL_OPEN"})
+    monkeypatch.setattr(collector, "store_order_books", lambda *a, **k: {"stored": 0, "not_attempted": 3})
+    result = collector._scheduled_stage1(repo, object(), "token", "run-1", now=now)
+    assert result["order_book_shadow"]["status"] == "PARTIAL"
+    assert collector.close_run_status({"scheduled_stage1": result}) == "PARTIAL"
+    assert collector.close_run_status({"scheduled_stage1": {"order_book_shadow": {"status": "SUCCESS"}}}) == "SUCCESS"
+
+
+def test_regime_stage_survives_a_failing_quality_event_sink(monkeypatch):
+    """If the stage fails and the quality-event sink also raises, the scan still gets a FAILED result, not an exception."""
+    monkeypatch.setenv("PROSPECTIVE_DATA_LICENSE_ACK", "true")
+
+    def boom(*args):
+        """Simulated stage failure."""
+        raise RuntimeError("history down")
+
+    class BrokenSink(MemoryRepository):
+        """Repository whose quality-event write fails."""
+
+        def record_quality_event(self, *args, **kwargs):
+            """Fail like a database outage."""
+            raise RuntimeError("sink down")
+
+    monkeypatch.setattr(collector, "collect_regime", boom)
+    assert collector._scan_regime_label(BrokenSink(), object(), "t") == {"status": "FAILED", "stored": 0}
