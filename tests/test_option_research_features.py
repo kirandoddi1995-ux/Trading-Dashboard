@@ -6,6 +6,7 @@ import pytest
 
 from research_features import (
     RESEARCH_DEFINITIONS_BY_NAME,
+    atm_expected_move_features,
     iv_surface_shape_features,
     option_oi_skew_features,
     publish_research_features,
@@ -238,3 +239,55 @@ def test_iv_surface_shape_uses_valid_rows_and_blocks_future_or_calendar_invalid_
     blocked = iv_surface_shape_features(calendar_bad, as_of=now)
     assert "iv_term_structure_steepness" not in blocked["values"]
     assert any("calendar" in failure.lower() for failure in blocked["failures"])
+
+
+def test_atm_expected_move_is_iv_times_root_years_of_the_nearest_expiry():
+    """20% ATM IV over 0.05 years is a 4.47% one-sigma move; a later expiry, invalid rows and a missing side are not used."""
+    now = dt.datetime(2026, 9, 7, 8, tzinfo=UTC)
+    rows = [
+        option_row(key="near-ce", available_at=now, option_type="CE", years=0.05, iv=21.0, log_moneyness=0.01),
+        option_row(key="near-pe", available_at=now, option_type="PE", years=0.05, iv=19.0, log_moneyness=-0.01, delta=-0.5),
+        option_row(key="far-ce", available_at=now, option_type="CE", years=0.20, iv=30.0, expiry="2026-11-26"),
+        option_row(key="far-pe", available_at=now, option_type="PE", years=0.20, iv=30.0, expiry="2026-11-26"),
+        option_row(key="bad", available_at=now, option_type="CE", years=0.05, iv=900.0, valid=False),
+    ]
+    result = atm_expected_move_features(pd.DataFrame(rows), as_of=now)
+    assert result["status"] == "PASS" and result["consumed_by_scoring"] is False
+    assert result["values"]["atm_iv_expected_move_pct"] == pytest.approx(20.0 * 0.05 ** 0.5)
+    assert result["diagnostics"]["validation_rejected"] == 1
+    assert result["values"]["atm_iv_expected_move_pct"] <= RESEARCH_DEFINITIONS_BY_NAME["atm_iv_expected_move_pct"].maximum
+
+
+def test_atm_expected_move_needs_both_sides_atm_and_never_future_data():
+    """No put near the money, a wing-only expiry or a row first known after as_of gives no value (or an error), not a guess."""
+    now = dt.datetime(2026, 9, 7, 8, tzinfo=UTC)
+    call_only = pd.DataFrame([option_row(key="ce", available_at=now, option_type="CE")])
+    assert atm_expected_move_features(call_only, as_of=now)["status"] == "UNAVAILABLE"
+    wings = pd.DataFrame([
+        option_row(key="ce", available_at=now, option_type="CE", log_moneyness=0.2),
+        option_row(key="pe", available_at=now, option_type="PE", log_moneyness=-0.2, delta=-0.2)])
+    assert atm_expected_move_features(wings, as_of=now)["values"] == {}
+    future = pd.DataFrame([option_row(key="ce", available_at=now + dt.timedelta(seconds=1), option_type="CE")])
+    with pytest.raises(ValueError, match="unavailable at feature time"):
+        atm_expected_move_features(future, as_of=now)
+    with pytest.raises(ValueError, match="empty"):
+        atm_expected_move_features(pd.DataFrame(), as_of=now)
+
+
+def test_atm_expected_move_publishes_through_the_registered_feature_path():
+    """publish_research_features accepts the new name and stores it as non-scoring through the shared writer."""
+    calls = []
+
+    class Writer:
+        """Records each call and reports it stored."""
+        def record(self, **kwargs):
+            """Return a stored result and remember the call."""
+            calls.append(kwargs)
+            return {"stored": True}
+
+    now = dt.datetime(2026, 9, 7, 8, tzinfo=UTC)
+    out = publish_research_features(Writer(), instrument_key="NSE_INDEX|Nifty 50",
+                                    values={"atm_iv_expected_move_pct": 4.47},
+                                    effective_at=now, available_at=now)
+    assert out == {"stored": 1, "rejected": 0, "consumed_by_scoring": False}
+    assert calls[0]["definition"].name == "atm_iv_expected_move_pct"
