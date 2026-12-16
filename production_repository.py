@@ -230,6 +230,9 @@ def _executemany(conn, statement: str, rows) -> None:
         cur.executemany(statement, rows)
 
 
+TRANSIENT_DB_ERRORS = (RepositoryUnavailable,) + ((psycopg.OperationalError, psycopg.InterfaceError) if psycopg else ())  # safe to retry idempotent writes
+
+
 class ProductionRepository:
     """Small DB-API repository with idempotent PostgreSQL upserts."""
 
@@ -237,6 +240,7 @@ class ProductionRepository:
                  evidence_signing_key: str | bytes | None = None,
                  schema_mode: str = "migrate", enforce_restricted_role: bool = False,
                  historical_views: LedgerHistoricalViews | None = None):
+        """Configure the repository; the URL falls back to DATABASE_URL and no connection is opened until first use."""
         if historical_views is not None:
             if (not isinstance(historical_views, LedgerHistoricalViews)
                     or str(schema_mode).strip().casefold() != "validate"
@@ -257,6 +261,7 @@ class ProductionRepository:
                                  if self._evidence_signing_key else "unsigned")
         self._schema_ready = False
         self._lock = threading.Lock()
+        self._reuse = None  # {"owner": thread id, "conn": shared connection or None, "busy": a connect() call is open} while shared_connection() is active
         self._schema_mode = str(schema_mode).strip().casefold()
         if self._schema_mode not in {"migrate", "validate"}:
             raise ValueError("schema_mode must be 'migrate' or 'validate'")
@@ -267,13 +272,12 @@ class ProductionRepository:
     def configured(self) -> bool:
         return self._database_url.startswith(("postgresql://", "postgres://"))
 
-    @contextmanager
-    def connect(self):
+    def _open_connection(self):
+        """Open one PostgreSQL connection (read-only for historical views); the connection string never appears in errors."""
         if not self.configured:
             raise RepositoryUnavailable("DATABASE_URL is not configured")
         if psycopg is None:
             raise RepositoryUnavailable("psycopg is not installed")
-        # The connection string is deliberately never included in exceptions or logs.
         try:
             conn = psycopg.connect(
                 self._database_url,
@@ -284,12 +288,73 @@ class ProductionRepository:
         except Exception as exc:
             code = _connection_error_code(exc)
             raise RepositoryUnavailable(f"PostgreSQL connection failed [{code}]") from exc
-        try:
-            if self._historical_views is not None:
+        if self._historical_views is not None:
+            try:
                 conn.read_only = True
+            except Exception:
+                conn.close()
+                raise
+        return conn
+
+    @contextmanager
+    def shared_connection(self):
+        """Reuse one connection for the connect() calls made by THIS thread inside the block (long runs of small writes).
+
+        Each call still ends with a rollback of anything it did not commit, exactly what closing the connection did before. A call made
+        while another is open on this thread (nested) gets its own private connection, as before, so it can neither roll back nor share
+        the outer call's work. A connection whose rollback fails or that is closed or broken is dropped and replaced by the next call.
+        Other threads keep opening their own connections. Use only code that commits explicitly and sets no session-level locks or SET values.
+        """
+        if self._reuse is not None:
+            yield
+            return
+        state = self._reuse = {"owner": threading.get_ident(), "conn": None, "busy": False}
+        try:
+            yield
+        finally:
+            self._reuse = None
+            if state["conn"] is not None:
+                state["conn"].close()
+
+    @contextmanager
+    def connect(self):
+        """Yield a connection: a fresh one closed on exit, or the thread's shared one inside shared_connection()."""
+        state = self._reuse
+        if state is not None and state["owner"] == threading.get_ident() and not state["busy"]:
+            if state["conn"] is None or state["conn"].closed:
+                state["conn"] = self._open_connection()
+            conn, state["busy"] = state["conn"], True
+            try:
+                yield conn
+            except BaseException:
+                self._discard_if_unusable(state, conn)
+                raise
+            else:
+                self._discard_if_unusable(state, conn)  # uncommitted work is discarded, as closing did before
+            finally:
+                state["busy"] = False
+            return
+        conn = self._open_connection()
+        try:
             yield conn
         finally:
             conn.close()
+
+    @staticmethod
+    def _discard_if_unusable(state, conn) -> None:
+        """Roll the shared connection back (no round trip when idle); close and forget it if that fails or it is closed or broken."""
+        healthy = not (conn.closed or conn.broken)
+        if healthy:
+            try:
+                conn.rollback()
+            except Exception:
+                healthy = False
+        if not healthy or conn.closed or conn.broken:
+            state["conn"] = None
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     def _migrate_schema(self) -> None:
         if self._schema_ready:
