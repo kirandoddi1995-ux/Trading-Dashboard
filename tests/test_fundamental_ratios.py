@@ -66,7 +66,7 @@ def test_bank_ratios_match_hand_figures():
     prev = dict(interest_earning_assets=4000.0, gross_advances=900.0, total_assets=5500.0, equity=650.0, net_profit=80.0, interest_earned=900.0, interest_expended=560.0, other_income=130.0)
     b = fr.bank_ratios(cur, prev, price=200.0)
     assert b["net_interest_margin"] == pytest.approx(400 / 4500 * 100) and b["cost_to_income"] == pytest.approx(250 / 550 * 100)
-    assert (b["gross_npa_pct"], b["net_npa_pct"], b["casa_ratio"], b["credit_deposit_ratio"]) == pytest.approx((3.0, 0.8, 32.0, 80.0))
+    assert (b["gross_npa_pct"], b["net_npa_pct"], b["casa_ratio"], b["credit_deposit_ratio"]) == pytest.approx((3.0, 8 / 978 * 100, 32.0, 80.0))
     assert b["provision_coverage"] == pytest.approx(22 / 30 * 100) and b["credit_cost"] == pytest.approx(12 / 950 * 100)
     assert b["bank_roa"] == pytest.approx(100 / 5750 * 100) and b["bank_roe"] == pytest.approx(100 / 675 * 100)
     assert (b["capital_adequacy"], b["cet1"]) == (17.5, 14.0) and b["pb"] == pytest.approx(2000 / 700) and b["pe"] == pytest.approx(20.0)
@@ -97,3 +97,19 @@ def test_quality_composite_needs_at_least_half_the_columns():
     p = pd.DataFrame({"a": [100.0, 50.0, None], "b": [80.0, None, None], "c": [60.0, None, None], "d": [40.0, None, None]})
     out = fr.quality_composite(p, ["a", "b", "c", "d"])
     assert out.iloc[0] == pytest.approx(70.0) and math.isnan(out.iloc[1]) and math.isnan(out.iloc[2])
+
+
+def test_net_npa_uses_net_advances_and_nim_keeps_a_reported_zero():
+    """Net NPA is over net advances (reported, else gross less provisions held); a reported zero earning-asset balance makes NIM undefined, not a fallback to total assets."""
+    base = dict(interest_earned=1000.0, interest_expended=600.0, gross_advances=1000.0, nnpa=8.0, provisions_held_npa=22.0, total_assets=6000.0, interest_earning_assets=5000.0)
+    assert fr.bank_ratios(dict(base, net_advances=900.0))["net_npa_pct"] == pytest.approx(8 / 900 * 100)
+    assert fr.bank_ratios({k: v for k, v in base.items() if k != "provisions_held_npa"})["net_npa_pct"] is None
+    assert fr.bank_ratios(dict(base, interest_earning_assets=0.0))["net_interest_margin"] is None
+    assert fr.bank_ratios({k: v for k, v in base.items() if k != "interest_earning_assets"})["net_interest_margin"] == pytest.approx(400 / 6000 * 100)
+
+
+def test_quality_composite_counts_requested_columns_not_present_ones():
+    """Asking for four columns when only one exists in the table gives NaN, not a one-column average."""
+    p = pd.DataFrame({"a": [100.0, 50.0]})
+    assert fr.quality_composite(p, ["a", "b", "c", "d"]).isna().all()
+    assert fr.quality_composite(p, ["a"]).tolist() == [100.0, 50.0]

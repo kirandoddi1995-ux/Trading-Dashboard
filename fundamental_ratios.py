@@ -161,7 +161,7 @@ def compute_ratios(cur: Mapping, prev: Mapping | None = None, *, price: float | 
 
 
 def bank_ratios(cur: Mapping, prev: Mapping | None = None, *, price: float | None = None, shares: float | None = None) -> dict[str, float | None]:
-    """Banks and lenders. Lines (INR crore): interest_earned, interest_expended, other_income, fee_income, opex, provisions, net_profit, gross_advances, gnpa, nnpa,
+    """Banks and lenders. Lines (INR crore): interest_earned, interest_expended, other_income, fee_income, opex, provisions, net_profit, gross_advances, net_advances (else gross less provisions_held_npa), gnpa, nnpa,
     deposits, casa_deposits, total_assets, equity, interest_earning_assets, provisions_held_npa; reported ratios `capital_adequacy`, `cet1` (percent) pass through."""
     shares = _num(shares) if shares is not None else _get(cur, "shares_outstanding")
     cap = None if _num(price) is None or shares is None else _num(price) * shares / 1e7
@@ -169,10 +169,15 @@ def bank_ratios(cur: Mapping, prev: Mapping | None = None, *, price: float | Non
     income = None if nii is None or _get(cur, "other_income") is None else nii + _get(cur, "other_income")
     avg_assets, avg_equity = _avg(_get(cur, "total_assets"), _get(prev, "total_assets")), _avg(_get(cur, "equity"), _get(prev, "equity"))
     eps = _div(None if _get(cur, "net_profit") is None else _get(cur, "net_profit") * 1e7, shares)
+    avg_earning = _avg(_get(cur, "interest_earning_assets"), _get(prev, "interest_earning_assets"))
+    earning_base = _get(cur, "total_assets") if avg_earning is None else avg_earning   # a reported zero balance stays zero (undefined ratio), it is not "missing"
+    net_adv = _get(cur, "net_advances")
+    if net_adv is None and _get(cur, "gross_advances") is not None and _get(cur, "provisions_held_npa") is not None:
+        net_adv = _get(cur, "gross_advances") - _get(cur, "provisions_held_npa")
     return {
-        "net_interest_margin": _pct(nii, _avg(_get(cur, "interest_earning_assets"), _get(prev, "interest_earning_assets")) or _get(cur, "total_assets"), positive_bottom=True),
+        "net_interest_margin": _pct(nii, earning_base, positive_bottom=True),
         "cost_to_income": _pct(_get(cur, "opex"), income, positive_bottom=True), "gross_npa_pct": _pct(_get(cur, "gnpa"), _get(cur, "gross_advances"), positive_bottom=True),
-        "net_npa_pct": _pct(_get(cur, "nnpa"), _get(cur, "gross_advances"), positive_bottom=True), "casa_ratio": _pct(_get(cur, "casa_deposits"), _get(cur, "deposits"), positive_bottom=True),
+        "net_npa_pct": _pct(_get(cur, "nnpa"), net_adv, positive_bottom=True), "casa_ratio": _pct(_get(cur, "casa_deposits"), _get(cur, "deposits"), positive_bottom=True),
         "credit_deposit_ratio": _pct(_get(cur, "gross_advances"), _get(cur, "deposits"), positive_bottom=True), "provision_coverage": _pct(_get(cur, "provisions_held_npa"), _get(cur, "gnpa"), positive_bottom=True),
         "credit_cost": _pct(_get(cur, "provisions"), _avg(_get(cur, "gross_advances"), _get(prev, "gross_advances")), positive_bottom=True),
         "bank_roa": _pct(_get(cur, "net_profit"), avg_assets, positive_bottom=True), "bank_roe": _pct(_get(cur, "net_profit"), avg_equity, positive_bottom=True),
@@ -216,6 +221,6 @@ def peer_percentiles(table: pd.DataFrame, groups: Mapping[str, str | None], rati
 
 
 def quality_composite(percentiles: pd.DataFrame, columns: Sequence[str]) -> pd.Series:
-    """Equal-weight mean of the chosen peer-percentile columns (NaN when fewer than half are present). A descriptive summary, not a prediction."""
+    """Equal-weight mean of the chosen peer-percentile columns (NaN when fewer than half of the REQUESTED columns have a value). A descriptive summary, not a prediction."""
     block = percentiles[[c for c in columns if c in percentiles.columns]]
-    return block.mean(axis=1).where(block.notna().sum(axis=1) * 2 >= max(len(block.columns), 1))
+    return block.mean(axis=1).where(block.notna().sum(axis=1) * 2 >= max(len(list(columns)), 1))
