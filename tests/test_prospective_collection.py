@@ -344,7 +344,7 @@ def test_order_book_quality_rejects_crossed_depth_before_storage():
     assert result.pop("seconds") >= 0
     assert result == {
         "stored": 1, "rejected": 1, "missing_depth": 0,
-        "derived_stored": 2, "derived_rejected": 0, "not_attempted": 0,
+        "derived_stored": 2, "derived_rejected": 0, "not_attempted": 0, "store_failed": 0,
         "consumed_by_scoring": False,
     }
     assert len(repo.features) == 3

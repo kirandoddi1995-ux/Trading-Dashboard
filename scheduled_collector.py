@@ -420,7 +420,7 @@ def _scheduled_stage1(repo, client, token: str, run_id: str, *, now=None, lease=
         # quotes are keyed by instrument key; `selected` holds trading symbols (looking them up directly found no depth for 3 months)
         shadow = store_order_books(ProspectiveFeatureWriter(repo), fresh_quotes,
                                    [instrument_dict[ticker] for ticker in selected if instrument_dict.get(ticker)])
-        shadow["status"] = "PARTIAL" if shadow.get("not_attempted") else "SUCCESS"   # a budget stop is not a clean run
+        shadow["status"] = "PARTIAL" if shadow.get("not_attempted") or shadow.get("store_failed") else "SUCCESS"   # a budget stop or a lost connection is not a clean run
     except LicenseAcknowledgementRequired as exc:
         repo.record_quality_event(
             "prospective_features", "WARNING", "LICENSE_ACK_REQUIRED", str(exc),

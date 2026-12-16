@@ -176,7 +176,33 @@ def test_a_lost_connection_costs_one_instrument_and_diagnostic_writes_survive_it
     book = {"buy": [{"price": 99.0, "quantity": 5}], "sell": [{"price": 101.0, "quantity": 5}]}
     quote = {"market_depth": book, "timestamp": "2026-12-16T05:00:00+00:00", "last_price": 100.0}
     result = pc.store_order_books(Writer(), {"A": quote, "B": quote, "C": {}}, ["A", "B", "C"])
-    assert (result["stored"], result["rejected"], result["missing_depth"]) == (1, 1, 1) and calls[0] == "A" and "A" not in calls[1:]
+    assert (result["stored"], result["rejected"], result["missing_depth"], result["store_failed"]) == (1, 1, 1, 1) and calls[0] == "A" and "A" not in calls[1:]
     ticks = itertools.chain([0], itertools.repeat(1000))
     result = pc.store_order_books(Writer(), {"B": quote}, ["B", "B"], budget_seconds=500, clock=lambda: next(ticks))
     assert result["not_attempted"] >= 1
+
+
+def test_derivation_failure_with_a_dead_diagnostic_sink_keeps_the_committed_snapshot_counted(monkeypatch):
+    """The raw snapshot committed, derivation raised, and the DEPTH_DERIVATION_FAILED write also fails: counts stay (stored=1, derived_rejected=2, no store_failed)."""
+    def down(*args):
+        """Quality-event sink that is down."""
+        raise pr.RepositoryUnavailable("PostgreSQL connection failed [x]")
+
+    def broken(*args, **kwargs):
+        """Derived-feature publication that loses its connection."""
+        raise pr.RepositoryUnavailable("PostgreSQL connection failed [x]")
+
+    class Writer:
+        """Writer double that stores the raw snapshot."""
+
+        repository = SimpleNamespace(record_quality_event=down)
+
+        def record(self, **kwargs):
+            """Store."""
+            return {"stored": True}
+
+    monkeypatch.setattr(pc, "publish_research_features", broken)
+    book = {"buy": [{"price": 99.0, "quantity": 5}], "sell": [{"price": 101.0, "quantity": 5}]}
+    quote = {"market_depth": book, "timestamp": "2026-12-16T05:00:00+00:00", "last_price": 100.0}
+    result = pc.store_order_books(Writer(), {"A": quote}, ["A"])
+    assert (result["stored"], result["derived_rejected"], result["store_failed"], result["rejected"]) == (1, 2, 0, 0)
