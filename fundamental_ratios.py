@@ -85,22 +85,24 @@ def dupont(cur: Mapping, prev: Mapping | None = None) -> dict[str, float | None]
     return {"dupont_net_margin": margin, "dupont_asset_turnover": turnover, "equity_multiplier": multiplier, "roe": product}
 
 
-def piotroski(cur: Mapping, prev: Mapping) -> int | None:
-    """Piotroski F-score (0-9). None when any needed input is missing."""
-    need = ("net_profit", "total_assets", "cfo", "total_debt", "current_assets", "current_liabilities", "revenue", "shares_outstanding", "gross_profit")
-    if any(_get(cur, k) is None or _get(prev, k) is None for k in need):
+def piotroski(cur: Mapping, prev: Mapping, prev2: Mapping) -> int | None:
+    """Piotroski F-score (0-9) as published: ROA and asset turnover use BEGINNING-of-year assets (so the prior year's ratios need the year before it, `prev2`), leverage is long-term debt
+    (`long_term_debt`, current portion included) over average assets. Needs cur: net_profit, cfo, long_term_debt, total_assets, current_assets, current_liabilities, revenue, gross_profit,
+    shares_outstanding; prev: the same without cfo; prev2: total_assets. None when any is missing."""
+    need = ("net_profit", "long_term_debt", "total_assets", "current_assets", "current_liabilities", "revenue", "gross_profit", "shares_outstanding")
+    if any(_get(cur, k) is None for k in need + ("cfo",)) or any(_get(prev, k) is None for k in need) or _get(prev2, "total_assets") is None:
         return None
-    roa = lambda r: _div(_get(r, "net_profit"), _get(r, "total_assets"), positive_bottom=True)   # noqa: E731
-    lev = lambda r: _div(_get(r, "total_debt"), _get(r, "total_assets"), positive_bottom=True)   # noqa: E731
+    roa = lambda r, opening: _div(_get(r, "net_profit"), _get(opening, "total_assets"), positive_bottom=True)   # noqa: E731
+    lev = lambda r, opening: _div(_get(r, "long_term_debt"), _avg(_get(r, "total_assets"), _get(opening, "total_assets")), positive_bottom=True)   # noqa: E731
     cr = lambda r: _div(_get(r, "current_assets"), _get(r, "current_liabilities"), positive_bottom=True)   # noqa: E731
     gm = lambda r: _div(_get(r, "gross_profit"), _get(r, "revenue"), positive_bottom=True)   # noqa: E731
-    at = lambda r: _div(_get(r, "revenue"), _get(r, "total_assets"), positive_bottom=True)   # noqa: E731
-    parts = [roa(cur), _div(_get(cur, "cfo"), _get(cur, "total_assets"), positive_bottom=True), roa(prev), lev(cur), lev(prev), cr(cur), cr(prev), gm(cur), gm(prev), at(cur), at(prev)]
+    at = lambda r, opening: _div(_get(r, "revenue"), _get(opening, "total_assets"), positive_bottom=True)   # noqa: E731
+    parts = [roa(cur, prev), roa(prev, prev2), lev(cur, prev), lev(prev, prev2), cr(cur), cr(prev), gm(cur), gm(prev), at(cur, prev), at(prev, prev2)]
     if any(p is None for p in parts):
         return None
-    score = int(parts[0] > 0) + int(parts[1] > 0) + int(parts[0] > parts[2]) + int(_get(cur, "cfo") > _get(cur, "net_profit"))
-    score += int(parts[3] < parts[4]) + int(parts[5] > parts[6]) + int(_get(cur, "shares_outstanding") <= _get(prev, "shares_outstanding"))
-    return score + int(parts[7] > parts[8]) + int(parts[9] > parts[10])
+    score = int(parts[0] > 0) + int(_get(cur, "cfo") > 0) + int(parts[0] > parts[1]) + int(_get(cur, "cfo") > _get(cur, "net_profit"))
+    score += int(parts[2] < parts[3]) + int(parts[4] > parts[5]) + int(_get(cur, "shares_outstanding") <= _get(prev, "shares_outstanding"))
+    return score + int(parts[6] > parts[7]) + int(parts[8] > parts[9])
 
 
 def altman_z(cur: Mapping, price: float | None = None, shares: float | None = None) -> float | None:
@@ -115,10 +117,10 @@ def altman_z(cur: Mapping, price: float | None = None, shares: float | None = No
     return 1.2 * parts[0] + 1.4 * parts[1] + 3.3 * parts[2] + 0.6 * parts[3] + 1.0 * parts[4]
 
 
-def compute_ratios(cur: Mapping, prev: Mapping | None = None, *, price: float | None = None, shares: float | None = None) -> dict[str, float | None]:
+def compute_ratios(cur: Mapping, prev: Mapping | None = None, prev2: Mapping | None = None, *, price: float | None = None, shares: float | None = None) -> dict[str, float | None]:
     """All non-bank ratios for one fiscal year. `cur`/`prev` hold INR-crore lines: revenue, gross_profit, ebitda, ebit, depreciation, interest_expense,
     pbt, net_profit, total_assets, total_liabilities, current_assets, current_liabilities, inventory, receivables, payables, cash, total_debt, equity,
-    retained_earnings, cfo, capex, dividends_paid, shares_outstanding (units). `price` is rupees per share; `shares` units (defaults to cur.shares_outstanding)."""
+    retained_earnings, cfo, capex, dividends_paid, long_term_debt, shares_outstanding (units). `prev2` (the year before `prev`) is only for the Piotroski score. `price` is rupees per share; `shares` units (defaults to cur.shares_outstanding)."""
     shares = _num(shares) if shares is not None else _get(cur, "shares_outstanding")
     cap = None if _num(price) is None or shares is None else _num(price) * shares / 1e7   # crore
     equity, debt, cash = _get(cur, "equity"), _get(cur, "total_debt"), _get(cur, "cash")
@@ -127,7 +129,9 @@ def compute_ratios(cur: Mapping, prev: Mapping | None = None, *, price: float | 
     avg_equity, avg_assets = _avg(equity, _get(prev, "equity")), _avg(_get(cur, "total_assets"), _get(prev, "total_assets"))
     capital_employed = None if _get(cur, "total_assets") is None or _get(cur, "current_liabilities") is None else _get(cur, "total_assets") - _get(cur, "current_liabilities")
     tax_rate = _div(None if _get(cur, "pbt") is None or _get(cur, "net_profit") is None else _get(cur, "pbt") - _get(cur, "net_profit"), _get(cur, "pbt"), positive_bottom=True)
-    nopat = None if tax_rate is None or _get(cur, "ebit") is None else _get(cur, "ebit") * (1.0 - min(max(tax_rate, 0.0), 0.5))
+    if tax_rate is not None and not 0.0 <= tax_rate <= 1.0:
+        tax_rate = None   # a negative or >100% derived rate (credits, one-offs) is not a usable tax basis: ROIC is undefined rather than guessed
+    nopat = None if tax_rate is None or _get(cur, "ebit") is None else _get(cur, "ebit") * (1.0 - tax_rate)
     invested = None if equity is None or debt is None or cash is None else equity + debt - cash
     cfo, capex = _get(cur, "cfo"), _get(cur, "capex")
     fcf = None if cfo is None or capex is None else cfo - abs(capex)
@@ -154,7 +158,7 @@ def compute_ratios(cur: Mapping, prev: Mapping | None = None, *, price: float | 
         "peg": None if pe is None or profit_growth is None or profit_growth <= 0.0 else pe / profit_growth,
         "accruals_ratio": _div(None if profit is None or cfo is None else profit - cfo, avg_assets, positive_bottom=True),
         "dso_days": dso, "dio_days": dio, "dpo_days": dpo, "ccc_days": None if None in (dso, dio, dpo) else dso + dio - dpo,
-        "altman_z": altman_z(cur, price, shares), "piotroski_f": piotroski(cur, prev) if prev else None,
+        "altman_z": altman_z(cur, price, shares), "piotroski_f": piotroski(cur, prev, prev2) if prev and prev2 else None,
     }
     out.update({k: v for k, v in dupont(cur, prev).items() if k != "roe"})
     return {k: (None if v is None else float(v)) for k, v in out.items()}

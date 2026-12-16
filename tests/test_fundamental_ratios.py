@@ -7,8 +7,8 @@ import fundamental_ratios as fr
 
 CUR = dict(revenue=1000.0, gross_profit=400.0, ebitda=200.0, ebit=150.0, interest_expense=30.0, pbt=120.0, net_profit=90.0, total_assets=1000.0,
            total_liabilities=500.0, current_assets=400.0, current_liabilities=200.0, inventory=100.0, receivables=150.0, payables=80.0, cash=50.0,
-           total_debt=250.0, equity=500.0, retained_earnings=300.0, cfo=130.0, capex=-60.0, dividends_paid=-18.0, shares_outstanding=1e8)
-PREV = dict(revenue=900.0, gross_profit=330.0, net_profit=70.0, total_assets=900.0, current_assets=350.0, current_liabilities=200.0, total_debt=300.0,
+           total_debt=250.0, long_term_debt=150.0, equity=500.0, retained_earnings=300.0, cfo=130.0, capex=-60.0, dividends_paid=-18.0, shares_outstanding=1e8)
+PREV = dict(revenue=900.0, gross_profit=330.0, net_profit=70.0, total_assets=900.0, current_assets=350.0, current_liabilities=200.0, total_debt=300.0, long_term_debt=200.0,
             equity=440.0, cfo=100.0, shares_outstanding=1e8)
 
 
@@ -24,7 +24,8 @@ def test_core_ratios_match_a_hand_worked_company():
     for name, value in expected.items():
         assert r[name] == pytest.approx(value, rel=1e-9), name
     assert r["ccc_days"] == pytest.approx(54.75 + 100 * 365 / 600 - 80 * 365 / 600)
-    assert r["piotroski_f"] is not None
+    assert r["piotroski_f"] is None   # needs the year before prev
+    assert isinstance(fr.compute_ratios(CUR, PREV, dict(total_assets=900.0), price=180.0)["piotroski_f"], float)
 
 
 def test_undefined_ratios_are_none_not_numbers():
@@ -50,12 +51,21 @@ def test_dupont_multiplies_back_to_roe():
 
 
 def test_piotroski_perfect_and_deteriorating_company():
-    """A company that improves on all nine tests scores 9; the reverse move with falling cash flow scores 2; a missing input gives None."""
+    """A company that improves on all nine tests scores 9; the reverse move with zero cash flow scores 2; prior-year CFO is not needed, current-year CFO and the year-before assets are."""
     good_prev = dict(PREV, net_profit=50.0, gross_profit=330.0, revenue=900.0, total_assets=1000.0, equity=440.0)
-    assert fr.piotroski(CUR, good_prev) == 9
-    bad_cur = dict(good_prev, cfo=0.0)   # zero operating cash flow is not positive
-    assert fr.piotroski(bad_cur, CUR) == 2
-    assert fr.piotroski(CUR, {k: v for k, v in good_prev.items() if k != "cfo"}) is None
+    year_before = dict(total_assets=1000.0)
+    assert fr.piotroski(CUR, good_prev, year_before) == 9
+    assert fr.piotroski(bad_cur := dict(good_prev, cfo=0.0), CUR, year_before) == 2 and bad_cur["cfo"] == 0.0
+    assert fr.piotroski(CUR, {k: v for k, v in good_prev.items() if k != "cfo"}, year_before) == 9
+    assert fr.piotroski({k: v for k, v in CUR.items() if k != "cfo"}, good_prev, year_before) is None
+    assert fr.piotroski(CUR, good_prev, {}) is None
+
+
+def test_piotroski_uses_opening_assets_and_long_term_debt():
+    """ROA compares profit to BEGINNING assets (a smaller year-before base lifts last year's ROA past this year's); leverage is long-term debt, so shifting debt from short to long term is not an improvement."""
+    good_prev = dict(PREV, net_profit=50.0, gross_profit=330.0, revenue=900.0, total_assets=1000.0, equity=440.0)
+    assert fr.piotroski(CUR, good_prev, dict(total_assets=100.0)) == 7   # ROA 9% vs 50%, and turnover 1.0 vs 9.0, both lost
+    assert fr.piotroski(CUR, dict(good_prev, long_term_debt=100.0, total_debt=900.0), dict(total_assets=1000.0)) == 8   # total debt fell a lot, long-term debt rose
 
 
 def test_bank_ratios_match_hand_figures():
@@ -113,3 +123,10 @@ def test_quality_composite_counts_requested_columns_not_present_ones():
     p = pd.DataFrame({"a": [100.0, 50.0]})
     assert fr.quality_composite(p, ["a", "b", "c", "d"]).isna().all()
     assert fr.quality_composite(p, ["a"]).tolist() == [100.0, 50.0]
+
+
+def test_roic_keeps_a_high_tax_rate_and_rejects_an_unusable_one():
+    """A 60% derived tax rate is used as is; a negative derived rate makes ROIC undefined instead of being clipped."""
+    base = dict(ebit=150.0, pbt=100.0, net_profit=40.0, equity=500.0, total_debt=250.0, cash=50.0)
+    assert fr.compute_ratios(base)["roic"] == pytest.approx(60 / 700 * 100)
+    assert fr.compute_ratios(dict(base, net_profit=130.0))["roic"] is None
