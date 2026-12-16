@@ -370,3 +370,11 @@ def test_oi_buildup_refuses_incomplete_nearest_expiry_totals_and_never_falls_bac
     rows[1]["previous_open_interest"] = 100
     complete = oi_buildup_features(pd.DataFrame(rows), as_of=now, underlying_return=0.01)
     assert complete["values"]["oi_buildup_state"] == 3.0 and complete["diagnostics"]["rows"] == 2
+
+
+def test_registered_eligibility_text_matches_the_collector_rules():
+    """The versioned definitions must say what the collector actually admits: local ATM validity for ATM IV, no quote validity for OI."""
+    from research_features import RESEARCH_FEATURE_DEFINITIONS
+    text = {item.name: item.availability_rule for item in RESEARCH_FEATURE_DEFINITIONS}
+    assert "local ATM validity" in text["atm_iv_expected_move_pct"]
+    assert "no IV or quote validity" in text["oi_buildup_state"]
