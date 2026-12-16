@@ -527,10 +527,18 @@ def store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Map
         return _store_order_books(writer, quotes, keys, budget_seconds=budget_seconds, clock=clock)
 
 
+def _best_effort_event(writer, severity: str, code: str, message: str, details: dict) -> None:
+    """Record an order-book quality event; a lost connection here must not discard the stage's counts (they are returned and stored by the caller)."""
+    try:
+        writer.repository.record_quality_event("prospective_order_book", severity, code, message, details)
+    except TRANSIENT_DB_ERRORS:
+        pass
+
+
 def _store_one_order_book(writer, key: str, quote) -> tuple[int, int, int, int, int]:
     """Validate and store one instrument's D5 book. Returns (stored, rejected, missing, derived_stored, derived_rejected).
 
-    Every write is idempotent (feature ids are content hashes, ledger events carry idempotency keys), so the caller may safely run it again.
+    A transient database error propagates to the caller, which skips this instrument rather than replaying it.
     """
     stored = rejected = missing = derived_stored = derived_rejected = 0
     quote = dict(quote or {})
@@ -608,11 +616,9 @@ def _store_one_order_book(writer, key: str, quote) -> tuple[int, int, int, int, 
             derived_rejected += int(published["rejected"])
         except Exception as exc:
             derived_rejected += 2
-            writer.repository.record_quality_event(
-                "prospective_order_book", "ERROR", "DEPTH_DERIVATION_FAILED",
-                "Raw D5 snapshot stored but research-only derivation failed",
-                {"instrument_key": key, "error_kind": type(exc).__name__},
-            )
+            _best_effort_event(writer, "ERROR", "DEPTH_DERIVATION_FAILED",
+                               "Raw D5 snapshot stored but research-only derivation failed",
+                               {"instrument_key": key, "error_kind": type(exc).__name__})
     return stored, rejected, missing, derived_stored, derived_rejected
 
 
@@ -622,37 +628,33 @@ def _store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Ma
     """Store raw D5 depth and derived imbalance / microprice for each INSTRUMENT KEY (not trading symbol) found in `quotes`.
     Empty padding levels are ignored for validation and features; the raw snapshot is stored as received. Missing, malformed,
     crossed, one-sided or unstamped books are counted and written as quality events, never stored half-valid."""
-    stored = rejected = missing = derived_stored = derived_rejected = not_attempted = 0
+    stored = rejected = missing = derived_stored = derived_rejected = not_attempted = store_failed = 0
     started, keys = clock(), list(keys)
     for position, key in enumerate(keys):
         if clock() - started > budget_seconds:
             not_attempted = len(keys) - position
-            writer.repository.record_quality_event(
-                "prospective_order_book", "WARNING", "ORDER_BOOK_BUDGET_EXHAUSTED",
-                f"Order-book storage stopped after {budget_seconds:.0f}s; {not_attempted} shortlisted symbols not stored",
-                {"not_attempted": not_attempted},
-            )
+            _best_effort_event(writer, "WARNING", "ORDER_BOOK_BUDGET_EXHAUSTED",
+                               f"Order-book storage stopped after {budget_seconds:.0f}s; {not_attempted} shortlisted symbols not stored",
+                               {"not_attempted": not_attempted})
             break
         quote = quotes.get(key)
         try:
             counts = _store_one_order_book(writer, key, quote)
-        except TRANSIENT_DB_ERRORS:   # the shared connection may have died between instruments: one fresh attempt, then fail loudly
-            counts = _store_one_order_book(writer, key, quote)
+        except TRANSIENT_DB_ERRORS:   # a lost connection costs this instrument only (no replay: no duplicate rows, no write after a lost lease); the next call reopens
+            counts = (0, 1, 0, 0, 0)
+            store_failed += 1
+            _best_effort_event(writer, "ERROR", "DEPTH_STORE_FAILED", "Database connection failed while storing one D5 snapshot; the instrument was not counted as stored", {"instrument_key": key})
         stored += counts[0]
         rejected += counts[1]
         missing += counts[2]
         derived_stored += counts[3]
         derived_rejected += counts[4]
     if missing:
-        writer.repository.record_quality_event(
-            "prospective_order_book", "WARNING", "DEPTH_MISSING",
-            f"{missing} shortlisted quote snapshots had no D5 depth",
-            {"missing": missing},
-        )
+        _best_effort_event(writer, "WARNING", "DEPTH_MISSING", f"{missing} shortlisted quote snapshots had no D5 depth", {"missing": missing})
     return {
         "stored": stored, "rejected": rejected, "missing_depth": missing,
         "derived_stored": derived_stored, "derived_rejected": derived_rejected,
-        "not_attempted": not_attempted, "seconds": round(clock() - started, 1), "consumed_by_scoring": False,
+        "not_attempted": not_attempted, "store_failed": store_failed, "seconds": round(clock() - started, 1), "consumed_by_scoring": False,
     }
 
 

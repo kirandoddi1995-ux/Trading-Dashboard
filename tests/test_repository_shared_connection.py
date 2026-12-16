@@ -1,3 +1,4 @@
+import itertools
 import sys
 import threading
 from contextlib import contextmanager
@@ -152,17 +153,21 @@ def test_a_failed_rollback_drops_the_connection_so_the_next_call_reopens(repo):
         assert len(repo.made) == 2 and not repo.made[1].closed
 
 
-def test_one_instrument_is_retried_once_after_a_transient_database_error():
-    """A connection lost between instruments costs one retry of that instrument, not the rest of the shortlist; a second failure propagates."""
+def test_a_lost_connection_costs_one_instrument_and_diagnostic_writes_survive_it():
+    """A transient error skips that instrument (counted rejected, no replay); the rest are stored; budget and missing-depth events never raise on a dead handle."""
     calls = []
+
+    def event(*args):
+        """Quality-event sink that is also down."""
+        raise pr.RepositoryUnavailable("PostgreSQL connection failed [x]")
 
     class Writer:
         """Writer double whose first record() call raises a transient error."""
 
-        repository = SimpleNamespace(record_quality_event=lambda *args: None)
+        repository = SimpleNamespace(record_quality_event=event)
 
         def record(self, **kwargs):
-            """Fail once, then store."""
+            """Fail on the first call, then store."""
             calls.append(kwargs["instrument_key"])
             if len(calls) == 1:
                 raise pr.RepositoryUnavailable("PostgreSQL connection failed [x]")
@@ -170,15 +175,34 @@ def test_one_instrument_is_retried_once_after_a_transient_database_error():
 
     book = {"buy": [{"price": 99.0, "quantity": 5}], "sell": [{"price": 101.0, "quantity": 5}]}
     quote = {"market_depth": book, "timestamp": "2026-12-16T05:00:00+00:00", "last_price": 100.0}
-    result = pc.store_order_books(Writer(), {"A": quote, "B": quote}, ["A", "B"])
-    assert result["stored"] == 2 and calls[:2] == ["A", "A"]
+    result = pc.store_order_books(Writer(), {"A": quote, "B": quote, "C": {}}, ["A", "B", "C"])
+    assert (result["stored"], result["rejected"], result["missing_depth"], result["store_failed"]) == (1, 1, 1, 1) and calls[0] == "A" and "A" not in calls[1:]
+    ticks = itertools.chain([0], itertools.repeat(1000))
+    result = pc.store_order_books(Writer(), {"B": quote}, ["B", "B"], budget_seconds=500, clock=lambda: next(ticks))
+    assert result["not_attempted"] >= 1
 
-    class Down(Writer):
-        """Writer double that always fails."""
+
+def test_derivation_failure_with_a_dead_diagnostic_sink_keeps_the_committed_snapshot_counted(monkeypatch):
+    """The raw snapshot committed, derivation raised, and the DEPTH_DERIVATION_FAILED write also fails: counts stay (stored=1, derived_rejected=2, no store_failed)."""
+    def down(*args):
+        """Quality-event sink that is down."""
+        raise pr.RepositoryUnavailable("PostgreSQL connection failed [x]")
+
+    def broken(*args, **kwargs):
+        """Derived-feature publication that loses its connection."""
+        raise pr.RepositoryUnavailable("PostgreSQL connection failed [x]")
+
+    class Writer:
+        """Writer double that stores the raw snapshot."""
+
+        repository = SimpleNamespace(record_quality_event=down)
 
         def record(self, **kwargs):
-            """Always fail."""
-            raise pr.RepositoryUnavailable("PostgreSQL connection failed [x]")
+            """Store."""
+            return {"stored": True}
 
-    with pytest.raises(pr.RepositoryUnavailable):
-        pc.store_order_books(Down(), {"A": quote}, ["A"])
+    monkeypatch.setattr(pc, "publish_research_features", broken)
+    book = {"buy": [{"price": 99.0, "quantity": 5}], "sell": [{"price": 101.0, "quantity": 5}]}
+    quote = {"market_depth": book, "timestamp": "2026-12-16T05:00:00+00:00", "last_price": 100.0}
+    result = pc.store_order_books(Writer(), {"A": quote}, ["A"])
+    assert (result["stored"], result["derived_rejected"], result["store_failed"], result["rejected"]) == (1, 2, 0, 0)
