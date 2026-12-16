@@ -22,6 +22,7 @@ import requests
 
 from decision_evidence import FeatureDefinition, FeatureQualityMonitor, FeatureRegistry
 from observability import get_registry
+from production_repository import TRANSIENT_DB_ERRORS
 from research_features import order_book_features, publish_research_features
 
 
@@ -512,7 +513,7 @@ def _live_levels(levels) -> list:
     return out
 
 
-ORDER_BOOK_BUDGET_SECONDS = 900   # scan ~6 min + this stays well inside the 45-minute job limit; unfinished symbols are counted, not hung on
+ORDER_BOOK_BUDGET_SECONDS = 600   # a scan must finish well inside the 45-minute job limit; unfinished symbols are counted, not hung on
 
 
 def store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Mapping],
@@ -524,6 +525,95 @@ def store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Map
     share = getattr(writer.repository, "shared_connection", None)
     with (share() if share else nullcontext()):
         return _store_order_books(writer, quotes, keys, budget_seconds=budget_seconds, clock=clock)
+
+
+def _store_one_order_book(writer, key: str, quote) -> tuple[int, int, int, int, int]:
+    """Validate and store one instrument's D5 book. Returns (stored, rejected, missing, derived_stored, derived_rejected).
+
+    Every write is idempotent (feature ids are content hashes, ledger events carry idempotency keys), so the caller may safely run it again.
+    """
+    stored = rejected = missing = derived_stored = derived_rejected = 0
+    quote = dict(quote or {})
+    depth = quote.get("market_depth") or quote.get("depth")
+    if not isinstance(depth, Mapping):
+        missing += 1
+        return stored, rejected, missing, derived_stored, derived_rejected
+    buys = _live_levels(depth.get("buy") or depth.get("bids"))
+    sells = _live_levels(depth.get("sell") or depth.get("asks"))
+    if (depth.get("buy") or depth.get("bids") or depth.get("sell") or depth.get("asks")) and not (buys and sells):
+        rejected += 1   # Upstox pads absent levels with price 0, quantity 0: a side with none left has no market on it
+        writer.repository.record_quality_event(
+            "prospective_order_book", "WARNING", "DEPTH_ONE_SIDED",
+            "Skipped a D5 snapshot with no live orders on at least one side (for example at a circuit limit)",
+            {"instrument_key": key},
+        )
+        return stored, rejected, missing, derived_stored, derived_rejected
+    try:
+        bid = float((buys or [])[0]["price"])
+        ask = float((sells or [])[0]["price"])
+        quantities = [float(level.get("quantity", 0)) for level in list(buys) + list(sells)]
+        valid_book = bid > 0 and ask > 0 and bid <= ask and all(qty >= 0 for qty in quantities)
+        if valid_book and float(buys[0].get("quantity", 0)) + float(sells[0].get("quantity", 0)) <= 0:
+            rejected += 1   # best levels hold no quantity: nothing to derive from
+            writer.repository.record_quality_event(
+                "prospective_order_book", "WARNING", "DEPTH_ONE_SIDED",
+                "Skipped a D5 snapshot whose best bid and ask hold no quantity",
+                {"instrument_key": key},
+            )
+            return stored, rejected, missing, derived_stored, derived_rejected
+    except (TypeError, ValueError, IndexError, KeyError, AttributeError):
+        valid_book = False
+    if not valid_book:
+        rejected += 1
+        writer.repository.record_quality_event(
+            "prospective_order_book", "ERROR", "DEPTH_SCHEMA_OR_RANGE_INVALID",
+            "Rejected a malformed, crossed, or negative-quantity D5 snapshot",
+            {"instrument_key": key},
+        )
+        return stored, rejected, missing, derived_stored, derived_rejected
+    received = _aware(quote.get("_received_at") or dt.datetime.now(UTC))
+    try:
+        effective = _aware(quote["timestamp"])
+    except (KeyError, TypeError, ValueError):
+        rejected += 1
+        writer.repository.record_quality_event(
+            "prospective_order_book", "ERROR", "SNAPSHOT_TIMESTAMP_INVALID",
+            "Rejected D5 snapshot without a timezone-aware provider generation time",
+            {"instrument_key": key},
+        )
+        return stored, rejected, missing, derived_stored, derived_rejected
+    value = {
+        "depth": dict(depth),
+        "last_price": quote.get("last_price"),
+        "last_trade_time": quote.get("last_trade_time"),
+        "snapshot_semantics": "collector_receipt_time",
+    }
+    result = writer.record(
+        instrument_key=key, definition=ORDER_BOOK_D5, value=value,
+        effective_at=effective, available_at=received, observed_at=received,
+    )
+    stored += int(result["stored"])
+    rejected += int(not result["stored"])
+    if result["stored"]:
+        try:
+            derived = order_book_features(list(buys), list(sells))
+            published = publish_research_features(
+                writer, instrument_key=key,
+                values={name: derived[name] for name in (
+                    "order_book_imbalance_d5", "microprice_d5",
+                )},
+                effective_at=effective, available_at=received,
+            )
+            derived_stored += int(published["stored"])
+            derived_rejected += int(published["rejected"])
+        except Exception as exc:
+            derived_rejected += 2
+            writer.repository.record_quality_event(
+                "prospective_order_book", "ERROR", "DEPTH_DERIVATION_FAILED",
+                "Raw D5 snapshot stored but research-only derivation failed",
+                {"instrument_key": key, "error_kind": type(exc).__name__},
+            )
+    return stored, rejected, missing, derived_stored, derived_rejected
 
 
 def _store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Mapping],
@@ -543,86 +633,16 @@ def _store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Ma
                 {"not_attempted": not_attempted},
             )
             break
-        quote = dict(quotes.get(key) or {})
-        depth = quote.get("market_depth") or quote.get("depth")
-        if not isinstance(depth, Mapping):
-            missing += 1
-            continue
-        buys = _live_levels(depth.get("buy") or depth.get("bids"))
-        sells = _live_levels(depth.get("sell") or depth.get("asks"))
-        if (depth.get("buy") or depth.get("bids") or depth.get("sell") or depth.get("asks")) and not (buys and sells):
-            rejected += 1   # Upstox pads absent levels with price 0, quantity 0: a side with none left has no market on it
-            writer.repository.record_quality_event(
-                "prospective_order_book", "WARNING", "DEPTH_ONE_SIDED",
-                "Skipped a D5 snapshot with no live orders on at least one side (for example at a circuit limit)",
-                {"instrument_key": key},
-            )
-            continue
+        quote = quotes.get(key)
         try:
-            bid = float((buys or [])[0]["price"])
-            ask = float((sells or [])[0]["price"])
-            quantities = [float(level.get("quantity", 0)) for level in list(buys) + list(sells)]
-            valid_book = bid > 0 and ask > 0 and bid <= ask and all(qty >= 0 for qty in quantities)
-            if valid_book and float(buys[0].get("quantity", 0)) + float(sells[0].get("quantity", 0)) <= 0:
-                rejected += 1   # best levels hold no quantity: nothing to derive from
-                writer.repository.record_quality_event(
-                    "prospective_order_book", "WARNING", "DEPTH_ONE_SIDED",
-                    "Skipped a D5 snapshot whose best bid and ask hold no quantity",
-                    {"instrument_key": key},
-                )
-                continue
-        except (TypeError, ValueError, IndexError, KeyError, AttributeError):
-            valid_book = False
-        if not valid_book:
-            rejected += 1
-            writer.repository.record_quality_event(
-                "prospective_order_book", "ERROR", "DEPTH_SCHEMA_OR_RANGE_INVALID",
-                "Rejected a malformed, crossed, or negative-quantity D5 snapshot",
-                {"instrument_key": key},
-            )
-            continue
-        received = _aware(quote.get("_received_at") or dt.datetime.now(UTC))
-        try:
-            effective = _aware(quote["timestamp"])
-        except (KeyError, TypeError, ValueError):
-            rejected += 1
-            writer.repository.record_quality_event(
-                "prospective_order_book", "ERROR", "SNAPSHOT_TIMESTAMP_INVALID",
-                "Rejected D5 snapshot without a timezone-aware provider generation time",
-                {"instrument_key": key},
-            )
-            continue
-        value = {
-            "depth": dict(depth),
-            "last_price": quote.get("last_price"),
-            "last_trade_time": quote.get("last_trade_time"),
-            "snapshot_semantics": "collector_receipt_time",
-        }
-        result = writer.record(
-            instrument_key=key, definition=ORDER_BOOK_D5, value=value,
-            effective_at=effective, available_at=received, observed_at=received,
-        )
-        stored += int(result["stored"])
-        rejected += int(not result["stored"])
-        if result["stored"]:
-            try:
-                derived = order_book_features(list(buys), list(sells))
-                published = publish_research_features(
-                    writer, instrument_key=key,
-                    values={name: derived[name] for name in (
-                        "order_book_imbalance_d5", "microprice_d5",
-                    )},
-                    effective_at=effective, available_at=received,
-                )
-                derived_stored += int(published["stored"])
-                derived_rejected += int(published["rejected"])
-            except Exception as exc:
-                derived_rejected += 2
-                writer.repository.record_quality_event(
-                    "prospective_order_book", "ERROR", "DEPTH_DERIVATION_FAILED",
-                    "Raw D5 snapshot stored but research-only derivation failed",
-                    {"instrument_key": key, "error_kind": type(exc).__name__},
-                )
+            counts = _store_one_order_book(writer, key, quote)
+        except TRANSIENT_DB_ERRORS:   # the shared connection may have died between instruments: one fresh attempt, then fail loudly
+            counts = _store_one_order_book(writer, key, quote)
+        stored += counts[0]
+        rejected += counts[1]
+        missing += counts[2]
+        derived_stored += counts[3]
+        derived_rejected += counts[4]
     if missing:
         writer.repository.record_quality_event(
             "prospective_order_book", "WARNING", "DEPTH_MISSING",

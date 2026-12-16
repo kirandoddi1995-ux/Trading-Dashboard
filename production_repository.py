@@ -230,6 +230,9 @@ def _executemany(conn, statement: str, rows) -> None:
         cur.executemany(statement, rows)
 
 
+TRANSIENT_DB_ERRORS = (RepositoryUnavailable,) + ((psycopg.OperationalError, psycopg.InterfaceError) if psycopg else ())  # safe to retry idempotent writes
+
+
 class ProductionRepository:
     """Small DB-API repository with idempotent PostgreSQL upserts."""
 
@@ -258,7 +261,7 @@ class ProductionRepository:
                                  if self._evidence_signing_key else "unsigned")
         self._schema_ready = False
         self._lock = threading.Lock()
-        self._reuse = None  # {"owner": thread id, "conn": shared connection or None, "depth": open connect() calls} while shared_connection() is active
+        self._reuse = None  # {"owner": thread id, "conn": shared connection or None, "busy": a connect() call is open} while shared_connection() is active
         self._schema_mode = str(schema_mode).strip().casefold()
         if self._schema_mode not in {"migrate", "validate"}:
             raise ValueError("schema_mode must be 'migrate' or 'validate'")
@@ -295,16 +298,17 @@ class ProductionRepository:
 
     @contextmanager
     def shared_connection(self):
-        """Reuse one connection for every connect() call made by THIS thread inside the block (long runs of small writes).
+        """Reuse one connection for the connect() calls made by THIS thread inside the block (long runs of small writes).
 
-        The outermost connect() call still ends with a rollback of anything it did not commit, exactly what closing the connection did before
-        (a call nested inside another leaves the outer call's work alone); a broken connection is dropped and reopened by the next call.
+        Each call still ends with a rollback of anything it did not commit, exactly what closing the connection did before. A call made
+        while another is open on this thread (nested) gets its own private connection, as before, so it can neither roll back nor share
+        the outer call's work. A connection whose rollback fails or that is closed or broken is dropped and replaced by the next call.
         Other threads keep opening their own connections. Use only code that commits explicitly and sets no session-level locks or SET values.
         """
         if self._reuse is not None:
             yield
             return
-        state = self._reuse = {"owner": threading.get_ident(), "conn": None, "depth": 0}
+        state = self._reuse = {"owner": threading.get_ident(), "conn": None, "busy": False}
         try:
             yield
         finally:
@@ -316,33 +320,41 @@ class ProductionRepository:
     def connect(self):
         """Yield a connection: a fresh one closed on exit, or the thread's shared one inside shared_connection()."""
         state = self._reuse
-        if state is not None and state["owner"] == threading.get_ident():
+        if state is not None and state["owner"] == threading.get_ident() and not state["busy"]:
             if state["conn"] is None or state["conn"].closed:
                 state["conn"] = self._open_connection()
-            conn = state["conn"]
-            state["depth"] += 1
+            conn, state["busy"] = state["conn"], True
             try:
                 yield conn
             except BaseException:
-                try:
-                    conn.rollback()
-                except Exception:
-                    pass
-                if conn.closed or conn.broken:
-                    state["conn"] = None
-                    conn.close()
+                self._discard_if_unusable(state, conn)
                 raise
             else:
-                if state["depth"] == 1:
-                    conn.rollback()  # uncommitted work is discarded, as closing the connection did before; no round trip when idle
+                self._discard_if_unusable(state, conn)  # uncommitted work is discarded, as closing did before
             finally:
-                state["depth"] -= 1
+                state["busy"] = False
             return
         conn = self._open_connection()
         try:
             yield conn
         finally:
             conn.close()
+
+    @staticmethod
+    def _discard_if_unusable(state, conn) -> None:
+        """Roll the shared connection back (no round trip when idle); close and forget it if that fails or it is closed or broken."""
+        healthy = not (conn.closed or conn.broken)
+        if healthy:
+            try:
+                conn.rollback()
+            except Exception:
+                healthy = False
+        if not healthy or conn.closed or conn.broken:
+            state["conn"] = None
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     def _migrate_schema(self) -> None:
         if self._schema_ready:

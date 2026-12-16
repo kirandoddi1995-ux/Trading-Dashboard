@@ -17,11 +17,13 @@ class FakeConn:
 
     def __init__(self):
         """Start open and healthy."""
-        self.closed, self.broken, self.rollbacks = False, False, 0
+        self.closed, self.broken, self.rollbacks, self.fail_rollback = False, False, 0, False
 
     def rollback(self):
-        """Count a rollback."""
+        """Count a rollback; fail when told to (a broken but still open connection)."""
         self.rollbacks += 1
+        if self.fail_rollback:
+            raise OSError("connection lost")
 
     def close(self):
         """Mark closed."""
@@ -126,11 +128,57 @@ def test_constructor_falls_back_to_database_url_and_starts_unshared(monkeypatch)
         pr.ProductionRepository("postgresql://user@host/db", schema_mode="other")
 
 
-def test_a_nested_call_does_not_roll_back_the_outer_calls_work(repo):
-    """Only the outermost connect() rolls back on exit; an inner call leaves the outer transaction alone."""
+def test_a_nested_call_gets_its_own_connection_and_cannot_roll_back_the_outer_work(repo):
+    """A call made inside another on the same thread opens a private connection; an inner error leaves the outer connection untouched."""
     with repo.shared_connection():
         with repo.connect():
-            with repo.connect():
-                pass
-            assert repo.made[0].rollbacks == 0
+            with pytest.raises(ValueError):
+                with repo.connect():
+                    raise ValueError("inner")
+            assert len(repo.made) == 2 and repo.made[1].closed
+            assert repo.made[0].rollbacks == 0 and not repo.made[0].closed
         assert repo.made[0].rollbacks == 1
+
+
+def test_a_failed_rollback_drops_the_connection_so_the_next_call_reopens(repo):
+    """If rolling back fails on a still-open connection it is closed and forgotten; the next call gets a fresh one."""
+    with repo.shared_connection():
+        with pytest.raises(RuntimeError):
+            with repo.connect():
+                repo.made[0].fail_rollback = True
+                raise RuntimeError("statement failed")
+        assert repo.made[0].closed
+        use(repo, 1)
+        assert len(repo.made) == 2 and not repo.made[1].closed
+
+
+def test_one_instrument_is_retried_once_after_a_transient_database_error():
+    """A connection lost between instruments costs one retry of that instrument, not the rest of the shortlist; a second failure propagates."""
+    calls = []
+
+    class Writer:
+        """Writer double whose first record() call raises a transient error."""
+
+        repository = SimpleNamespace(record_quality_event=lambda *args: None)
+
+        def record(self, **kwargs):
+            """Fail once, then store."""
+            calls.append(kwargs["instrument_key"])
+            if len(calls) == 1:
+                raise pr.RepositoryUnavailable("PostgreSQL connection failed [x]")
+            return {"stored": True}
+
+    book = {"buy": [{"price": 99.0, "quantity": 5}], "sell": [{"price": 101.0, "quantity": 5}]}
+    quote = {"market_depth": book, "timestamp": "2026-12-16T05:00:00+00:00", "last_price": 100.0}
+    result = pc.store_order_books(Writer(), {"A": quote, "B": quote}, ["A", "B"])
+    assert result["stored"] == 2 and calls[:2] == ["A", "A"]
+
+    class Down(Writer):
+        """Writer double that always fails."""
+
+        def record(self, **kwargs):
+            """Always fail."""
+            raise pr.RepositoryUnavailable("PostgreSQL connection failed [x]")
+
+    with pytest.raises(pr.RepositoryUnavailable):
+        pc.store_order_books(Down(), {"A": quote}, ["A"])
