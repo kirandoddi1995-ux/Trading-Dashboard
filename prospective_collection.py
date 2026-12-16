@@ -512,7 +512,7 @@ def _live_levels(levels) -> list:
     return out
 
 
-ORDER_BOOK_BUDGET_SECONDS = 600   # a scan must finish well inside the 45-minute job limit; unfinished symbols are counted, not hung on
+ORDER_BOOK_BUDGET_SECONDS = 900   # scan ~6 min + this stays well inside the 45-minute job limit; unfinished symbols are counted, not hung on
 
 
 def store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Mapping],

@@ -258,7 +258,7 @@ class ProductionRepository:
                                  if self._evidence_signing_key else "unsigned")
         self._schema_ready = False
         self._lock = threading.Lock()
-        self._reuse = None  # {"owner": thread id, "conn": shared connection or None} while shared_connection() is active
+        self._reuse = None  # {"owner": thread id, "conn": shared connection or None, "depth": open connect() calls} while shared_connection() is active
         self._schema_mode = str(schema_mode).strip().casefold()
         if self._schema_mode not in {"migrate", "validate"}:
             raise ValueError("schema_mode must be 'migrate' or 'validate'")
@@ -297,13 +297,14 @@ class ProductionRepository:
     def shared_connection(self):
         """Reuse one connection for every connect() call made by THIS thread inside the block (long runs of small writes).
 
-        Each call still ends with a rollback of anything it did not commit, exactly what closing the connection did before; a broken
-        connection is dropped and reopened by the next call. Other threads keep opening their own connections. Nested use joins the outer block.
+        The outermost connect() call still ends with a rollback of anything it did not commit, exactly what closing the connection did before
+        (a call nested inside another leaves the outer call's work alone); a broken connection is dropped and reopened by the next call.
+        Other threads keep opening their own connections. Use only code that commits explicitly and sets no session-level locks or SET values.
         """
         if self._reuse is not None:
             yield
             return
-        state = self._reuse = {"owner": threading.get_ident(), "conn": None}
+        state = self._reuse = {"owner": threading.get_ident(), "conn": None, "depth": 0}
         try:
             yield
         finally:
@@ -319,6 +320,7 @@ class ProductionRepository:
             if state["conn"] is None or state["conn"].closed:
                 state["conn"] = self._open_connection()
             conn = state["conn"]
+            state["depth"] += 1
             try:
                 yield conn
             except BaseException:
@@ -331,7 +333,10 @@ class ProductionRepository:
                     conn.close()
                 raise
             else:
-                conn.rollback()  # uncommitted work is discarded, as closing the connection did before; no round trip when idle
+                if state["depth"] == 1:
+                    conn.rollback()  # uncommitted work is discarded, as closing the connection did before; no round trip when idle
+            finally:
+                state["depth"] -= 1
             return
         conn = self._open_connection()
         try:

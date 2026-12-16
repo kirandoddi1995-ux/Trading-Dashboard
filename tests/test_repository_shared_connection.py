@@ -124,3 +124,13 @@ def test_constructor_falls_back_to_database_url_and_starts_unshared(monkeypatch)
     assert repository.configured and repository._reuse is None
     with pytest.raises(ValueError):
         pr.ProductionRepository("postgresql://user@host/db", schema_mode="other")
+
+
+def test_a_nested_call_does_not_roll_back_the_outer_calls_work(repo):
+    """Only the outermost connect() rolls back on exit; an inner call leaves the outer transaction alone."""
+    with repo.shared_connection():
+        with repo.connect():
+            with repo.connect():
+                pass
+            assert repo.made[0].rollbacks == 0
+        assert repo.made[0].rollbacks == 1
