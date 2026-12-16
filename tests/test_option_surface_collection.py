@@ -114,16 +114,56 @@ def test_failures_are_named_quality_events_and_store_nothing():
     assert result["status"] == "FAILED" and codes(repo) == ["OPTION_PREVIOUS_CLOSE_FETCH_FAILED"]
 
 
-def test_an_unusable_surface_is_not_computed_and_a_malformed_chain_is_contained():
-    """Crossed quotes leave no valid row (NOT_COMPUTED); a chain row that breaks the surface builder is a named FAILED, not a crash."""
+def test_an_unusable_surface_is_partial_and_logs_reasons_and_a_malformed_chain_is_contained():
+    """Crossed quotes leave no ATM row, but OI needs no quotes: PARTIAL with the OI row stored and the failure reasons in the event; a chain row that breaks the builder is a named FAILED."""
     crossed = chain()
     for row in crossed:
         for leg in ("call_options", "put_options"):
             row[leg]["market_data"]["bid_price"], row[leg]["market_data"]["ask_price"] = 5.0, 1.0
     result, repo, _ = run(Provider(rows=crossed))
-    assert result["status"] == "NOT_COMPUTED" and codes(repo) == ["OPTION_FEATURES_UNAVAILABLE"] and not repo.features
+    assert result["status"] == "PARTIAL" and result["features"] == ["oi_buildup_state"] and codes(repo) == ["OPTION_FEATURES_PARTIAL"]
+    details = repo.quality_events[0][0][4]
+    assert details["rows"] == 10 and details["pricing_valid"] == 0 and details["reasons"]["Executable bid/ask is invalid"] == 10
     result, repo, _ = run(Provider(rows=[{"strike_price": 25000, "underlying_spot_price": SPOT, "call_options": 5}]))
     assert result["status"] == "FAILED" and codes(repo) == ["OPTION_FEATURES_FAILED"]
+
+
+def test_nothing_computable_is_not_computed_with_diagnostic_details():
+    """Crossed quotes and a zero previous-OI total leave no feature: NOT_COMPUTED, and the event carries the layer counts and reasons."""
+    rows = chain(prev_oi=0)
+    for row in rows:
+        for leg in ("call_options", "put_options"):
+            row[leg]["market_data"]["bid_price"], row[leg]["market_data"]["ask_price"] = 5.0, 1.0
+    result, repo, _ = run(Provider(rows=rows))
+    assert result["status"] == "NOT_COMPUTED" and codes(repo) == ["OPTION_FEATURES_UNAVAILABLE"] and not repo.features
+    details = repo.quality_events[0][0][4]
+    assert details["rows"] == 10 and details["production_valid"] == 0 and "Executable bid/ask is invalid" in details["reasons"]
+
+
+def test_one_bad_far_strike_no_longer_voids_the_atm_and_oi_features():
+    """A far strike with a mispriced call and wrong provider Greeks fails whole-chain checks (convexity, Greeks); ATM and OI still store."""
+    rows = chain()
+    far = {"strike_price": 27000, "underlying_spot_price": SPOT,
+           "call_options": side(27000, "CE", 1200, 1000), "put_options": side(27000, "PE", 1200, 1000)}
+    far["call_options"]["option_greeks"]["iv"] = 0.9  # provider IV far from the executable-mid IV
+    far["call_options"]["market_data"]["bid_price"] = 900.0  # price rising with strike: breaks monotonicity for the whole call side
+    far["call_options"]["market_data"]["ask_price"] = 901.0
+    result, repo, _ = run(Provider(rows=rows + [far]))
+    assert result["status"] == "SUCCESS" and result["stored"] == 3 and not repo.quality_events, result
+
+
+def test_local_validity_rejects_a_near_atm_strike_that_breaks_put_call_parity():
+    """A strike whose call and put mids disagree with parity is not an ATM input; the diagnostic counts it."""
+    rows = chain()
+    atm = next(row for row in rows if row["strike_price"] == 25000)
+    atm["call_options"]["market_data"]["bid_price"] += 400.0
+    atm["call_options"]["market_data"]["ask_price"] += 400.0
+    result, repo, _ = run(Provider(rows=rows))
+    assert result["status"] == "SUCCESS", result  # the next-nearest valid strike stands in for the broken one
+    surface = osc.normalize_iv_surface(rows, SPOT, EXPIRY, now=NOW, available_at=NOW, provider_observed_at=NOW)
+    mask = osc.atm_local_validity(surface)
+    assert not mask[(surface["strike"] == 25000) & (surface["option_type"] == "CE")].any()
+    assert osc.surface_diagnostics(surface)["rows"] == 10
 
 
 def test_helpers_pick_the_expected_inputs():
