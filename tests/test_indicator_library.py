@@ -162,3 +162,42 @@ def test_morning_and_evening_stars():
     assert morning.CDL_morning_star == 1.0 and morning.CDL_evening_star == 0.0
     evening = il.candle_patterns(pd.Series([10.0, 21.0, 20.5]), pd.Series([20.2, 21.4, 20.6]), pd.Series([9.8, 20.8, 14.0]), pd.Series([20.0, 20.9, 14.2])).iloc[2]
     assert evening.CDL_evening_star == 1.0 and evening.CDL_morning_star == 0.0
+
+
+def test_kama_recovers_after_a_missing_close():
+    """A NaN close inside the history delays KAMA but does not turn every later value into NaN."""
+    close = pd.Series(np.arange(1.0, 80.0))
+    close.iloc[15] = np.nan
+    out = il.kama(close)
+    first_missing = pd.Series(np.arange(1.0, 80.0))
+    first_missing.iloc[10] = np.nan   # the very first bar the line would start on
+    assert np.isfinite(il.kama(first_missing).iloc[11:]).all()
+    assert out.iloc[-1] == pytest.approx(close.iloc[-1], abs=15) and np.isfinite(out.iloc[10:]).all()   # carried through the refill window, not NaN
+
+
+def test_psar_first_bar_is_the_same_for_every_history_length():
+    """A one-bar prefix gets the same first SAR and direction as the full history, and an empty input stays empty."""
+    h, l = pd.Series([2.0, 3.0]), pd.Series([1.0, 2.0])
+    pd.testing.assert_frame_equal(il.psar(h.iloc[:1], l.iloc[:1]), il.psar(h, l).iloc[:1])
+    assert il.psar(h.iloc[:0], l.iloc[:0]).empty
+
+
+def test_relative_strength_uses_the_stocks_own_dates():
+    """Benchmark dates the stock lacks do not enter the ratio, and the result stays on the stock's index; a plain list is taken as aligned."""
+    stock = pd.Series([100.0, 120.0, 150.0], index=["a", "c", "d"])
+    bench = pd.Series([10.0, 99.0, 12.0, 15.0], index=["a", "b", "c", "d"])
+    out = il.relative_strength(stock, bench, length=1)
+    assert list(out.index) == ["a", "c", "d"] and out.iloc[1] == pytest.approx(0.0) and out.iloc[2] == pytest.approx(0.0)
+    assert list(il.mansfield_rs(stock, bench, 2).index) == ["a", "c", "d"]
+    assert il.relative_strength(stock, [10.0, 12.0, 15.0], length=1).iloc[1] == pytest.approx(0.0)
+
+
+def test_pattern_flags_are_missing_only_while_their_own_history_is_missing():
+    """Doji flags exist from the first bar, gaps from the second even on a zero-range candle, and NR7 only from the seventh bar."""
+    o = pd.Series([9.5, 9.5, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0])
+    h, l, c = pd.Series([10.0, 10.0, 12.0, 13.0, 13.0, 13.0, 13.0, 13.0]), pd.Series([9.0, 9.0, 12.0, 11.0, 11.0, 11.0, 11.0, 11.0]), o.copy()
+    out = il.candle_patterns(o, h, l, c)
+    assert out.CDL_doji.iloc[0] == 1.0 and out.CDL_doji.iloc[1] == 1.0
+    assert out.CDL_gap_up.iloc[2] == 1.0 and out.CDL_gap_up.iloc[0] != out.CDL_gap_up.iloc[0]
+    assert out.CDL_nr7.iloc[:6].isna().all() and out.CDL_nr7.iloc[6] in (0.0, 1.0)
+    assert out.CDL_morning_star.iloc[:2].isna().all()

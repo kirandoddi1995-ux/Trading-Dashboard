@@ -11,6 +11,8 @@ import pandas as pd
 
 from technical_indicators import _series, adx, atr, bbands, ema, macd, rsi, supertrend, true_range
 
+_ONE_BAR = {"CDL_doji", "CDL_hammer", "CDL_shooting_star", "CDL_marubozu_bull", "CDL_marubozu_bear"}
+
 __all__ = ["sma", "wma", "hma", "dema", "tema", "kama", "vwma", "psar", "ichimoku", "aroon", "trix", "vortex", "dpo", "linreg_slope",
            "stoch", "stochrsi", "cci", "willr", "roc", "momentum", "tsi", "ultimate_oscillator", "awesome_oscillator", "cmo", "ppo",
            "coppock", "kst", "keltner", "donchian", "natr", "hist_vol", "ulcer_index", "squeeze", "obv", "ad_line", "cmf", "mfi", "vwap",
@@ -70,9 +72,14 @@ def kama(close, length=10, fast=2, slow=30) -> pd.Series:
     out = np.full(len(close), np.nan)
     start = length
     if len(close) > start:
-        out[start] = values[start]
-        for i in range(start + 1, len(close)):
-            out[i] = out[i - 1] + s[i] * (values[i] - out[i - 1]) if np.isfinite(values[i]) else out[i - 1]
+        for i in range(start, len(close)):
+            prior = out[i - 1] if i > start else np.nan
+            if not np.isfinite(values[i]):
+                out[i] = prior   # a missing close carries the line forward
+            elif not np.isfinite(prior):
+                out[i] = values[i]   # (re)seed on the first usable close at or after the warm-up
+            else:
+                out[i] = prior + s[i] * (values[i] - prior)   # s is never NaN: an undefined efficiency ratio is 0
     return pd.Series(out, index=close.index, name=f"KAMA_{length}")
 
 
@@ -89,10 +96,9 @@ def psar(high, low, step=0.02, max_step=0.2) -> pd.DataFrame:
     h, l = high.to_numpy(float), low.to_numpy(float)
     n = len(h)
     sar, direction = np.full(n, np.nan), np.full(n, np.nan)
-    if n < 2:
-        return pd.DataFrame({"PSAR": sar, "PSARd": direction}, index=high.index)
-    long_trend, af, ep = True, step, h[0]
-    sar[0], direction[0] = l[0], 1.0
+    long_trend, af, ep = True, step, (h[0] if n else np.nan)
+    if n:
+        sar[0], direction[0] = l[0], 1.0   # the first bar is initialised for every history length, so prefixes agree with the full run
     for i in range(1, n):
         prior = sar[i - 1] + af * (ep - sar[i - 1])
         if long_trend:
@@ -413,15 +419,27 @@ def range_position(high, low, close, length=252) -> pd.DataFrame:
                          f"RANGE_POS_{length}": (close - bottom) / (top - bottom).replace(0.0, np.nan)})
 
 
+def _align(close, benchmark):
+    """Stock and benchmark on the STOCK's own dates. A Series is matched by date (nothing is filled from other dates); a list or array is taken as already aligned."""
+    close = _series(close)
+    if isinstance(benchmark, pd.Series):
+        bench = _series(benchmark).reindex(close.index)
+    else:
+        bench = pd.Series(np.asarray(benchmark, dtype=float), index=close.index)
+    return close, bench.replace(0.0, np.nan)
+
+
 def relative_strength(close, benchmark, length=55) -> pd.Series:
     """Ratio of stock to benchmark, and its `length`-bar percent change (positive = outperforming)."""
-    ratio = _series(close) / _series(benchmark).replace(0.0, np.nan)
+    stock, bench = _align(close, benchmark)
+    ratio = stock / bench
     return (100.0 * (ratio / ratio.shift(_w(length)) - 1.0)).rename(f"RS_{_w(length)}")
 
 
 def mansfield_rs(close, benchmark, length=200) -> pd.Series:
     """Mansfield relative strength: ratio over its own SMA, minus one, in percent (above 0 = stage-2 style leadership)."""
-    ratio = _series(close) / _series(benchmark).replace(0.0, np.nan)
+    stock, bench = _align(close, benchmark)
+    ratio = stock / bench
     return (100.0 * (ratio / sma(ratio, length) - 1.0)).rename(f"MRS_{_w(length)}")
 
 
@@ -431,7 +449,7 @@ def rs_percentile(returns_by_symbol: pd.DataFrame) -> pd.DataFrame:
 
 
 def candle_patterns(open_, high, low, close) -> pd.DataFrame:
-    """Candlestick and range patterns as 0/1 flags (bullish/bearish named). Uses the current and previous two bars only. Hammer = small body, almost no upper shadow (so the lower shadow is at least twice the body); shooting star is its mirror."""
+    """Candlestick and range patterns as 0/1 flags (bullish/bearish named). Uses the current and previous two bars only; each flag is NaN only while its own history is missing (single-candle flags from the first bar, gap/inside-bar flags from the second, three-bar patterns from the third, NR7 from the seventh). Hammer = small body, almost no upper shadow (so the lower shadow is at least twice the body); shooting star is its mirror."""
     o, h, l, c = _series(open_), _series(high), _series(low), _series(close)
     body, rng = (c - o).abs(), (h - l).replace(0.0, np.nan)
     upper, lower = h - np.maximum(o, c), np.minimum(o, c) - l
@@ -462,10 +480,18 @@ def candle_patterns(open_, high, low, close) -> pd.DataFrame:
     out["CDL_evening_star"] = (pp_c > pp_o) & first_big & mid_small & bear & (c < (pp_o + pp_c) / 2)
     out["CDL_three_white_soldiers"] = bull & (pc > po) & (pp_c > pp_o) & (c > pc) & (pc > pp_c) & (o > po) & (po > pp_o)
     out["CDL_three_black_crows"] = bear & (pc < po) & (pp_c < pp_o) & (c < pc) & (pc < pp_c) & (o < po) & (po < pp_o)
-    narrow = (h - l) == (h - l).rolling(7, min_periods=7).min()
-    out["CDL_nr7"] = narrow
+    narrow_floor = (h - l).rolling(7, min_periods=7).min()
+    out["CDL_nr7"] = (h - l) == narrow_floor
+    single = rng.notna()
+    two_bars = single & pc.notna() & po.notna()
+    three_bars = two_bars & pp_c.notna() & pp_o.notna()
+    needs = {"CDL_inside_bar": ph.notna() & pl.notna(), "CDL_outside_bar": ph.notna() & pl.notna(), "CDL_gap_up": ph.notna(), "CDL_gap_down": pl.notna(),
+             "CDL_morning_star": three_bars, "CDL_evening_star": three_bars, "CDL_three_white_soldiers": three_bars, "CDL_three_black_crows": three_bars,
+             "CDL_nr7": narrow_floor.notna()}
     frame = pd.DataFrame(out).astype(float)
-    return frame.where(rng.notna() & pc.notna() & pp_c.notna())
+    for name in frame.columns:   # each flag is missing only while ITS OWN history (or range) is missing
+        frame[name] = frame[name].where(needs.get(name, single if name in _ONE_BAR else two_bars))
+    return frame
 
 
 def compute_all(frame: pd.DataFrame, benchmark_close=None, anchor=None) -> pd.DataFrame:
