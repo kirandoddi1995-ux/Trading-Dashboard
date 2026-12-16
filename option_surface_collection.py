@@ -19,20 +19,21 @@ from research_features import atm_expected_move_features, oi_buildup_features, p
 IST = ZoneInfo("Asia/Kolkata")
 NIFTY_KEY = "NSE_INDEX|Nifty 50"
 EXPECTED_FEATURES = ("atm_iv_expected_move_pct", "atm_straddle_expected_move_pct", "oi_buildup_state")
+ATM_BAND = 0.05  # |log-moneyness| window for the ATM call/put/straddle, same as the feature default
 HISTORY_DAYS = 10  # enough to span a long weekend plus holidays when looking for the previous close
 
 
-def _event(repo, level: str, code: str, message: str) -> None:
+def _event(repo, level: str, code: str, message: str, details=None) -> None:
     """Record a quality event; a failing event sink never replaces the stage result or its stored counts."""
     try:
-        repo.record_quality_event("prospective_option_surface", level, code, message, {})
+        repo.record_quality_event("prospective_option_surface", level, code, message, details or {})
     except Exception:  # the sink may be the very thing that failed; completed writes must still be reported
         pass
 
 
-def _fail(repo, code: str, status: str, detail) -> dict:
-    """Record a loud quality event and return the failing stage result."""
-    _event(repo, "ERROR", code, f"Option features not stored: {detail}")
+def _fail(repo, code: str, status: str, detail, details=None) -> dict:
+    """Record a loud quality event (with optional diagnostic details) and return the failing stage result."""
+    _event(repo, "ERROR", code, f"Option features not stored: {detail}", details)
     return {"status": status, "stored": 0, "reason": code}
 
 
@@ -72,6 +73,30 @@ def previous_close(frame, today: dt.date):
     return value if 0 < value < float("inf") else None
 
 
+PARITY_FAILURE = "Put-call parity violation"
+
+
+def atm_local_validity(surface):
+    """Row mask for the ATM features: executable mid inside price bounds with a recoverable IV, and no parity break at that strike.
+
+    Whole-chain checks (strike convexity, provider Greeks, outlier z-score) can invalidate every row because of one far strike, so they are not used here.
+    The feature code itself limits the choice to the ATM_BAND window.
+    """
+    parity_ok = ~surface["validation_failures"].map(lambda items: PARITY_FAILURE in list(items))
+    return surface["pricing_valid"].astype(bool) & parity_ok
+
+
+def surface_diagnostics(surface):
+    """Counts of rows passing each validation layer plus the most common failure reasons, for the quality event."""
+    reasons = {}
+    for items in surface["validation_failures"]:
+        for reason in set(items):
+            reasons[reason] = reasons.get(reason, 0) + 1
+    layers = {name: int(surface[name].astype(bool).sum()) for name in
+              ("pricing_valid", "greeks_valid", "no_arbitrage_valid", "production_valid") if name in surface}
+    return {"rows": int(len(surface)), **layers, "reasons": dict(sorted(reasons.items(), key=lambda item: -item[1])[:8])}
+
+
 def collect_option_features(repo, writer, fetch_json, client, token, fetch_daily, *, now=None) -> dict:
     """Fetch, build and store one set of option features. Returns {"status": SUCCESS | NOT_COMPUTED | FAILED, ...}; never raises on data problems.
 
@@ -101,14 +126,17 @@ def collect_option_features(repo, writer, fetch_json, client, token, fetch_daily
     try:
         surface = normalize_iv_surface(chain, spot, expiry, now=received, available_at=received, provider_observed_at=received)
         values, failures = {}, []
-        for result in (atm_expected_move_features(surface, as_of=received),
-                       oi_buildup_features(surface, as_of=received, underlying_return=spot / close - 1.0)):
+        # Local validity (see atm_local_validity): the whole-chain production_valid flag is not used because one bad far strike voids every row.
+        # OI needs no quote checks; oi_buildup_features itself requires finite non-negative current and previous OI on every row.
+        for result in (atm_expected_move_features(surface.assign(production_valid=atm_local_validity(surface)), as_of=received,
+                                                  maximum_atm_log_moneyness=ATM_BAND),
+                       oi_buildup_features(surface.assign(production_valid=True), as_of=received, underlying_return=spot / close - 1.0)):
             values.update(result["values"])
             failures.extend(result["failures"])
     except Exception as exc:  # a malformed chain is a named failure, not a crash
         return _fail(repo, "OPTION_FEATURES_FAILED", "FAILED", type(exc).__name__)
     if not values:
-        return _fail(repo, "OPTION_FEATURES_UNAVAILABLE", "NOT_COMPUTED", "; ".join(failures) or "no value")
+        return _fail(repo, "OPTION_FEATURES_UNAVAILABLE", "NOT_COMPUTED", "; ".join(failures) or "no value", surface_diagnostics(surface))
     stored = rejected = 0
     for name, value in values.items():  # one write at a time: a later failure must not erase the count of earlier commits
         try:
@@ -124,7 +152,7 @@ def collect_option_features(repo, writer, fetch_json, client, token, fetch_daily
     missing = [name for name in EXPECTED_FEATURES if name not in values]
     if missing:
         _event(repo, "WARNING", "OPTION_FEATURES_PARTIAL",
-               f"Not computed: {', '.join(missing)}" + (f" ({'; '.join(failures)})" if failures else ""))
+               f"Not computed: {', '.join(missing)}" + (f" ({'; '.join(failures)})" if failures else ""), surface_diagnostics(surface))
     status = "SUCCESS" if not (rejected or missing) else ("PARTIAL" if stored else "FAILED")
     return {"status": status, "stored": stored, "rejected": rejected, "expiry": expiry, "features": sorted(values),
             "missing": missing}

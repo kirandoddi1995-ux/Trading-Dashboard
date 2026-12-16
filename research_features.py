@@ -144,7 +144,7 @@ RESEARCH_FEATURE_DEFINITIONS = (
     FeatureDefinition(
         "atm_iv_expected_move_pct", "1", "float", "prospective-option-surface",
         "Nearest-expiry mean of the call and put ATM executable-mid model IV (percentage points) times square-root years: the one-standard-deviation move to expiry as a percent of spot",
-        "Uses only first-received, IV/no-arbitrage-valid rows available by feature time; both a call and a put within the ATM log-moneyness bound are required",
+        "Uses only first-received rows available by feature time whose executable mid is inside price bounds with a recoverable IV and no put-call parity break at that strike (local ATM validity); whole-chain strike-monotonicity, convexity and provider-Greek checks are not required; both a call and a put within the ATM log-moneyness bound are required",
         maximum_age_seconds=120, minimum=0, maximum=1000,
     ),
     FeatureDefinition(
@@ -156,7 +156,7 @@ RESEARCH_FEATURE_DEFINITIONS = (
     FeatureDefinition(
         "oi_buildup_state", "1", "float", "prospective-option-surface",
         "Nearest-expiry total open interest change against the previous session, paired with the supplied underlying return: 1 long buildup, 2 short buildup, 3 short covering, 4 long unwinding, 0 no change in price or OI",
-        "Uses only first-received valid rows available by feature time; the underlying return must be known by that time; descriptive label, not a forecast",
+        "Uses every first-received nearest-expiry row available by feature time, each needing finite non-negative current and previous open interest; no IV or quote validity is required; the underlying return must be known by that time; descriptive label, not a forecast",
         maximum_age_seconds=120, minimum=0, maximum=4,
     ),
     FeatureDefinition(
