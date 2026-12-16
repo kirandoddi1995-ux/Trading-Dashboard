@@ -13,6 +13,7 @@ import json
 import os
 import re
 import time
+from contextlib import nullcontext
 import urllib.parse
 from collections.abc import Iterable, Mapping
 from zoneinfo import ZoneInfo
@@ -517,6 +518,17 @@ ORDER_BOOK_BUDGET_SECONDS = 600   # a scan must finish well inside the 45-minute
 def store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Mapping],
                       keys: Iterable[str], *, budget_seconds: float = ORDER_BOOK_BUDGET_SECONDS,
                       clock=time.monotonic) -> dict:
+    """Store order books over one shared database connection when the repository offers it (about 15 connections per symbol otherwise).
+
+    Same arguments and result as `_store_order_books`."""
+    share = getattr(writer.repository, "shared_connection", None)
+    with (share() if share else nullcontext()):
+        return _store_order_books(writer, quotes, keys, budget_seconds=budget_seconds, clock=clock)
+
+
+def _store_order_books(writer: ProspectiveFeatureWriter, quotes: Mapping[str, Mapping],
+                       keys: Iterable[str], *, budget_seconds: float = ORDER_BOOK_BUDGET_SECONDS,
+                       clock=time.monotonic) -> dict:
     """Store raw D5 depth and derived imbalance / microprice for each INSTRUMENT KEY (not trading symbol) found in `quotes`.
     Empty padding levels are ignored for validation and features; the raw snapshot is stored as received. Missing, malformed,
     crossed, one-sided or unstamped books are counted and written as quality events, never stored half-valid."""

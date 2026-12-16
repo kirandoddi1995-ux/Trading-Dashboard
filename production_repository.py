@@ -237,6 +237,7 @@ class ProductionRepository:
                  evidence_signing_key: str | bytes | None = None,
                  schema_mode: str = "migrate", enforce_restricted_role: bool = False,
                  historical_views: LedgerHistoricalViews | None = None):
+        """Configure the repository; the URL falls back to DATABASE_URL and no connection is opened until first use."""
         if historical_views is not None:
             if (not isinstance(historical_views, LedgerHistoricalViews)
                     or str(schema_mode).strip().casefold() != "validate"
@@ -257,6 +258,7 @@ class ProductionRepository:
                                  if self._evidence_signing_key else "unsigned")
         self._schema_ready = False
         self._lock = threading.Lock()
+        self._reuse = None  # {"owner": thread id, "conn": shared connection or None} while shared_connection() is active
         self._schema_mode = str(schema_mode).strip().casefold()
         if self._schema_mode not in {"migrate", "validate"}:
             raise ValueError("schema_mode must be 'migrate' or 'validate'")
@@ -267,13 +269,12 @@ class ProductionRepository:
     def configured(self) -> bool:
         return self._database_url.startswith(("postgresql://", "postgres://"))
 
-    @contextmanager
-    def connect(self):
+    def _open_connection(self):
+        """Open one PostgreSQL connection (read-only for historical views); the connection string never appears in errors."""
         if not self.configured:
             raise RepositoryUnavailable("DATABASE_URL is not configured")
         if psycopg is None:
             raise RepositoryUnavailable("psycopg is not installed")
-        # The connection string is deliberately never included in exceptions or logs.
         try:
             conn = psycopg.connect(
                 self._database_url,
@@ -284,9 +285,56 @@ class ProductionRepository:
         except Exception as exc:
             code = _connection_error_code(exc)
             raise RepositoryUnavailable(f"PostgreSQL connection failed [{code}]") from exc
-        try:
-            if self._historical_views is not None:
+        if self._historical_views is not None:
+            try:
                 conn.read_only = True
+            except Exception:
+                conn.close()
+                raise
+        return conn
+
+    @contextmanager
+    def shared_connection(self):
+        """Reuse one connection for every connect() call made by THIS thread inside the block (long runs of small writes).
+
+        Each call still ends with a rollback of anything it did not commit, exactly what closing the connection did before; a broken
+        connection is dropped and reopened by the next call. Other threads keep opening their own connections. Nested use joins the outer block.
+        """
+        if self._reuse is not None:
+            yield
+            return
+        state = self._reuse = {"owner": threading.get_ident(), "conn": None}
+        try:
+            yield
+        finally:
+            self._reuse = None
+            if state["conn"] is not None:
+                state["conn"].close()
+
+    @contextmanager
+    def connect(self):
+        """Yield a connection: a fresh one closed on exit, or the thread's shared one inside shared_connection()."""
+        state = self._reuse
+        if state is not None and state["owner"] == threading.get_ident():
+            if state["conn"] is None or state["conn"].closed:
+                state["conn"] = self._open_connection()
+            conn = state["conn"]
+            try:
+                yield conn
+            except BaseException:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                if conn.closed or conn.broken:
+                    state["conn"] = None
+                    conn.close()
+                raise
+            else:
+                conn.rollback()  # uncommitted work is discarded, as closing the connection did before; no round trip when idle
+            return
+        conn = self._open_connection()
+        try:
             yield conn
         finally:
             conn.close()
