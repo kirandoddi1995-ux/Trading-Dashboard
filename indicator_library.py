@@ -423,7 +423,14 @@ def _align(close, benchmark):
     """Stock and benchmark on the STOCK's own dates. A Series is matched by date (nothing is filled from other dates); a list or array is taken as already aligned."""
     close = _series(close)
     if isinstance(benchmark, pd.Series):
-        bench = _series(benchmark).reindex(close.index)
+        bench = _series(benchmark)
+        if isinstance(bench.index, pd.DatetimeIndex) and isinstance(close.index, pd.DatetimeIndex):
+            day = bench.index.tz_localize(None).normalize() if bench.index.tz is not None else bench.index.normalize()
+            bench = bench.groupby(day).last()   # same session, any time of day, one value per date
+            stock_day = close.index.tz_localize(None).normalize() if close.index.tz is not None else close.index.normalize()
+            bench = pd.Series(bench.reindex(stock_day).to_numpy(), index=close.index)
+        else:
+            bench = bench.reindex(close.index)
     else:
         bench = pd.Series(np.asarray(benchmark, dtype=float), index=close.index)
     return close, bench.replace(0.0, np.nan)

@@ -201,3 +201,13 @@ def test_pattern_flags_are_missing_only_while_their_own_history_is_missing():
     assert out.CDL_gap_up.iloc[2] == 1.0 and out.CDL_gap_up.iloc[0] != out.CDL_gap_up.iloc[0]
     assert out.CDL_nr7.iloc[:6].isna().all() and out.CDL_nr7.iloc[6] in (0.0, 1.0)
     assert out.CDL_morning_star.iloc[:2].isna().all()
+
+
+def test_relative_strength_matches_benchmark_by_date_not_time_of_day():
+    """A benchmark stamped 15:30 and a stock stamped midnight on the same sessions still line up."""
+    days = pd.date_range("2026-01-01", periods=80, freq="D")
+    stock = pd.Series(np.linspace(100, 180, 80), index=days)
+    bench = pd.Series(np.linspace(100, 140, 80), index=days + pd.Timedelta(hours=15, minutes=30))
+    same = il.relative_strength(stock, pd.Series(bench.to_numpy(), index=days), 20)
+    assert il.relative_strength(stock, bench, 20).equals(same)
+    assert il.mansfield_rs(stock, bench, 20).notna().sum() > 0
