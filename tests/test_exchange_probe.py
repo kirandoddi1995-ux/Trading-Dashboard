@@ -1,5 +1,8 @@
 import json
+import signal
 import urllib.error
+
+import pytest
 
 import exchange_probe as ep
 
@@ -109,9 +112,9 @@ def test_fetch_keeps_status_when_body_stalls_and_enforces_total_deadline_and_siz
     assert big["error"] == "TooLarge" and big["bytes"] > ep.MAX_BYTES and big["shape"] is None
 
 
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="interval timers are Unix-only")
 def test_hard_deadline_interrupts_a_blocked_read_and_restores_the_signal_handler():
     """A body read that blocks past the timeout is aborted by the alarm and reported as DeadlineExceeded (status kept); the previous SIGALRM handler is restored afterwards."""
-    import signal
     import time
 
     class Blocked(_Resp):
@@ -127,8 +130,8 @@ def test_hard_deadline_interrupts_a_blocked_read_and_restores_the_signal_handler
     assert signal.getsignal(signal.SIGALRM) is before and signal.getitimer(signal.ITIMER_REAL)[0] == 0
 
 
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="interval timers are Unix-only")
 def test_hard_deadline_cancels_the_timer_when_the_request_finishes_in_time():
     """A fast request leaves no pending alarm behind that could fire later in unrelated code."""
-    import signal
     got = ep.fetch(lambda r, t: _Resp(b"[]"), "https://x.test/p", timeout=30)
     assert got["status"] == 200 and signal.getitimer(signal.ITIMER_REAL)[0] == 0
