@@ -176,8 +176,8 @@ def load_company(symbol: str, name: str, sc_id: str | None, *, call: Callable[..
 
 
 def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, call: Callable[..., Mapping[str, Any]] | None, limit: int, max_credits: int, max_age_days: int = 90,
-        dry_run: bool = True, now: datetime | None = None) -> dict[str, Any]:
-    """The whole load. Returns counts (companies planned/loaded/skipped/failed, rows new, credits spent). A company's failure is logged and the run goes on."""
+        dry_run: bool = True, now: datetime | None = None, deadline: float | None = None, clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+    """The whole load. Returns counts (companies planned/loaded/skipped/failed, rows new, credits spent). A company's failure is logged and the run goes on; no new company starts once `clock()` passes `deadline` (so the summary prints before the job's own time limit kills the run)."""
     now = now or datetime.now(timezone.utc)
     state = loaded_state(repo) if repo is not None else {}
     todo = plan(members, state, now=now, max_age_days=max_age_days, limit=limit)
@@ -187,6 +187,9 @@ def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, call: Cal
         return summary
     budget = Budget(max_credits)
     for symbol, name, sc_id in todo:
+        if deadline is not None and clock() >= deadline:
+            summary["stopped_at_deadline"] = True
+            break
         try:
             rows, spent = load_company(symbol, name, sc_id, call=call, budget=budget, observed_at=now)
             summary["credits"] += spent
@@ -211,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=25)
     parser.add_argument("--max-credits", type=int, default=500)
     parser.add_argument("--max-age-days", type=int, default=90)
+    parser.add_argument("--max-minutes", type=int, default=120, help="stop starting new companies after this many minutes")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -224,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     repo = Db(url) if url and not args.dry_run else None   # a dry run never touches the database
     call = paced(lambda cap, opts: firecrawl_call(cap, opts, key=key)) if not args.dry_run else None
-    summary = run(members, repo=repo, call=call, limit=args.limit, max_credits=args.max_credits, max_age_days=args.max_age_days, dry_run=args.dry_run)
+    summary = run(members, repo=repo, call=call, limit=args.limit, max_credits=args.max_credits, max_age_days=args.max_age_days, dry_run=args.dry_run, deadline=time.monotonic() + args.max_minutes * 60)
     print(json.dumps(summary, sort_keys=True))
     return 1 if summary["planned"] and not args.dry_run and summary["failed"] == summary["planned"] else 0
 

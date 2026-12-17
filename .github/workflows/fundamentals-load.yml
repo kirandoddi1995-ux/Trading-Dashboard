@@ -56,7 +56,7 @@ jobs:
         env:
           LOAD_LIMIT: ${{ inputs.limit }}
           LOAD_MAX_CREDITS: ${{ inputs.max_credits }}
-        run: python fundamental_load.py --dry-run --limit "$LOAD_LIMIT" --max-credits "$LOAD_MAX_CREDITS"
+        run: python fundamental_load.py --dry-run --limit "$LOAD_LIMIT" --max-credits "$LOAD_MAX_CREDITS" --max-minutes 120
       - name: Load statements
         if: ${{ !inputs.dry_run }}
         env:
@@ -64,4 +64,4 @@ jobs:
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
           LOAD_LIMIT: ${{ inputs.limit }}
           LOAD_MAX_CREDITS: ${{ inputs.max_credits }}
-        run: python fundamental_load.py --limit "$LOAD_LIMIT" --max-credits "$LOAD_MAX_CREDITS"
+        run: python fundamental_load.py --limit "$LOAD_LIMIT" --max-credits "$LOAD_MAX_CREDITS" --max-minutes 120

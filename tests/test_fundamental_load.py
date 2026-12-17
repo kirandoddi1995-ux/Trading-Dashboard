@@ -236,6 +236,13 @@ def test_rate_limit_is_retried_four_times_with_growing_pauses(monkeypatch):
     assert len(tries) == 5 and pauses == [3, 6, 9, 12]
 
 
+def test_no_new_company_starts_after_the_deadline():
+    """Past the deadline the run stops before the next company, keeps what it already stored and says so in the summary."""
+    ticks = iter([0, 100])   # the first company starts, the second is refused
+    out = fl.run(MEMBERS, repo=FakeRepo(), call=FakeCall({"alpha chem": "A1", "gamma motors": "C1", "delta autos": "D1"}), limit=10, max_credits=1000, now=NOW, dry_run=False, deadline=50, clock=lambda: next(ticks))
+    assert out["loaded"] == 1 and out["stopped_at_deadline"] is True and out["planned"] == 3
+
+
 def test_a_real_run_sends_every_request_through_the_pacer(monkeypatch):
     """`main` in real mode hands `run` the paced call, never the raw one."""
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
@@ -246,6 +253,7 @@ def test_a_real_run_sends_every_request_through_the_pacer(monkeypatch):
     seen = {}
     monkeypatch.setattr(fl, "run", lambda members, **kw: seen.update(kw) or {"planned": 0, "failed": 0})
     assert fl.main(["--limit", "1"]) == 0 and seen["call"] == "PACED" and seen["repo"] == "REPO"
+    assert seen["deadline"] > fl.time.monotonic() + 7000   # the default 120-minute limit reaches `run`
 
 
 def test_db_opens_a_connection_with_the_url_and_always_closes_it(monkeypatch):
