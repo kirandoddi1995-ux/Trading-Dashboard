@@ -98,7 +98,8 @@ def test_financial_services_are_left_out_and_budget_never_overspends():
 
 def test_plan_skips_fresh_reloads_stale_and_puts_new_first():
     """Companies loaded within the age limit are skipped, older ones come after never-loaded ones, and the limit cuts the list."""
-    state = {"AAA": (NOW - timedelta(days=10), "A1"), "CCC": (NOW - timedelta(days=200), "C1")}
+    old_end = (NOW - timedelta(days=500)).date()
+    state = {"AAA": (NOW - timedelta(days=10), "A1", old_end), "CCC": (NOW - timedelta(days=200), "C1", old_end)}
     todo = fl.plan(MEMBERS, state, now=NOW, max_age_days=90, limit=10)
     assert todo == [("DDD", "Delta Autos Ltd.", None), ("CCC", "Gamma Motors Limited", "C1")]
     assert len(fl.plan(MEMBERS, {}, now=NOW, max_age_days=90, limit=1)) == 1
@@ -106,8 +107,33 @@ def test_plan_skips_fresh_reloads_stale_and_puts_new_first():
 
 def test_loaded_state_reads_the_remembered_id_from_source():
     """The Moneycontrol id is remembered in `source`; rows without it give None."""
-    repo = FakeRepo([("AAA", NOW, f"{fi.SOURCE}#sc_id=A1"), ("CCC", NOW, fi.SOURCE)])
-    assert fl.loaded_state(repo) == {"AAA": (NOW, "A1"), "CCC": (NOW, None)}
+    end = NOW.date()
+    repo = FakeRepo([("AAA", NOW, f"{fi.SOURCE}#sc_id=A1", end), ("CCC", NOW, fi.SOURCE, end)])
+    assert fl.loaded_state(repo) == {"AAA": (NOW, "A1", end), "CCC": (NOW, None, end)}
+
+
+def test_unchanged_refresh_is_not_bought_again_until_a_newer_annual_can_exist():
+    """Re-buying unchanged statements adds no row and no new observed_at, so age alone would re-buy them every run: a company is due only if old enough AND its newest fiscal year end is over 425 days back."""
+    seen = NOW - timedelta(days=120)
+    recent_end, old_end = (NOW - timedelta(days=300)).date(), (NOW - timedelta(days=430)).date()
+    assert not fl.due((seen, "A1", recent_end), now=NOW, max_age_days=90)       # no newer annual can exist yet
+    assert fl.due((seen, "A1", old_end), now=NOW, max_age_days=90)               # a newer annual may exist
+    assert not fl.due((NOW - timedelta(days=10), "A1", old_end), now=NOW, max_age_days=90)   # bought recently
+    assert fl.due((seen, "A1", None), now=NOW, max_age_days=90)                  # no period known: age rule only
+    assert fl.plan(MEMBERS, {"AAA": (seen, "A1", recent_end)}, now=NOW, max_age_days=90, limit=10)[0][0] == "CCC"
+    assert "AAA" not in [t[0] for t in fl.plan(MEMBERS, {"AAA": (seen, "A1", recent_end)}, now=NOW, max_age_days=90, limit=10)]
+
+
+def test_a_company_with_one_empty_statement_is_not_stored_or_marked_loaded():
+    """If any statement yields no usable rows nothing is returned (the credits already spent stay counted), so the company is retried on the next run instead of looking loaded."""
+    class EmptyCashFlow(FakeCall):
+        """A provider whose cash-flow statement has no usable line items."""
+        def __call__(self, capability, options):
+            """Answer normally except an empty cash-flow payload."""
+            out = super().__call__(capability, options)
+            return {"basis": "consolidated", "periods": ["Mar 26"], "line_items": []} if options.get("statement") == "cash-flow" else out
+    rows, spent = fl.load_company("AAA", "Alpha Chem Ltd.", "A1", call=EmptyCashFlow({}), budget=fl.Budget(100), observed_at=NOW)
+    assert rows == [] and spent == 15
 
 
 def test_load_company_costs_and_rows():
@@ -165,6 +191,7 @@ def test_firecrawl_call_parses_retries_transient_errors_and_stops_on_others(monk
         return out
     monkeypatch.setattr(fl.urllib.request, "urlopen", fake_open)
     assert fl.firecrawl_call("equities/search", {"query": "x"}, key="K") == {"ok": 1} and len(seen) == 2
+    assert seen[0].headers["X-request-id"] and seen[0].headers["X-request-id"] == seen[1].headers["X-request-id"]   # same key on the retry
     assert seen[0].headers["Authorization"] == "Bearer K" and json.loads(seen[0].data)["alexandria"]["capability"] == "equities/search"
     monkeypatch.setattr(fl.urllib.request, "urlopen", lambda r, timeout: (_ for _ in ()).throw(urllib.error.HTTPError("u", 400, "x", {}, None)))
     with pytest.raises(RuntimeError, match="HTTP 400"):
@@ -182,6 +209,9 @@ def test_main_requires_keys_for_a_real_run_and_prints_a_plan_for_a_dry_run(monke
     assert fl.main(["--limit", "2"]) == 2
     assert fl.main(["--dry-run", "--limit", "2"]) == 0
     assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["planned"] == 2
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr(fl, "Db", lambda url: (_ for _ in ()).throw(AssertionError("a dry run must not open the database")))
+    assert fl.main(["--dry-run", "--limit", "2"]) == 0
     monkeypatch.setattr(fl.nse_industry, "members", lambda: {})
     assert fl.main(["--dry-run"]) == 2
 

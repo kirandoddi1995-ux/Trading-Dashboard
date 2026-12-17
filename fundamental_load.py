@@ -18,7 +18,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+import uuid
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 
 import fundamental_ingest as fi
@@ -29,6 +30,7 @@ API = "https://api.firecrawl.dev/v2/scrape"
 PROVIDER = "moneycontrol-com"
 CREDITS_PER_CALL = 5
 EXCLUDED_INDUSTRY = "Financial Services"
+NEXT_ANNUAL_AFTER_DAYS = 425   # a year after the newest fiscal year end plus ~60 days of filing lag: before that no newer annual statement can exist
 SC_ID = re.compile(r"#sc_id=([A-Za-z0-9_]+)")
 SUFFIXES = re.compile(r"\b(limited|ltd|incorporated|inc|corporation|corp|company|co|the)\b\.?", re.I)
 
@@ -67,8 +69,9 @@ class Budget:
 def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, timeout: int = 60, retries: int = 2) -> Mapping[str, Any]:
     """One Alexandria call over HTTPS; returns the capability's `data`. Retries transient errors (429, 5xx, network) with a pause; raises RuntimeError otherwise."""
     body = json.dumps({"alexandria": {"provider": PROVIDER, "capability": capability, "options": dict(options)}}).encode()
+    request_id = str(uuid.uuid4())   # one key for every retry of this call, so a replay after a timeout is not charged twice
     for attempt in range(retries + 1):
-        request = urllib.request.Request(API, data=body, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+        request = urllib.request.Request(API, data=body, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "x-request-id": request_id})
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:   # noqa: S310 - fixed https endpoint
                 payload = json.load(response)
@@ -109,27 +112,32 @@ class Db:
         return _connect(self.url)
 
 
-STATE_SQL = ("SELECT symbol, max(observed_at), (array_agg(source ORDER BY observed_at DESC))[1] FROM quant_app.fundamental_filings "
+STATE_SQL = ("SELECT symbol, max(observed_at), (array_agg(source ORDER BY observed_at DESC))[1], max(period_end) FROM quant_app.fundamental_filings "
              "WHERE statement IN ('profit-loss','balance-sheet','cash-flow') GROUP BY symbol")
 
 
-def loaded_state(repo: Any) -> dict[str, tuple[datetime, str | None]]:
-    """{symbol: (latest observed_at, remembered Moneycontrol id or None)} for companies already loaded."""
+def loaded_state(repo: Any) -> dict[str, tuple[datetime, str | None, date]]:
+    """{symbol: (latest observed_at, remembered Moneycontrol id or None, newest fiscal period end)} for companies already loaded."""
     with repo.connect() as conn, conn.cursor() as cur:
         cur.execute(STATE_SQL)
-        return {sym: (seen, (SC_ID.search(src or "") or [None, None])[1]) for sym, seen, src in cur.fetchall()}
+        return {sym: (seen, (SC_ID.search(src or "") or [None, None])[1], end) for sym, seen, src, end in cur.fetchall()}
 
 
-def plan(members: Mapping[str, Mapping[str, str]], state: Mapping[str, tuple[datetime, str | None]], *, now: datetime, max_age_days: int, limit: int) -> list[tuple[str, str, str | None]]:
-    """(symbol, name, known id) for up to `limit` companies not loaded within `max_age_days`, never-loaded first."""
-    fresh_after = now - timedelta(days=max_age_days)
-    todo = [(s, n, state.get(s, (None, None))[1]) for s, n in candidates(members) if s not in state or state[s][0] < fresh_after]
+def due(entry: tuple[datetime, str | None, date | None], *, now: datetime, max_age_days: int) -> bool:
+    """A loaded company is due again only when it was last bought over `max_age_days` ago AND a newer annual statement can exist (an unchanged refresh adds no row, so age alone would re-buy it every run)."""
+    seen, _, end = entry
+    return seen < now - timedelta(days=max_age_days) and (end is None or now.date() >= end + timedelta(days=NEXT_ANNUAL_AFTER_DAYS))
+
+
+def plan(members: Mapping[str, Mapping[str, str]], state: Mapping[str, tuple[datetime, str | None, date | None]], *, now: datetime, max_age_days: int, limit: int) -> list[tuple[str, str, str | None]]:
+    """(symbol, name, known id) for up to `limit` companies never loaded or due again (see `due`), never-loaded first."""
+    todo = [(s, n, state.get(s, (None, None, None))[1]) for s, n in candidates(members) if s not in state or due(state[s], now=now, max_age_days=max_age_days)]
     todo.sort(key=lambda t: (t[0] in state, t[0]))
     return todo[:limit]
 
 
 def load_company(symbol: str, name: str, sc_id: str | None, *, call: Callable[..., Mapping[str, Any]], budget: Budget, observed_at: datetime) -> tuple[list[dict[str, Any]], int]:
-    """Fetch and parse one company: (filing rows, credits spent). Empty rows when the id is ambiguous or the budget cannot cover the calls (nothing partial is returned)."""
+    """Fetch and parse one company: (filing rows, credits spent). Empty rows when the id is ambiguous, the budget cannot cover the calls, or any statement comes back empty (nothing partial is returned)."""
     spent = 0
     if sc_id is None:
         if not budget.take():
@@ -147,6 +155,9 @@ def load_company(symbol: str, name: str, sc_id: str | None, *, call: Callable[..
         spent += CREDITS_PER_CALL
         payload = call("equities/get_stock_financials", {"sc_id": sc_id, "statement": statement, "years": 5})
         built = fi.rows_from_payload(symbol, payload, statement, observed_at=observed_at)
+        if not built:   # a company with one empty statement must not be stored (it would look fully loaded and never be retried)
+            log.warning("%s: %s returned no usable rows, company not stored", symbol, statement)
+            return [], spent
         rows += [dict(r, source=f"{fi.SOURCE}#sc_id={sc_id}") for r in built]
     return rows, spent
 
@@ -182,7 +193,7 @@ def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, call: Cal
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI: `--limit`, `--max-credits`, `--max-age-days`, `--dry-run`. Needs FIRECRAWL_API_KEY and DATABASE_URL unless --dry-run (then DATABASE_URL is optional)."""
+    """CLI: `--limit`, `--max-credits`, `--max-age-days`, `--dry-run`. Needs FIRECRAWL_API_KEY and DATABASE_URL unless --dry-run (which uses neither and prices every company as never loaded)."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, default=25)
     parser.add_argument("--max-credits", type=int, default=500)
@@ -198,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     if not members:
         log.error("nse_industries.json unusable")
         return 2
-    repo = Db(url) if url else None
+    repo = Db(url) if url and not args.dry_run else None   # a dry run never touches the database
     call = (lambda cap, opts: firecrawl_call(cap, opts, key=key)) if not args.dry_run else None
     summary = run(members, repo=repo, call=call, limit=args.limit, max_credits=args.max_credits, max_age_days=args.max_age_days, dry_run=args.dry_run)
     print(json.dumps(summary, sort_keys=True))

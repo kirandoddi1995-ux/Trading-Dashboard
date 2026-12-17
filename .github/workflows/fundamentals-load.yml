@@ -54,7 +54,6 @@ jobs:
       - name: Dry run (plan and worst-case credits, no spend)
         if: ${{ inputs.dry_run }}
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           LOAD_LIMIT: ${{ inputs.limit }}
           LOAD_MAX_CREDITS: ${{ inputs.max_credits }}
         run: python fundamental_load.py --dry-run --limit "$LOAD_LIMIT" --max-credits "$LOAD_MAX_CREDITS"
