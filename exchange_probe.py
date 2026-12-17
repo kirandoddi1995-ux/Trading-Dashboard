@@ -8,6 +8,7 @@ from __future__ import annotations
 import http.cookiejar
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Callable
@@ -17,6 +18,8 @@ NSE_HOME = "https://www.nseindia.com/"
 NSE_RESULTS = "https://www.nseindia.com/api/corporates-financial-results?index=equities&symbol={symbol}&period=Annual"
 BSE_RESULTS = "https://api.bseindia.com/BseIndiaAPI/api/Corpfiling_Results/w?scripcode={code}&Type=A"
 SAMPLES = (("ABB", "500002"), ("ACC", "500410"))
+CHUNK = 65536
+MAX_BYTES = 5_000_000
 Opener = Callable[[urllib.request.Request, int], Any]
 
 
@@ -27,23 +30,39 @@ def make_opener() -> Opener:
     return lambda request, timeout: opener.open(request, timeout=timeout)
 
 
-def fetch(opener: Opener, url: str, *, referer: str | None = None, timeout: int = 25) -> dict[str, Any]:
-    """GET `url`; return {status, content_type, bytes, shape} where `shape` describes JSON (top-level keys or the first record's keys) and nothing else of the body."""
+def fetch(opener: Opener, url: str, *, referer: str | None = None, timeout: int = 25, clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+    """GET `url`; return {status, content_type, bytes, shape} where `shape` describes JSON (top-level keys or the first record's keys) and nothing else of the body.
+
+    Status and content type are recorded as soon as the headers arrive, so a body that stalls still leaves connectivity evidence. The body is read in chunks against a total
+    deadline of `timeout` seconds (urllib's own timeout only bounds each blocking read) and capped at MAX_BYTES; either limit ends the read and is reported as `error`."""
     headers = {"User-Agent": UA, "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9"}
     if referer:
         headers["Referer"] = referer
     out: dict[str, Any] = {"url": url.split("?")[0], "status": None, "content_type": None, "bytes": 0, "shape": None}
+    deadline = clock() + timeout
     try:
         with opener(urllib.request.Request(url, headers=headers), timeout) as response:
-            body = response.read()
-            out.update(status=response.status, content_type=response.headers.get("Content-Type"), bytes=len(body))
+            out.update(status=response.status, content_type=response.headers.get("Content-Type"))
+            chunks: list[bytes] = []
+            while True:
+                if clock() > deadline:
+                    out["error"] = "DeadlineExceeded"
+                    return out
+                chunk = response.read(CHUNK)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                out["bytes"] += len(chunk)
+                if out["bytes"] > MAX_BYTES:
+                    out["error"] = "TooLarge"
+                    return out
     except urllib.error.HTTPError as exc:
         out.update(status=exc.code, content_type=exc.headers.get("Content-Type") if exc.headers else None)
         return out
     except Exception as exc:   # noqa: BLE001 - the probe must report every failure, not stop
         out["error"] = type(exc).__name__
         return out
-    out["shape"] = describe(body)
+    out["shape"] = describe(b"".join(chunks))
     return out
 
 

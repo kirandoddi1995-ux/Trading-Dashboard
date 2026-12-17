@@ -10,9 +10,10 @@ class _Resp:
         self._body, self.status = body, status
         self.headers = {"Content-Type": ctype}
 
-    def read(self):
-        """The body bytes."""
-        return self._body
+    def read(self, n=-1):
+        """The next `n` body bytes (all of them when n is negative)."""
+        chunk, self._body = (self._body, b"") if n < 0 else (self._body[:n], self._body[n:])
+        return chunk
 
     def __enter__(self):
         return self
@@ -82,3 +83,27 @@ def test_make_opener_keeps_cookies_between_calls(monkeypatch):
     monkeypatch.setattr(ep.urllib.request, "build_opener", lambda *handlers: built.update(handlers=handlers) or FakeDirector())
     call = ep.make_opener()
     assert any(isinstance(h, ep.urllib.request.HTTPCookieProcessor) for h in built["handlers"]) and call("req", 5) == ("opened", "req", 5)
+
+
+def test_fetch_keeps_status_when_body_stalls_and_enforces_total_deadline_and_size_cap():
+    """Headers are recorded before the body is read; a body read past the total deadline or over the size cap ends with an error but keeps status and type."""
+    class Endless(_Resp):
+        """A response that always has one more chunk."""
+        def read(self, n=-1):
+            """One full chunk, forever."""
+            return b"x" * 10
+
+    ticks = iter([0, 1, 2, 3, 100, 101])
+    got = ep.fetch(lambda r, t: Endless(b""), "https://x.test/p", timeout=25, clock=lambda: next(ticks))
+    assert got["error"] == "DeadlineExceeded" and got["status"] == 200 and got["content_type"] == "application/json" and got["shape"] is None and got["bytes"] == 30
+
+    class Boom(_Resp):
+        """A response whose body read fails after the headers."""
+        def read(self, n=-1):
+            """Fail like a socket timeout."""
+            raise TimeoutError()
+    stalled = ep.fetch(lambda r, t: Boom(b""), "https://x.test/p")
+    assert stalled["error"] == "TimeoutError" and stalled["status"] == 200
+
+    big = ep.fetch(lambda r, t: Endless(b""), "https://x.test/p", clock=lambda: 0)
+    assert big["error"] == "TooLarge" and big["bytes"] > ep.MAX_BYTES and big["shape"] is None
