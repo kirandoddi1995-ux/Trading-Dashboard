@@ -53,6 +53,10 @@ def pick_id(name: str, results: list[Mapping[str, Any]]) -> str | None:
     return str(exact[0]["id"]) if len(exact) == 1 else None
 
 
+class OutOfCredits(RuntimeError):
+    """The provider answered HTTP 402: the Firecrawl account has no credits left, so every later call would fail too."""
+
+
 class Budget:
     """Credit counter: `take()` is False once another call would pass the cap."""
 
@@ -100,7 +104,7 @@ def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, tim
             return result["data"]
         except urllib.error.HTTPError as exc:
             if exc.code not in (429, 500, 502, 503, 504) or attempt == retries:
-                raise RuntimeError(f"HTTP {exc.code}: {_reason(exc)}".replace(key, "[key]")) from None
+                raise (OutOfCredits if exc.code == 402 else RuntimeError)(f"HTTP {exc.code}: {_reason(exc)}".replace(key, "[key]")) from None
             pause = _retry_after(exc, default=3 * (attempt + 1))
         except (urllib.error.URLError, TimeoutError):
             if attempt == retries:
@@ -198,7 +202,7 @@ def load_company(symbol: str, name: str, sc_id: str | None, *, call: Callable[..
 
 def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, call: Callable[..., Mapping[str, Any]] | None, limit: int, max_credits: int, max_age_days: int = 90,
         dry_run: bool = True, now: datetime | None = None, deadline: float | None = None, clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
-    """The whole load. Returns counts (companies planned/loaded/skipped/failed, rows new, credits spent). A company's failure is logged and the run goes on; a database refusal stops the run at once; no new company starts once `clock()` passes `deadline` (so the summary prints before the job's own time limit kills the run)."""
+    """The whole load. Returns counts (companies planned/loaded/skipped/failed, rows new, credits spent). A company's failure is logged and the run goes on; a database refusal or an empty Firecrawl account (HTTP 402) stops the run at once; no new company starts once `clock()` passes `deadline` (so the summary prints before the job's own time limit kills the run)."""
     now = now or datetime.now(timezone.utc)
     state = loaded_state(repo) if repo is not None else {}
     todo = plan(members, state, now=now, max_age_days=max_age_days, limit=limit)
@@ -230,6 +234,11 @@ def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, call: Cal
                 log.error("%s: database refused the insert, run stopped: %s", symbol, exc)
                 break
             summary["loaded"] += 1
+        except OutOfCredits as exc:   # the account is empty: every later company would fail the same way
+            summary["failed"] += 1
+            summary["aborted_on_credits"] = True
+            log.error("%s: %s; run stopped", symbol, exc)
+            break
         except Exception as exc:   # one company must not stop the run; its credits so far stay counted via the budget
             summary["failed"] += 1
             summary["credits"] = budget.spent
@@ -261,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
     summary = run(members, repo=repo, call=call, limit=args.limit, max_credits=args.max_credits, max_age_days=args.max_age_days, dry_run=args.dry_run, deadline=time.monotonic() + args.max_minutes * 60)
     print(json.dumps(summary, sort_keys=True))
     failed_all = summary["planned"] and summary["failed"] == summary["planned"]
-    return 1 if not args.dry_run and (failed_all or summary.get("aborted_on_database_error")) else 0
+    return 1 if not args.dry_run and (failed_all or summary.get("aborted_on_database_error") or summary.get("aborted_on_credits")) else 0
 
 
 if __name__ == "__main__":
