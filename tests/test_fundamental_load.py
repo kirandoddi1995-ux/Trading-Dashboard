@@ -1,4 +1,5 @@
 import io
+import re
 import json
 import urllib.error
 from datetime import datetime, timedelta, timezone
@@ -29,8 +30,9 @@ class FakeCall:
         """Answer one fake capability call."""
         self.calls.append((capability, dict(options)))
         if capability == "equities/search":
-            sc = self.ids.get(options["query"])
-            return {"results": [{"kind": "stock", "id": sc, "name": options["query"]}] if sc else []}
+            query = options["query"]
+            sc = None if re.search(r"\b(ltd|limited)\b", query, re.I) else self.ids.get(query)   # like the real provider: a legal suffix finds nothing
+            return {"results": [{"kind": "stock", "id": sc, "name": query}] if sc else []}
         if options["sc_id"] in self.fail_for:
             raise RuntimeError("provider down")
         return _payload(options["statement"])
@@ -138,11 +140,12 @@ def test_a_company_with_one_empty_statement_is_not_stored_or_marked_loaded():
 
 def test_load_company_costs_and_rows():
     """A known id costs 3 calls (15 credits), an unknown one 4 (20); rows carry the id in source; an ambiguous id costs only the search and returns nothing."""
-    call, budget = FakeCall({"Alpha Chem Ltd.": "A1"}), fl.Budget(1000)
+    call, budget = FakeCall({"alpha chem": "A1"}), fl.Budget(1000)
     rows, spent = fl.load_company("AAA", "Alpha Chem Ltd.", None, call=call, budget=budget, observed_at=NOW)
     assert spent == 20 and len(rows) == 6 and {r["source"] for r in rows} == {f"{fi.SOURCE}#sc_id=A1"} and budget.spent == 20
     rows, spent = fl.load_company("AAA", "Alpha Chem Ltd.", "A1", call=call, budget=budget, observed_at=NOW)
     assert spent == 15 and budget.spent == 35
+    assert call.calls[0] == ("equities/search", {"query": "alpha chem"})   # searched without the legal suffix
     assert fl.load_company("ZZZ", "Unknown Co", None, call=FakeCall({}), budget=fl.Budget(100), observed_at=NOW) == ([], 5)
 
 
@@ -160,7 +163,7 @@ def test_dry_run_makes_no_calls_and_reports_worst_case():
 
 def test_real_run_inserts_continues_after_a_failure_and_respects_the_cap():
     """One company failing does not stop the others; rows are inserted per company; the credit cap ends the run before it is exceeded."""
-    ids = {"Alpha Chem Ltd.": "A1", "Gamma Motors Limited": "C1", "Delta Autos Ltd.": "D1"}
+    ids = {"alpha chem": "A1", "gamma motors": "C1", "delta autos": "D1"}
     call, repo = FakeCall(ids, fail_for={"C1"}), FakeRepo()
     out = fl.run(MEMBERS, repo=repo, call=call, limit=10, max_credits=1000, now=NOW, dry_run=False)
     assert (out["loaded"], out["failed"], out["planned"]) == (2, 1, 3) and out["rows_new"] == len(repo.inserted) == 12 and repo.commits == 2
@@ -214,6 +217,43 @@ def test_main_requires_keys_for_a_real_run_and_prints_a_plan_for_a_dry_run(monke
     assert fl.main(["--dry-run", "--limit", "2"]) == 0
     monkeypatch.setattr(fl.nse_industry, "members", lambda: {})
     assert fl.main(["--dry-run"]) == 2
+
+
+def test_paced_waits_before_every_call(monkeypatch):
+    """Each call through `paced` sleeps first (the provider rate-limits back-to-back searches) and returns the wrapped call's answer."""
+    slept = []
+    monkeypatch.setattr(fl.time, "sleep", slept.append)
+    assert fl.paced(lambda cap, opts: {"cap": cap, "opts": dict(opts)}, 0.5)("c", {"a": 1}) == {"cap": "c", "opts": {"a": 1}} and slept == [0.5]
+
+
+def test_rate_limit_is_retried_four_times_with_growing_pauses(monkeypatch):
+    """HTTP 429 gets 1 try + 4 retries with pauses of 3, 6, 9 and 12 seconds before it raises."""
+    pauses, tries = [], []
+    monkeypatch.setattr(fl.time, "sleep", pauses.append)
+    monkeypatch.setattr(fl.urllib.request, "urlopen", lambda r, timeout: tries.append(1) or (_ for _ in ()).throw(urllib.error.HTTPError("u", 429, "x", {}, None)))
+    with pytest.raises(RuntimeError, match="HTTP 429"):
+        fl.firecrawl_call("c", {}, key="K")
+    assert len(tries) == 5 and pauses == [3, 6, 9, 12]
+
+
+def test_no_new_company_starts_after_the_deadline():
+    """Past the deadline the run stops before the next company, keeps what it already stored and says so in the summary."""
+    ticks = iter([0, 100])   # the first company starts, the second is refused
+    out = fl.run(MEMBERS, repo=FakeRepo(), call=FakeCall({"alpha chem": "A1", "gamma motors": "C1", "delta autos": "D1"}), limit=10, max_credits=1000, now=NOW, dry_run=False, deadline=50, clock=lambda: next(ticks))
+    assert out["loaded"] == 1 and out["stopped_at_deadline"] is True and out["planned"] == 3
+
+
+def test_a_real_run_sends_every_request_through_the_pacer(monkeypatch):
+    """`main` in real mode hands `run` the paced call, never the raw one."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "K")
+    monkeypatch.setattr(fl.nse_industry, "members", lambda: MEMBERS)
+    monkeypatch.setattr(fl, "paced", lambda call: "PACED")
+    monkeypatch.setattr(fl, "Db", lambda url: "REPO")
+    seen = {}
+    monkeypatch.setattr(fl, "run", lambda members, **kw: seen.update(kw) or {"planned": 0, "failed": 0})
+    assert fl.main(["--limit", "1"]) == 0 and seen["call"] == "PACED" and seen["repo"] == "REPO"
+    assert seen["deadline"] > fl.time.monotonic() + 7000   # the default 120-minute limit reaches `run`
 
 
 def test_db_opens_a_connection_with_the_url_and_always_closes_it(monkeypatch):

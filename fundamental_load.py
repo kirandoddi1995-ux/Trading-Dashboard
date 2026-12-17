@@ -66,7 +66,7 @@ class Budget:
         return True
 
 
-def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, timeout: int = 60, retries: int = 2) -> Mapping[str, Any]:
+def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, timeout: int = 60, retries: int = 4) -> Mapping[str, Any]:
     """One Alexandria call over HTTPS; returns the capability's `data`. Retries transient errors (429, 5xx, network) with a pause; raises RuntimeError otherwise."""
     body = json.dumps({"alexandria": {"provider": PROVIDER, "capability": capability, "options": dict(options)}}).encode()
     request_id = str(uuid.uuid4())   # one key for every retry of this call, so a replay after a timeout is not charged twice
@@ -85,8 +85,20 @@ def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, tim
         except (urllib.error.URLError, TimeoutError):
             if attempt == retries:
                 raise RuntimeError("network error") from None
-        time.sleep(2 * (attempt + 1))
+        time.sleep(3 * (attempt + 1))
     raise RuntimeError("unreachable")
+
+
+PACE_SECONDS = 1.5   # the provider answered HTTP 429 when searches were sent back to back
+
+
+def paced(call: Callable[..., Mapping[str, Any]], seconds: float = PACE_SECONDS) -> Callable[..., Mapping[str, Any]]:
+    """Wrap `call` so every request waits `seconds` first."""
+    def slow(capability: str, options: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Pause, then make the call."""
+        time.sleep(seconds)
+        return call(capability, options)
+    return slow
 
 
 @contextlib.contextmanager
@@ -143,7 +155,8 @@ def load_company(symbol: str, name: str, sc_id: str | None, *, call: Callable[..
         if not budget.take():
             return [], spent
         spent += CREDITS_PER_CALL
-        sc_id = pick_id(name, list(call("equities/search", {"query": name}).get("results") or []))
+        # search without the legal suffix: the provider returns nothing for a name that ends in "Ltd."
+        sc_id = pick_id(name, list(call("equities/search", {"query": normalise(name)}).get("results") or []))
         if sc_id is None:
             log.warning("%s: Moneycontrol id ambiguous or missing for %r, skipped", symbol, name)
             return [], spent
@@ -163,8 +176,8 @@ def load_company(symbol: str, name: str, sc_id: str | None, *, call: Callable[..
 
 
 def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, call: Callable[..., Mapping[str, Any]] | None, limit: int, max_credits: int, max_age_days: int = 90,
-        dry_run: bool = True, now: datetime | None = None) -> dict[str, Any]:
-    """The whole load. Returns counts (companies planned/loaded/skipped/failed, rows new, credits spent). A company's failure is logged and the run goes on."""
+        dry_run: bool = True, now: datetime | None = None, deadline: float | None = None, clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+    """The whole load. Returns counts (companies planned/loaded/skipped/failed, rows new, credits spent). A company's failure is logged and the run goes on; no new company starts once `clock()` passes `deadline` (so the summary prints before the job's own time limit kills the run)."""
     now = now or datetime.now(timezone.utc)
     state = loaded_state(repo) if repo is not None else {}
     todo = plan(members, state, now=now, max_age_days=max_age_days, limit=limit)
@@ -174,6 +187,9 @@ def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, call: Cal
         return summary
     budget = Budget(max_credits)
     for symbol, name, sc_id in todo:
+        if deadline is not None and clock() >= deadline:
+            summary["stopped_at_deadline"] = True
+            break
         try:
             rows, spent = load_company(symbol, name, sc_id, call=call, budget=budget, observed_at=now)
             summary["credits"] += spent
@@ -198,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=25)
     parser.add_argument("--max-credits", type=int, default=500)
     parser.add_argument("--max-age-days", type=int, default=90)
+    parser.add_argument("--max-minutes", type=int, default=120, help="stop starting new companies after this many minutes")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -210,8 +227,8 @@ def main(argv: list[str] | None = None) -> int:
         log.error("nse_industries.json unusable")
         return 2
     repo = Db(url) if url and not args.dry_run else None   # a dry run never touches the database
-    call = (lambda cap, opts: firecrawl_call(cap, opts, key=key)) if not args.dry_run else None
-    summary = run(members, repo=repo, call=call, limit=args.limit, max_credits=args.max_credits, max_age_days=args.max_age_days, dry_run=args.dry_run)
+    call = paced(lambda cap, opts: firecrawl_call(cap, opts, key=key)) if not args.dry_run else None
+    summary = run(members, repo=repo, call=call, limit=args.limit, max_credits=args.max_credits, max_age_days=args.max_age_days, dry_run=args.dry_run, deadline=time.monotonic() + args.max_minutes * 60)
     print(json.dumps(summary, sort_keys=True))
     return 1 if summary["planned"] and not args.dry_run and summary["failed"] == summary["planned"] else 0
 
