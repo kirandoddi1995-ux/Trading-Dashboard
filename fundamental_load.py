@@ -66,7 +66,7 @@ class Budget:
         return True
 
 
-def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, timeout: int = 60, retries: int = 2) -> Mapping[str, Any]:
+def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, timeout: int = 60, retries: int = 4) -> Mapping[str, Any]:
     """One Alexandria call over HTTPS; returns the capability's `data`. Retries transient errors (429, 5xx, network) with a pause; raises RuntimeError otherwise."""
     body = json.dumps({"alexandria": {"provider": PROVIDER, "capability": capability, "options": dict(options)}}).encode()
     request_id = str(uuid.uuid4())   # one key for every retry of this call, so a replay after a timeout is not charged twice
@@ -85,8 +85,20 @@ def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, tim
         except (urllib.error.URLError, TimeoutError):
             if attempt == retries:
                 raise RuntimeError("network error") from None
-        time.sleep(2 * (attempt + 1))
+        time.sleep(3 * (attempt + 1))
     raise RuntimeError("unreachable")
+
+
+PACE_SECONDS = 1.5   # the provider answered HTTP 429 when searches were sent back to back
+
+
+def paced(call: Callable[..., Mapping[str, Any]], seconds: float = PACE_SECONDS) -> Callable[..., Mapping[str, Any]]:
+    """Wrap `call` so every request waits `seconds` first."""
+    def slow(capability: str, options: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Pause, then make the call."""
+        time.sleep(seconds)
+        return call(capability, options)
+    return slow
 
 
 @contextlib.contextmanager
@@ -143,7 +155,8 @@ def load_company(symbol: str, name: str, sc_id: str | None, *, call: Callable[..
         if not budget.take():
             return [], spent
         spent += CREDITS_PER_CALL
-        sc_id = pick_id(name, list(call("equities/search", {"query": name}).get("results") or []))
+        # search without the legal suffix: the provider returns nothing for a name that ends in "Ltd."
+        sc_id = pick_id(name, list(call("equities/search", {"query": normalise(name)}).get("results") or []))
         if sc_id is None:
             log.warning("%s: Moneycontrol id ambiguous or missing for %r, skipped", symbol, name)
             return [], spent
@@ -210,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         log.error("nse_industries.json unusable")
         return 2
     repo = Db(url) if url and not args.dry_run else None   # a dry run never touches the database
-    call = (lambda cap, opts: firecrawl_call(cap, opts, key=key)) if not args.dry_run else None
+    call = paced(lambda cap, opts: firecrawl_call(cap, opts, key=key)) if not args.dry_run else None
     summary = run(members, repo=repo, call=call, limit=args.limit, max_credits=args.max_credits, max_age_days=args.max_age_days, dry_run=args.dry_run)
     print(json.dumps(summary, sort_keys=True))
     return 1 if summary["planned"] and not args.dry_run and summary["failed"] == summary["planned"] else 0
