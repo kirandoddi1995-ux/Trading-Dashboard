@@ -306,6 +306,34 @@ def test_database_abort_exits_nonzero_but_bad_data_in_one_company_does_not_stop_
     assert fl.main(["--limit", "3"]) == 0
 
 
+def test_an_empty_firecrawl_account_stops_the_run_and_fails_the_job(monkeypatch):
+    """HTTP 402 raises OutOfCredits at once (no retry); `run` stops at that company instead of trying every later one, and the CLI exits 1."""
+    monkeypatch.setattr(fl.time, "sleep", lambda s: None)
+    tries = []
+    monkeypatch.setattr(fl.urllib.request, "urlopen", lambda r, timeout: tries.append(1) or (_ for _ in ()).throw(urllib.error.HTTPError("u", 402, "x", {}, io.BytesIO(b'{"code":"insufficient_credits"}'))))
+    with pytest.raises(fl.OutOfCredits, match="HTTP 402") as err:
+        fl.firecrawl_call("c", {}, key="K")
+    assert len(tries) == 1 and isinstance(err.value, RuntimeError)
+
+    class Broke(FakeCall):
+        """Provider that reports no credits from the second call on."""
+        def __call__(self, capability, options):
+            """Answer the search, then run out of credits."""
+            if self.calls:
+                raise fl.OutOfCredits("HTTP 402")
+            return super().__call__(capability, options)
+    call = Broke({"alpha chem": "A1", "gamma motors": "C1", "delta autos": "D1"})
+    out = fl.run(MEMBERS, repo=FakeRepo(), call=call, limit=10, max_credits=1000, now=NOW, dry_run=False)
+    assert out["aborted_on_credits"] is True and out["failed"] == 1 and out["loaded"] == 0 and len(call.calls) == 1
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "K")
+    monkeypatch.setattr(fl.nse_industry, "members", lambda: MEMBERS)
+    monkeypatch.setattr(fl, "Db", lambda url: "REPO")
+    monkeypatch.setattr(fl, "paced", lambda c: c)
+    monkeypatch.setattr(fl, "run", lambda members, **kw: {"planned": 3, "failed": 1, "aborted_on_credits": True})
+    assert fl.main(["--limit", "3"]) == 1
+
+
 def test_a_real_run_sends_every_request_through_the_pacer(monkeypatch):
     """`main` in real mode hands `run` the paced call, never the raw one."""
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
