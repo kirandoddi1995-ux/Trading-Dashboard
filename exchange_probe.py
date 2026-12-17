@@ -6,7 +6,9 @@ secret, writes nothing and places no orders. Run by the manual `exchange-probe` 
 from __future__ import annotations
 
 import http.cookiejar
+import contextlib
 import json
+import signal
 import sys
 import time
 import urllib.error
@@ -20,6 +22,35 @@ BSE_RESULTS = "https://api.bseindia.com/BseIndiaAPI/api/Corpfiling_Results/w?scr
 SAMPLES = (("ABB", "500002"), ("ACC", "500410"))
 CHUNK = 65536
 MAX_BYTES = 5_000_000
+
+
+class DeadlineExceeded(Exception):
+    """The whole request (connect, headers and body) ran past its total deadline."""
+
+
+@contextlib.contextmanager
+def hard_deadline(seconds: float):
+    """Raise DeadlineExceeded inside the block after `seconds`, even if a socket read is blocked (SIGALRM, Linux main thread; elsewhere it does nothing and the chunk-loop deadline still applies)."""
+    if not hasattr(signal, "setitimer"):
+        yield
+        return
+
+    def fire(signum, frame):
+        """Signal handler: abort the blocked call."""
+        raise DeadlineExceeded()
+    try:
+        old = signal.signal(signal.SIGALRM, fire)
+    except ValueError:   # not the main thread
+        yield
+        return
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
+
+
 Opener = Callable[[urllib.request.Request, int], Any]
 
 
@@ -41,7 +72,7 @@ def fetch(opener: Opener, url: str, *, referer: str | None = None, timeout: int 
     out: dict[str, Any] = {"url": url.split("?")[0], "status": None, "content_type": None, "bytes": 0, "shape": None}
     deadline = clock() + timeout
     try:
-        with opener(urllib.request.Request(url, headers=headers), timeout) as response:
+        with hard_deadline(timeout), opener(urllib.request.Request(url, headers=headers), timeout) as response:
             out.update(status=response.status, content_type=response.headers.get("Content-Type"))
             chunks: list[bytes] = []
             while True:

@@ -107,3 +107,28 @@ def test_fetch_keeps_status_when_body_stalls_and_enforces_total_deadline_and_siz
 
     big = ep.fetch(lambda r, t: Endless(b""), "https://x.test/p", clock=lambda: 0)
     assert big["error"] == "TooLarge" and big["bytes"] > ep.MAX_BYTES and big["shape"] is None
+
+
+def test_hard_deadline_interrupts_a_blocked_read_and_restores_the_signal_handler():
+    """A body read that blocks past the timeout is aborted by the alarm and reported as DeadlineExceeded (status kept); the previous SIGALRM handler is restored afterwards."""
+    import signal
+    import time
+
+    class Blocked(_Resp):
+        """A response whose read hangs far longer than the deadline."""
+        def read(self, n=-1):
+            """Sleep well past the deadline."""
+            time.sleep(10)
+            return b""
+    before = signal.getsignal(signal.SIGALRM)
+    started = time.monotonic()
+    got = ep.fetch(lambda r, t: Blocked(b""), "https://x.test/p", timeout=1)
+    assert got["error"] == "DeadlineExceeded" and got["status"] == 200 and time.monotonic() - started < 5
+    assert signal.getsignal(signal.SIGALRM) is before and signal.getitimer(signal.ITIMER_REAL)[0] == 0
+
+
+def test_hard_deadline_cancels_the_timer_when_the_request_finishes_in_time():
+    """A fast request leaves no pending alarm behind that could fire later in unrelated code."""
+    import signal
+    got = ep.fetch(lambda r, t: _Resp(b"[]"), "https://x.test/p", timeout=30)
+    assert got["status"] == 200 and signal.getitimer(signal.ITIMER_REAL)[0] == 0
