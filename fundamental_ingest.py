@@ -55,7 +55,7 @@ def _value(items: Mapping[str, Sequence], key: str, i: int) -> float | None:
 def canonical_lines(statement: str, items: Mapping[str, Sequence], i: int) -> dict[str, float]:
     """Ratio inputs for period index `i` of one statement. Derived lines: ebit = pbt + finance costs; ebitda = ebit + depreciation; total_debt = long + short term borrowings
     (the current portion of long-term debt sits in other current liabilities and is not separable); total_liabilities = total assets - shareholders' funds (minority interest counts
-    as a liability); gross_profit = revenue - materials, purchases, direct expenses and inventory change, only when at least one of those lines exists; dividends are stored negative.
+    as a liability); gross_profit = revenue - materials, purchases, direct expenses and inventory change, only when materials or purchases are non-zero (services companies have none, so no gross profit rather than a meaningless one); dividends are stored negative.
     Capex is not in this provider's cash flow, so it is never stored (FCF stays undefined rather than guessed)."""
     out = {name: v for key, name in DIRECT[statement].items() if (v := _value(items, key, i)) is not None}
     if statement == "profit-loss":
@@ -72,7 +72,7 @@ def canonical_lines(statement: str, items: Mapping[str, Sequence], i: int) -> di
         if dividend is not None:
             out["dividends_paid"] = -abs(dividend)
         costs = [_value(items, k, i) for k in COST_KEYS]
-        if "revenue" in out and any(c is not None for c in costs):
+        if "revenue" in out and any(_value(items, k, i) for k in COST_KEYS[:2]):   # a services company reports zero materials and purchases: no gross profit
             out["gross_profit"] = out["revenue"] - sum(c for c in costs if c is not None)
     elif statement == "balance-sheet":
         long_term, short_term = _value(items, "LongTermBorrowings", i), _value(items, "ShortTermBorrowings", i)
