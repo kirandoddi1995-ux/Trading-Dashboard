@@ -66,6 +66,22 @@ class Budget:
         return True
 
 
+def _reason(exc: urllib.error.HTTPError) -> str:
+    """The first 200 characters of the provider's error body (to see why it refused), or '' when unreadable. Never includes request headers or the key."""
+    try:
+        return exc.read(200).decode("utf-8", "replace").replace("\n", " ")
+    except Exception:   # noqa: BLE001 - diagnostics only
+        return ""
+
+
+def _retry_after(exc: urllib.error.HTTPError, *, default: float) -> float:
+    """Seconds the provider asked us to wait (`Retry-After`, capped at 60), else `default`."""
+    try:
+        return min(max(float(exc.headers.get("Retry-After")), 0.0), 60.0)
+    except (TypeError, ValueError, AttributeError):
+        return default
+
+
 def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, timeout: int = 60, retries: int = 4) -> Mapping[str, Any]:
     """One Alexandria call over HTTPS; returns the capability's `data`. Retries transient errors (429, 5xx, network) with a pause; raises RuntimeError otherwise."""
     body = json.dumps({"alexandria": {"provider": PROVIDER, "capability": capability, "options": dict(options)}}).encode()
@@ -81,15 +97,17 @@ def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, tim
             return result["data"]
         except urllib.error.HTTPError as exc:
             if exc.code not in (429, 500, 502, 503, 504) or attempt == retries:
-                raise RuntimeError(f"HTTP {exc.code}") from None
+                raise RuntimeError(f"HTTP {exc.code}: {_reason(exc)}") from None
+            pause = _retry_after(exc, default=3 * (attempt + 1))
         except (urllib.error.URLError, TimeoutError):
             if attempt == retries:
                 raise RuntimeError("network error") from None
-        time.sleep(3 * (attempt + 1))
+            pause = 3 * (attempt + 1)
+        time.sleep(pause)
     raise RuntimeError("unreachable")
 
 
-PACE_SECONDS = 1.5   # the provider answered HTTP 429 when searches were sent back to back
+PACE_SECONDS = 3.0   # still HTTP 429 at 1.5 s between requests
 
 
 def paced(call: Callable[..., Mapping[str, Any]], seconds: float = PACE_SECONDS) -> Callable[..., Mapping[str, Any]]:
@@ -177,7 +195,7 @@ def load_company(symbol: str, name: str, sc_id: str | None, *, call: Callable[..
 
 def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, call: Callable[..., Mapping[str, Any]] | None, limit: int, max_credits: int, max_age_days: int = 90,
         dry_run: bool = True, now: datetime | None = None, deadline: float | None = None, clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
-    """The whole load. Returns counts (companies planned/loaded/skipped/failed, rows new, credits spent). A company's failure is logged and the run goes on; no new company starts once `clock()` passes `deadline` (so the summary prints before the job's own time limit kills the run)."""
+    """The whole load. Returns counts (companies planned/loaded/skipped/failed, rows new, credits spent). A company's failure is logged and the run goes on; a database refusal stops the run at once; no new company starts once `clock()` passes `deadline` (so the summary prints before the job's own time limit kills the run)."""
     now = now or datetime.now(timezone.utc)
     state = loaded_state(repo) if repo is not None else {}
     todo = plan(members, state, now=now, max_age_days=max_age_days, limit=limit)
@@ -198,7 +216,13 @@ def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, call: Cal
                 if budget.cap - budget.spent < CREDITS_PER_CALL * (len(fi.STATEMENTS) + (sc_id is None)):
                     break   # budget cannot cover another company
                 continue
-            summary["rows_new"] += fi.insert_rows(repo, fi.FILINGS_SQL, rows)
+            try:
+                summary["rows_new"] += fi.insert_rows(repo, fi.FILINGS_SQL, rows)
+            except Exception as exc:   # a database refusal repeats for every company: stop before more credits are spent for nothing
+                summary["failed"] += 1
+                summary["aborted_on_database_error"] = True
+                log.error("%s: database refused the insert, run stopped: %s", symbol, exc)
+                break
             summary["loaded"] += 1
         except Exception as exc:   # one company must not stop the run; its credits so far stay counted via the budget
             summary["failed"] += 1

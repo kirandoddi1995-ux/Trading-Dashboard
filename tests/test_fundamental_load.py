@@ -224,6 +224,7 @@ def test_paced_waits_before_every_call(monkeypatch):
     slept = []
     monkeypatch.setattr(fl.time, "sleep", slept.append)
     assert fl.paced(lambda cap, opts: {"cap": cap, "opts": dict(opts)}, 0.5)("c", {"a": 1}) == {"cap": "c", "opts": {"a": 1}} and slept == [0.5]
+    assert fl.PACE_SECONDS >= 3.0 and fl.paced.__defaults__ == (fl.PACE_SECONDS,)   # 1.5 s was still rate-limited
 
 
 def test_rate_limit_is_retried_four_times_with_growing_pauses(monkeypatch):
@@ -241,6 +242,36 @@ def test_no_new_company_starts_after_the_deadline():
     ticks = iter([0, 100])   # the first company starts, the second is refused
     out = fl.run(MEMBERS, repo=FakeRepo(), call=FakeCall({"alpha chem": "A1", "gamma motors": "C1", "delta autos": "D1"}), limit=10, max_credits=1000, now=NOW, dry_run=False, deadline=50, clock=lambda: next(ticks))
     assert out["loaded"] == 1 and out["stopped_at_deadline"] is True and out["planned"] == 3
+
+
+def test_retry_waits_as_long_as_the_provider_asks_and_reports_its_reason(monkeypatch):
+    """A `Retry-After` header sets the pause (capped at 60 s; junk falls back to the growing pause) and the final error carries the provider's reason text, not the key."""
+    pauses = []
+    monkeypatch.setattr(fl.time, "sleep", pauses.append)
+    heads = iter(["7", "999", "soon", None, None])
+
+    def refuse(request, timeout):
+        """Always answer 429 with the next scripted Retry-After and a reason body."""
+        h = next(heads)
+        raise urllib.error.HTTPError("u", 429, "x", {"Retry-After": h} if h else {}, io.BytesIO(b"rate limit: 20 per minute"))
+    monkeypatch.setattr(fl.urllib.request, "urlopen", refuse)
+    with pytest.raises(RuntimeError, match="HTTP 429: rate limit: 20 per minute") as err:
+        fl.firecrawl_call("c", {}, key="SECRETKEY")
+    assert pauses == [7.0, 60.0, 9, 12] and "SECRETKEY" not in str(err.value)
+
+
+def test_a_database_refusal_stops_the_run_before_more_credits_are_spent():
+    """If the first insert is refused (for example by row-level security) the run stops after that one company instead of buying every later company's statements for nothing."""
+    class Refusing(FakeRepo):
+        """A repository whose insert always raises."""
+        def execute(self, sql, row=None):
+            """Refuse like row-level security does."""
+            if row is not None:
+                raise RuntimeError("new row violates row-level security policy")
+    call = FakeCall({"alpha chem": "A1", "gamma motors": "C1", "delta autos": "D1"})
+    out = fl.run(MEMBERS, repo=Refusing(), call=call, limit=10, max_credits=1000, now=NOW, dry_run=False)
+    assert out["aborted_on_database_error"] is True and out["failed"] == 1 and out["loaded"] == 0 and out["credits"] == 20
+    assert len([c for c in call.calls if c[0] == "equities/search"]) == 1   # later companies were never fetched
 
 
 def test_a_real_run_sends_every_request_through_the_pacer(monkeypatch):
