@@ -27,6 +27,7 @@ def test_describe_returns_field_names_never_values():
     assert ep.describe(json.dumps({"meta": 1, "data": [{"x": "v"}]}).encode()) == {"key": "data", "records": 1, "fields": ["x"]}
     assert ep.describe(json.dumps({"z": 1, "y": "SECRETVALUE"}).encode()) == {"keys": ["y", "z"]}
     assert ep.describe(b"<html>blocked</html>") == "not json" and ep.describe(b"[]") == {"records": 0, "fields": []} and ep.describe(b"3") == "int"
+    assert ep.describe(b"[" * 100000 + b"]" * 100000) == "not json"
     assert "SECRETVALUE" not in json.dumps([ep.describe(json.dumps([{"a": "SECRETVALUE"}]).encode())])
 
 

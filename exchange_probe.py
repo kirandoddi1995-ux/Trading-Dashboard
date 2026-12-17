@@ -51,7 +51,7 @@ def describe(body: bytes) -> Any:
     """Field names of a JSON body (first record when it is a list or has a list inside); 'not json' otherwise. Values are never returned."""
     try:
         data = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):   # deeply nested JSON must not stop the probe
         return "not json"
     if isinstance(data, list):
         return {"records": len(data), "fields": sorted(data[0]) if data and isinstance(data[0], dict) else []}
