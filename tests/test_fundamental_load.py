@@ -248,16 +248,16 @@ def test_retry_waits_as_long_as_the_provider_asks_and_reports_its_reason(monkeyp
     """A `Retry-After` header sets the pause (capped at 60 s; junk falls back to the growing pause) and the final error carries the provider's reason text, not the key."""
     pauses = []
     monkeypatch.setattr(fl.time, "sleep", pauses.append)
-    heads = iter(["7", "999", "soon", None, None])
+    heads = iter(["7", "999", "soon", "nan", "inf"])
 
     def refuse(request, timeout):
         """Always answer 429 with the next scripted Retry-After and a reason body."""
         h = next(heads)
-        raise urllib.error.HTTPError("u", 429, "x", {"Retry-After": h} if h else {}, io.BytesIO(b"rate limit: 20 per minute"))
+        raise urllib.error.HTTPError("u", 429, "x", {"Retry-After": h} if h else {}, io.BytesIO(b"rate limit: 20 per minute SECRETKEY"))
     monkeypatch.setattr(fl.urllib.request, "urlopen", refuse)
-    with pytest.raises(RuntimeError, match="HTTP 429: rate limit: 20 per minute") as err:
+    with pytest.raises(RuntimeError, match=r"HTTP 429: rate limit: 20 per minute \[key\]") as err:
         fl.firecrawl_call("c", {}, key="SECRETKEY")
-    assert pauses == [7.0, 60.0, 9, 12] and "SECRETKEY" not in str(err.value)
+    assert pauses == [7.0, 30.0, 9, 12] and "SECRETKEY" not in str(err.value)
 
 
 def test_a_database_refusal_stops_the_run_before_more_credits_are_spent():
@@ -272,6 +272,38 @@ def test_a_database_refusal_stops_the_run_before_more_credits_are_spent():
     out = fl.run(MEMBERS, repo=Refusing(), call=call, limit=10, max_credits=1000, now=NOW, dry_run=False)
     assert out["aborted_on_database_error"] is True and out["failed"] == 1 and out["loaded"] == 0 and out["credits"] == 20
     assert len([c for c in call.calls if c[0] == "equities/search"]) == 1   # later companies were never fetched
+
+
+def test_database_abort_exits_nonzero_but_bad_data_in_one_company_does_not_stop_the_run(monkeypatch, capsys):
+    """A refusal that repeats (no sqlstate, or 42501) ends the run with exit code 1; a data error (sqlstate class 22/23) fails only that company and the next one still loads."""
+    class DataError(RuntimeError):
+        """Stand-in for a psycopg data exception."""
+        sqlstate = "22P02"
+
+    class FailFirst(FakeRepo):
+        """Raises `exc_type` on the first insert only."""
+        exc_type = RuntimeError
+
+        def execute(self, sql, row=None):
+            """Fail once, then behave."""
+            if row is not None and not getattr(self, "failed_once", False):
+                self.failed_once = True
+                raise self.exc_type("bad")
+            super().execute(sql, row)
+    ids = {"alpha chem": "A1", "gamma motors": "C1", "delta autos": "D1"}
+    repo = FailFirst()
+    repo.exc_type = DataError
+    local = fl.run(MEMBERS, repo=repo, call=FakeCall(ids), limit=10, max_credits=1000, now=NOW, dry_run=False)
+    assert local["failed"] == 1 and local["loaded"] == 2 and "aborted_on_database_error" not in local
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "K")
+    monkeypatch.setattr(fl.nse_industry, "members", lambda: MEMBERS)
+    monkeypatch.setattr(fl, "Db", lambda url: "REPO")
+    monkeypatch.setattr(fl, "paced", lambda call: call)
+    monkeypatch.setattr(fl, "run", lambda members, **kw: {"planned": 3, "failed": 1, "aborted_on_database_error": True})
+    assert fl.main(["--limit", "3"]) == 1
+    monkeypatch.setattr(fl, "run", lambda members, **kw: {"planned": 3, "failed": 1})
+    assert fl.main(["--limit", "3"]) == 0
 
 
 def test_a_real_run_sends_every_request_through_the_pacer(monkeypatch):

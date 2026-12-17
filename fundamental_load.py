@@ -12,6 +12,7 @@ import argparse
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -31,6 +32,7 @@ PROVIDER = "moneycontrol-com"
 CREDITS_PER_CALL = 5
 EXCLUDED_INDUSTRY = "Financial Services"
 NEXT_ANNUAL_AFTER_DAYS = 425   # a year after the newest fiscal year end plus ~60 days of filing lag: before that no newer annual statement can exist
+COMPANY_LOCAL_SQLSTATE = ("22", "23")   # data exception / integrity violation: only that company's rows are bad
 SC_ID = re.compile(r"#sc_id=([A-Za-z0-9_]+)")
 SUFFIXES = re.compile(r"\b(limited|ltd|incorporated|inc|corporation|corp|company|co|the)\b\.?", re.I)
 
@@ -75,11 +77,12 @@ def _reason(exc: urllib.error.HTTPError) -> str:
 
 
 def _retry_after(exc: urllib.error.HTTPError, *, default: float) -> float:
-    """Seconds the provider asked us to wait (`Retry-After`, capped at 60), else `default`."""
+    """Seconds the provider asked us to wait (`Retry-After`, capped at 30), else `default` (also for NaN, infinity or junk)."""
     try:
-        return min(max(float(exc.headers.get("Retry-After")), 0.0), 60.0)
+        asked = float(exc.headers.get("Retry-After"))
     except (TypeError, ValueError, AttributeError):
         return default
+    return min(max(asked, 0.0), 30.0) if math.isfinite(asked) else default
 
 
 def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, timeout: int = 60, retries: int = 4) -> Mapping[str, Any]:
@@ -97,7 +100,7 @@ def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, tim
             return result["data"]
         except urllib.error.HTTPError as exc:
             if exc.code not in (429, 500, 502, 503, 504) or attempt == retries:
-                raise RuntimeError(f"HTTP {exc.code}: {_reason(exc)}") from None
+                raise RuntimeError(f"HTTP {exc.code}: {_reason(exc)}".replace(key, "[key]")) from None
             pause = _retry_after(exc, default=3 * (attempt + 1))
         except (urllib.error.URLError, TimeoutError):
             if attempt == retries:
@@ -218,9 +221,12 @@ def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, call: Cal
                 continue
             try:
                 summary["rows_new"] += fi.insert_rows(repo, fi.FILINGS_SQL, rows)
-            except Exception as exc:   # a database refusal repeats for every company: stop before more credits are spent for nothing
+            except Exception as exc:
                 summary["failed"] += 1
-                summary["aborted_on_database_error"] = True
+                if str(getattr(exc, "sqlstate", "") or "")[:2] in COMPANY_LOCAL_SQLSTATE:   # bad data in one company: go on
+                    log.error("%s: insert rejected its data: %s", symbol, exc)
+                    continue
+                summary["aborted_on_database_error"] = True   # refusal, privilege or connection fault repeats for every company: stop before more credits are spent for nothing
                 log.error("%s: database refused the insert, run stopped: %s", symbol, exc)
                 break
             summary["loaded"] += 1
@@ -254,7 +260,8 @@ def main(argv: list[str] | None = None) -> int:
     call = paced(lambda cap, opts: firecrawl_call(cap, opts, key=key)) if not args.dry_run else None
     summary = run(members, repo=repo, call=call, limit=args.limit, max_credits=args.max_credits, max_age_days=args.max_age_days, dry_run=args.dry_run, deadline=time.monotonic() + args.max_minutes * 60)
     print(json.dumps(summary, sort_keys=True))
-    return 1 if summary["planned"] and not args.dry_run and summary["failed"] == summary["planned"] else 0
+    failed_all = summary["planned"] and summary["failed"] == summary["planned"]
+    return 1 if not args.dry_run and (failed_all or summary.get("aborted_on_database_error")) else 0
 
 
 if __name__ == "__main__":
