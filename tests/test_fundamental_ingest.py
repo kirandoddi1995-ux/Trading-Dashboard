@@ -56,6 +56,10 @@ def test_profit_falls_back_and_missing_cost_lines_leave_gross_profit_out():
     slim = dict(periods=["Mar 26"], line_items=_items(TotalOperatingRevenues=[500], ProfitLossForThePeriod=[40]))
     lines = fi.parse_statement(slim, "profit-loss")[0][1]
     assert lines["net_profit"] == 40 and "gross_profit" not in lines and "ebit" not in lines
+    services = dict(periods=["Mar 26"], line_items=_items(TotalOperatingRevenues=[500], CostOfMaterialsConsumed=[0], PurchaseOfStockInTrade=[0], OperatingAndDirectExpenses=[20]))
+    assert "gross_profit" not in fi.parse_statement(services, "profit-loss")[0][1]   # zeros and a small direct-cost line must not read as a 96% gross margin
+    trader = dict(services, line_items=_items(TotalOperatingRevenues=[500], CostOfMaterialsConsumed=[0], PurchaseOfStockInTrade=[300]))
+    assert fi.parse_statement(trader, "profit-loss")[0][1]["gross_profit"] == 200
 
 
 def test_balance_sheet_derived_lines():
