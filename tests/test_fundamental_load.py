@@ -1,0 +1,214 @@
+import io
+import json
+import urllib.error
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import fundamental_ingest as fi
+import fundamental_load as fl
+
+NOW = datetime(2026, 12, 17, 6, 0, tzinfo=timezone.utc)
+MEMBERS = {"AAA": {"industry": "Chemicals", "isin": "INE000000001", "name": "Alpha Chem Ltd."}, "BBB": {"industry": "Financial Services", "isin": "INE000000002", "name": "Beta Bank Ltd."},
+           "CCC": {"industry": "Auto", "isin": "INE000000003", "name": "Gamma Motors Limited"}, "DDD": {"industry": "Auto", "isin": "INE000000004", "name": "Delta Autos Ltd."}}
+
+
+def _payload(statement):
+    """A tiny provider-shaped payload for one statement."""
+    items = {"profit-loss": {"TotalOperatingRevenues": [100, 90], "ProfitLossForThePeriod": [10, 9]},
+             "balance-sheet": {"TotalAssets": [200, 180]}, "cash-flow": {"NetCashFlowFromOperatingActivities": [15, 14]}}[statement]
+    return {"basis": "consolidated", "periods": ["Mar 26", "Mar 25"], "line_items": [{"key": k, "values": v} for k, v in items.items()]}
+
+
+class FakeCall:
+    """Stands in for the Firecrawl call: records calls, answers searches from `ids`, can fail for chosen ids."""
+    def __init__(self, ids, fail_for=()):
+        self.ids, self.fail_for, self.calls = ids, set(fail_for), []
+
+    def __call__(self, capability, options):
+        """Answer one fake capability call."""
+        self.calls.append((capability, dict(options)))
+        if capability == "equities/search":
+            sc = self.ids.get(options["query"])
+            return {"results": [{"kind": "stock", "id": sc, "name": options["query"]}] if sc else []}
+        if options["sc_id"] in self.fail_for:
+            raise RuntimeError("provider down")
+        return _payload(options["statement"])
+
+
+class FakeRepo:
+    """Records inserts, serves `state` rows for the loaded-state query, and counts commits."""
+    def __init__(self, state=()):
+        self.state, self.inserted, self.commits = list(state), [], 0
+
+    def connect(self):
+        """A context manager yielding this repo as the connection."""
+        repo = self
+
+        class Ctx:
+            def __enter__(self_inner):
+                return repo
+
+            def __exit__(self_inner, *a):
+                return False
+        return Ctx()
+
+    def cursor(self):
+        """This object doubles as cursor and context manager."""
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    rowcount = 1
+
+    def execute(self, sql, row=None):
+        """Remember inserted rows."""
+        if row is not None:
+            self.inserted.append(row)
+
+    def fetchall(self):
+        """The state rows."""
+        return self.state
+
+    def commit(self):
+        """Count commits."""
+        self.commits += 1
+
+
+def test_names_normalise_and_only_one_exact_match_is_accepted():
+    """Legal suffixes and punctuation do not matter; zero or several matches give no id (a wrong company is worse than a missing one)."""
+    assert fl.normalise("Larsen & Toubro Ltd.") == fl.normalise("larsen & toubro limited") == "larsen & toubro"
+    hit = {"kind": "stock", "id": "X1", "name": "Alpha Chem"}
+    assert fl.pick_id("Alpha Chem Ltd.", [hit, {"kind": "stock", "id": "X2", "name": "Alpha Chem Hotels"}]) == "X1"
+    assert fl.pick_id("Alpha Chem Ltd.", [{"kind": "stock", "id": "X2", "name": "Alpha Chemicals"}]) is None   # a near name is not a match
+    assert fl.pick_id("Alpha Chem Ltd.", [hit, dict(hit, id="X3")]) is None and fl.pick_id("Alpha Chem", []) is None
+    assert fl.pick_id("Alpha Chem", [dict(hit, kind="mutual fund")]) is None
+
+
+def test_financial_services_are_left_out_and_budget_never_overspends():
+    """Banks and insurers need their own loader; the budget refuses a call that would pass the cap and reserves nothing then."""
+    assert [s for s, _ in fl.candidates(MEMBERS)] == ["AAA", "CCC", "DDD"]
+    b = fl.Budget(12)
+    assert b.take() and b.take() and not b.take() and b.spent == 10
+
+
+def test_plan_skips_fresh_reloads_stale_and_puts_new_first():
+    """Companies loaded within the age limit are skipped, older ones come after never-loaded ones, and the limit cuts the list."""
+    state = {"AAA": (NOW - timedelta(days=10), "A1"), "CCC": (NOW - timedelta(days=200), "C1")}
+    todo = fl.plan(MEMBERS, state, now=NOW, max_age_days=90, limit=10)
+    assert todo == [("DDD", "Delta Autos Ltd.", None), ("CCC", "Gamma Motors Limited", "C1")]
+    assert len(fl.plan(MEMBERS, {}, now=NOW, max_age_days=90, limit=1)) == 1
+
+
+def test_loaded_state_reads_the_remembered_id_from_source():
+    """The Moneycontrol id is remembered in `source`; rows without it give None."""
+    repo = FakeRepo([("AAA", NOW, f"{fi.SOURCE}#sc_id=A1"), ("CCC", NOW, fi.SOURCE)])
+    assert fl.loaded_state(repo) == {"AAA": (NOW, "A1"), "CCC": (NOW, None)}
+
+
+def test_load_company_costs_and_rows():
+    """A known id costs 3 calls (15 credits), an unknown one 4 (20); rows carry the id in source; an ambiguous id costs only the search and returns nothing."""
+    call, budget = FakeCall({"Alpha Chem Ltd.": "A1"}), fl.Budget(1000)
+    rows, spent = fl.load_company("AAA", "Alpha Chem Ltd.", None, call=call, budget=budget, observed_at=NOW)
+    assert spent == 20 and len(rows) == 6 and {r["source"] for r in rows} == {f"{fi.SOURCE}#sc_id=A1"} and budget.spent == 20
+    rows, spent = fl.load_company("AAA", "Alpha Chem Ltd.", "A1", call=call, budget=budget, observed_at=NOW)
+    assert spent == 15 and budget.spent == 35
+    assert fl.load_company("ZZZ", "Unknown Co", None, call=FakeCall({}), budget=fl.Budget(100), observed_at=NOW) == ([], 5)
+
+
+def test_load_company_with_too_little_budget_spends_nothing_more():
+    """If the budget cannot cover the three statements nothing is fetched and no partial company is returned."""
+    call = FakeCall({})
+    assert fl.load_company("AAA", "Alpha Chem Ltd.", "A1", call=call, budget=fl.Budget(14), observed_at=NOW) == ([], 0) and call.calls == []
+
+
+def test_dry_run_makes_no_calls_and_reports_worst_case():
+    """A dry run touches neither the API nor the database and prices the plan (new companies cost 20, known ones 15)."""
+    out = fl.run(MEMBERS, repo=None, call=None, limit=10, max_credits=100, dry_run=True, now=NOW)
+    assert out["planned"] == 3 and out["worst_case_credits"] == 60 and out["credits"] == 0 and out["dry_run"] is True
+
+
+def test_real_run_inserts_continues_after_a_failure_and_respects_the_cap():
+    """One company failing does not stop the others; rows are inserted per company; the credit cap ends the run before it is exceeded."""
+    ids = {"Alpha Chem Ltd.": "A1", "Gamma Motors Limited": "C1", "Delta Autos Ltd.": "D1"}
+    call, repo = FakeCall(ids, fail_for={"C1"}), FakeRepo()
+    out = fl.run(MEMBERS, repo=repo, call=call, limit=10, max_credits=1000, now=NOW, dry_run=False)
+    assert (out["loaded"], out["failed"], out["planned"]) == (2, 1, 3) and out["rows_new"] == len(repo.inserted) == 12 and repo.commits == 2
+    capped = fl.run(MEMBERS, repo=FakeRepo(), call=FakeCall(ids), limit=10, max_credits=45, now=NOW, dry_run=False)
+    assert capped["credits"] <= 45 and capped["loaded"] == 2 and capped["skipped"] == 1
+
+
+class _Resp(io.BytesIO):
+    """urlopen response stand-in."""
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_firecrawl_call_parses_retries_transient_errors_and_stops_on_others(monkeypatch):
+    """A 429 is retried then succeeds; a 400 raises at once; a provider error field raises; the request carries the bearer key and the alexandria body."""
+    monkeypatch.setattr(fl.time, "sleep", lambda s: None)
+    seen, outcomes = [], [urllib.error.HTTPError("u", 429, "x", {}, None), _Resp(json.dumps({"data": {"alexandria": [{"data": {"ok": 1}}]}}).encode())]
+
+    def fake_open(request, timeout):
+        """Record the request, then raise or return the next scripted outcome."""
+        seen.append(request)
+        out = outcomes.pop(0)
+        if isinstance(out, Exception):
+            raise out
+        return out
+    monkeypatch.setattr(fl.urllib.request, "urlopen", fake_open)
+    assert fl.firecrawl_call("equities/search", {"query": "x"}, key="K") == {"ok": 1} and len(seen) == 2
+    assert seen[0].headers["Authorization"] == "Bearer K" and json.loads(seen[0].data)["alexandria"]["capability"] == "equities/search"
+    monkeypatch.setattr(fl.urllib.request, "urlopen", lambda r, timeout: (_ for _ in ()).throw(urllib.error.HTTPError("u", 400, "x", {}, None)))
+    with pytest.raises(RuntimeError, match="HTTP 400"):
+        fl.firecrawl_call("c", {}, key="K")
+    monkeypatch.setattr(fl.urllib.request, "urlopen", lambda r, timeout: _Resp(json.dumps({"data": {"alexandria": [{"error": "nope"}]}}).encode()))
+    with pytest.raises(RuntimeError, match="provider error"):
+        fl.firecrawl_call("c", {}, key="K")
+
+
+def test_main_requires_keys_for_a_real_run_and_prints_a_plan_for_a_dry_run(monkeypatch, capsys):
+    """Without both secrets a real run refuses (exit 2); a dry run needs none and prints the plan as JSON."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+    monkeypatch.setattr(fl.nse_industry, "members", lambda: MEMBERS)
+    assert fl.main(["--limit", "2"]) == 2
+    assert fl.main(["--dry-run", "--limit", "2"]) == 0
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["planned"] == 2
+    monkeypatch.setattr(fl.nse_industry, "members", lambda: {})
+    assert fl.main(["--dry-run"]) == 2
+
+
+def test_db_opens_a_connection_with_the_url_and_always_closes_it(monkeypatch):
+    """`Db.connect()` connects with the given URL and a timeout, hands the connection out, and closes it even when the body raises."""
+    import sys
+    import types
+    made = []
+
+    class Conn:
+        """Connection stand-in."""
+        closed = False
+
+        def close(self):
+            """Mark closed."""
+            self.closed = True
+
+    def connect(url, connect_timeout):
+        """Fake psycopg.connect."""
+        made.append((url, connect_timeout, Conn()))
+        return made[-1][2]
+    monkeypatch.setitem(sys.modules, "psycopg", types.SimpleNamespace(connect=connect))
+    db = fl.Db("postgresql://example/db")
+    with db.connect() as conn:
+        assert conn is made[0][2] and not conn.closed
+    assert conn.closed and made[0][:2] == ("postgresql://example/db", 10)
+    with pytest.raises(ValueError), db.connect() as conn2:
+        raise ValueError("boom")
+    assert conn2.closed

@@ -1,0 +1,209 @@
+"""Load company statements from Moneycontrol (through Firecrawl's Alexandria) into `quant_app.fundamental_filings`, within a credit budget.
+
+Runs on GitHub Actions (`fundamentals-load` workflow, manual): the sandbox cannot reach the exports, and the payloads are too large to hand around.
+Per company: find its Moneycontrol id (5 credits, once: the id is remembered in the stored rows' `source`), then fetch profit-loss, balance-sheet and
+cash-flow (5 credits each, 5 fiscal years per call). Insert-only and resumable: companies loaded within `--max-age-days` are skipped. Banks, NBFCs and
+insurers (NSE industry "Financial Services") are left out here; they need bank-format lines and their own loader.
+`--dry-run` (the default in the workflow) prints the plan and spends nothing. Nothing here places orders or touches the app.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import logging
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Mapping
+
+import fundamental_ingest as fi
+import nse_industry
+
+log = logging.getLogger("fundamental_load")
+API = "https://api.firecrawl.dev/v2/scrape"
+PROVIDER = "moneycontrol-com"
+CREDITS_PER_CALL = 5
+EXCLUDED_INDUSTRY = "Financial Services"
+SC_ID = re.compile(r"#sc_id=([A-Za-z0-9_]+)")
+SUFFIXES = re.compile(r"\b(limited|ltd|incorporated|inc|corporation|corp|company|co|the)\b\.?", re.I)
+
+
+def normalise(name: str) -> str:
+    """Company name for matching: lower case, legal suffixes and punctuation removed."""
+    return " ".join(re.sub(r"[^a-z0-9& ]", " ", SUFFIXES.sub(" ", name.lower().replace("&", " & "))).split())
+
+
+def candidates(members: Mapping[str, Mapping[str, str]]) -> list[tuple[str, str]]:
+    """(symbol, company name) for every member outside Financial Services, sorted by symbol."""
+    return sorted((s, v.get("name") or s) for s, v in members.items() if v.get("industry") != EXCLUDED_INDUSTRY)
+
+
+def pick_id(name: str, results: list[Mapping[str, Any]]) -> str | None:
+    """The Moneycontrol id of the ONE stock result whose normalised name equals the company's; None when none or several match (a wrong company is worse than a missing one)."""
+    exact = [r for r in results if r.get("kind", "stock") == "stock" and r.get("id") and normalise(str(r.get("name", ""))) == normalise(name)]
+    return str(exact[0]["id"]) if len(exact) == 1 else None
+
+
+class Budget:
+    """Credit counter: `take()` is False once another call would pass the cap."""
+
+    def __init__(self, cap: int):
+        """Start with `cap` credits available."""
+        self.cap, self.spent = cap, 0
+
+    def take(self, credits: int = CREDITS_PER_CALL) -> bool:
+        """Reserve credits for one call; False (and nothing reserved) if the cap would be exceeded."""
+        if self.spent + credits > self.cap:
+            return False
+        self.spent += credits
+        return True
+
+
+def firecrawl_call(capability: str, options: Mapping[str, Any], *, key: str, timeout: int = 60, retries: int = 2) -> Mapping[str, Any]:
+    """One Alexandria call over HTTPS; returns the capability's `data`. Retries transient errors (429, 5xx, network) with a pause; raises RuntimeError otherwise."""
+    body = json.dumps({"alexandria": {"provider": PROVIDER, "capability": capability, "options": dict(options)}}).encode()
+    for attempt in range(retries + 1):
+        request = urllib.request.Request(API, data=body, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:   # noqa: S310 - fixed https endpoint
+                payload = json.load(response)
+            result = payload["data"]["alexandria"][0]
+            if result.get("error") or "data" not in result:
+                raise RuntimeError(f"provider error: {result.get('error') or 'no data'}")
+            return result["data"]
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (429, 500, 502, 503, 504) or attempt == retries:
+                raise RuntimeError(f"HTTP {exc.code}") from None
+        except (urllib.error.URLError, TimeoutError):
+            if attempt == retries:
+                raise RuntimeError("network error") from None
+        time.sleep(2 * (attempt + 1))
+    raise RuntimeError("unreachable")
+
+
+@contextlib.contextmanager
+def _connect(url: str):
+    """A psycopg connection closed on exit (imported late so tests and dry runs need no driver)."""
+    import psycopg
+    conn = psycopg.connect(url, connect_timeout=10)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+class Db:
+    """Minimal repository over DATABASE_URL: `connect()` as fundamental_ingest.insert_rows expects."""
+
+    def __init__(self, url: str):
+        """Remember the connection URL; nothing is opened yet."""
+        self.url = url
+
+    def connect(self):
+        """Context manager yielding a connection."""
+        return _connect(self.url)
+
+
+STATE_SQL = ("SELECT symbol, max(observed_at), (array_agg(source ORDER BY observed_at DESC))[1] FROM quant_app.fundamental_filings "
+             "WHERE statement IN ('profit-loss','balance-sheet','cash-flow') GROUP BY symbol")
+
+
+def loaded_state(repo: Any) -> dict[str, tuple[datetime, str | None]]:
+    """{symbol: (latest observed_at, remembered Moneycontrol id or None)} for companies already loaded."""
+    with repo.connect() as conn, conn.cursor() as cur:
+        cur.execute(STATE_SQL)
+        return {sym: (seen, (SC_ID.search(src or "") or [None, None])[1]) for sym, seen, src in cur.fetchall()}
+
+
+def plan(members: Mapping[str, Mapping[str, str]], state: Mapping[str, tuple[datetime, str | None]], *, now: datetime, max_age_days: int, limit: int) -> list[tuple[str, str, str | None]]:
+    """(symbol, name, known id) for up to `limit` companies not loaded within `max_age_days`, never-loaded first."""
+    fresh_after = now - timedelta(days=max_age_days)
+    todo = [(s, n, state.get(s, (None, None))[1]) for s, n in candidates(members) if s not in state or state[s][0] < fresh_after]
+    todo.sort(key=lambda t: (t[0] in state, t[0]))
+    return todo[:limit]
+
+
+def load_company(symbol: str, name: str, sc_id: str | None, *, call: Callable[..., Mapping[str, Any]], budget: Budget, observed_at: datetime) -> tuple[list[dict[str, Any]], int]:
+    """Fetch and parse one company: (filing rows, credits spent). Empty rows when the id is ambiguous or the budget cannot cover the calls (nothing partial is returned)."""
+    spent = 0
+    if sc_id is None:
+        if not budget.take():
+            return [], spent
+        spent += CREDITS_PER_CALL
+        sc_id = pick_id(name, list(call("equities/search", {"query": name}).get("results") or []))
+        if sc_id is None:
+            log.warning("%s: Moneycontrol id ambiguous or missing for %r, skipped", symbol, name)
+            return [], spent
+    if budget.cap - budget.spent < CREDITS_PER_CALL * len(fi.STATEMENTS):
+        return [], spent
+    rows: list[dict[str, Any]] = []
+    for statement in fi.STATEMENTS:
+        budget.take()
+        spent += CREDITS_PER_CALL
+        payload = call("equities/get_stock_financials", {"sc_id": sc_id, "statement": statement, "years": 5})
+        built = fi.rows_from_payload(symbol, payload, statement, observed_at=observed_at)
+        rows += [dict(r, source=f"{fi.SOURCE}#sc_id={sc_id}") for r in built]
+    return rows, spent
+
+
+def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, call: Callable[..., Mapping[str, Any]] | None, limit: int, max_credits: int, max_age_days: int = 90,
+        dry_run: bool = True, now: datetime | None = None) -> dict[str, Any]:
+    """The whole load. Returns counts (companies planned/loaded/skipped/failed, rows new, credits spent). A company's failure is logged and the run goes on."""
+    now = now or datetime.now(timezone.utc)
+    state = loaded_state(repo) if repo is not None else {}
+    todo = plan(members, state, now=now, max_age_days=max_age_days, limit=limit)
+    summary = {"planned": len(todo), "loaded": 0, "skipped": 0, "failed": 0, "rows_new": 0, "credits": 0, "dry_run": dry_run,
+               "worst_case_credits": sum(CREDITS_PER_CALL * (3 + (sc is None)) for _, _, sc in todo)}
+    if dry_run:
+        return summary
+    budget = Budget(max_credits)
+    for symbol, name, sc_id in todo:
+        try:
+            rows, spent = load_company(symbol, name, sc_id, call=call, budget=budget, observed_at=now)
+            summary["credits"] += spent
+            if not rows:
+                summary["skipped"] += 1
+                if budget.cap - budget.spent < CREDITS_PER_CALL * (len(fi.STATEMENTS) + (sc_id is None)):
+                    break   # budget cannot cover another company
+                continue
+            summary["rows_new"] += fi.insert_rows(repo, fi.FILINGS_SQL, rows)
+            summary["loaded"] += 1
+        except Exception as exc:   # one company must not stop the run; its credits so far stay counted via the budget
+            summary["failed"] += 1
+            summary["credits"] = budget.spent
+            log.error("%s: %s", symbol, exc)
+    summary["credits"] = budget.spent
+    return summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI: `--limit`, `--max-credits`, `--max-age-days`, `--dry-run`. Needs FIRECRAWL_API_KEY and DATABASE_URL unless --dry-run (then DATABASE_URL is optional)."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--limit", type=int, default=25)
+    parser.add_argument("--max-credits", type=int, default=500)
+    parser.add_argument("--max-age-days", type=int, default=90)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    url, key = os.environ.get("DATABASE_URL", ""), os.environ.get("FIRECRAWL_API_KEY", "")
+    if not args.dry_run and not (url and key):
+        log.error("DATABASE_URL and FIRECRAWL_API_KEY are required for a real run")
+        return 2
+    members = nse_industry.members()
+    if not members:
+        log.error("nse_industries.json unusable")
+        return 2
+    repo = Db(url) if url else None
+    call = (lambda cap, opts: firecrawl_call(cap, opts, key=key)) if not args.dry_run else None
+    summary = run(members, repo=repo, call=call, limit=args.limit, max_credits=args.max_credits, max_age_days=args.max_age_days, dry_run=args.dry_run)
+    print(json.dumps(summary, sort_keys=True))
+    return 1 if summary["planned"] and not args.dry_run and summary["failed"] == summary["planned"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

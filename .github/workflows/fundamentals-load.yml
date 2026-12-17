@@ -1,0 +1,68 @@
+name: Fundamentals load (research data)
+
+# fundamental_load.py: Moneycontrol statements (through Firecrawl Alexandria) -> quant_app.fundamental_filings, insert-only, resumable.
+# MANUAL ONLY and dry-run by default (a dry run spends nothing and reads no secret). A real run spends Firecrawl credits (5 per call: 20 for a new company,
+# 15 for one whose id is already known), capped by max_credits. Banks, NBFCs and insurers are left out. No orders, no app change, no schedule.
+# Needs repository secrets DATABASE_URL (already used by the collector) and FIRECRAWL_API_KEY (new, added by the owner).
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: Companies to load in this run (never-loaded first)
+        required: false
+        default: '25'
+        type: string
+      max_credits:
+        description: Firecrawl credit cap for this run
+        required: false
+        default: '500'
+        type: string
+      dry_run:
+        description: Plan only, spend nothing
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fundamentals-load
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read-only storage admission before any write
+        if: ${{ !inputs.dry_run }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python collector_storage_preflight.py --check
+      - name: Dry run (plan and worst-case credits, no spend)
+        if: ${{ inputs.dry_run }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          LOAD_LIMIT: ${{ inputs.limit }}
+          LOAD_MAX_CREDITS: ${{ inputs.max_credits }}
+        run: python fundamental_load.py --dry-run --limit "$LOAD_LIMIT" --max-credits "$LOAD_MAX_CREDITS"
+      - name: Load statements
+        if: ${{ !inputs.dry_run }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          LOAD_LIMIT: ${{ inputs.limit }}
+          LOAD_MAX_CREDITS: ${{ inputs.max_credits }}
+        run: python fundamental_load.py --limit "$LOAD_LIMIT" --max-credits "$LOAD_MAX_CREDITS"
