@@ -1,6 +1,8 @@
 import json
 import signal
 import urllib.error
+import urllib.parse
+import urllib.request
 
 import pytest
 
@@ -108,7 +110,8 @@ def test_probe_symbol_reports_metadata_splits_and_first_xbrl_structure():
     xml = got["xbrl_fetch"]
     assert xml["status"] == 200 and xml["host"] == "nsearchives.nseindia.com" and xml["extension"] == "xml" and "body" not in xml
     assert xml["structure"] == {"root": "r", "distinct_tags": 2, "first_tags": ["r", "in:Revenue"]}
-    assert not any("evil.example.com" in u for u in urls) and sum("nsearchives" in u for u in urls) == 1
+    asked = [urllib.parse.urlparse(u).hostname for u in urls]
+    assert "evil.example.com" not in asked and asked.count("nsearchives.nseindia.com") == 1
 
 
 def test_probe_symbol_handles_unusable_answers():
@@ -193,3 +196,21 @@ def test_hard_deadline_cancels_the_timer_when_the_request_finishes_in_time():
     """A fast request leaves no pending alarm behind that could fire later in unrelated code."""
     got = ep.fetch(lambda r, t: _Resp(b"[]"), "https://x.test/p", timeout=30)
     assert got["status"] == 200 and signal.getitimer(signal.ITIMER_REAL)[0] == 0
+
+
+def test_redirects_are_followed_only_inside_nseindia_com():
+    """An NSE https redirect target yields a new request; any other host or scheme yields None, so urllib reports the 3xx instead of fetching it; make_opener installs the handler."""
+    handler = ep.NseOnlyRedirects()
+    req = urllib.request.Request("https://www.nseindia.com/a")
+    ok = handler.redirect_request(req, None, 302, "Found", {}, "https://nsearchives.nseindia.com/b.xml")
+    assert ok is not None and ok.full_url == "https://nsearchives.nseindia.com/b.xml"
+    for bad in ("https://evil.example.com/x", "http://www.nseindia.com/x", "https://nseindia.com.evil.com/x", "file:///etc/passwd"):
+        assert handler.redirect_request(req, None, 302, "Found", {}, bad) is None
+    seen = {}
+    real = urllib.request.build_opener
+    try:
+        urllib.request.build_opener = lambda *h: seen.setdefault("h", h) and real(*h)
+        ep.make_opener()
+    finally:
+        urllib.request.build_opener = real
+    assert any(isinstance(h, ep.NseOnlyRedirects) for h in seen["h"])

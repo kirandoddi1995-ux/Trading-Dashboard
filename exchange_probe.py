@@ -59,10 +59,20 @@ def hard_deadline(seconds: float):
 Opener = Callable[[urllib.request.Request, int], Any]
 
 
+class NseOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only when it stays on https nseindia.com; any other target ends the request with the 3xx answer (so a response can never steer the probe to another host)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        """Return the redirected request for an NSE https target, otherwise None (urllib then raises the original HTTPError)."""
+        if not nse_url(newurl):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def make_opener() -> Opener:
-    """A urlopen-like callable that keeps cookies between calls (NSE refuses an API call without the cookies its home page sets)."""
+    """A urlopen-like callable that keeps cookies between calls (NSE refuses an API call without the cookies its home page sets) and follows redirects only within nseindia.com."""
     jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NseOnlyRedirects())
     return lambda request, timeout: opener.open(request, timeout=timeout)
 
 
