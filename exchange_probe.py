@@ -1,25 +1,30 @@
-"""Read-only probe: can GitHub's servers fetch company financial results from NSE and BSE without a login?
+"""Read-only probe: can GitHub's servers fetch company financial results (and their XBRL files) from NSE without a login?
 
-Prints one short JSON report (status codes, content types, sizes, the first record's field names). It never prints response bodies in full, reads no
-secret, writes nothing and places no orders. Run by the manual `exchange-probe` workflow; its output decides whether an exchange-based loader is worth building.
+Findings so far: the NSE results API answers from GitHub (each record carries filingDate, broadCastDate and an XBRL link); BSE's API answers 403. This version checks, per sample
+symbol (non-financial, bank, NBFC, insurer): the record metadata, how the records split by format/period, and whether the first XBRL file downloads and what its element names are.
+It prints one short JSON report (status codes, sizes, field names, element names, record metadata). It never prints financial values, reads no secret, writes nothing and places
+no orders. Run by the manual `exchange-probe` workflow; its output decides how the exchange-based fundamentals loader is built.
 """
 from __future__ import annotations
 
 import http.cookiejar
 import contextlib
 import json
+import re
 import signal
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 NSE_HOME = "https://www.nseindia.com/"
 NSE_RESULTS = "https://www.nseindia.com/api/corporates-financial-results?index=equities&symbol={symbol}&period=Annual"
-BSE_RESULTS = "https://api.bseindia.com/BseIndiaAPI/api/Corpfiling_Results/w?scripcode={code}&Type=A"
-SAMPLES = (("ABB", "500002"), ("ACC", "500410"))
+SAMPLES = ("ABB", "ACC", "HDFCBANK", "BAJFINANCE", "SBILIFE")
+META_FIELDS = ("period", "relatingTo", "financialYear", "consolidated", "audited", "indAs", "bank", "format", "filingDate", "broadCastDate", "reInd", "oldNewFlag")
+TAG_RE = re.compile(rb"<([A-Za-z_][A-Za-z0-9_.:-]*)[\s>/]")
 CHUNK = 65536
 MAX_BYTES = 5_000_000
 
@@ -61,7 +66,7 @@ def make_opener() -> Opener:
     return lambda request, timeout: opener.open(request, timeout=timeout)
 
 
-def fetch(opener: Opener, url: str, *, referer: str | None = None, timeout: int = 25, clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+def fetch(opener: Opener, url: str, *, referer: str | None = None, timeout: int = 25, clock: Callable[[], float] = time.monotonic, keep_body: bool = False) -> dict[str, Any]:
     """GET `url`; return {status, content_type, bytes, shape} where `shape` describes JSON (top-level keys or the first record's keys) and nothing else of the body.
 
     Status and content type are recorded as soon as the headers arrive, so a body that stalls still leaves connectivity evidence. The body is read in chunks against a total
@@ -93,7 +98,10 @@ def fetch(opener: Opener, url: str, *, referer: str | None = None, timeout: int 
     except Exception as exc:   # noqa: BLE001 - the probe must report every failure, not stop
         out["error"] = type(exc).__name__
         return out
-    out["shape"] = describe(b"".join(chunks))
+    body = b"".join(chunks)
+    out["shape"] = describe(body)
+    if keep_body:
+        out["body"] = body
     return out
 
 
@@ -113,13 +121,59 @@ def describe(body: bytes) -> Any:
     return type(data).__name__
 
 
+def describe_xml(body: bytes) -> Any:
+    """Element names of an XBRL/XML body (root, distinct count, first 40 distinct names in document order); 'zip' or 'not xml' otherwise. Values are never returned."""
+    if body[:2] == b"PK":
+        return "zip"
+    names = [m.decode("ascii", "replace") for m in TAG_RE.findall(body[:MAX_BYTES])]
+    if not names:
+        return "not xml"
+    distinct = list(dict.fromkeys(names))
+    return {"root": names[0], "distinct_tags": len(distinct), "first_tags": distinct[:40]}
+
+
+def nse_url(url: Any) -> bool:
+    """True only for an https URL on nseindia.com (the probe follows no other host, whatever a response says)."""
+    if not isinstance(url, str):
+        return False
+    parts = urllib.parse.urlparse(url)
+    host = parts.hostname or ""
+    return parts.scheme == "https" and (host == "nseindia.com" or host.endswith(".nseindia.com"))
+
+
+def tally(records: list[dict[str, Any]], field: str) -> dict[str, int]:
+    """How many records carry each value of `field` (public metadata such as period or format, never financial values)."""
+    counts: dict[str, int] = {}
+    for record in records:
+        key = str(record.get(field))
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def probe_symbol(opener: Opener, symbol: str) -> dict[str, Any]:
+    """Results-API call for one symbol, then metadata, splits and the first XBRL file's structure."""
+    got = fetch(opener, NSE_RESULTS.format(symbol=symbol), referer=NSE_HOME, keep_body=True)
+    body = got.pop("body", b"")
+    out: dict[str, Any] = dict(got, symbol=symbol)
+    try:
+        records = [r for r in json.loads(body) if isinstance(r, dict)] if body else []
+    except (ValueError, RecursionError, TypeError):
+        records = []
+    out["records"] = len(records)
+    out["sample"] = [{k: r.get(k) for k in META_FIELDS} for r in records[:3]]
+    out["splits"] = {field: tally(records, field) for field in ("format", "period", "consolidated", "bank", "indAs")}
+    out["xbrl_links"] = sum(1 for r in records if nse_url(r.get("xbrl")))
+    first = next((r["xbrl"] for r in records if nse_url(r.get("xbrl"))), None)
+    if first:
+        xml = fetch(opener, first, referer=NSE_HOME, keep_body=True)
+        xml_body = xml.pop("body", b"")
+        out["xbrl_fetch"] = dict(xml, host=urllib.parse.urlparse(first).hostname, extension=first.rsplit(".", 1)[-1][:6], structure=describe_xml(xml_body) if xml_body else None)
+    return out
+
+
 def probe(opener: Opener) -> dict[str, Any]:
-    """Run every check: NSE (prime cookies, then the results API per sample symbol) and BSE (results API per sample scrip code)."""
-    report: dict[str, Any] = {"nse_home": fetch(opener, NSE_HOME), "nse": [], "bse": []}
-    for symbol, code in SAMPLES:
-        report["nse"].append(dict(fetch(opener, NSE_RESULTS.format(symbol=symbol), referer=NSE_HOME), symbol=symbol))
-        report["bse"].append(dict(fetch(opener, BSE_RESULTS.format(code=code), referer="https://www.bseindia.com/"), symbol=symbol))
-    return report
+    """Run every check: prime cookies on the NSE home page, then probe each sample symbol."""
+    return {"nse_home": fetch(opener, NSE_HOME), "nse": [probe_symbol(opener, symbol) for symbol in SAMPLES]}
 
 
 def main() -> int:

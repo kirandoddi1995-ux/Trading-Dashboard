@@ -58,18 +58,76 @@ def test_fetch_reports_success_http_errors_and_network_failures():
     assert ep.fetch(down, "https://x.test/p")["error"] == "TimeoutError"
 
 
-def test_probe_checks_nse_and_bse_for_every_sample_and_main_prints_json(monkeypatch, capsys):
-    """One home-page call, then per sample symbol one NSE and one BSE call; main prints the report as JSON and exits 0 whatever the exchanges said."""
-    urls = []
-
+def _opener(routes, urls):
+    """A fake opener: answers each URL from `routes` (404 when absent) and records the URLs asked."""
     def opener(request, timeout):
-        """Record the url and answer an empty list."""
+        """Record the URL and answer from the table."""
         urls.append(request.full_url)
-        return _Resp(b"[]")
+        for key, body in routes.items():
+            if key in request.full_url:
+                return _Resp(body)
+        raise urllib.error.HTTPError(request.full_url, 404, "x", {"Content-Type": "text/html"}, None)
+    return opener
+
+
+def test_describe_xml_returns_element_names_only():
+    """Root, distinct count and the first element names in document order; zip and junk are named; text values never appear and the list is capped at 40."""
+    got = ep.describe_xml(b"<xbrli:xbrl a='1'><in:Revenue>SECRET123</in:Revenue><in:Revenue/><in:Profit/></xbrli:xbrl>")
+    assert got == {"root": "xbrli:xbrl", "distinct_tags": 3, "first_tags": ["xbrli:xbrl", "in:Revenue", "in:Profit"]}
+    assert "SECRET123" not in json.dumps(got)
+    assert ep.describe_xml(b"PK\x03\x04zipdata") == "zip" and ep.describe_xml(b"plain text") == "not xml"
+    many = ep.describe_xml("".join(f"<t{i}/>" for i in range(60)).encode())
+    assert many["distinct_tags"] == 60 and len(many["first_tags"]) == 40
+
+
+def test_nse_url_accepts_only_https_nseindia_hosts():
+    """Archive and www hosts pass; other schemes, look-alike hosts and non-strings do not."""
+    assert ep.nse_url("https://www.nseindia.com/a.xml") and ep.nse_url("https://nseindia.com/a.xml") and ep.nse_url("https://nsearchives.nseindia.com/a.xml")
+    assert not ep.nse_url("http://www.nseindia.com/a.xml") and not ep.nse_url("https://evilnseindia.com/a.xml")
+    assert not ep.nse_url("https://nseindia.com.evil.com/a.xml") and not ep.nse_url(None) and not ep.nse_url("-")
+
+
+def test_tally_counts_values_of_one_field():
+    """Each distinct value of the field is counted, missing values count as 'None'."""
+    assert ep.tally([{"f": "a"}, {"f": "a"}, {"f": "b"}, {}], "f") == {"a": 2, "b": 1, "None": 1}
+
+
+def test_probe_symbol_reports_metadata_splits_and_first_xbrl_structure():
+    """Sample metadata (3 records), splits, the count of NSE XBRL links, and a fetch of the FIRST NSE link only; foreign hosts are never followed."""
+    records = [{"symbol": "X", "xbrl": "https://evil.example.com/a.xml", "period": "Annual", "format": "Old", "filingDate": "01-May-2026", "revenue": "SECRET9"},
+               {"symbol": "X", "xbrl": "https://nsearchives.nseindia.com/a.xml", "period": "Annual", "format": "New", "filingDate": "02-May-2026"},
+               {"symbol": "X", "xbrl": "https://nsearchives.nseindia.com/b.xml", "period": "Quarterly", "format": "New"},
+               {"symbol": "X", "xbrl": "-", "period": "Annual", "format": "New"}]
+    urls = []
+    opener = _opener({"corporates-financial-results": json.dumps(records).encode(), "nsearchives.nseindia.com/a.xml": b"<r><in:Revenue/></r>"}, urls)
+    got = ep.probe_symbol(opener, "X")
+    assert got["records"] == 4 and got["status"] == 200 and "body" not in got and len(got["sample"]) == 3
+    assert got["sample"][0] == {k: records[0].get(k) for k in ep.META_FIELDS} and "SECRET9" not in json.dumps(got)
+    assert got["splits"]["period"] == {"Annual": 3, "Quarterly": 1} and got["splits"]["format"] == {"Old": 1, "New": 3}
+    assert got["xbrl_links"] == 2
+    xml = got["xbrl_fetch"]
+    assert xml["status"] == 200 and xml["host"] == "nsearchives.nseindia.com" and xml["extension"] == "xml" and "body" not in xml
+    assert xml["structure"] == {"root": "r", "distinct_tags": 2, "first_tags": ["r", "in:Revenue"]}
+    assert not any("evil.example.com" in u for u in urls) and sum("nsearchives" in u for u in urls) == 1
+
+
+def test_probe_symbol_handles_unusable_answers():
+    """A non-JSON or non-list body gives zero records and no XBRL fetch; an HTTP error keeps its status."""
+    urls = []
+    assert ep.probe_symbol(_opener({"corporates-financial-results": b"<html>"}, urls), "X")["records"] == 0
+    assert ep.probe_symbol(_opener({"corporates-financial-results": b'{"a": 1}'}, urls), "X")["records"] == 0
+    got = ep.probe_symbol(_opener({}, urls), "X")
+    assert got["status"] == 404 and got["records"] == 0 and "xbrl_fetch" not in got
+
+
+def test_probe_primes_cookies_then_probes_each_symbol_and_main_prints_json(monkeypatch, capsys):
+    """Home page first, then one results call per sample symbol; main prints the report as JSON and exits 0 whatever the exchanges said."""
+    urls = []
+    opener = _opener({"corporates-financial-results": b"[]", "https://www.nseindia.com/": b"<html>"}, urls)
     report = ep.probe(opener)
-    assert len(urls) == 1 + 2 * len(ep.SAMPLES) and urls[0] == ep.NSE_HOME and len(report["nse"]) == len(report["bse"]) == len(ep.SAMPLES)
-    assert [sym for sym, _ in ep.SAMPLES] == ["ABB", "ACC"]
-    assert any("symbol=ABB" in u for u in urls) and any("scripcode=500002" in u for u in urls)
+    assert urls[0] == ep.NSE_HOME and len(report["nse"]) == len(ep.SAMPLES) == 5 and "bse" not in report
+    assert {"ABB", "HDFCBANK", "BAJFINANCE", "SBILIFE"} <= set(ep.SAMPLES) and [r["symbol"] for r in report["nse"]] == list(ep.SAMPLES)
+    assert all(f"symbol={sym}" in u for sym, u in zip(ep.SAMPLES, urls[1:]))
     monkeypatch.setattr(ep, "make_opener", lambda: opener)
     assert ep.main() == 0 and "nse_home" in json.loads(capsys.readouterr().out)
 
