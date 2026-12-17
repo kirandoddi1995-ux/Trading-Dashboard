@@ -73,13 +73,17 @@ def _opener(routes, urls):
 
 
 def test_describe_xml_returns_element_names_only():
-    """Root, distinct count and the first element names in document order; zip and junk are named; text values never appear and the list is capped at 40."""
-    got = ep.describe_xml(b"<xbrli:xbrl a='1'><in:Revenue>SECRET123</in:Revenue><in:Revenue/><in:Profit/></xbrli:xbrl>")
+    """Root, distinct count and first element names in document order; comments and CDATA are not elements; UTF-16 works; a DOCTYPE is refused; zip and junk are named; values never appear; capped at 40."""
+    got = ep.describe_xml(b"<xbrli:xbrl xmlns:xbrli='u' xmlns:in='v'><in:Revenue>SECRET123</in:Revenue><in:Revenue/><in:Profit/></xbrli:xbrl>")
     assert got == {"root": "xbrli:xbrl", "distinct_tags": 3, "first_tags": ["xbrli:xbrl", "in:Revenue", "in:Profit"]}
     assert "SECRET123" not in json.dumps(got)
+    assert ep.describe_xml(b"<!-- <fake/> --><r><item><![CDATA[<bogus/>]]></item></r>") == {"root": "r", "distinct_tags": 2, "first_tags": ["r", "item"]}
+    assert ep.describe_xml("<r><item/></r>".encode("utf-16"))["first_tags"] == ["r", "item"]
+    assert ep.describe_xml(b'<!DOCTYPE r [<!ENTITY a "x">]><r>&a;</r>') == "not xml"
+    assert ep.describe_xml(b"<r><a/><b>") == {"root": "r", "distinct_tags": 3, "first_tags": ["r", "a", "b"]}
     assert ep.describe_xml(b"PK\x03\x04zipdata") == "zip" and ep.describe_xml(b"plain text") == "not xml"
-    many = ep.describe_xml("".join(f"<t{i}/>" for i in range(60)).encode())
-    assert many["distinct_tags"] == 60 and len(many["first_tags"]) == 40
+    many = ep.describe_xml(("<r>" + "".join(f"<t{i}/>" for i in range(60)) + "</r>").encode())
+    assert many["distinct_tags"] == 61 and len(many["first_tags"]) == 40
 
 
 def test_nse_url_accepts_only_https_nseindia_hosts():
@@ -87,6 +91,7 @@ def test_nse_url_accepts_only_https_nseindia_hosts():
     assert ep.nse_url("https://www.nseindia.com/a.xml") and ep.nse_url("https://nseindia.com/a.xml") and ep.nse_url("https://nsearchives.nseindia.com/a.xml")
     assert not ep.nse_url("http://www.nseindia.com/a.xml") and not ep.nse_url("https://evilnseindia.com/a.xml")
     assert not ep.nse_url("https://nseindia.com.evil.com/a.xml") and not ep.nse_url(None) and not ep.nse_url("-")
+    assert ep.nse_url("https://[") is False   # a malformed link must not abort the report
 
 
 def test_tally_counts_values_of_one_field():

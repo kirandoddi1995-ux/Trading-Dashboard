@@ -10,13 +10,13 @@ from __future__ import annotations
 import http.cookiejar
 import contextlib
 import json
-import re
 import signal
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.parsers.expat
 from typing import Any, Callable
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -24,7 +24,6 @@ NSE_HOME = "https://www.nseindia.com/"
 NSE_RESULTS = "https://www.nseindia.com/api/corporates-financial-results?index=equities&symbol={symbol}&period=Annual"
 SAMPLES = ("ABB", "ACC", "HDFCBANK", "BAJFINANCE", "SBILIFE")
 META_FIELDS = ("period", "relatingTo", "financialYear", "consolidated", "audited", "indAs", "bank", "format", "filingDate", "broadCastDate", "reInd", "oldNewFlag")
-TAG_RE = re.compile(rb"<([A-Za-z_][A-Za-z0-9_.:-]*)[\s>/]")
 CHUNK = 65536
 MAX_BYTES = 5_000_000
 
@@ -132,10 +131,23 @@ def describe(body: bytes) -> Any:
 
 
 def describe_xml(body: bytes) -> Any:
-    """Element names of an XBRL/XML body (root, distinct count, first 40 distinct names in document order); 'zip' or 'not xml' otherwise. Values are never returned."""
+    """Element names of an XBRL/XML body (root, distinct count, first 40 distinct names in document order); 'zip' or 'not xml' otherwise. Values are never returned.
+
+    Uses expat (so comments, CDATA and UTF-16 are handled as XML) and refuses a DOCTYPE, which closes entity-expansion tricks; a document that breaks off after its root still reports what was read."""
     if body[:2] == b"PK":
         return "zip"
-    names = [m.decode("ascii", "replace") for m in TAG_RE.findall(body[:MAX_BYTES])]
+    names: list[str] = []
+
+    def refuse_doctype(*_args):
+        """A DOCTYPE has no place in an XBRL instance; abort instead of expanding anything."""
+        raise xml.parsers.expat.ExpatError("doctype refused")
+    parser = xml.parsers.expat.ParserCreate()
+    parser.StartElementHandler = lambda name, attrs: names.append(name)
+    parser.StartDoctypeDeclHandler = refuse_doctype
+    try:
+        parser.Parse(body[:MAX_BYTES], True)
+    except xml.parsers.expat.ExpatError:
+        pass   # keep the names read before the break; none means not XML
     if not names:
         return "not xml"
     distinct = list(dict.fromkeys(names))
@@ -146,8 +158,11 @@ def nse_url(url: Any) -> bool:
     """True only for an https URL on nseindia.com (the probe follows no other host, whatever a response says)."""
     if not isinstance(url, str):
         return False
-    parts = urllib.parse.urlparse(url)
-    host = parts.hostname or ""
+    try:
+        parts = urllib.parse.urlparse(url)
+        host = parts.hostname or ""
+    except ValueError:   # e.g. 'https://[' in a malformed record
+        return False
     return parts.scheme == "https" and (host == "nseindia.com" or host.endswith(".nseindia.com"))
 
 
