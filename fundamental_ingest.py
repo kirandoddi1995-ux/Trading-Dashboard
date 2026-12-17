@@ -1,0 +1,175 @@
+"""Point-in-time storage of company statements and shareholding (descriptive research data only; nothing here is wired into scoring).
+
+Pure functions turn a Moneycontrol statement payload (INR crore, newest year first) into rows for `quant_app.fundamental_filings`, and a holding dict into a row for
+`quant_app.shareholding_snapshots`. Rows are insert-only (content-hash key, ON CONFLICT DO NOTHING): a restated figure is a new row and the old one stays.
+`available_at` is the filing date when the caller knows it, otherwise the fetch time (conservative: history loaded today is usable only from today).
+`ratio_inputs` rebuilds the `cur`/`prev`/`prev2` dicts that `fundamental_ratios` needs, using only rows public by `as_of`.
+The provider's real figures are licensed: they live in the database, never in the repo (tests use invented numbers).
+"""
+from __future__ import annotations
+
+import calendar
+import hashlib
+import json
+import logging
+import re
+from datetime import date, datetime
+from typing import Any, Iterable, Mapping, Sequence
+
+log = logging.getLogger(__name__)
+SCHEMA = "quant_app"
+SOURCE = "moneycontrol-com/equities/get_stock_financials"
+STATEMENTS = ("profit-loss", "balance-sheet", "cash-flow")
+HOLDING_KEYS = ("promoter", "fii", "dii", "public", "pledged")
+
+# Provider line key -> ratio-input name, per statement. INR crore as published.
+DIRECT = {
+    "profit-loss": {"TotalOperatingRevenues": "revenue", "OtherIncome": "other_income", "FinanceCosts": "interest_expense", "DepreciationAndAmortisationExpenses": "depreciation",
+                    "ProfitLossBeforeTax": "pbt", "BasicEPS": "eps"},
+    "balance-sheet": {"TotalAssets": "total_assets", "TotalCurrentAssets": "current_assets", "TotalCurrentLiabilities": "current_liabilities", "Inventories": "inventory",
+                      "TradeReceivables": "receivables", "TradePayables": "payables", "CashAndCashEquivalents": "cash", "TotalShareHoldersFunds": "equity",
+                      "TotalReservesAndSurplus": "retained_earnings", "LongTermBorrowings": "long_term_debt"},
+    "cash-flow": {"NetCashFlowFromOperatingActivities": "cfo"},
+}
+COST_KEYS = ("CostOfMaterialsConsumed", "PurchaseOfStockInTrade", "OperatingAndDirectExpenses", "ChangesIninventoriesOfFGWIPAndStockInTrade")
+
+
+def period_end(label: str) -> date:
+    """Last day of the fiscal period a label such as `Mar 26` names (two-digit years are 20yy)."""
+    m = re.fullmatch(r"\s*([A-Za-z]{3})\s+(\d{2}|\d{4})\s*", str(label))
+    if not m or m.group(1).title() not in calendar.month_abbr:
+        raise ValueError(f"unrecognised period label: {label!r}")
+    year = int(m.group(2)) + (2000 if len(m.group(2)) == 2 else 0)
+    month = list(calendar.month_abbr).index(m.group(1).title())
+    return date(year, month, calendar.monthrange(year, month)[1])
+
+
+def _value(items: Mapping[str, Sequence], key: str, i: int) -> float | None:
+    """The i-th period's value of a provider line, None when the line or the value is absent."""
+    values = items.get(key)
+    if values is None or i >= len(values) or values[i] is None:
+        return None
+    return float(values[i])
+
+
+def canonical_lines(statement: str, items: Mapping[str, Sequence], i: int) -> dict[str, float]:
+    """Ratio inputs for period index `i` of one statement. Derived lines: ebit = pbt + finance costs; ebitda = ebit + depreciation; total_debt = long + short term borrowings
+    (the current portion of long-term debt sits in other current liabilities and is not separable); total_liabilities = total assets - shareholders' funds (minority interest counts
+    as a liability); gross_profit = revenue - materials, purchases, direct expenses and inventory change, only when at least one of those lines exists; dividends are stored negative.
+    Capex is not in this provider's cash flow, so it is never stored (FCF stays undefined rather than guessed)."""
+    out = {name: v for key, name in DIRECT[statement].items() if (v := _value(items, key, i)) is not None}
+    if statement == "profit-loss":
+        profit = _value(items, "ProfitLossAfterMIAndAssociates", i)
+        if profit is None:
+            profit = _value(items, "ProfitLossForThePeriod", i)
+        if profit is not None:
+            out["net_profit"] = profit
+        if "pbt" in out and "interest_expense" in out:
+            out["ebit"] = out["pbt"] + out["interest_expense"]
+            if "depreciation" in out:
+                out["ebitda"] = out["ebit"] + out["depreciation"]
+        dividend = _value(items, "EquityShareDividend", i)
+        if dividend is not None:
+            out["dividends_paid"] = -abs(dividend)
+        costs = [_value(items, k, i) for k in COST_KEYS]
+        if "revenue" in out and any(c is not None for c in costs):
+            out["gross_profit"] = out["revenue"] - sum(c for c in costs if c is not None)
+    elif statement == "balance-sheet":
+        long_term, short_term = _value(items, "LongTermBorrowings", i), _value(items, "ShortTermBorrowings", i)
+        if long_term is not None or short_term is not None:
+            out["total_debt"] = (long_term or 0.0) + (short_term or 0.0)
+        if "total_assets" in out and "equity" in out:
+            out["total_liabilities"] = out["total_assets"] - out["equity"]
+    return out
+
+
+def parse_statement(payload: Mapping[str, Any], statement: str) -> list[tuple[date, dict[str, float]]]:
+    """(period_end, canonical lines) for each period of a provider payload, newest first. A period with no usable line is dropped."""
+    if statement not in DIRECT:
+        raise ValueError(f"statement not ingested: {statement}")
+    items = {li["key"]: li.get("values") or [] for li in payload.get("line_items") or [] if li.get("key")}
+    rows = []
+    for i, label in enumerate(payload.get("periods") or []):
+        lines = canonical_lines(statement, items, i)
+        if lines:
+            rows.append((period_end(label), lines))
+    return rows
+
+
+def filing_row(symbol: str, end: date, basis: str, statement: str, lines: Mapping[str, float], *, observed_at: datetime, available_at: datetime | None = None,
+               period_type: str = "annual", source: str = SOURCE) -> dict[str, Any]:
+    """One `fundamental_filings` row. The key is a hash of the content, so identical figures are one row and a restatement is a new one."""
+    if basis not in ("consolidated", "standalone") or period_type not in ("annual", "quarterly"):
+        raise ValueError(f"bad basis or period type: {basis}, {period_type}")
+    body = json.dumps({k: lines[k] for k in sorted(lines)}, separators=(",", ":"))
+    key = hashlib.sha256(f"{symbol}|{end.isoformat()}|{period_type}|{basis}|{statement}|{body}".encode()).hexdigest()
+    return {"filing_id": key, "symbol": symbol, "period_end": end, "period_type": period_type, "basis": basis, "statement": statement, "source": source,
+            "available_at": available_at or observed_at, "observed_at": observed_at, "lines": body}
+
+
+def rows_from_payload(symbol: str, payload: Mapping[str, Any], statement: str, *, observed_at: datetime, available_at: datetime | None = None) -> list[dict[str, Any]]:
+    """Filing rows for every period in one provider payload, on the basis the provider actually returned (it falls back to standalone when there is no consolidated)."""
+    basis = payload.get("basis") or "consolidated"
+    return [filing_row(symbol, end, basis, statement, lines, observed_at=observed_at, available_at=available_at) for end, lines in parse_statement(payload, statement)]
+
+
+def shareholding_row(symbol: str, quarter_end: date, holding_pct: Mapping[str, float | None], *, observed_at: datetime, available_at: datetime | None = None) -> dict[str, Any]:
+    """One `shareholding_snapshots` row from percentages of promoter, fii, dii, public and pledged holding. Each must be 0-100; unknown ones are left out, and at least one is needed."""
+    clean = {}
+    for key in HOLDING_KEYS:
+        value = holding_pct.get(key)
+        if value is None:
+            continue
+        if not 0.0 <= float(value) <= 100.0:
+            raise ValueError(f"{key} holding {value} outside 0-100")
+        clean[key] = float(value)
+    if not clean:
+        raise ValueError("no holding percentages given")
+    body = json.dumps({k: clean[k] for k in sorted(clean)}, separators=(",", ":"))
+    key = hashlib.sha256(f"{symbol}|{quarter_end.isoformat()}|{body}".encode()).hexdigest()
+    return {"snapshot_id": key, "symbol": symbol, "quarter_end": quarter_end, "available_at": available_at or observed_at, "observed_at": observed_at, "holding_pct": body}
+
+
+FILINGS_SQL = (f"INSERT INTO {SCHEMA}.fundamental_filings(filing_id,symbol,period_end,period_type,basis,statement,source,available_at,observed_at,lines) "
+               "VALUES (%(filing_id)s,%(symbol)s,%(period_end)s,%(period_type)s,%(basis)s,%(statement)s,%(source)s,%(available_at)s,%(observed_at)s,%(lines)s::jsonb) "
+               "ON CONFLICT(filing_id) DO NOTHING")
+HOLDINGS_SQL = (f"INSERT INTO {SCHEMA}.shareholding_snapshots(snapshot_id,symbol,quarter_end,available_at,observed_at,holding_pct) "
+                "VALUES (%(snapshot_id)s,%(symbol)s,%(quarter_end)s,%(available_at)s,%(observed_at)s,%(holding_pct)s::jsonb) ON CONFLICT(snapshot_id) DO NOTHING")
+
+
+def insert_rows(repo: Any, sql: str, rows: Iterable[Mapping[str, Any]]) -> int:
+    """Insert rows with `sql` in one transaction through `repo.connect()`; returns how many were new. A failure rolls everything back and is raised (no partial load)."""
+    rows = list(rows)
+    new = 0
+    with repo.connect() as conn:
+        with conn.cursor() as cur:
+            for row in rows:
+                cur.execute(sql, row)
+                new += max(cur.rowcount, 0)
+        conn.commit()
+    log.info("fundamental_ingest: %d rows offered, %d new", len(rows), new)
+    return new
+
+
+def ratio_inputs(rows: Iterable[Mapping[str, Any]], basis: str = "consolidated", as_of: datetime | None = None) -> list[dict[str, float]]:
+    """`[cur, prev, prev2, ...]` line dicts (newest fiscal year first) merged across statements, from one symbol's annual rows of one basis.
+    Rows not yet public at `as_of` are ignored; where the same period and statement appear twice the row with the latest `available_at` wins.
+    The list stops at the first gap in the fiscal years (period ends not about a year apart), so `prev` is always the year before `cur`."""
+    best: dict[tuple[date, str], Mapping[str, Any]] = {}
+    for r in rows:
+        if r["basis"] != basis or r["period_type"] != "annual" or (as_of is not None and r["available_at"] > as_of):
+            continue
+        k = (r["period_end"], r["statement"])
+        if k not in best or r["available_at"] > best[k]["available_at"]:
+            best[k] = r
+    merged: dict[date, dict[str, float]] = {}
+    for (end, _), r in best.items():
+        merged.setdefault(end, {}).update(json.loads(r["lines"]) if isinstance(r["lines"], str) else r["lines"])
+    ends = sorted(merged, reverse=True)
+    keep = ends[:1]
+    for e in ends[1:]:
+        if not 350 <= (keep[-1] - e).days <= 380:
+            break
+        keep.append(e)
+    return [merged[e] for e in keep]
+
