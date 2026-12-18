@@ -20,8 +20,9 @@ import xml.parsers.expat
 from typing import Any, Callable
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-NSE_HOME = "https://www.nseindia.com/"
-NSE_RESULTS = "https://www.nseindia.com/api/corporates-financial-results?index=equities&symbol={symbol}&period=Annual"
+NSE_DOMAINS = ("nseindia.in", "nseindia.com")   # NSE moved www.nseindia.com to www.nseindia.in (run 3 showed the 301); both are its own
+NSE_HOME = "https://www.nseindia.in/"
+NSE_RESULTS = "https://www.nseindia.in/api/corporates-financial-results?index=equities&symbol={symbol}&period=Annual"
 SAMPLES = ("ABB", "ACC", "HDFCBANK", "BAJFINANCE", "SBILIFE")
 META_FIELDS = ("period", "relatingTo", "financialYear", "consolidated", "audited", "indAs", "bank", "format", "filingDate", "broadCastDate", "reInd", "oldNewFlag")
 CHUNK = 65536
@@ -59,7 +60,7 @@ Opener = Callable[[urllib.request.Request, int], Any]
 
 
 class NseOnlyRedirects(urllib.request.HTTPRedirectHandler):
-    """Follow a redirect only when it stays on https nseindia.com; any other target ends the request with the 3xx answer (so a response can never steer the probe to another host)."""
+    """Follow a redirect only when it stays on https nseindia.in or nseindia.com; any other target ends the request with the 3xx answer (so a response can never steer the probe to another host)."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         """Return the redirected request for an NSE https target, otherwise None (urllib then raises the original HTTPError)."""
@@ -69,7 +70,7 @@ class NseOnlyRedirects(urllib.request.HTTPRedirectHandler):
 
 
 def make_opener() -> Opener:
-    """A urlopen-like callable that keeps cookies between calls (NSE refuses an API call without the cookies its home page sets) and follows redirects only within nseindia.com."""
+    """A urlopen-like callable that keeps cookies between calls (NSE refuses an API call without the cookies its home page sets) and follows redirects only within NSE's own domains (nseindia.in, nseindia.com)."""
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NseOnlyRedirects())
     return lambda request, timeout: opener.open(request, timeout=timeout)
@@ -166,7 +167,7 @@ def where(url: str) -> dict[str, str]:
 
 
 def nse_url(url: Any) -> bool:
-    """True only for an https URL on nseindia.com (the probe follows no other host, whatever a response says)."""
+    """True only for an https URL on NSE's own domains, nseindia.in or nseindia.com (the probe follows no other host, whatever a response says)."""
     if not isinstance(url, str):
         return False
     try:
@@ -174,7 +175,7 @@ def nse_url(url: Any) -> bool:
         host = parts.hostname or ""
     except ValueError:   # e.g. 'https://[' in a malformed record
         return False
-    return parts.scheme == "https" and (host == "nseindia.com" or host.endswith(".nseindia.com"))
+    return parts.scheme == "https" and any(host == d or host.endswith("." + d) for d in NSE_DOMAINS)
 
 
 def tally(records: list[dict[str, Any]], field: str) -> dict[str, int]:
