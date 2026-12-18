@@ -22,7 +22,8 @@ from typing import Any, Callable
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 NSE_DOMAINS = ("nseindia.in", "nseindia.com")   # NSE moved www.nseindia.com to www.nseindia.in (run 3 showed the 301); both are its own
 NSE_HOME = "https://www.nseindia.in/"
-NSE_RESULTS = "https://www.nseindia.in/api/corporates-financial-results?index=equities&symbol={symbol}&period=Annual"
+NSE_RESULTS = "https://www.nseindia.in/api/corporates-financial-results?index=equities&symbol={symbol}"
+TAG_LIMIT = 600   # element names printed for the chosen XBRL file (taxonomy names only), to map them to canonical lines
 SAMPLES = ("ABB", "ACC", "HDFCBANK", "BAJFINANCE", "SBILIFE")
 META_FIELDS = ("period", "relatingTo", "financialYear", "consolidated", "audited", "indAs", "bank", "format", "filingDate", "broadCastDate", "reInd", "oldNewFlag")
 CHUNK = 65536
@@ -133,8 +134,8 @@ def describe(body: bytes) -> Any:
     return type(data).__name__
 
 
-def describe_xml(body: bytes) -> Any:
-    """Element names of an XBRL/XML body (root, distinct count, first 40 distinct names in document order); 'zip' or 'not xml' otherwise. Values are never returned.
+def describe_xml(body: bytes, limit: int = 40) -> Any:
+    """Element names of an XBRL/XML body (root, distinct count, first `limit` distinct names in document order); 'zip' or 'not xml' otherwise. Values are never returned.
 
     Uses expat (so comments, CDATA and UTF-16 are handled as XML) and refuses a DOCTYPE, which closes entity-expansion tricks; a document that breaks off after its root still reports what was read."""
     if body[:2] == b"PK":
@@ -154,7 +155,7 @@ def describe_xml(body: bytes) -> Any:
     if not names:
         return "not xml"
     distinct = list(dict.fromkeys(names))
-    return {"root": names[0], "distinct_tags": len(distinct), "first_tags": distinct[:40]}
+    return {"root": names[0], "distinct_tags": len(distinct), "first_tags": distinct[:limit]}
 
 
 def where(url: str) -> dict[str, str]:
@@ -187,24 +188,50 @@ def tally(records: list[dict[str, Any]], field: str) -> dict[str, int]:
     return counts
 
 
+def results_url(symbol: str, period: str | None = "Annual") -> str:
+    """NSE results-API URL for a symbol; `period` None leaves the parameter out."""
+    return NSE_RESULTS.format(symbol=urllib.parse.quote(symbol)) + (f"&period={urllib.parse.quote(period)}" if period else "")
+
+
+def records_of(body: bytes) -> list[dict[str, Any]]:
+    """The dict records of a results-API JSON body; [] for anything else."""
+    try:
+        data = json.loads(body) if body else []
+    except (ValueError, RecursionError):
+        return []
+    return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
+
+
+def choose_record(records: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The record whose XBRL to download: first New-format Consolidated one with an NSE link, else the first record with an NSE link, else None."""
+    linked = [r for r in records if nse_url(r.get("xbrl"))]
+    return next((r for r in linked if r.get("format") == "New" and r.get("consolidated") == "Consolidated"), linked[0] if linked else None)
+
+
 def probe_symbol(opener: Opener, symbol: str) -> dict[str, Any]:
-    """Results-API call for one symbol, then metadata, splits and the first XBRL file's structure."""
-    got = fetch(opener, NSE_RESULTS.format(symbol=symbol), referer=NSE_HOME, keep_body=True)
+    """Annual results-API call for one symbol, then metadata, splits and the chosen XBRL file's element names; a symbol with no annual records is retried with Quarterly and with no period."""
+    got = fetch(opener, results_url(symbol), referer=NSE_HOME, keep_body=True)
     body = got.pop("body", b"")
     out: dict[str, Any] = dict(got, symbol=symbol)
-    try:
-        records = [r for r in json.loads(body) if isinstance(r, dict)] if body else []
-    except (ValueError, RecursionError, TypeError):
-        records = []
+    records = records_of(body)
     out["records"] = len(records)
     out["sample"] = [{k: r.get(k) for k in META_FIELDS} for r in records[:3]]
     out["splits"] = {field: tally(records, field) for field in ("format", "period", "consolidated", "bank", "indAs")}
     out["xbrl_links"] = sum(1 for r in records if nse_url(r.get("xbrl")))
-    first = next((r["xbrl"] for r in records if nse_url(r.get("xbrl"))), None)
-    if first:
+    if not records:
+        variants: dict[str, Any] = {}
+        for label, period in (("Quarterly", "Quarterly"), ("no_period", None)):
+            alt = fetch(opener, results_url(symbol, period), referer=NSE_HOME, keep_body=True)
+            alt_records = records_of(alt.pop("body", b""))
+            variants[label] = {"status": alt.get("status"), "records": len(alt_records), "sample": [{k: r.get(k) for k in META_FIELDS} for r in alt_records[:2]]}
+        out["variants"] = variants
+    chosen = choose_record(records)
+    if chosen:
+        first = chosen["xbrl"]
         xml = fetch(opener, first, referer=NSE_HOME, keep_body=True)
         xml_body = xml.pop("body", b"")
-        out["xbrl_fetch"] = dict(xml, host=urllib.parse.urlparse(first).hostname, extension=first.rsplit(".", 1)[-1][:6], structure=describe_xml(xml_body) if xml_body else None)
+        out["chosen"] = {k: chosen.get(k) for k in META_FIELDS}
+        out["xbrl_fetch"] = dict(xml, host=urllib.parse.urlparse(first).hostname, extension=first.rsplit(".", 1)[-1][:6], structure=describe_xml(xml_body, TAG_LIMIT) if xml_body else None)
     return out
 
 
