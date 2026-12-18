@@ -219,3 +219,33 @@ def test_redirects_are_followed_only_inside_nseindia_com():
     finally:
         urllib.request.build_opener = real
     assert any(isinstance(h, ep.NseOnlyRedirects) for h in seen["h"])
+
+
+def test_where_reports_scheme_host_and_path_without_the_query():
+    """The report shows where a redirect pointed but never its query string; bad URLs are marked, not raised."""
+    assert ep.where("https://www.nseindia.com/api/x?token=SECRET&a=1") == {"scheme": "https", "host": "www.nseindia.com", "path": "/api/x"}
+    assert ep.where("https://[") == {"unparsable": "yes"}
+    assert ep.where("https://other.test/a;v=1?x=2")["path"] == "/a;v=1"
+    assert "SECRET" not in json.dumps(ep.where("https://h.test/p?token=SECRET"))
+
+
+def test_fetch_reports_where_a_3xx_pointed():
+    """An unfollowed redirect keeps its status and adds redirect_to (host and path only); an HTTP error without Location adds nothing."""
+    def moved(request, timeout):
+        """Answer 301 with a Location header."""
+        raise urllib.error.HTTPError("u", 301, "x", {"Location": "https://other.test/a/b?secret=1", "Content-Type": "text/html"}, None)
+    got = ep.fetch(moved, "https://x.test/p")
+    assert got["status"] == 301 and got["redirect_to"] == {"scheme": "https", "host": "other.test", "path": "/a/b"}
+
+    def gone(request, timeout):
+        """Answer 404 without Location."""
+        raise urllib.error.HTTPError("u", 404, "x", {"Content-Type": "text/html"}, None)
+    assert "redirect_to" not in ep.fetch(gone, "https://x.test/p")
+
+
+def test_fetch_resolves_a_relative_location_against_the_request_url():
+    """A relative Location (e.g. a redirect loop to /loop) is reported with the host of the URL that supplied it."""
+    def loop(request, timeout):
+        """Answer 301 with a relative Location."""
+        raise urllib.error.HTTPError("u", 301, "x", {"Location": "/loop?a=1", "Content-Type": "text/html"}, None)
+    assert ep.fetch(loop, "https://www.nseindia.com/api/x?s=1")["redirect_to"] == {"scheme": "https", "host": "www.nseindia.com", "path": "/loop"}
