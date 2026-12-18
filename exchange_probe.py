@@ -103,6 +103,8 @@ def fetch(opener: Opener, url: str, *, referer: str | None = None, timeout: int 
                     return out
     except urllib.error.HTTPError as exc:
         out.update(status=exc.code, content_type=exc.headers.get("Content-Type") if exc.headers else None)
+        if exc.headers and exc.headers.get("Location"):
+            out["redirect_to"] = where(exc.headers.get("Location"))   # a refused or unfollowed redirect: show where it pointed
         return out
     except Exception as exc:   # noqa: BLE001 - the probe must report every failure, not stop
         out["error"] = type(exc).__name__
@@ -152,6 +154,15 @@ def describe_xml(body: bytes) -> Any:
         return "not xml"
     distinct = list(dict.fromkeys(names))
     return {"root": names[0], "distinct_tags": len(distinct), "first_tags": distinct[:40]}
+
+
+def where(url: str) -> dict[str, str]:
+    """Scheme, host and path of a URL (never the query string, which may carry tokens) for the report; {'unparsable': 'yes'} when it cannot be parsed."""
+    try:
+        parts = urllib.parse.urlparse(url)
+        return {"scheme": parts.scheme, "host": parts.hostname or "", "path": parts.path[:120]}
+    except ValueError:
+        return {"unparsable": "yes"}
 
 
 def nse_url(url: Any) -> bool:
