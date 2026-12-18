@@ -112,10 +112,9 @@ def test_rounding_comes_from_the_filings_own_whole_entity_context_not_the_last_o
     bare = xbrl().replace(b'LevelOfRoundingUsedInFinancialStatements contextRef="D1"', b"LevelOfRoundingUsedInFinancialStatements")
     assert nx.statements(bare, END)["profit-loss"]["revenue"] == 50.0
     only_prior = xbrl().replace(b"Lakhs", b"Crores").replace(b'LevelOfRoundingUsedInFinancialStatements contextRef="D1"', b'LevelOfRoundingUsedInFinancialStatements contextRef="D0"')
-    assert nx.statements(only_prior, END)["profit-loss"]["revenue"] == 5000.0   # one level declared for the file, tied to another period: used
-    other = '<in-bse-fin:LevelOfRoundingUsedInFinancialStatements contextRef="Q9">Crores</in-bse-fin:LevelOfRoundingUsedInFinancialStatements>'
-    conflicting = xbrl().replace(b'LevelOfRoundingUsedInFinancialStatements contextRef="D1"', b'LevelOfRoundingUsedInFinancialStatements contextRef="D0"').replace(b"</xbrli:xbrl>", other.encode() + b"</xbrli:xbrl>")
-    assert nx.statements(conflicting, END) is None   # two different levels, none for this period: nothing is trusted
+    assert nx.statements(only_prior, END) is None   # declared only for another period: the unit of this filing is unknown, nothing is trusted
+    segment_only = xbrl().replace(b"Lakhs", b"Crores").replace(b'LevelOfRoundingUsedInFinancialStatements contextRef="D1"', b'LevelOfRoundingUsedInFinancialStatements contextRef="S1"')
+    assert nx.statements(segment_only, END) is None   # a segment-level declaration never sets the whole-entity scale
 
 
 def test_non_finite_numbers_reject_the_whole_filing():

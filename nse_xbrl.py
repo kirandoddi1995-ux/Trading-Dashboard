@@ -126,13 +126,12 @@ def _pick(inst: Instance, element: str, want: Any) -> float | None:
 
 
 def _rounding(inst: Instance, want: Any) -> str | None:
-    """The rounding text declared for the filing's own period: the first whole-entity context matching `want`, or a context-less header. When no declaration is tied to that period, the file's single declared level is used if every declaration agrees; conflicting declarations that none of the period matches give None."""
+    """The rounding text declared for the filing's own period: the first whole-entity context matching `want`, or a context-less header. None when no declaration is tied to the filing's own period."""
     for ctx, text in inst.roundings:
         start, end, instant, dimensional = inst.contexts.get(ctx, (None, None, None, ctx != ""))
         if (ctx == "" or not dimensional) and (ctx == "" or want(start, end, instant)):
             return text
-    levels = {text for _, text in inst.roundings}
-    return levels.pop() if len(levels) == 1 else None
+    return None   # no declaration tied to this period: the unit is unknown, so nothing is trusted (a wrong scale would still balance)
 
 
 def _first(inst: Instance, elements: tuple[str, ...], want: Any) -> float | None:
