@@ -22,7 +22,7 @@ def file_summary(record: dict[str, Any], get: Callable[[str], tuple[int | None, 
     out: dict[str, Any] = {"period_end": str(end), "format": record.get("format"), "consolidated": record.get("consolidated"), "status": status}
     if status == 200 and end:
         diag = nse_xbrl.diagnose(body, end)
-        out.update(parsed=diag.get("parsed"), annual_pl=diag.get("annual_pl"), pl_day_spans=diag.get("pl_day_spans"), ratio=diag.get("ratio"), rounding=[r[1] for r in diag.get("roundings", [])][:2])
+        out.update(parsed=diag.get("parsed"), annual_pl=diag.get("annual_pl"), pl_day_spans=diag.get("pl_day_spans"), ratio=diag.get("ratio"), rounding=[r[1] if r[1] in nse_xbrl.CRORE_PER_UNIT else "unrecognised" for r in diag.get("roundings", [])][:2])   # only known unit names reach the log
     return out
 
 
@@ -30,7 +30,7 @@ def probe_symbol(symbol: str, get: Callable[[str], tuple[int | None, bytes]]) ->
     """Quarterly-route and integrated-route findings for one symbol."""
     status, body = get(ep.results_url(symbol, "Quarterly"))
     records = [r for r in ep.records_of(body) if r.get("bank") == "N" and ep.nse_url(r.get("xbrl"))]
-    quarterly = {"status": status, "linked_records": len(records), "by_financial_year": ep.tally(records, "financialYear"),
+    quarterly = {"status": status, "shape": ep.describe(body) if status == 200 else None, "linked_records": len(records), "by_financial_year": ep.tally(records, "financialYear"),
                  "files": [file_summary(r, get) for r in records[:FILES_PER_SYMBOL]]}
     url = INTEGRATED.format(type=urllib.parse.quote(INTEGRATED_TYPE), symbol=urllib.parse.quote(symbol))
     istatus, ibody = get(url)

@@ -62,3 +62,17 @@ def test_main_reports_cookie_block_and_one_failing_symbol_and_keeps_the_rest(mon
     assert qp.main(["ABB,ACC"]) == 0
     got = json.loads(capsys.readouterr().out)
     assert got[0]["symbol"] == "ABB" and "quarterly" in got[0] and got[1] == {"symbol": "ACC", "error": "NseBlocked: again"}
+
+
+def test_quarterly_shape_separates_empty_list_from_undecodable_body_and_rounding_text_is_filtered():
+    """An empty JSON list, an HTML body and a non-list JSON all give zero records but different `shape`; a rounding string that is not a known unit name is logged as 'unrecognised'."""
+    shapes = []
+    for body in (b"[]", b"<html>blocked</html>", b'{"unexpected": 1}'):
+        out = qp.probe_symbol("ABB", lambda url, body=body: (200, body) if "corporates-financial" in url else (404, b""))
+        shapes.append(out["quarterly"]["shape"])
+        assert out["quarterly"]["linked_records"] == 0
+    assert shapes[0] == {"records": 0, "fields": []} and shapes[1] == "not json" and shapes[2] == {"keys": ["unexpected"]}
+    odd = xbrl(prior=False, dim=False, rounding="Secret text 123")
+    get = fake({"y_2024_Con_New.xml": (200, odd)}, [rec(2024, period="Quarterly", name="y")])
+    assert qp.probe_symbol("ABB", get)["quarterly"]["files"][0]["rounding"] == ["unrecognised"]
+    assert "secret" not in json.dumps(qp.probe_symbol("ABB", get)).lower()
