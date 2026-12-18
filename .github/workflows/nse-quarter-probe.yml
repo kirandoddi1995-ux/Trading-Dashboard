@@ -1,0 +1,33 @@
+name: NSE quarterly and integrated-filing probe (read-only)
+
+# nse_quarter_probe.py: do NSE Quarterly XBRL files or the Integrated Filing API carry a 12-month P&L? Prints structure only (no financial values). MANUAL ONLY, reads no secret, writes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: Comma-separated symbols
+        required: false
+        default: 'ABB,ACC'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Probe
+        env:
+          PROBE_SYMBOLS: ${{ inputs.symbols }}
+        run: python nse_quarter_probe.py "$PROBE_SYMBOLS"
