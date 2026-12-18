@@ -139,3 +139,11 @@ def test_diagnose_reports_structure_without_values():
     assert nx.diagnose(b"junk", END)["parsed"] is False
     assert nx.diagnose(xbrl().replace(b"EquityAndLiabilities", b"X"), END)["claims_found"] is False
     assert nx.diagnose(xbrl().replace(b"Assets", b"Y"), END)["ratio"] is None
+
+
+def test_quarter_format_file_has_no_annual_pl_and_is_refused_not_rescaled():
+    """An ABB-shaped file whose P&L sits only in a three-month context (balance sheet fine) is refused, and the diagnosis says there is no 12-month P&L."""
+    q = (xbrl(prior=False, dim=False).replace(b"2023-04-01", b"2024-01-01"))
+    assert nx.diagnose(xbrl(), END)["annual_pl"] is True
+    assert nx.diagnose(q, END)["annual_pl"] is False and nx.diagnose(q, END)["ratio"] == 1.0
+    assert nx.statements(q, END) is None

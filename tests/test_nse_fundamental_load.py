@@ -291,6 +291,15 @@ def test_unreadable_filing_warning_carries_the_structure_diagnosis(caplog):
     assert "unreadable" in caplog.text and '"parsed": false' in caplog.text
 
 
+def test_quarter_format_filing_is_skipped_with_a_clear_reason(caplog):
+    """A parsed file with no 12-month P&L is skipped (no rows) and the warning names that reason, not 'unbalanced'."""
+    quarter = xbrl().replace(b"2023-04-01", b"2024-01-01")
+    get = fake_get({"a_2024_Con_New.xml": (200, quarter)}, (200, json.dumps([rec(2024, name="a")]).encode()))
+    with caplog.at_level("WARNING"):
+        assert nl.load_company("ABC", get, observed_at=NOW) == []
+    assert "no 12-month profit-and-loss" in caplog.text and "unbalanced" not in caplog.text
+
+
 def test_retryable_classification():
     """Network error, 429, 5xx, 401 and 403 are retryable; 200, 404 and 400 are not."""
     assert all(nl.RETRYABLE(s) for s in (None, 429, 500, 503, 401, 403)) and not any(nl.RETRYABLE(s) for s in (200, 404, 400))

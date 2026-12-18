@@ -195,15 +195,17 @@ DIAGNOSE_ELEMENTS = ("Assets", "EquityAndLiabilities", "RevenueFromOperations", 
 
 
 def diagnose(body: bytes, period_end: date) -> dict[str, Any]:
-    """Why `statements` refused a file, without any financial value: counts, the rounding texts with their contexts, and for the key elements every context they sit in (id, dates, dimensional flag), plus the first contexts of the file and the balance ratio over whichever contexts hold the balance elements."""
+    """Why `statements` refused a file, without any financial value: whether the file holds a 12-month profit-and-loss context (`annual_pl`), counts, the rounding texts with their contexts, and for the key elements every context they sit in (id, dates, dimensional flag), plus the first contexts of the file and the balance ratio over whichever contexts hold the balance elements."""
     inst = parse_instance(body)
     if inst is None:
         return {"parsed": False, "bytes": len(body)}
     show = lambda ctx: [ctx, *(str(d) if d else None for d in inst.contexts.get(ctx, (None, None, None, None))[:3]), inst.contexts.get(ctx, (0, 0, 0, None))[3]]   # noqa: E731
     where = {e: [show(c) for n, c, _ in inst.facts if n == e][:6] for e in DIAGNOSE_ELEMENTS}
     at = lambda start, end, instant: instant == period_end   # noqa: E731
+    year = lambda start, end, instant: end == period_end and start is not None and 350 <= (end - start).days <= 380   # noqa: E731
+    annual_pl = any(_pick(inst, e, year) is not None for e in ("RevenueFromOperations", "ProfitBeforeTax"))   # False for a quarter-format file filed under "Annual"
     assets, claims = (_pick(inst, e, at) for e in CHECK_ELEMENTS)
-    return {"parsed": True, "period_end": str(period_end), "facts": len(inst.facts), "contexts": len(inst.contexts),
+    return {"parsed": True, "annual_pl": annual_pl, "period_end": str(period_end), "facts": len(inst.facts), "contexts": len(inst.contexts),
             "dimensional": sum(1 for c in inst.contexts.values() if c[3]), "roundings": [[c, t, show(c)] for c, t in inst.roundings[:4]],
             "where": where, "first_contexts": [show(c) for c in list(inst.contexts)[:8]],
             "assets_found": assets is not None, "claims_found": claims is not None, "ratio": round(claims / assets, 4) if assets and claims is not None else None}

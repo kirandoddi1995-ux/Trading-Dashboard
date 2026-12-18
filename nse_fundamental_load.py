@@ -95,7 +95,9 @@ def load_company(symbol: str, get: Get, *, observed_at: datetime) -> list[dict[s
             raise RuntimeError(f"filing download answered {status} for {end} {basis}")
         statements = nse_xbrl.statements(xml, end) if status == 200 else None
         if statements is None:
-            log.warning("%s %s %s: filing unreadable or unbalanced (status %s), skipped; %s", symbol, end, basis, status, json.dumps(nse_xbrl.diagnose(xml, end), default=str) if status == 200 else "")
+            diag = nse_xbrl.diagnose(xml, end) if status == 200 else {}
+            why = "no 12-month profit-and-loss in file (quarter-format)" if diag.get("parsed") and not diag.get("annual_pl") else "unreadable or unbalanced"
+            log.warning("%s %s %s: filing %s (status %s), skipped; %s", symbol, end, basis, why, status, json.dumps(diag, default=str) if diag else "")
             continue
         for statement, lines in statements.items():
             rows.append(fi.filing_row(symbol, end, basis, statement, lines, observed_at=observed_at, available_at=seen, source=SOURCE))
