@@ -137,7 +137,10 @@ def test_probe_primes_cookies_then_probes_each_symbol_and_main_prints_json(monke
     report = ep.probe(opener)
     assert urls[0] == ep.NSE_HOME and len(report["nse"]) == len(ep.SAMPLES) == 5 and "bse" not in report
     assert {"ABB", "HDFCBANK", "BAJFINANCE", "SBILIFE"} <= set(ep.SAMPLES) and [r["symbol"] for r in report["nse"]] == list(ep.SAMPLES)
-    assert all(f"symbol={sym}" in u for sym, u in zip(ep.SAMPLES, urls[1:]))
+    for n, sym in enumerate(ep.SAMPLES):   # no records -> Annual, then Quarterly, then no period
+        annual, quarterly, bare = urls[1 + 3 * n: 4 + 3 * n]
+        assert f"symbol={sym}&period=Annual" in annual and f"symbol={sym}&period=Quarterly" in quarterly and f"symbol={sym}" in bare and "period" not in bare
+    assert all("variants" in r for r in report["nse"])
     monkeypatch.setattr(ep, "make_opener", lambda: opener)
     assert ep.main() == 0 and "nse_home" in json.loads(capsys.readouterr().out)
 
@@ -258,5 +261,44 @@ def test_fetch_resolves_a_relative_location_against_the_request_url():
 def test_probe_starts_on_the_current_nse_domain():
     """Home page and results API are on nseindia.in (where NSE's site now lives), and both pass the probe's own host check."""
     assert urllib.parse.urlparse(ep.NSE_HOME).hostname == "www.nseindia.in"
-    assert urllib.parse.urlparse(ep.NSE_RESULTS.format(symbol="X")).hostname == "www.nseindia.in"
-    assert ep.nse_url(ep.NSE_HOME) and ep.nse_url(ep.NSE_RESULTS.format(symbol="X"))
+    assert urllib.parse.urlparse(ep.results_url("X")).hostname == "www.nseindia.in"
+    assert ep.nse_url(ep.NSE_HOME) and ep.nse_url(ep.results_url("X"))
+
+
+def test_results_url_encodes_symbol_and_period_and_can_omit_period():
+    """The symbol and period are URL-quoted; period None leaves the parameter out."""
+    assert ep.results_url("M&M").endswith("symbol=M%26M&period=Annual")
+    assert ep.results_url("X", "Quarterly").endswith("symbol=X&period=Quarterly") and "period" not in ep.results_url("X", None)
+
+
+def test_records_of_accepts_only_a_list_of_dicts():
+    """Dict records of a JSON list are returned; objects, junk and empty bodies give []."""
+    assert ep.records_of(b'[{"a": 1}, 3, "x"]') == [{"a": 1}] and ep.records_of(b'{"a": 1}') == [] and ep.records_of(b"<html>") == [] and ep.records_of(b"") == []
+
+
+def test_choose_record_prefers_new_consolidated_then_any_nse_link():
+    """The New-format Consolidated record with an NSE link wins; otherwise the first NSE-linked record; None without links."""
+    nse = "https://nsearchives.nseindia.in/x.xml"
+    a = {"xbrl": nse, "format": "Old", "consolidated": "Consolidated"}
+    b = {"xbrl": nse, "format": "New", "consolidated": "Non-Consolidated"}
+    c = {"xbrl": nse, "format": "New", "consolidated": "Consolidated"}
+    d = {"xbrl": "https://evil.example.com/x.xml", "format": "New", "consolidated": "Consolidated"}
+    assert ep.choose_record([a, b, d, c]) is c and ep.choose_record([a, b]) is a and ep.choose_record([d, {"xbrl": "-"}]) is None and ep.choose_record([]) is None
+
+
+def test_probe_symbol_prints_full_tag_list_of_the_chosen_file_and_retries_empty_symbols():
+    """The chosen record's XBRL names are listed up to TAG_LIMIT (not 40); a symbol with no annual records gets Quarterly and no-period variants reported with counts."""
+    nse = "https://nsearchives.nseindia.in/c.xml"
+    records = [{"xbrl": nse, "format": "New", "consolidated": "Consolidated", "period": "Annual"}]
+    tags = "<r>" + "".join(f"<t{i}/>" for i in range(100)) + "</r>"
+    urls = []
+    got = ep.probe_symbol(_opener({"symbol=X&period=Annual": json.dumps(records).encode(), "c.xml": tags.encode()}, urls), "X")
+    assert len(got["xbrl_fetch"]["structure"]["first_tags"]) == 101 and got["chosen"]["format"] == "New" and "variants" not in got
+    empty = ep.probe_symbol(_opener({"period=Quarterly": b'[{"period": "Quarterly", "format": "New"}]', "symbol=Z": b"[]"}, []), "Z")
+    assert empty["records"] == 0 and empty["variants"]["Quarterly"]["records"] == 1 and empty["variants"]["no_period"]["records"] == 0 and "xbrl_fetch" not in empty
+
+
+def test_results_url_quotes_period_and_records_of_survives_non_list_json():
+    """A period with a space or ampersand is quoted; JSON null, numbers and strings give [] instead of raising."""
+    assert ep.results_url("X", "A B&C").endswith("&period=A%20B%26C")
+    assert ep.records_of(b"null") == [] and ep.records_of(b"3") == [] and ep.records_of(b'"x"') == []
