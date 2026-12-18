@@ -139,3 +139,30 @@ def test_diagnose_reports_structure_without_values():
     assert nx.diagnose(b"junk", END)["parsed"] is False
     assert nx.diagnose(xbrl().replace(b"EquityAndLiabilities", b"X"), END)["claims_found"] is False
     assert nx.diagnose(xbrl().replace(b"Assets", b"Y"), END)["ratio"] is None
+
+
+def test_quarter_format_file_has_no_annual_pl_and_is_refused_not_rescaled():
+    """An ABB-shaped file whose P&L sits only in a three-month context (balance sheet fine) is refused, and the diagnosis says there is no 12-month P&L."""
+    q = (xbrl(prior=False, dim=False).replace(b"2023-04-01", b"2024-01-01"))
+    assert nx.diagnose(xbrl(), END)["annual_pl"] is True
+    assert nx.diagnose(q, END)["annual_pl"] is False and nx.diagnose(q, END)["ratio"] == 1.0
+    assert nx.statements(q, END) is None
+
+
+PL_NAMES = [b"RevenueFromOperations", b"OtherIncome", b"FinanceCosts", b"DepreciationDepletionAndAmortisationExpense", b"ProfitBeforeTax", b"ProfitLossForPeriod", b"BasicEarningsLossPerShare"]
+
+
+def only_pl(keep: bytes, body: bytes) -> bytes:
+    """`body` with every P&L element name except `keep` renamed to something unmapped."""
+    for name in PL_NAMES:
+        if name != keep:
+            body = body.replace(name, b"Zz" + name)
+    return body
+
+
+def test_annual_pl_counts_each_pl_element_statements_accepts():
+    """Each P&L element alone (including EPS) in a year-length context counts as an annual P&L; the same element in a quarter does not."""
+    year, quarter = xbrl(prior=False, dim=False), xbrl(prior=False, dim=False).replace(b"2023-04-01", b"2024-01-01")
+    for keep in PL_NAMES:
+        assert nx.diagnose(only_pl(keep, year), END)["annual_pl"] is True, keep
+        assert nx.diagnose(only_pl(keep, quarter), END)["annual_pl"] is False, keep
