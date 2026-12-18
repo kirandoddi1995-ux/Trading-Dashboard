@@ -203,7 +203,7 @@ def diagnose(body: bytes, period_end: date) -> dict[str, Any]:
     where = {e: [show(c) for n, c, _ in inst.facts if n == e][:6] for e in DIAGNOSE_ELEMENTS}
     at = lambda start, end, instant: instant == period_end   # noqa: E731
     year = lambda start, end, instant: end == period_end and start is not None and 350 <= (end - start).days <= 380   # noqa: E731
-    annual_pl = any(_pick(inst, e, year) is not None for e in ("RevenueFromOperations", "ProfitBeforeTax"))   # False for a quarter-format file filed under "Annual"
+    annual_pl = _eps(inst, year) is not None or any(_first(inst, els, year) is not None for els in DURATION["profit-loss"].values())   # every P&L source `statements` accepts; False for a quarter-format file filed under "Annual"
     assets, claims = (_pick(inst, e, at) for e in CHECK_ELEMENTS)
     return {"parsed": True, "annual_pl": annual_pl, "period_end": str(period_end), "facts": len(inst.facts), "contexts": len(inst.contexts),
             "dimensional": sum(1 for c in inst.contexts.values() if c[3]), "roundings": [[c, t, show(c)] for c, t in inst.roundings[:4]],
