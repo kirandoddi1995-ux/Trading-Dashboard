@@ -126,3 +126,13 @@ def test_net_profit_is_the_owners_share_when_the_file_reports_it():
     """Profit attributable to owners of the parent is stored as net_profit (the Moneycontrol convention); otherwise the period profit."""
     got = nx.statements(xbrl(extra='<in-bse-fin:ProfitOrLossAttributableToOwnersOfParent contextRef="D1">650</in-bse-fin:ProfitOrLossAttributableToOwnersOfParent>'), END)
     assert got["profit-loss"]["net_profit"] == 6.5
+
+
+def test_diagnose_reports_structure_without_values():
+    """The diagnosis names the rounding, whether the balance elements exist and their ratio, and carries no statement values; an unparsable file says so."""
+    d = nx.diagnose(xbrl(), END)
+    assert d["parsed"] and d["roundings"][0] == ("D1", "lakhs") and d["assets_found"] and d["claims_found"] and d["ratio"] == 1.0 and d["dimensional"] == 1
+    assert "5000" not in str(d) and "1000" not in str(d)
+    assert nx.diagnose(b"junk", END)["parsed"] is False
+    assert nx.diagnose(xbrl().replace(b"EquityAndLiabilities", b"X"), END)["claims_found"] is False
+    assert nx.diagnose(xbrl().replace(b"Assets", b"Y"), END)["ratio"] is None
