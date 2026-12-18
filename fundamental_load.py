@@ -150,7 +150,7 @@ class Db:
 
 
 STATE_SQL = ("SELECT symbol, max(observed_at), (array_agg(source ORDER BY observed_at DESC))[1], max(period_end) FROM quant_app.fundamental_filings "
-             "WHERE statement IN ('profit-loss','balance-sheet','cash-flow') GROUP BY symbol")
+             "WHERE statement IN ('profit-loss','balance-sheet','cash-flow') AND source LIKE 'moneycontrol-com/%' GROUP BY symbol")   # another producer's rows never count as this loader's completion
 
 
 def loaded_state(repo: Any) -> dict[str, tuple[datetime, str | None, date]]:

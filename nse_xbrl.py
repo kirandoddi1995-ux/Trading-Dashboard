@@ -6,6 +6,7 @@ A file that cannot be read, has an unknown rounding level, or whose balance shee
 """
 from __future__ import annotations
 
+import math
 import xml.parsers.expat
 from dataclasses import dataclass, field
 from datetime import date
@@ -18,7 +19,7 @@ BALANCE_TOLERANCE = 0.01   # |assets - equity and liabilities| / assets
 # statement -> line -> taxonomy element local name (first present wins)
 DURATION = {
     "profit-loss": {"revenue": ("RevenueFromOperations",), "other_income": ("OtherIncome",), "interest_expense": ("FinanceCosts",),
-                    "depreciation": ("DepreciationDepletionAndAmortisationExpense",), "pbt": ("ProfitBeforeTax",), "net_profit": ("ProfitLossForPeriod",)},
+                    "depreciation": ("DepreciationDepletionAndAmortisationExpense",), "pbt": ("ProfitBeforeTax",), "net_profit": ("ProfitOrLossAttributableToOwnersOfParent", "ProfitLossForPeriod")},
     "cash-flow": {"cfo": ("CashFlowsFromUsedInOperatingActivities",), "dividends_paid": ("DividendsPaidClassifiedAsFinancingActivities",)},
 }
 INSTANT = {"balance-sheet": {"total_assets": ("Assets",), "current_assets": ("CurrentAssets",), "current_liabilities": ("CurrentLiabilities",), "inventory": ("Inventories",),
@@ -31,10 +32,10 @@ CHECK_ELEMENTS = ("Assets", "EquityAndLiabilities")
 
 @dataclass
 class Instance:
-    """What the XBRL file holds: contexts {id: (start, end, instant, dimensional)}, numeric facts [(element, context id, value)], and the two header texts."""
+    """What the XBRL file holds: contexts {id: (start, end, instant, dimensional)}, finite numeric facts [(element, context id, value)], the rounding facts and the fiscal year end text."""
     contexts: dict[str, tuple[date | None, date | None, date | None, bool]] = field(default_factory=dict)
     facts: list[tuple[str, str, float]] = field(default_factory=list)
-    rounding: str | None = None
+    roundings: list[tuple[str, str]] = field(default_factory=list)   # (context id or "", text) of every LevelOfRoundingUsedInFinancialStatements fact
     year_end: date | None = None
 
 
@@ -47,11 +48,11 @@ def _date(text: str) -> date | None:
 
 
 def parse_instance(body: bytes) -> Instance | None:
-    """Read contexts, numeric facts and header texts with expat; a DOCTYPE is refused (no entity tricks); None when the body is not XML or has no facts."""
+    """Read contexts, numeric facts and header texts with expat; a DOCTYPE is refused (no entity tricks); None when the body is not XML, has no facts, or holds a non-finite number."""
     inst = Instance()
     stack: list[str] = []
     text: list[str] = []
-    state: dict[str, Any] = {"ctx": None, "fact": None}
+    state: dict[str, Any] = {"ctx": None, "fact": None, "bad": False}
 
     def refuse(*_a):
         """A DOCTYPE has no place in an XBRL instance."""
@@ -67,7 +68,7 @@ def parse_instance(body: bytes) -> Instance | None:
         elif state["ctx"] is not None and local in ("scenario", "explicitMember", "typedMember"):
             state["ctx"][4] = True
         elif "contextRef" in attrs and state["ctx"] is None:
-            state["fact"] = (local, attrs["contextRef"])
+            state["fact"] = (local, attrs["contextRef"])   # the rounding header carries one too, so its scale can be tied to the right period
         else:
             state["fact"] = (local, "") if local in ("LevelOfRoundingUsedInFinancialStatements", "DateOfEndOfFinancialYear") else None
 
@@ -88,14 +89,18 @@ def parse_instance(body: bytes) -> Instance | None:
                 state["ctx"] = None
         elif state["fact"] and state["fact"][0] == local:
             if local == "LevelOfRoundingUsedInFinancialStatements":
-                inst.rounding = value.lower()
+                inst.roundings.append((state["fact"][1], value.lower()))
             elif local == "DateOfEndOfFinancialYear":
                 inst.year_end = _date(value)
             elif state["fact"][1]:
                 try:
-                    inst.facts.append((local, state["fact"][1], float(value.replace(",", ""))))
+                    number = float(value.replace(",", ""))
                 except ValueError:
-                    pass   # a text fact or an empty one
+                    number = None   # a text fact or an empty one
+                if number is not None and not math.isfinite(number):
+                    state["bad"] = True   # NaN or INF: the whole filing is refused
+                elif number is not None:
+                    inst.facts.append((local, state["fact"][1], number))
             state["fact"] = None
         text.clear()
 
@@ -107,7 +112,7 @@ def parse_instance(body: bytes) -> Instance | None:
         parser.Parse(body, True)
     except xml.parsers.expat.ExpatError:
         return None
-    return inst if inst.facts else None
+    return inst if inst.facts and not state["bad"] else None
 
 
 def _pick(inst: Instance, element: str, want: Any) -> float | None:
@@ -117,6 +122,15 @@ def _pick(inst: Instance, element: str, want: Any) -> float | None:
             start, end, instant, dimensional = inst.contexts.get(ctx, (None, None, None, True))
             if not dimensional and want(start, end, instant):
                 return value
+    return None
+
+
+def _rounding(inst: Instance, want: Any) -> str | None:
+    """The rounding text declared for the filing's own period: the first whole-entity context matching `want`, or a context-less header."""
+    for ctx, text in inst.roundings:
+        start, end, instant, dimensional = inst.contexts.get(ctx, (None, None, None, ctx != ""))
+        if (ctx == "" or not dimensional) and (ctx == "" or want(start, end, instant)):
+            return text
     return None
 
 
@@ -147,7 +161,7 @@ def _derive(inst: Instance, out: dict[str, dict[str, float]], scale: float, at: 
     if "total_liabilities" not in bs and "total_assets" in bs and "equity" in bs:
         bs["total_liabilities"] = bs["total_assets"] - bs["equity"]
     if "dividends_paid" in out["cash-flow"]:
-        out["cash-flow"]["dividends_paid"] = abs(out["cash-flow"]["dividends_paid"])   # outflow sign differs between filers
+        out["cash-flow"]["dividends_paid"] = -abs(out["cash-flow"]["dividends_paid"])   # stored negative, as the Moneycontrol rows do; filers differ in the sign they report
 
 
 def statements(body: bytes, period_end: date) -> dict[str, dict[str, float]] | None:
@@ -156,11 +170,14 @@ def statements(body: bytes, period_end: date) -> dict[str, dict[str, float]] | N
     Derived lines: ebit = pbt + finance costs - other income (operating, so other income never lifts EBITDA); ebitda = ebit + depreciation; total_debt = non-current + current borrowings;
     total_liabilities = assets - equity when the file has no liabilities total. eps is the basic EPS of continuing and discontinued operations, else of continuing operations."""
     inst = parse_instance(body)
-    if inst is None or inst.rounding not in CRORE_PER_UNIT:
+    if inst is None:
         return None
-    scale = CRORE_PER_UNIT[inst.rounding]
     year = lambda start, end, instant: end == period_end and start is not None and 350 <= (end - start).days <= 380   # noqa: E731
     at = lambda start, end, instant: instant == period_end   # noqa: E731
+    level = _rounding(inst, lambda *c: year(*c) or at(*c))
+    if level not in CRORE_PER_UNIT:
+        return None
+    scale = CRORE_PER_UNIT[level]
     out: dict[str, dict[str, float]] = {}
     for table, want in ((DURATION, year), (INSTANT, at)):
         for statement, lines in table.items():

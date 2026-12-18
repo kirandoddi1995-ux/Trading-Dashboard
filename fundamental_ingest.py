@@ -102,7 +102,8 @@ def filing_row(symbol: str, end: date, basis: str, statement: str, lines: Mappin
     if basis not in ("consolidated", "standalone") or period_type not in ("annual", "quarterly"):
         raise ValueError(f"bad basis or period type: {basis}, {period_type}")
     body = json.dumps({k: lines[k] for k in sorted(lines)}, separators=(",", ":"))
-    key = hashlib.sha256(f"{symbol}|{end.isoformat()}|{period_type}|{basis}|{statement}|{body}".encode()).hexdigest()
+    origin = "" if source.startswith(SOURCE) else f"{source}|"   # another provider's identical figures stay a separate row (own publication time); Moneycontrol keys are unchanged
+    key = hashlib.sha256(f"{origin}{symbol}|{end.isoformat()}|{period_type}|{basis}|{statement}|{body}".encode()).hexdigest()
     return {"filing_id": key, "symbol": symbol, "period_end": end, "period_type": period_type, "basis": basis, "statement": statement, "source": source,
             "available_at": available_at or observed_at, "observed_at": observed_at, "lines": body}
 

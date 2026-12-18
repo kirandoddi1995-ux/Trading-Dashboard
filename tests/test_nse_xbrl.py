@@ -48,7 +48,7 @@ def test_lines_in_crore_with_derived_values_and_only_whole_entity_current_year_f
     assert pl["eps"] == 7.25   # per share, never scaled; the continuing-and-discontinued figure is preferred
     assert bs["total_assets"] == 10.0 and bs["equity"] == 5.8 and bs["retained_earnings"] == 5.0 and bs["total_debt"] == 1.0 and bs["long_term_debt"] == 0.8
     assert bs["total_liabilities"] == 4.2 and bs["receivables"] == 0.9 and bs["payables"] == 0.6 and bs["inventory"] == 0.7 and bs["cash"] == 0.4
-    assert cf == {"cfo": 4.0, "dividends_paid": 0.3}
+    assert cf == {"cfo": 4.0, "dividends_paid": -0.3}   # dividends stored negative, like the Moneycontrol rows
 
 
 def test_rounding_levels_scale_and_unknown_level_is_refused():
@@ -101,3 +101,28 @@ def test_only_the_filings_own_full_year_counts_even_when_other_periods_come_firs
                '<in-bse-fin:RevenueFromOperations contextRef="Q">111</in-bse-fin:RevenueFromOperations>')
     prior = '<in-bse-fin:RevenueFromOperations contextRef="D0">9999</in-bse-fin:RevenueFromOperations>'
     assert nx.statements(xbrl(lead=prior + quarter), END)["profit-loss"]["revenue"] == 50.0
+
+
+def test_rounding_comes_from_the_filings_own_whole_entity_context_not_the_last_one_in_the_file():
+    """A later rounding fact tied to the prior-year or a dimensional context must not replace the current-year scale; a header with no context is accepted."""
+    prior = '<in-bse-fin:LevelOfRoundingUsedInFinancialStatements contextRef="D0">Crores</in-bse-fin:LevelOfRoundingUsedInFinancialStatements>'
+    dimensional = '<in-bse-fin:LevelOfRoundingUsedInFinancialStatements contextRef="S1">Crores</in-bse-fin:LevelOfRoundingUsedInFinancialStatements>'
+    assert nx.statements(xbrl(extra=prior + dimensional), END)["profit-loss"]["revenue"] == 50.0
+    assert nx.statements(xbrl(lead=prior + dimensional), END)["profit-loss"]["revenue"] == 50.0   # even when they come first
+    bare = xbrl().replace(b'LevelOfRoundingUsedInFinancialStatements contextRef="D1"', b"LevelOfRoundingUsedInFinancialStatements")
+    assert nx.statements(bare, END)["profit-loss"]["revenue"] == 50.0
+    only_prior = xbrl().replace(b'LevelOfRoundingUsedInFinancialStatements contextRef="D1"', b'LevelOfRoundingUsedInFinancialStatements contextRef="D0"')
+    assert nx.statements(only_prior, END) is None   # no declaration for this filing's period: nothing is trusted
+
+
+def test_non_finite_numbers_reject_the_whole_filing():
+    """NaN and INF facts (which float() accepts) make the filing unusable instead of reaching the stored lines."""
+    for bad in ("NaN", "INF", "-INF"):
+        assert nx.statements(xbrl().replace(b">5000<", f">{bad}<".encode()), END) is None
+        assert nx.statements(xbrl(assets=bad, claims=bad), END) is None
+
+
+def test_net_profit_is_the_owners_share_when_the_file_reports_it():
+    """Profit attributable to owners of the parent is stored as net_profit (the Moneycontrol convention); otherwise the period profit."""
+    got = nx.statements(xbrl(extra='<in-bse-fin:ProfitOrLossAttributableToOwnersOfParent contextRef="D1">650</in-bse-fin:ProfitOrLossAttributableToOwnersOfParent>'), END)
+    assert got["profit-loss"]["net_profit"] == 6.5

@@ -60,11 +60,9 @@ def test_load_company_builds_point_in_time_rows_and_tallies_lines():
     records = [rec(2024, name="a"), rec(2023, name="a", filed="25-Apr-2023 17:00")]
     good = xbrl()
     get = fake_get({"a_2024_Con_New.xml": (200, good), "a_2023_Con_New.xml": (200, b"junk")}, (200, json.dumps(records).encode()))
-    counts = {}
-    rows = nl.load_company("ABC", get, observed_at=NOW, counts=counts)
+    rows = nl.load_company("ABC", get, observed_at=NOW)
     assert {r["statement"] for r in rows} == {"profit-loss", "balance-sheet", "cash-flow"} and {r["period_end"] for r in rows} == {date(2024, 3, 31)}
     assert all(r["basis"] == "consolidated" and r["source"] == nl.SOURCE and r["observed_at"] == NOW and r["available_at"] == datetime(2024, 4, 26, 12, 31, 23, tzinfo=timezone.utc) for r in rows)
-    assert counts["revenue"] == 1 and counts["total_assets"] == 1 and counts["cfo"] == 1
     with pytest.raises(RuntimeError, match="403"):
         nl.load_company("ABC", fake_get({}, (403, b"")), observed_at=NOW)
     assert nl.load_company("ABC", fake_get({}, (200, b"[]")), observed_at=NOW) == []
@@ -272,3 +270,36 @@ def test_main_real_run_exits_1_when_nse_blocks_midway(monkeypatch):
     monkeypatch.setattr(nl.nse_industry, "members", lambda: MEMBERS)
     monkeypatch.setattr(nl.fl, "Db", lambda url: FakeRepo())
     assert nl.main([]) == 1
+
+
+def test_retryable_download_failure_fails_the_company_but_a_404_or_unreadable_file_is_skipped_for_good():
+    """One filing answering 503 (or a network error, 429, 403) raises so nothing is stored half-loaded; a 404 or junk body skips only that filing."""
+    records = [rec(2024, name="a"), rec(2023, name="a", filed="25-Apr-2023 17:00")]
+    results = (200, json.dumps(records).encode())
+    for status in (503, 429, 403, None):
+        with pytest.raises(RuntimeError, match="download answered"):
+            nl.load_company("ABC", fake_get({"a_2024_Con_New.xml": (200, xbrl()), "a_2023_Con_New.xml": (status, b"")}, results), observed_at=NOW)
+    rows = nl.load_company("ABC", fake_get({"a_2024_Con_New.xml": (200, xbrl()), "a_2023_Con_New.xml": (404, b"")}, results), observed_at=NOW)
+    assert {r["period_end"] for r in rows} == {date(2024, 3, 31)}
+
+
+def test_retryable_classification():
+    """Network error, 429, 5xx, 401 and 403 are retryable; 200, 404 and 400 are not."""
+    assert all(nl.RETRYABLE(s) for s in (None, 429, 500, 503, 401, 403)) and not any(nl.RETRYABLE(s) for s in (200, 404, 400))
+
+
+def test_make_get_does_not_retry_a_404(monkeypatch):
+    """A 404 is returned after one request, with no backoff sleep."""
+    clock, sleep, slept = clock_and_sleep()
+    fake = FakeFetch({ep.NSE_HOME: [(200, b"")], "/gone": [(404, b"")]})
+    monkeypatch.setattr(ep, "fetch", fake)
+    assert nl.make_get(lambda *a: None, sleep=sleep, clock=clock)("https://x/gone") == (404, b"") and fake.urls.count("https://x/gone") == 1 and 3 not in slept
+
+
+def test_line_coverage_counts_only_stored_companies():
+    """A company whose insert is rejected adds nothing to the coverage tally."""
+    class Reject(Exception):
+        """A data error."""
+        sqlstate = "23505"
+    out = nl.run(MEMBERS, repo=FakeRepo(fail=Reject()), get=good_get(), limit=10, dry_run=False, now=NOW)
+    assert out["failed"] == 2 and out["line_coverage"] == {}

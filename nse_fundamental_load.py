@@ -78,28 +78,32 @@ def choose(records: list[Mapping[str, Any]]) -> list[tuple[date, str, Mapping[st
     return out
 
 
-def load_company(symbol: str, get: Get, *, observed_at: datetime, counts: dict[str, int] | None = None) -> list[dict[str, Any]]:
-    """Filing rows for one company from NSE (empty when it has no usable annual filings); `counts` tallies each canonical line stored, for the run summary."""
+def RETRYABLE(status: int | None) -> bool:   # noqa: N802
+    """True for an answer that may succeed on a later try: network error, 429, 5xx, or refused cookies (401/403). A 404 and other client errors are final."""
+    return status is None or status == 429 or status >= 500 or status in (401, 403)
+
+
+def load_company(symbol: str, get: Get, *, observed_at: datetime) -> list[dict[str, Any]]:
+    """Filing rows for one company from NSE (empty when it has no usable annual filings). A filing NSE does not serve (404) or that cannot be read is skipped for good; a download that fails for a retryable reason (network, 429, 5xx, refused cookies) raises, so the company is not stored half-loaded and is retried next run."""
     status, body = get(ep.results_url(symbol))
     if status != 200:
         raise RuntimeError(f"results API answered {status}")
     rows: list[dict[str, Any]] = []
     for end, basis, record, seen in choose(ep.records_of(body)):
         status, xml = get(record["xbrl"])
+        if RETRYABLE(status):
+            raise RuntimeError(f"filing download answered {status} for {end} {basis}")
         statements = nse_xbrl.statements(xml, end) if status == 200 else None
         if statements is None:
             log.warning("%s %s %s: filing unreadable or unbalanced (status %s), skipped", symbol, end, basis, status)
             continue
         for statement, lines in statements.items():
             rows.append(fi.filing_row(symbol, end, basis, statement, lines, observed_at=observed_at, available_at=seen, source=SOURCE))
-            for key in lines:
-                if counts is not None:
-                    counts[key] = counts.get(key, 0) + 1
     return rows
 
 
 def make_get(opener: ep.Opener, *, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> Get:
-    """A paced GET for NSE: fresh cookies from the home page first, again after a 401/403, a few backoff retries on 429/5xx or a network error; NseBlocked when the home page itself keeps refusing."""
+    """A paced GET for NSE: fresh cookies from the home page first, again after a 401/403, a few backoff retries on 429/5xx or a network error (a 404 is final); NseBlocked when the home page itself keeps refusing."""
     last = [0.0]
 
     def prime() -> None:
@@ -126,8 +130,10 @@ def make_get(opener: ep.Opener, *, sleep: Callable[[float], None] = time.sleep, 
                 break
             if status in (401, 403):
                 prime()
-            else:
+            elif RETRYABLE(status):
                 sleep(3 * (attempt + 1))
+            else:
+                break   # 404 and the like: retrying cannot help
         return got.get("status") if "error" not in got else None, got.get("body", b"")
     return get
 
@@ -152,7 +158,7 @@ def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, get: Get,
             summary["stopped_at_deadline"] = True
             break
         try:
-            rows = load_company(symbol, get, observed_at=now, counts=counts)
+            rows = load_company(symbol, get, observed_at=now)
             summary["rows_offered"] += len(rows)
             if not rows:
                 summary["skipped"] += 1
@@ -169,6 +175,9 @@ def run(members: Mapping[str, Mapping[str, str]], *, repo: Any | None, get: Get,
                     log.error("%s: database refused the insert, run stopped: %s", symbol, exc)
                     break
             summary["loaded"] += 1
+            for row in rows:   # coverage counts only what was stored (or, in a dry run, would be)
+                for key in json.loads(row["lines"]):
+                    counts[key] = counts.get(key, 0) + 1
         except NseBlocked as exc:
             summary["failed"] += 1
             summary["aborted_on_block"] = True
