@@ -88,6 +88,8 @@ def test_describe_xml_returns_element_names_only():
 
 def test_nse_url_accepts_only_https_nseindia_hosts():
     """Archive and www hosts pass; other schemes, look-alike hosts and non-strings do not."""
+    assert ep.nse_url("https://www.nseindia.in/a.xml") and ep.nse_url("https://nseindia.in/a.xml") and ep.nse_url("https://nsearchives.nseindia.in/a.xml")
+    assert not ep.nse_url("https://evilnseindia.in/a.xml") and not ep.nse_url("https://nseindia.in.evil.com/a.xml") and not ep.nse_url("http://www.nseindia.in/a.xml")
     assert ep.nse_url("https://www.nseindia.com/a.xml") and ep.nse_url("https://nseindia.com/a.xml") and ep.nse_url("https://nsearchives.nseindia.com/a.xml")
     assert not ep.nse_url("http://www.nseindia.com/a.xml") and not ep.nse_url("https://evilnseindia.com/a.xml")
     assert not ep.nse_url("https://nseindia.com.evil.com/a.xml") and not ep.nse_url(None) and not ep.nse_url("-")
@@ -131,7 +133,7 @@ def test_probe_symbol_handles_unusable_answers():
 def test_probe_primes_cookies_then_probes_each_symbol_and_main_prints_json(monkeypatch, capsys):
     """Home page first, then one results call per sample symbol; main prints the report as JSON and exits 0 whatever the exchanges said."""
     urls = []
-    opener = _opener({"corporates-financial-results": b"[]", "https://www.nseindia.com/": b"<html>"}, urls)
+    opener = _opener({"corporates-financial-results": b"[]", ep.NSE_HOME: b"<html>"}, urls)
     report = ep.probe(opener)
     assert urls[0] == ep.NSE_HOME and len(report["nse"]) == len(ep.SAMPLES) == 5 and "bse" not in report
     assert {"ABB", "HDFCBANK", "BAJFINANCE", "SBILIFE"} <= set(ep.SAMPLES) and [r["symbol"] for r in report["nse"]] == list(ep.SAMPLES)
@@ -209,6 +211,8 @@ def test_redirects_are_followed_only_inside_nseindia_com():
     req = urllib.request.Request("https://www.nseindia.com/a")
     ok = handler.redirect_request(req, None, 302, "Found", {}, "https://nsearchives.nseindia.com/b.xml")
     assert ok is not None and ok.full_url == "https://nsearchives.nseindia.com/b.xml"
+    moved = handler.redirect_request(req, None, 301, "Moved", {}, "https://www.nseindia.in/api/x")   # the real move of NSE's site to .in
+    assert moved is not None and moved.full_url == "https://www.nseindia.in/api/x"
     for bad in ("https://evil.example.com/x", "http://www.nseindia.com/x", "https://nseindia.com.evil.com/x", "file:///etc/passwd"):
         assert handler.redirect_request(req, None, 302, "Found", {}, bad) is None
     seen = {}
@@ -249,3 +253,10 @@ def test_fetch_resolves_a_relative_location_against_the_request_url():
         """Answer 301 with a relative Location."""
         raise urllib.error.HTTPError("u", 301, "x", {"Location": "/loop?a=1", "Content-Type": "text/html"}, None)
     assert ep.fetch(loop, "https://www.nseindia.com/api/x?s=1")["redirect_to"] == {"scheme": "https", "host": "www.nseindia.com", "path": "/loop"}
+
+
+def test_probe_starts_on_the_current_nse_domain():
+    """Home page and results API are on nseindia.in (where NSE's site now lives), and both pass the probe's own host check."""
+    assert urllib.parse.urlparse(ep.NSE_HOME).hostname == "www.nseindia.in"
+    assert urllib.parse.urlparse(ep.NSE_RESULTS.format(symbol="X")).hostname == "www.nseindia.in"
+    assert ep.nse_url(ep.NSE_HOME) and ep.nse_url(ep.NSE_RESULTS.format(symbol="X"))
