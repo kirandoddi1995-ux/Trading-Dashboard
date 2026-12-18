@@ -1,0 +1,65 @@
+name: NSE fundamentals load (research data)
+
+# nse_fundamental_load.py: NSE annual filings (results API + XBRL) -> quant_app.fundamental_filings, insert-only, resumable. Free: no key, no credits.
+# MANUAL ONLY and dry-run by default (a dry run fetches and parses but writes nothing, reads no secret, prints counts only). A real run needs the repository secret
+# DATABASE_URL (already used by the collector). Banks, NBFCs and insurers are left out. No orders, no app change, no schedule.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: Companies to process in this run (never-loaded first)
+        required: false
+        default: '25'
+        type: string
+      symbols:
+        description: Optional comma-separated symbols to restrict the run to (for example ABB,ACC)
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: Fetch and parse only, write nothing
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nse-fundamentals-load
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read-only storage admission before any write
+        if: ${{ !inputs.dry_run }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python collector_storage_preflight.py --check
+      - name: Dry run (fetch and parse, no write)
+        if: ${{ inputs.dry_run }}
+        env:
+          LOAD_LIMIT: ${{ inputs.limit }}
+          LOAD_SYMBOLS: ${{ inputs.symbols }}
+        run: python nse_fundamental_load.py --dry-run --limit "$LOAD_LIMIT" --symbols "$LOAD_SYMBOLS" --max-minutes 120
+      - name: Load statements
+        if: ${{ !inputs.dry_run }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          LOAD_LIMIT: ${{ inputs.limit }}
+          LOAD_SYMBOLS: ${{ inputs.symbols }}
+        run: python nse_fundamental_load.py --limit "$LOAD_LIMIT" --symbols "$LOAD_SYMBOLS" --max-minutes 120
