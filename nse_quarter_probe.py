@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import sys
 import urllib.parse
-from datetime import date
 from typing import Any, Callable
 
 import exchange_probe as ep
@@ -16,16 +15,6 @@ INTEGRATED_TYPE = "Integrated Filing- Financials"   # spelled as NSE's page send
 FILES_PER_SYMBOL = 6
 
 
-def spans(diag: dict[str, Any]) -> list[int]:
-    """Distinct day-spans of the whole-entity contexts that hold revenue or PBT in a `diagnose` result, sorted ([] when none or undated)."""
-    out: set[int] = set()
-    for element in ("RevenueFromOperations", "ProfitBeforeTax"):
-        for _ctx, start, end, _instant, dimensional in diag.get("where", {}).get(element, []):
-            if not dimensional and start and end:
-                out.add((date.fromisoformat(end) - date.fromisoformat(start)).days + 1)
-    return sorted(out)
-
-
 def file_summary(record: dict[str, Any], get: Callable[[str], tuple[int | None, bytes]]) -> dict[str, Any]:
     """Structure of one record's XBRL file: status, whether it holds a 12-month P&L, the day-spans of its P&L contexts and its balance ratio."""
     end = nl.fiscal_end(record)
@@ -33,7 +22,7 @@ def file_summary(record: dict[str, Any], get: Callable[[str], tuple[int | None, 
     out: dict[str, Any] = {"period_end": str(end), "format": record.get("format"), "consolidated": record.get("consolidated"), "status": status}
     if status == 200 and end:
         diag = nse_xbrl.diagnose(body, end)
-        out.update(parsed=diag.get("parsed"), annual_pl=diag.get("annual_pl"), pl_day_spans=spans(diag), ratio=diag.get("ratio"), rounding=[r[1] for r in diag.get("roundings", [])][:2])
+        out.update(parsed=diag.get("parsed"), annual_pl=diag.get("annual_pl"), pl_day_spans=diag.get("pl_day_spans"), ratio=diag.get("ratio"), rounding=[r[1] for r in diag.get("roundings", [])][:2])
     return out
 
 
@@ -49,11 +38,21 @@ def probe_symbol(symbol: str, get: Callable[[str], tuple[int | None, bytes]]) ->
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Print the findings as JSON for the symbols given (default ABB,ACC); exit 0 whatever NSE answered."""
+    """Print the findings as JSON for the symbols given (default ABB,ACC); exit 0 whatever NSE answered. A symbol that fails (NSE refusing cookies, any error) is reported with the error text and the results already gathered are kept."""
     args = sys.argv[1:] if argv is None else argv
     symbols = [s.strip().upper() for s in (args[0] if args and args[0].strip() else "ABB,ACC").split(",") if s.strip()]
-    get = nl.make_get(ep.make_opener())
-    print(json.dumps([probe_symbol(s, get) for s in symbols], indent=1, sort_keys=True, default=str))
+    out: list[dict[str, Any]] = []
+    try:
+        get = nl.make_get(ep.make_opener())
+    except Exception as exc:   # noqa: BLE001 - NseBlocked or a network error: report, do not crash
+        out = [{"symbol": s, "error": f"{type(exc).__name__}: {exc}"} for s in symbols]
+    else:
+        for symbol in symbols:
+            try:
+                out.append(probe_symbol(symbol, get))
+            except Exception as exc:   # noqa: BLE001 - one symbol failing must not hide the others
+                out.append({"symbol": symbol, "error": f"{type(exc).__name__}: {exc}"})
+    print(json.dumps(out, indent=1, sort_keys=True, default=str))
     return 0
 
 

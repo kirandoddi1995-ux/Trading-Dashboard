@@ -19,13 +19,6 @@ def fake(files, quarterly, integrated=(200, b'{"data":[{"symbol":"X","period":"Q
     return get
 
 
-def test_spans_lists_whole_entity_day_spans_only():
-    """Dimensional and undated contexts are ignored; spans are inclusive day counts."""
-    diag = {"where": {"RevenueFromOperations": [["a", "2024-01-01", "2024-03-31", None, False], ["b", "2023-04-01", "2024-03-31", None, True], ["c", None, None, None, False]],
-                      "ProfitBeforeTax": [["a", "2024-01-01", "2024-03-31", None, False]]}}
-    assert qp.spans(diag) == [91] and qp.spans({}) == []
-
-
 def test_probe_reports_year_and_quarter_files_without_values():
     """A year-length file is annual_pl True (366 days), a quarter-length one False (91 days), a 404 file just its status; banks are left out; the integrated shape is reported; no value appears."""
     quarter = xbrl(prior=False, dim=False).replace(b"2023-04-01", b"2024-01-01")
@@ -53,3 +46,19 @@ def test_main_prints_json_for_each_symbol(monkeypatch, capsys):
     assert qp.main(["abb, acc"]) == 0
     assert [x["symbol"] for x in json.loads(capsys.readouterr().out)] == ["ABB", "ACC"]
     assert qp.main([]) == 0 and len(json.loads(capsys.readouterr().out)) == 2
+
+
+def test_main_reports_cookie_block_and_one_failing_symbol_and_keeps_the_rest(monkeypatch, capsys):
+    """NseBlocked at start gives an error row per symbol; an exception inside one symbol is reported and the other symbol's findings stay; exit code is 0 either way."""
+    def blocked(opener):
+        """make_get that is refused."""
+        raise qp.nl.NseBlocked("NSE home page refuses cookies")
+    monkeypatch.setattr(qp.ep, "make_opener", lambda: None)
+    monkeypatch.setattr(qp.nl, "make_get", blocked)
+    assert qp.main(["ABB,ACC"]) == 0
+    assert [(x["symbol"], x["error"]) for x in json.loads(capsys.readouterr().out)] == [("ABB", "NseBlocked: NSE home page refuses cookies"), ("ACC", "NseBlocked: NSE home page refuses cookies")]
+    ok = fake({}, [])
+    monkeypatch.setattr(qp.nl, "make_get", lambda opener: lambda url: (_ for _ in ()).throw(qp.nl.NseBlocked("again")) if "symbol=ACC" in url else ok(url))
+    assert qp.main(["ABB,ACC"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got[0]["symbol"] == "ABB" and "quarterly" in got[0] and got[1] == {"symbol": "ACC", "error": "NseBlocked: again"}
