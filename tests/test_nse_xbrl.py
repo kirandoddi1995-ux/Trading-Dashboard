@@ -111,8 +111,10 @@ def test_rounding_comes_from_the_filings_own_whole_entity_context_not_the_last_o
     assert nx.statements(xbrl(lead=prior + dimensional), END)["profit-loss"]["revenue"] == 50.0   # even when they come first
     bare = xbrl().replace(b'LevelOfRoundingUsedInFinancialStatements contextRef="D1"', b"LevelOfRoundingUsedInFinancialStatements")
     assert nx.statements(bare, END)["profit-loss"]["revenue"] == 50.0
-    only_prior = xbrl().replace(b'LevelOfRoundingUsedInFinancialStatements contextRef="D1"', b'LevelOfRoundingUsedInFinancialStatements contextRef="D0"')
-    assert nx.statements(only_prior, END) is None   # no declaration for this filing's period: nothing is trusted
+    only_prior = xbrl().replace(b"Lakhs", b"Crores").replace(b'LevelOfRoundingUsedInFinancialStatements contextRef="D1"', b'LevelOfRoundingUsedInFinancialStatements contextRef="D0"')
+    assert nx.statements(only_prior, END) is None   # declared only for another period: the unit of this filing is unknown, nothing is trusted
+    segment_only = xbrl().replace(b"Lakhs", b"Crores").replace(b'LevelOfRoundingUsedInFinancialStatements contextRef="D1"', b'LevelOfRoundingUsedInFinancialStatements contextRef="S1"')
+    assert nx.statements(segment_only, END) is None   # a segment-level declaration never sets the whole-entity scale
 
 
 def test_non_finite_numbers_reject_the_whole_filing():
@@ -126,3 +128,14 @@ def test_net_profit_is_the_owners_share_when_the_file_reports_it():
     """Profit attributable to owners of the parent is stored as net_profit (the Moneycontrol convention); otherwise the period profit."""
     got = nx.statements(xbrl(extra='<in-bse-fin:ProfitOrLossAttributableToOwnersOfParent contextRef="D1">650</in-bse-fin:ProfitOrLossAttributableToOwnersOfParent>'), END)
     assert got["profit-loss"]["net_profit"] == 6.5
+
+
+def test_diagnose_reports_structure_without_values():
+    """The diagnosis names the rounding, whether the balance elements exist and their ratio, and carries no statement values; an unparsable file says so."""
+    d = nx.diagnose(xbrl(), END)
+    assert d["parsed"] and d["roundings"][0][:2] == ["D1", "lakhs"] and d["assets_found"] and d["claims_found"] and d["ratio"] == 1.0 and d["dimensional"] == 1
+    assert d["where"]["Assets"] == [["I1", None, None, "2024-03-31", False]] and d["where"]["RevenueFromOperations"][0] == ["S1", "2023-04-01", "2024-03-31", None, True]
+    assert len(d["first_contexts"]) == 4 and "5000" not in str(d) and "1000.0" not in str(d)
+    assert nx.diagnose(b"junk", END)["parsed"] is False
+    assert nx.diagnose(xbrl().replace(b"EquityAndLiabilities", b"X"), END)["claims_found"] is False
+    assert nx.diagnose(xbrl().replace(b"Assets", b"Y"), END)["ratio"] is None

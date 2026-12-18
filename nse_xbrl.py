@@ -126,12 +126,12 @@ def _pick(inst: Instance, element: str, want: Any) -> float | None:
 
 
 def _rounding(inst: Instance, want: Any) -> str | None:
-    """The rounding text declared for the filing's own period: the first whole-entity context matching `want`, or a context-less header."""
+    """The rounding text declared for the filing's own period: the first whole-entity context matching `want`, or a context-less header. None when no declaration is tied to the filing's own period."""
     for ctx, text in inst.roundings:
         start, end, instant, dimensional = inst.contexts.get(ctx, (None, None, None, ctx != ""))
         if (ctx == "" or not dimensional) and (ctx == "" or want(start, end, instant)):
             return text
-    return None
+    return None   # no declaration tied to this period: the unit is unknown, so nothing is trusted (a wrong scale would still balance)
 
 
 def _first(inst: Instance, elements: tuple[str, ...], want: Any) -> float | None:
@@ -189,3 +189,21 @@ def statements(body: bytes, period_end: date) -> dict[str, dict[str, float]] | N
     _derive(inst, out, scale, at, year)
     result = {s: {k: round(v, 4) for k, v in lines.items()} for s, lines in out.items() if lines}   # crore to 4 places: no binary float noise in stored rows
     return result if "profit-loss" in result and "balance-sheet" in result else None
+
+
+DIAGNOSE_ELEMENTS = ("Assets", "EquityAndLiabilities", "RevenueFromOperations", "ProfitBeforeTax")
+
+
+def diagnose(body: bytes, period_end: date) -> dict[str, Any]:
+    """Why `statements` refused a file, without any financial value: counts, the rounding texts with their contexts, and for the key elements every context they sit in (id, dates, dimensional flag), plus the first contexts of the file and the balance ratio over whichever contexts hold the balance elements."""
+    inst = parse_instance(body)
+    if inst is None:
+        return {"parsed": False, "bytes": len(body)}
+    show = lambda ctx: [ctx, *(str(d) if d else None for d in inst.contexts.get(ctx, (None, None, None, None))[:3]), inst.contexts.get(ctx, (0, 0, 0, None))[3]]   # noqa: E731
+    where = {e: [show(c) for n, c, _ in inst.facts if n == e][:6] for e in DIAGNOSE_ELEMENTS}
+    at = lambda start, end, instant: instant == period_end   # noqa: E731
+    assets, claims = (_pick(inst, e, at) for e in CHECK_ELEMENTS)
+    return {"parsed": True, "period_end": str(period_end), "facts": len(inst.facts), "contexts": len(inst.contexts),
+            "dimensional": sum(1 for c in inst.contexts.values() if c[3]), "roundings": [[c, t, show(c)] for c, t in inst.roundings[:4]],
+            "where": where, "first_contexts": [show(c) for c in list(inst.contexts)[:8]],
+            "assets_found": assets is not None, "claims_found": claims is not None, "ratio": round(claims / assets, 4) if assets and claims is not None else None}

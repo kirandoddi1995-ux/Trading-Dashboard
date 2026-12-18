@@ -283,6 +283,14 @@ def test_retryable_download_failure_fails_the_company_but_a_404_or_unreadable_fi
     assert {r["period_end"] for r in rows} == {date(2024, 3, 31)}
 
 
+def test_unreadable_filing_warning_carries_the_structure_diagnosis(caplog):
+    """The skip warning for a 200 file includes the diagnosis JSON so a real-file failure can be understood from the log."""
+    get = fake_get({"a_2024_Con_New.xml": (200, b"junk")}, (200, json.dumps([rec(2024, name="a")]).encode()))
+    with caplog.at_level("WARNING"):
+        nl.load_company("ABC", get, observed_at=NOW)
+    assert "unreadable" in caplog.text and '"parsed": false' in caplog.text
+
+
 def test_retryable_classification():
     """Network error, 429, 5xx, 401 and 403 are retryable; 200, 404 and 400 are not."""
     assert all(nl.RETRYABLE(s) for s in (None, 429, 500, 503, 401, 403)) and not any(nl.RETRYABLE(s) for s in (200, 404, 400))
