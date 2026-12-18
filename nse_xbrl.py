@@ -194,8 +194,18 @@ def statements(body: bytes, period_end: date) -> dict[str, dict[str, float]] | N
 DIAGNOSE_ELEMENTS = ("Assets", "EquityAndLiabilities", "RevenueFromOperations", "ProfitBeforeTax")
 
 
+def _pl_spans(inst: Instance) -> list[int]:
+    """Distinct inclusive day-spans of the dated whole-entity contexts holding revenue or PBT, from every fact (not a sample)."""
+    out: set[int] = set()
+    for name, ctx, _ in inst.facts:
+        start, end, _instant, dimensional = inst.contexts.get(ctx, (None, None, None, True))
+        if name in DIAGNOSE_ELEMENTS[2:] and not dimensional and start and end:
+            out.add((end - start).days + 1)
+    return sorted(out)
+
+
 def diagnose(body: bytes, period_end: date) -> dict[str, Any]:
-    """Why `statements` refused a file, without any financial value: whether the file holds a 12-month profit-and-loss context (`annual_pl`), counts, the rounding texts with their contexts, and for the key elements every context they sit in (id, dates, dimensional flag), plus the first contexts of the file and the balance ratio over whichever contexts hold the balance elements."""
+    """Why `statements` refused a file, without any financial value: whether the file holds a 12-month profit-and-loss context (`annual_pl`), the day-spans of its whole-entity revenue/PBT contexts (`pl_day_spans`), counts, the rounding texts with their contexts, and for the key elements every context they sit in (id, dates, dimensional flag), plus the first contexts of the file and the balance ratio over whichever contexts hold the balance elements."""
     inst = parse_instance(body)
     if inst is None:
         return {"parsed": False, "bytes": len(body)}
@@ -203,9 +213,10 @@ def diagnose(body: bytes, period_end: date) -> dict[str, Any]:
     where = {e: [show(c) for n, c, _ in inst.facts if n == e][:6] for e in DIAGNOSE_ELEMENTS}
     at = lambda start, end, instant: instant == period_end   # noqa: E731
     year = lambda start, end, instant: end == period_end and start is not None and 350 <= (end - start).days <= 380   # noqa: E731
+    spans = _pl_spans(inst)
     annual_pl = _eps(inst, year) is not None or any(_first(inst, els, year) is not None for els in DURATION["profit-loss"].values())   # every P&L source `statements` accepts; False for a quarter-format file filed under "Annual"
     assets, claims = (_pick(inst, e, at) for e in CHECK_ELEMENTS)
-    return {"parsed": True, "annual_pl": annual_pl, "period_end": str(period_end), "facts": len(inst.facts), "contexts": len(inst.contexts),
+    return {"parsed": True, "annual_pl": annual_pl, "pl_day_spans": spans, "period_end": str(period_end), "facts": len(inst.facts), "contexts": len(inst.contexts),
             "dimensional": sum(1 for c in inst.contexts.values() if c[3]), "roundings": [[c, t, show(c)] for c, t in inst.roundings[:4]],
             "where": where, "first_contexts": [show(c) for c in list(inst.contexts)[:8]],
             "assets_found": assets is not None, "claims_found": claims is not None, "ratio": round(claims / assets, 4) if assets and claims is not None else None}

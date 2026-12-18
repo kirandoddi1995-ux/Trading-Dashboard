@@ -166,3 +166,15 @@ def test_annual_pl_counts_each_pl_element_statements_accepts():
     for keep in PL_NAMES:
         assert nx.diagnose(only_pl(keep, year), END)["annual_pl"] is True, keep
         assert nx.diagnose(only_pl(keep, quarter), END)["annual_pl"] is False, keep
+
+
+def test_pl_day_spans_use_every_fact_not_the_sampled_where_list():
+    """Seven dimensional revenue facts listed first do not hide the whole-entity year span; undated and dimensional contexts never count; a quarter shows 91."""
+    many = "".join('<in-bse-fin:RevenueFromOperations contextRef="S1">1</in-bse-fin:RevenueFromOperations>' for _ in range(7))
+    d = nx.diagnose(xbrl(prior=False, dim=False, lead=many), END)
+    assert d["pl_day_spans"] == [366] and len(d["where"]["RevenueFromOperations"]) == 6
+    dim_quarter = ('<xbrli:context id="SQ"><xbrli:entity><xbrli:segment/></xbrli:entity><xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate><xbrli:endDate>2024-03-31</xbrli:endDate></xbrli:period>'
+                   '<xbrli:scenario><xbrldi:explicitMember dimension="d">m</xbrldi:explicitMember></xbrli:scenario></xbrli:context><in-bse-fin:RevenueFromOperations contextRef="SQ">1</in-bse-fin:RevenueFromOperations>')
+    assert nx.diagnose(xbrl(prior=False, dim=False, lead=dim_quarter), END)["pl_day_spans"] == [366]   # a dimensional quarter never counts
+    assert nx.diagnose(xbrl(prior=False, dim=False).replace(b"2023-04-01", b"2024-01-01"), END)["pl_day_spans"] == [91]
+    assert nx.diagnose(b"junk", END).get("pl_day_spans") is None
