@@ -1,0 +1,165 @@
+"""Fundamentals page: ratios, yearly trends, same-industry percentiles and context flags from the stored annual filings (`quant_app.fundamental_filings`).
+Research display only: no orders, no Buy label, nothing scored. The figures are the provider's, as published, in INR crore.
+
+Security: Streamlit runs each page as its own script, so this page signs the user in itself, with the app's own gate, before reading anything. It reads the database through the
+app's restricted runtime role in a READ ONLY transaction (fundamentals_view.read_filings); the connection string is never shown or put in a widget."""
+import streamlit as st
+
+st.set_page_config(layout="wide", page_title="Fundamentals")
+
+from deployment_security import require_streamlit_auth  # noqa: E402
+
+require_streamlit_auth(st)
+
+import datetime as dt  # noqa: E402
+import logging  # noqa: E402
+import os  # noqa: E402
+
+import pandas as pd  # noqa: E402
+
+import fundamentals_view as fv  # noqa: E402
+import nse_industry  # noqa: E402
+from production_repository import ProductionRepository, RepositoryUnavailable  # noqa: E402
+
+LOGGER = logging.getLogger("fundamentals_page")
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+
+
+def _secret(*names: str) -> str:
+    """The first configured server-side value among `names` (environment first, then Streamlit secrets); never shown."""
+    for name in names:
+        value = os.environ.get(name)
+        if not value:
+            try:
+                value = st.secrets.get(name, "")
+            except Exception:
+                value = ""
+        if value:
+            return str(value)
+    return ""
+
+
+@st.cache_resource(show_spinner=False)
+def _repository(url: str) -> ProductionRepository:
+    """One repository for the process, restricted-role and schema checks on (the same settings as the app's own)."""
+    return ProductionRepository(url, schema_mode="validate", enforce_restricted_role=True)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _filings(_repo: ProductionRepository, url_tag: str) -> list:
+    """All annual filing rows, kept for 15 minutes (the repository is left out of the cache key)."""
+    return fv.read_filings(_repo)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def _closes(symbols: tuple, today_iso: str, _token_value: str) -> dict:
+    """Last closes from Upstox for `symbols` (NIFTY 500 members only), kept for six hours: {"prices", "missing", "failed"}."""
+    import momentum_paper as paper
+    today = dt.date.fromisoformat(today_iso)
+    load = paper.upstox_loader(_token_value, today=today, days=30)
+    members = nse_industry.members()
+    prices, missing, failed = {}, [], []
+    for symbol in symbols:
+        if symbol not in members:
+            missing.append(symbol)
+            continue
+        try:
+            hit = fv.last_close(load("NSE_EQ|" + members[symbol]["isin"]), today)
+        except PermissionError:
+            raise
+        except Exception as exc:
+            failed.append(f"{symbol} ({type(exc).__name__})")
+            continue
+        if hit is None:
+            failed.append(f"{symbol} (no recent close)")
+        else:
+            prices[symbol] = {"price": hit[0], "date": hit[1].isoformat()}
+    return {"prices": prices, "missing": missing, "failed": failed}
+
+
+st.title("Fundamentals (research)")
+st.caption("Annual statements as published (INR crore), point-in-time: a year is used only from the day it was filed. Ratios are descriptive: nothing here is "
+           "scored, ranked across unlike companies or a signal. No orders, no Buy label.")
+
+url = _secret("DATABASE_URL")
+if not url.startswith(("postgresql://", "postgres://")):
+    st.info("The database is not configured on this server, so no stored filings can be read.")
+    st.stop()
+try:
+    rows = _filings(_repository(url), "v1")
+except RepositoryUnavailable as exc:
+    st.error(f"The stored filings could not be read: {exc}")
+    st.stop()
+except Exception as exc:
+    LOGGER.exception("fundamentals read failed")
+    st.error(f"The stored filings could not be read ({type(exc).__name__}). See the server log.")
+    st.stop()
+if not rows:
+    st.info("No annual filings are stored yet.")
+    st.stop()
+
+basis = st.radio("Statements", ["consolidated", "standalone"], horizontal=True)
+members = nse_industry.members()
+symbols = sorted({str(r["symbol"]) for r in rows})
+token, today = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"), dt.datetime.now(IST).date().isoformat()
+if token and st.button(f"Read last closes from Upstox for {len(symbols)} stocks (one request each; cached 6 hours) to fill the valuation columns"):
+    with st.spinner("Reading daily prices..."):
+        try:
+            st.session_state["closes"] = (today, _closes(tuple(symbols), today, token))
+        except PermissionError:
+            st.session_state.pop("closes", None)
+            st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
+kept = st.session_state.get("closes")
+closes = kept[1] if kept and kept[0] == today else {"prices": {}, "missing": [], "failed": []}
+if not token:
+    st.caption("No Upstox token on this server: valuation columns (P/E, P/B, EV/EBITDA, yields) stay blank.")
+for label, names in (("No NIFTY 500 instrument key for", closes["missing"]), ("No usable price for", closes["failed"])):
+    if names:
+        st.warning(f"{label} {len(names)} stocks: " + ", ".join(names[:20]))
+
+table, skipped = fv.ratio_table(rows, basis, {s: v["price"] for s, v in closes["prices"].items()})
+if table.empty:
+    st.info(f"No {basis} annual statements are stored.")
+    st.stop()
+peer = fv.peers(table, members)
+st.caption(f"{len(table)} companies with {basis} statements" + (f"; none stored for {', '.join(skipped)}" if skipped else "")
+           + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
+           + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}." if closes["prices"] else ""))
+
+screen, company = st.tabs(["Screen", "One company"])
+with screen:
+    group = st.selectbox("Ratios", list(fv.GROUPS))
+    cols = [c for c in fv.GROUPS[group] if c in table.columns]
+    shown = table[["fy_end", "years"] + cols].join(peer[["industry"]]).round(2)
+    st.dataframe(shown.sort_values(cols[0], ascending=False, na_position="last") if cols else shown, width="stretch")
+    if group.startswith("Valuation"):
+        st.caption("Valuation pairs the last close with the last FILED annual year, so it is trailing and can be months stale after a quarter's results. "
+                   "Blank where no price was read or the ratio is undefined (for example P/E on a loss).")
+    st.subheader("Percentile inside the same NSE industry")
+    st.caption(f"0-100, 100 = best of its industry (lower-is-better ratios are flipped). Needs at least {fv.fr.MIN_PEERS} companies of the industry in the stored set, "
+               "so most cells are blank until more companies are loaded. Financial Services are never ranked (banks, NBFCs and insurers are not comparable). "
+               "The composite is the plain average of the seven quality ratios: a description, not a score to act on.")
+    st.dataframe(peer.drop(columns=["industry"]).round(1).sort_values("quality_composite", ascending=False, na_position="last"), width="stretch")
+with company:
+    symbol = st.selectbox("Company", list(table.index), format_func=lambda s: f"{s}: {members.get(s, {}).get('name', '')}".rstrip(": "))
+    latest = table.loc[symbol]
+    st.caption(f"Fiscal year ended {latest['fy_end']}; {int(latest['years'])} annual years in an unbroken run. Industry: {peer.loc[symbol, 'industry'] or 'unknown'}.")
+    flagged = fv.flags(latest.to_dict())
+    if flagged:
+        st.warning("Context flags (textbook rules of thumb, not a signal): " + "; ".join(flagged) + ".")
+    else:
+        st.success("No context rule flagged on the latest year (a missing ratio raises no flag).")
+    cols = st.columns(4)
+    for slot, (name, label, unit) in zip(cols, (("roce", "ROCE", "%"), ("net_margin", "Net margin", "%"), ("debt_to_equity", "Debt / equity", "x"),
+                                                ("piotroski_f", "Piotroski F (0-9)", ""))):
+        value = latest.get(name)
+        slot.metric(label, "n/a" if pd.isna(value) else f"{value:.2f}{unit}")
+    hist = fv.history(rows, symbol, basis)
+    st.subheader("Key lines by year (INR crore)")
+    st.line_chart(hist[[c for c in fv.TREND_LINES if c in hist.columns]])
+    st.subheader("Ratios by year")
+    st.dataframe(hist.drop(columns=[c for c in fv.TREND_LINES if c in hist.columns]).T.round(2), width="stretch")
+    st.caption("Yearly ratios use that year and the two before it and carry no price, so valuation rows stay blank here. A ratio that cannot be defined "
+               "(missing line, zero or negative denominator) is blank, never guessed. Share count is implied (net profit / EPS), not filed.")
+st.caption("Source: the provider's published annual statements, stored insert-only (a restatement is a new row, never an overwrite). Not loaded yet: quarterly "
+           "results and shareholding patterns.")
