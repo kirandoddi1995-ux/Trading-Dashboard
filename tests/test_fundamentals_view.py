@@ -397,3 +397,39 @@ def test_a_rejected_token_clears_prices_and_says_so(monkeypatch):
     out = run_page(monkeypatch, rows=rows, token="BAD")
     out.button[0].click().run()
     assert not out.exception and any("rejected the server's token" in e.value for e in out.error)
+
+
+def test_the_peer_table_keeps_the_industry_column(monkeypatch):
+    """Five same-industry companies: the percentile table names the industry of every row."""
+    industry, names = one_industry(5)
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)])
+    peer_table = next(d.value for d in out.dataframe if "quality_composite" in d.value.columns)
+    assert set(peer_table["industry"]) == {industry}
+
+
+def test_valuation_stays_in_symbol_order_while_other_groups_rank_by_their_first_column(monkeypatch):
+    """EPS rises with the symbol: the valuation group lists symbols alphabetically (EPS is not comparable); the profitability group sorts its first column high to low."""
+    industry, names = one_industry(5)
+    rows = []
+    for i, s in enumerate(names):
+        rows += rows_for(s, eps=5.0 + i, net_profit=100.0 + 30 * i)
+    out = run_page(monkeypatch, rows=rows)
+    out.selectbox[0].select("Valuation (needs a price)").run()
+    val = next(d.value for d in out.dataframe if "eps" in d.value.columns)
+    assert list(val.index) == sorted(names) and val["eps"].is_monotonic_increasing
+    out.selectbox[0].select("Profitability").run()
+    prof = next(d.value for d in out.dataframe if "years" in d.value.columns)
+    first = [c for c in prof.columns if c not in ("fy_end", "years", "industry")][0]
+    assert prof[first].dropna().is_monotonic_decreasing
+
+
+def test_the_company_tab_shows_the_key_lines_as_a_table_beside_the_chart_and_the_caption_is_exact(monkeypatch):
+    """The key lines (revenue, net profit ...) are also a table of exact yearly values; the ratio table no longer carries them; the caption names the blank price-based rows."""
+    industry, names = one_industry(5)
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)])
+    out.selectbox[1].select(names[0]).run()
+    tables = [d.value for d in out.dataframe]
+    lines_table = next(t for t in tables if "revenue" in t.index and "net_profit" in t.index)
+    ratio_table = next(t for t in tables if "roce" in t.index)
+    assert lines_table.shape[1] == 3 and "revenue" not in ratio_table.index
+    assert any("price-based rows (P/E, P/B, EV/EBITDA, yields) stay blank" in c.value for c in out.caption)

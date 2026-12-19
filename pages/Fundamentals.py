@@ -131,7 +131,9 @@ with screen:
     group = st.selectbox("Ratios", list(fv.GROUPS))
     cols = [c for c in fv.GROUPS[group] if c in table.columns]
     shown = table[["fy_end", "years"] + cols].join(peer[["industry"]]).round(2)
-    st.dataframe(shown.sort_values(cols[0], ascending=False, na_position="last") if cols else shown, width="stretch")
+    # eps is the first valuation column and is not comparable across companies, so that group stays in symbol order
+    ranked = shown if group.startswith("Valuation") or not cols else shown.sort_values(cols[0], ascending=False, na_position="last")
+    st.dataframe(ranked, width="stretch")
     if group.startswith("Valuation"):
         st.caption("Valuation pairs the last close with the last FILED annual year, so it is trailing and can be months stale after a quarter's results. "
                    "Blank where no price was read or the ratio is undefined (for example P/E on a loss).")
@@ -139,7 +141,7 @@ with screen:
     st.caption(f"0-100, 100 = best of its industry (lower-is-better ratios are flipped). Needs at least {fv.fr.MIN_PEERS} companies of the industry in the stored set, "
                "so most cells are blank until more companies are loaded. Financial Services are never ranked (banks, NBFCs and insurers are not comparable). "
                "The composite is the plain average of the seven quality ratios: a description, not a score to act on.")
-    st.dataframe(peer.drop(columns=["industry"]).round(1).sort_values("quality_composite", ascending=False, na_position="last"), width="stretch")
+    st.dataframe(peer.round(1).sort_values("quality_composite", ascending=False, na_position="last"), width="stretch")
 with company:
     symbol = st.selectbox("Company", list(table.index), format_func=lambda s: f"{s}: {members.get(s, {}).get('name', '')}".rstrip(": "))
     latest = table.loc[symbol]
@@ -156,10 +158,12 @@ with company:
         slot.metric(label, "n/a" if pd.isna(value) else f"{value:.2f}{unit}")
     hist = fv.history(rows, symbol, basis)
     st.subheader("Key lines by year (INR crore)")
-    st.line_chart(hist[[c for c in fv.TREND_LINES if c in hist.columns]])
+    trend = [c for c in fv.TREND_LINES if c in hist.columns]
+    st.line_chart(hist[trend])
+    st.dataframe(hist[trend].T.round(0), width="stretch")
     st.subheader("Ratios by year")
-    st.dataframe(hist.drop(columns=[c for c in fv.TREND_LINES if c in hist.columns]).T.round(2), width="stretch")
-    st.caption("Yearly ratios use that year and the two before it and carry no price, so valuation rows stay blank here. A ratio that cannot be defined "
+    st.dataframe(hist.drop(columns=trend).T.round(2), width="stretch")
+    st.caption("Yearly ratios use that year and the two before it and carry no price, so price-based rows (P/E, P/B, EV/EBITDA, yields) stay blank here. A ratio that cannot be defined "
                "(missing line, zero or negative denominator) is blank, never guessed. Share count is implied (net profit / EPS), not filed.")
 st.caption("Source: the provider's published annual statements, stored insert-only (a restatement is a new row, never an overwrite). Not loaded yet: quarterly "
            "results and shareholding patterns.")
