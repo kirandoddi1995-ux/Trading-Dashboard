@@ -43,10 +43,10 @@ def test_period_labels_become_fiscal_period_ends():
 
 
 def test_profit_loss_lines_and_derived_figures():
-    """Derived lines follow the stated rules: ebit = pbt + finance costs, ebitda adds depreciation, gross profit nets materials, purchases, direct costs and the inventory change."""
+    """Derived lines follow the stated rules: ebit = pbt + finance costs - other income, ebitda adds depreciation, gross profit nets materials, purchases, direct costs and the inventory change."""
     (end, lines), *_ = fi.parse_statement(PL, "profit-loss")
     assert end == date(2026, 3, 31) and lines["revenue"] == 1000 and lines["net_profit"] == 80 and lines["pbt"] == 120
-    assert lines["ebit"] == 150 and lines["ebitda"] == 190 and lines["dividends_paid"] == -16
+    assert lines["ebit"] == 140 and lines["ebitda"] == 180 and lines["dividends_paid"] == -16
     assert lines["gross_profit"] == 1000 - (400 + 100 + 50 - 10)
     assert "capex" not in fi.parse_statement(CF, "cash-flow")[0][1]
 
@@ -173,3 +173,22 @@ def test_ratio_inputs_respect_as_of_basis_and_year_gaps():
     assert fi.ratio_inputs(old + restated, as_of=late)[0]["revenue"] == 1111 and fi.ratio_inputs(old + restated, as_of=early)[0]["revenue"] == 1000
     gappy = [r for r in old if r["period_end"] != date(2025, 3, 31)]
     assert len(fi.ratio_inputs(gappy)) == 1
+
+
+def test_ebit_without_other_income_line_is_unchanged():
+    """A filing with no other-income line keeps ebit = pbt + finance costs (nothing to subtract)."""
+    items = dict(periods=["Mar 26"], line_items=_items(TotalOperatingRevenues=[500], ProfitLossBeforeTax=[100], FinanceCosts=[20], DepreciationAndAmortisationExpenses=[30]))
+    lines = fi.parse_statement(items, "profit-loss")[0][1]
+    assert lines["ebit"] == 120 and lines["ebitda"] == 150
+
+
+def test_ratio_inputs_recompute_ebit_without_other_income_for_old_rows_and_leave_others_alone():
+    """A stored row whose ebit included other income (pbt 120, finance 30, other 10, depreciation 40, old ebit 150) is read as ebit 140, ebitda 180; a row without pbt is untouched; the inputs are not mutated."""
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    def row(end, lines):
+        """An annual consolidated profit-loss row."""
+        return {"basis": "consolidated", "period_type": "annual", "available_at": now, "period_end": end, "statement": "profit-loss", "lines": lines}
+    old = {"pbt": 120.0, "interest_expense": 30.0, "other_income": 10.0, "depreciation": 40.0, "ebit": 150.0, "ebitda": 190.0}
+    got = fi.ratio_inputs([row(date(2026, 3, 31), old), row(date(2025, 3, 31), {"revenue": 5.0})])
+    assert got[0]["ebit"] == 140.0 and got[0]["ebitda"] == 180.0 and got[1] == {"revenue": 5.0} and old["ebit"] == 150.0
+    assert fi.ratio_inputs([row(date(2026, 3, 31), dict(old, ebit=140.0, ebitda=180.0))])[0]["ebitda"] == 180.0
