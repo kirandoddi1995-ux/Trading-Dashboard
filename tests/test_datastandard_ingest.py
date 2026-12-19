@@ -22,6 +22,7 @@ def _row(i=0, **over):
             "Trade receivables current": 150 * CR, "Trade payables current": 80 * CR, "Cash and cash equivalents": 50 * CR, "Borrowings current": 110 * CR,
             "Borrowings noncurrent": 150 * CR, "Cash flows from used in operating activities": 130 * CR,
             "Purchase of property plant and equipment classified as investing activities": 35 * CR, "Dividends paid classified as financing activities": 12 * CR}
+    vals[di.EPS] = round(9.0 - 0.9 * i, 2)   # owners' profit / EPS = 10 crore shares
     vals.update(over)
     return vals
 
@@ -44,6 +45,7 @@ def test_rupees_become_crore_with_derived_lines():
     assert pl == {"revenue": 1000.0, "other_income": 20.0, "interest_expense": 30.0, "depreciation": 40.0, "pbt": 120.0, "net_profit": 90.0, "ebit": 130.0, "ebitda": 170.0}
     assert bs["total_assets"] == 1000.0 and bs["equity"] == 500.0 and bs["total_debt"] == 260.0 and bs["long_term_debt"] == 150.0 and bs["total_liabilities"] == 500.0
     assert cf == {"cfo": 130.0, "capex": 35.0, "dividends_paid": -12.0}
+    assert got[(date(2025, 3, 31), "ratios")] == {"eps": 9.0}   # rupees per share as filed, never divided into crore
     none_paid = _by(di.rows_from_screen(_screen(_row(**{"Dividends paid classified as financing activities": 0})), observed_at=T0))[(date(2025, 3, 31), "cash-flow")]
     assert json.dumps(none_paid["dividends_paid"]) == "0.0"   # a filed zero dividend is stored as plain zero, not -0.0
 
@@ -95,7 +97,7 @@ def test_only_full_years_are_stored_so_an_interim_balance_sheet_never_poses_as_a
     both = _by(di.rows_from_screen(_screen(_row(), _row(quarter="Q2", period_end="2025-09-30")), observed_at=T0))
     assert {k[0] for k in both} == {date(2025, 3, 31)}
     annual_report = _by(di.rows_from_screen(_screen(_row(period_start=None)), observed_at=T0))
-    assert set(annual_report) == {(date(2025, 3, 31), s) for s in ("profit-loss", "balance-sheet", "cash-flow")}
+    assert set(annual_report) == {(date(2025, 3, 31), s) for s in di.STATEMENTS}
     assert di.is_year("2024-04-01", date(2025, 3, 31)) and di.is_year("2025-01-01", date(2025, 12, 31)) and di.is_year(None, date(2025, 3, 31))
     assert not di.is_year("2024-04-01", date(2024, 9, 30)) and not di.is_year("2024-04-01", date(2025, 3, 31), "Q4")
 
@@ -104,7 +106,7 @@ def test_rows_with_no_figures_are_skipped_even_with_an_unresolved_company():
     """A prospectus or unresolved-company row (all figures empty) is skipped instead of raising, so one such row cannot stop a whole batch."""
     empty = {n: None for n in di.LINE_NAMES}
     table = _screen(_row(**empty, company="b92e5f7a-b4f1-4c60-84ad-83f479f1ced4", basis="standalone"), _row())
-    assert len(di.rows_from_screen(table, observed_at=T0)) == 3
+    assert len(di.rows_from_screen(table, observed_at=T0)) == 4
 
 
 def test_missing_nonfinite_and_boolean_values_are_dropped_but_a_filed_zero_is_kept():
@@ -159,7 +161,7 @@ def test_bad_inputs_are_refused():
         di.rows_from_screen(_screen(_row(period_end="not-a-date")), observed_at=T0)
     with pytest.raises(ValueError, match="filed twice"):
         di.rows_from_screen(_screen(_row(), _row(**{"Revenue from operations": 1.0 * CR})), observed_at=T0)
-    assert len(di.rows_from_screen(_screen(_row(), _row()), observed_at=T0)) == 6   # an identical repeat is harmless (same row key)
+    assert len(di.rows_from_screen(_screen(_row(), _row()), observed_at=T0)) == 8   # an identical repeat is harmless (same row key)
 
 
 def test_same_figures_from_another_source_are_a_separate_row():
@@ -174,7 +176,7 @@ def test_fill_only_skips_every_symbol_already_stored_from_any_source():
     """A symbol already in the table is skipped whole (all periods, all statements), so its history never mixes sources; other symbols pass."""
     rows = di.rows_from_screen(_screen(_row(), _row(company="NEWCO")), observed_at=T0)
     kept = di.fill_only(rows, {"TESTCO", "OTHER"})
-    assert {r["symbol"] for r in kept} == {"NEWCO"} and len(kept) == 3
+    assert {r["symbol"] for r in kept} == {"NEWCO"} and len(kept) == 4
     assert di.fill_only(rows, set()) == rows and di.fill_only(rows, {"TESTCO", "NEWCO"}) == []
 
 
@@ -201,3 +203,56 @@ def test_compact_sql_groups_statements_per_period_and_rebuilds_the_row_fields():
     assert di.compact_sql([]) == ""
     standalone = di.compact_sql(di.rows_from_screen(_screen(_row(basis="standalone")), observed_at=T0))
     assert "'TESTCO','2025-03-31','s'," in standalone
+
+
+def test_eps_is_stored_as_filed_rupees_and_gives_the_page_its_share_count():
+    """EPS goes into the `ratios` statement undivided; the page's net profit / EPS then yields shares, so P/E, P/B, EV and the yields can be priced."""
+    import fundamentals_view as fv
+    rows = di.rows_from_screen(_screen(_row()), observed_at=T0)
+    ratios = [r for r in rows if r["statement"] == "ratios"]
+    assert len(ratios) == 1 and ratios[0]["lines"] == '{"eps":9.0}'
+    [(end, lines)] = fi.ratio_years(rows)[:1]
+    assert fv.implied_shares(lines) == pytest.approx(1e8)
+    got = fr.compute_ratios(lines, price=90.0, shares=fv.implied_shares(lines))
+    assert got["pe"] == pytest.approx(10.0) and got["pb"] == pytest.approx(90.0 * 1e8 / CR / 500.0)
+
+
+def test_a_loss_keeps_its_negative_eps_and_unusable_eps_is_dropped_not_zeroed():
+    """A loss-making year keeps a negative EPS (same sign as its loss, so shares still imply); None, NaN, inf, text and bool are dropped; a filed zero is stored as plain 0.0."""
+    loss = _by(di.rows_from_screen(_screen(_row(**{"Profit or loss attributable to owners of parent": -50 * CR, "Profit loss for period": -55 * CR, di.EPS: -5.0})), observed_at=T0))
+    assert loss[(date(2025, 3, 31), "ratios")] == {"eps": -5.0} and loss[(date(2025, 3, 31), "profit-loss")]["net_profit"] == -50.0
+    for bad in (None, float("nan"), float("inf"), "9.0", True):
+        got = _by(di.rows_from_screen(_screen(_row(**{di.EPS: bad})), observed_at=T0))
+        assert (date(2025, 3, 31), "ratios") not in got and (date(2025, 3, 31), "profit-loss") in got
+    zero = di.rows_from_screen(_screen(_row(**{di.EPS: -0.0})), observed_at=T0)
+    assert [r["lines"] for r in zero if r["statement"] == "ratios"] == ['{"eps":0.0}']
+
+
+def test_an_eps_only_screen_row_backfills_just_the_ratios_statement():
+    """A screen asking for EPS alone (to backfill companies stored before EPS was read) yields only `ratios` rows, in the same source and key scheme as the full load."""
+    only = _row(**{n: None for n in di.LINE_NAMES if n != di.EPS})
+    rows = di.rows_from_screen(_screen(only), observed_at=T0)
+    assert [r["statement"] for r in rows] == ["ratios"] and rows[0]["source"] == f"{di.SOURCE}#doc=doc-2025"
+    full = {r["statement"]: r for r in di.rows_from_screen(_screen(_row()), observed_at=T0)}
+    assert rows[0]["filing_id"] == full["ratios"]["filing_id"]   # re-running the full load later cannot double the row
+
+
+def test_compact_sql_carries_the_ratios_statement_with_the_same_key_as_the_python_row():
+    """The SQL-side key (source|symbol|end|annual|basis|statement|lines) must equal the Python key, or a re-run would insert duplicates."""
+    import hashlib
+    rows = di.rows_from_screen(_screen(_row()), observed_at=T0)
+    sql = di.compact_sql(rows)
+    assert "('ratios',rt)" in sql and "'{\"eps\":9.0}')".replace('\\"', '"') in sql
+    r = next(x for x in rows if x["statement"] == "ratios")
+    assert r["filing_id"] == hashlib.sha256(f"{r['source']}|TESTCO|2025-03-31|annual|consolidated|ratios|{r['lines']}".encode()).hexdigest()
+
+
+def test_a_period_with_a_balance_sheet_but_no_income_figures_is_not_stored():
+    """A balance sheet with no profit-and-loss lines (seen: a half-year filing at a new year end) would become the newest 'year' and blank every income ratio, so it is dropped;
+    a row that has EPS alone (the backfill case) is still kept."""
+    income = ("Revenue from operations", "Other income", "Finance costs", "Depreciation depletion and amortisation expense", "Profit before tax",
+              "Profit or loss attributable to owners of parent", "Profit loss for period", di.EPS)
+    bs_only = {n: None for n in income}
+    assert di.rows_from_screen(_screen(_row(**bs_only)), observed_at=T0) == []
+    kept = _by(di.rows_from_screen(_screen(_row(**{**bs_only, di.EPS: 9.0})), observed_at=T0))
+    assert set(kept) == {(date(2025, 3, 31), "balance-sheet"), (date(2025, 3, 31), "cash-flow"), (date(2025, 3, 31), "ratios")}
