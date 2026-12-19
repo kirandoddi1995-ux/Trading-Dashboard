@@ -1624,3 +1624,14 @@ def test_summarise_cli_names_a_run_ending_before_the_seen_days_out_of_time(tmp_p
     assert not report["width_test"]["decisive"]
     printed = capsys.readouterr().out
     assert "target_only_test:" in printed and "scanner_edge_test:" in printed and '"period": "out_of_time"' in printed
+
+
+def test_baseline_vetoes_a_window_holding_a_bar_that_cannot_be_real(monkeypatch):
+    """7 Dec: a few bad rows set the baseline's +29% mean. A flagged bar inside the holding window is
+    refused with its reason (never averaged in); a clean window and a bad bar outside it are untouched."""
+    monkeypatch.setattr(replay, "HORIZON", 3)
+    nifty = _path([(1000, 1000, 1000, 990), (1000, 1000, 1000, 1000), (1000, 1000, 1000, 1010), (1, 1, 1, 1)])
+    bad = _path([(100, 101, 99, 100), (100, 101, 0.01, 101), (101, 103, 100, 102), (1, 1, 1, 1)])
+    assert replay.baseline(bad, 0, nifty) == {"pass": False, "category": "SuspectPriceBar", "reason": "RANGE"}
+    clean = _path([(100, 101, 99, 100), (100, 101, 99, 101), (101, 103, 100, 102), (1, 1, 1, 1)])
+    assert replay.baseline(clean, 0, nifty)["pass"]          # the last bar (a jump to 1) lies outside the window

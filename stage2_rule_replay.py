@@ -136,6 +136,7 @@ import pandas as pd
 import app_runtime as runtime
 import equity_stage2_decision as decision_core
 import equity_stage2_engine as engine
+import price_guard
 import trade_contracts
 from equity_observation_capture import EquityCapture
 from equity_stage2_collector import (
@@ -398,6 +399,9 @@ def baseline(bars: pd.DataFrame, start: int, nifty: pd.DataFrame, horizon: int |
     window, gaps = holding_window(bars, start, nifty, horizon)
     if window is None:
         return {"pass": False, "category": "BaselineUnavailable"}
+    suspect = price_guard.first_suspect(bars, start, start + len(window) - 1)
+    if suspect:   # a bar that cannot be real (7 Dec: a few of them set the comparator's +29% mean)
+        return {"pass": False, "category": "SuspectPriceBar", "reason": suspect[1]}
     first, last = window.index[0], window.index[-1]
     nifty_open, nifty_close = nifty["Open"].get(first), nifty["Close"].get(last)
     entry, close = float(window.iloc[0]["Open"]), float(window.iloc[-1]["Close"])
