@@ -64,6 +64,7 @@ def test_sector_words_match_whole_words_only_and_latest_day():
 
 def test_kind_separates_volatility_leveraged_debt_usd_and_equity():
     """VIX, leveraged/inverse/futures, G-Sec/bond/rate, USD indices are not equity; ordinary and corporate-group indices are."""
+    assert ia.kind("Nifty 50 TR") == "total_return" and ia.kind("Nifty Bank TRI") == "total_return" and ia.kind("Nifty Total Market") == "equity" and ia.kind("Nifty Transportation & Logistics") == "equity"
     got = {n: ia.kind(n) for n in ("India VIX", "Nifty50 TR 2x Leverage", "Nifty50 TR 1x Inverse", "Nifty 50 Futures TR Index", "Nifty 10 yr Benchmark G-Sec", "Nifty BHARAT Bond Index - April 2030", "Nifty 1D Rate Index", "Nifty50 USD", "Nifty Bank", "Nifty India Corporate Group Index - Tata Group")}
     assert list(got.values()) == ["volatility", "leveraged", "leveraged", "leveraged", "debt", "debt", "debt", "usd", "equity", "equity"]
     rows = ia.merge([ia.parse_close_csv(day("01-10-2026", [("India VIX", 10, 0, "-")])), ia.parse_close_csv(day("08-10-2026", [("India VIX", 12, 0, "-")]))])
@@ -122,3 +123,11 @@ def test_page_stops_at_the_gate_when_not_signed_in_and_asks_for_files_when_signe
     assert not out.exception and any("Authentication is not configured" in e.value for e in out.error) and not out.title
     inn = _run(monkeypatch, auth=True)
     assert not inn.exception and inn.title[0].value == "Index analytics" and any("Upload one or more" in i.value for i in inn.info)
+
+
+def test_total_return_index_is_not_compared_with_the_price_benchmark_and_dropped_rows_are_counted():
+    """A TR index uploaded beside price Nifty 50 stays out of the report's returns; rows with a bad date, no close or no name are counted as dropped."""
+    f1 = day("01-10-2026", [("Nifty 50", 100, 0, 20), ("Nifty 50 TR", 100, 0, 20)]) + "Bad,xx,-,-,-,5,0,0,-,-,-,-,-\nNoClose,01-10-2026,-,-,-,-,0,0,-,-,-,-,-\n"
+    f2 = day("08-10-2026", [("Nifty 50", 105, 0, 20), ("Nifty 50 TR", 110, 0, 20)])
+    rep = ia.report([f1, f2])
+    assert [r["name"] for r in rep["returns"]] == ["Nifty 50"] and rep["dropped_rows"] == 2 and ia.parse_counted(f1)[1] == 2 and ia.parse_counted("")[1] == 0

@@ -30,19 +30,27 @@ def key(name: str) -> str:
     return " ".join(name.casefold().split())
 
 
-def parse_close_csv(text: str) -> list[dict[str, Any]]:
-    """Rows {name, key, date, close, change_pct, pe, pb, div_yield, turnover_cr} from one NSE file. A row without a parsable date or finite close is dropped; other missing cells are None."""
-    rows = []
+def parse_counted(text: str) -> tuple[list[dict[str, Any]], int]:
+    """(rows, dropped) from one NSE file: rows {name, key, date, close, change_pct, pe, pb, div_yield, turnover_cr}; dropped counts data lines without a name, a parsable date or a finite close. Other missing cells are None."""
+    rows, dropped = [], 0
     for raw in csv.DictReader(io.StringIO(text.lstrip("\ufeff"))):
         name = (raw.get("Index Name") or "").strip()
         try:
             day = datetime.strptime((raw.get("Index Date") or "").strip(), "%d-%m-%Y").date()
         except ValueError:
+            dropped += 1
             continue
         row = {field: _num(raw.get(column)) for column, field in NUMBERS.items()}
         if name and row["close"] is not None:
             rows.append({"name": name, "key": key(name), "date": day, **row})
-    return rows
+        else:
+            dropped += 1
+    return rows, dropped
+
+
+def parse_close_csv(text: str) -> list[dict[str, Any]]:
+    """Rows from one NSE file (see parse_counted); unusable rows are left out."""
+    return parse_counted(text)[0]
 
 
 def merge(files: Iterable[list[dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -92,12 +100,12 @@ def period_returns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def kind(name: str) -> str:
-    """'volatility', 'leveraged' (inverse, leverage, futures), 'debt' (G-Sec, bond, rate), 'usd' or 'equity': only equity price/TR indices are comparable with each other."""
+    """'volatility', 'leveraged' (inverse, leverage, futures), 'debt' (G-Sec, bond, rate), 'usd', 'total_return' (TR/TRI, dividends included) or 'equity' (price index): only 'equity' rows are compared with Nifty 50, a price index."""
     k = key(name)
     for label, words in (("volatility", ("vix",)), ("leveraged", ("inverse", "leverage", "futures")), ("debt", ("g-sec", "bond", "rate index")), ("usd", (" usd",))):
         if any(w in f" {k}" for w in words):
             return label
-    return "equity"
+    return "total_return" if {"tr", "tri"} & set(k.split()) or "total return" in k else "equity"
 
 
 def sector_like(name: str) -> bool:
@@ -113,9 +121,10 @@ def latest_day(rows: Iterable[Mapping[str, Any]]) -> date | None:
 
 def report(texts: list[str]) -> dict[str, Any]:
     """Everything the page shows from the uploaded files' texts: the latest day, its breadth and valuation (equity indices only), period returns over all uploaded days (equity only), and the counts of files read and rows dropped."""
-    files = [parse_close_csv(t) for t in texts]
+    parsed = [parse_counted(t) for t in texts]
+    files = [p[0] for p in parsed]
     rows = merge(files)
     day = latest_day(rows)
     last = [r for r in rows if r["date"] == day and kind(r["name"]) == "equity"]
-    return {"files": len(texts), "files_with_rows": sum(bool(f) for f in files), "days": sorted({r["date"] for r in rows}), "latest": day,
+    return {"files": len(texts), "files_with_rows": sum(bool(f) for f in files), "dropped_rows": sum(p[1] for p in parsed), "days": sorted({r["date"] for r in rows}), "latest": day,
             "breadth": breadth(last) if day else None, "valuation": valuation(last), "returns": [r for r in period_returns(rows) if r["kind"] == "equity"]}

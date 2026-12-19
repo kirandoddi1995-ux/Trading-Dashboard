@@ -34,12 +34,15 @@ if rep["latest"] is None:
 if rep["files_with_rows"] < rep["files"]:
     st.warning(f"{rep['files'] - rep['files_with_rows']} of {rep['files']} files had no readable rows and were skipped.")
 
+if rep["dropped_rows"]:
+    st.caption(f"{rep['dropped_rows']} unreadable row(s) were skipped.")
 b = rep["breadth"]
 st.subheader(f"Latest day: {rep['latest']:%d %b %Y} ({len(rep['days'])} day(s) uploaded)")
-c1, c2, c3 = st.columns(3)
-c1.metric("Equity indices up", f"{b['up']} of {b['indices']}")
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Up", f"{b['up']} of {b['indices']} with a change")
 c2.metric("Down", b["down"])
-c3.metric("Share up", "n/a" if b["share_up"] is None else f"{b['share_up']:.0%}")
+c3.metric("Flat", b["flat"])
+c4.metric("Share up", "n/a" if b["share_up"] is None else f"{b['share_up']:.0%}")
 
 st.subheader("Valuation context (latest day)")
 st.caption("P/E percentile = share of indices with a P/E at or below this one. Cheap can stay cheap; this is context, not a call.")
@@ -48,7 +51,7 @@ if not val.empty:
     sector_only = st.checkbox("Sector-like names only", value=False)
     if sector_only:
         val = val[val["name"].map(ia.sector_like)]
-    st.dataframe(val, hide_index=True, use_container_width=True)
+    st.dataframe(val, hide_index=True, width="stretch")
 
 st.subheader("Return over the uploaded days")
 ret = pd.DataFrame(rep["returns"])
@@ -56,4 +59,4 @@ if ret.empty:
     st.info("Upload files from at least two different days to see returns.")
 else:
     st.caption("First to last close in your files, no adjustment; excess = return minus Nifty 50 over the same dates.")
-    st.dataframe(ret.drop(columns=["kind"]), hide_index=True, use_container_width=True)
+    st.dataframe(ret.drop(columns=["kind"]), hide_index=True, width="stretch")
