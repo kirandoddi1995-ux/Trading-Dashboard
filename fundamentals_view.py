@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, time as clock, timedelta, timezone
 from typing import Any, Mapping, Sequence
 
 import pandas as pd
@@ -29,7 +29,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
 QUALITY = ("roce", "roe", "net_margin", "interest_coverage", "cash_conversion_cfo_to_profit", "debt_to_equity", "piotroski_f")
 TREND_LINES = ("revenue", "ebitda", "net_profit", "cfo", "total_debt", "equity")
 PRICE_READ_MAX = 60       # stocks priced per click: with one retry that is at most 120 requests, so a read cannot drain the collector's shared Upstox quota
-SCAN_LEAD_MINUTES = 15   # no price read starts, or continues, within this long before a live-scan window opens
+SESSION_OPEN, SESSION_CLOSE = clock(9, 15), clock(15, 30)   # IST; the collector also admits manual or delayed scans anywhere in its own 09:30-15:15 window
 # Textbook rules of thumb, shown as context only; a flag is never a signal.
 FLAG_RULES: tuple[tuple[str, str, float, str], ...] = (
     ("interest_coverage", "<", 1.5, "interest cover below 1.5x"),
@@ -66,6 +66,14 @@ def implied_shares(lines: Mapping[str, Any]) -> float | None:
     if not profit or not eps or (profit > 0) != (eps > 0):
         return None
     return profit * 1e7 / eps
+
+
+def in_nse_session(now: datetime) -> bool:
+    """True on weekdays from SESSION_OPEN to SESSION_CLOSE IST (holidays are not looked up: a holiday only keeps the read closed longer). A naive time is refused."""
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("session clock must be timezone-aware")
+    local = now.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    return local.weekday() < 5 and SESSION_OPEN <= local.time() < SESSION_CLOSE
 
 
 def last_close(frame: pd.DataFrame, today: date, max_age_days: int = 10) -> tuple[float, date] | None:
