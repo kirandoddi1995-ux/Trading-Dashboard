@@ -34,11 +34,13 @@ if len(funds) > MAX_FILES:
 bench = None
 if bench_file:
     try:
-        bench = mf.parse_bytes(bench_file.getvalue(), MAX_BYTES)[0]
+        bench, bench_dropped = mf.parse_bytes(bench_file.getvalue(), MAX_BYTES)
     except ValueError:
-        bench = pd.Series(dtype=float)
+        bench, bench_dropped = pd.Series(dtype=float), 0
     if bench.empty:
         st.warning("The benchmark file was too large or had no readable rows; showing funds without it.")
+    elif bench_dropped:
+        st.warning(f"{bench_dropped} unreadable benchmark row(s) were skipped.")
 rows, skipped = [], []
 for up in funds:
     try:

@@ -6,6 +6,7 @@ SEBI benchmarks funds against total-return indices, so a price index overstates 
 from __future__ import annotations
 
 import csv
+import io
 import json
 import math
 from datetime import datetime
@@ -43,11 +44,30 @@ def _json_rows(body: str) -> list[tuple[str, str]]:
         return []
 
 
-def _csv_rows(lines: list[str]) -> list[tuple[str, str]]:
-    """(date, value) pairs from a comma or semicolon CSV whose header has a Date column and a NAV/Close/Value/Price column; [] otherwise."""
+def _columns(header: str, delimiter: str) -> list[str]:
+    """The lower-cased header fields split on `delimiter`, quotes respected; [] when the csv module cannot read the line."""
     try:
-        table = list(csv.reader(lines, delimiter=";" if lines[0].count(";") > lines[0].count(",") else ","))
+        return [h.strip().casefold() for h in next(csv.reader([header], delimiter=delimiter), [])]
     except csv.Error:
+        return []
+
+
+def _delimiter(header: str) -> str:
+    """',' or ';': the one under which the header has a Date column and a NAV/Close/Value/Price column, else the one giving more fields (a quoted 'NAV, Rs' keeps its comma)."""
+    def score(d: str) -> tuple[bool, int]:
+        """(has both needed columns, field count) for delimiter d."""
+        cols = _columns(header, d)
+        return (any("date" in c for c in cols) and any(any(w in c for w in VALUE_WORDS) and "date" not in c for c in cols), len(cols))
+    return max((",", ";"), key=score)
+
+
+def _csv_rows(body: str) -> list[tuple[str, str]]:
+    """(date, value) pairs from a comma or semicolon CSV whose header has a Date column and a NAV/Close/Value/Price column; [] otherwise. Embedded newlines inside quoted cells are kept, so such a cell fails to parse and is counted as dropped."""
+    try:
+        table = list(csv.reader(io.StringIO(body, newline=""), delimiter=_delimiter(body.split("\n", 1)[0].rstrip("\r"))))
+    except csv.Error:
+        return []
+    if not table:
         return []
     head = [h.strip().casefold() for h in table[0]]
     date_col = next((i for i, h in enumerate(head) if "date" in h), None)
@@ -63,7 +83,7 @@ def _rows(text: str) -> list[tuple[str, str]]:
     body = text.lstrip("\ufeff").strip()
     if body.startswith("{"):
         return _json_rows(body)
-    return _csv_rows(body.splitlines()) if body else []
+    return _csv_rows(body) if body else []
 
 
 def parse_series(text: str) -> tuple[pd.Series, int]:

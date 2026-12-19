@@ -42,6 +42,15 @@ def test_short_rows_are_counted_as_dropped_and_blank_lines_are_not():
     assert list(s.values) == [10.0, 12.0] and dropped == 1
 
 
+def test_quoted_header_commas_and_embedded_newlines_do_not_fool_the_parser():
+    """A semicolon file whose NAV header is quoted with a comma still parses as semicolon; a quoted cell with an embedded newline is dropped, not glued into another number; CRLF files parse."""
+    s, dropped = m.parse_series('Date;"NAV, Rs"\n01-01-2026;10\n02-01-2026;11\n')
+    assert list(s.values) == [10.0, 11.0] and dropped == 0
+    s, dropped = m.parse_series('Date,NAV\n01-01-2026,10\n02-01-2026,"1\n2"\n')
+    assert list(s.values) == [10.0] and dropped == 1
+    assert list(m.parse_series("Date,NAV\r\n01-01-2026,10\r\n02-01-2026,11\r\n")[0].values) == [10.0, 11.0]
+
+
 def test_duplicate_dates_keep_the_last_value_and_the_series_is_sorted():
     """Two rows for one date keep the later row; output is date-sorted."""
     s, _ = m.parse_series("Date,NAV\n02-01-2026,11\n01-01-2026,10\n02-01-2026,12\n")
