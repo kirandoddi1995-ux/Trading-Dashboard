@@ -162,10 +162,10 @@ def _operating(lines: dict[str, float]) -> dict[str, float]:
     return out
 
 
-def ratio_inputs(rows: Iterable[Mapping[str, Any]], basis: str = "consolidated", as_of: datetime | None = None) -> list[dict[str, float]]:
-    """`[cur, prev, prev2, ...]` line dicts (newest fiscal year first) merged across statements, from one symbol's annual rows of one basis.
+def ratio_years(rows: Iterable[Mapping[str, Any]], basis: str = "consolidated", as_of: datetime | None = None) -> list[tuple[date, dict[str, float]]]:
+    """`[(fiscal year end, lines), ...]` newest first, merged across statements, from one symbol's annual rows of one basis.
     Rows not yet public at `as_of` are ignored; where the same period and statement appear twice the row with the latest `available_at` wins.
-    The list stops at the first gap in the fiscal years (period ends not about a year apart), so `prev` is always the year before `cur`."""
+    The list stops at the first gap in the fiscal years (period ends not about a year apart), so the next entry is always the year before."""
     best: dict[tuple[date, str], Mapping[str, Any]] = {}
     for r in rows:
         if r["basis"] != basis or r["period_type"] != "annual" or (as_of is not None and r["available_at"] > as_of):
@@ -182,5 +182,9 @@ def ratio_inputs(rows: Iterable[Mapping[str, Any]], basis: str = "consolidated",
         if not 350 <= (keep[-1] - e).days <= 380:
             break
         keep.append(e)
-    return [_operating(merged[e]) for e in keep]
+    return [(e, _operating(merged[e])) for e in keep]
 
+
+def ratio_inputs(rows: Iterable[Mapping[str, Any]], basis: str = "consolidated", as_of: datetime | None = None) -> list[dict[str, float]]:
+    """`[cur, prev, prev2, ...]` line dicts (newest fiscal year first) that `fundamental_ratios` needs: `ratio_years` without the dates."""
+    return [lines for _, lines in ratio_years(rows, basis, as_of)]
