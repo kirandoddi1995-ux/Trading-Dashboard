@@ -59,6 +59,8 @@ def moments(returns) -> tuple[float, float]:
 def probabilistic_sharpe_ratio(sr: float, benchmark: float, n_obs: int, skew: float = 0.0,
                                kurt: float = 3.0) -> float:
     """P(true Sharpe > benchmark) given an observed per-period `sr` over `n_obs` periods (Bailey & LdP 2012)."""
+    if not all(math.isfinite(x) for x in (sr, benchmark, n_obs, skew, kurt)):
+        raise ValueError("sr, benchmark, n_obs, skew and kurt must be finite numbers")
     if n_obs < 2:
         raise ValueError("n_obs must be at least 2")
     variance = 1 - skew * sr + (kurt - 1) / 4 * sr ** 2

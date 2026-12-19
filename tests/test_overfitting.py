@@ -250,11 +250,11 @@ def test_moments_refuse_non_finite_and_have_the_right_skew_sign():
         ov.deflated_sharpe_ratio([0.1, float("nan"), 0.2, 0.3, 0.1], 3, 0.01)
 
 
-def test_psr_variance_must_be_positive_and_finite():
+    """A zero or overflowing estimator variance raises instead of dividing by zero or returning a non-finite probability."""
     """A zero or NaN estimator variance raises instead of dividing by zero or returning NaN."""
     with pytest.raises(ValueError, match="variance"):
         ov.probabilistic_sharpe_ratio(1.0, 0.0, 100, skew=1.0, kurt=1.0)
-    with pytest.raises(ValueError, match="variance"):
+        ov.probabilistic_sharpe_ratio(10.0, 0.0, 100, skew=1e308)
         ov.probabilistic_sharpe_ratio(0.1, 0.0, 100, skew=float("nan"))
 
 
@@ -298,3 +298,11 @@ def test_cpcv_purges_a_long_label_that_spans_a_whole_test_block():
     for train, test in ov.combinatorial_purged_splits(n, 6, 1, label_end=ends):
         if test[0] == 10:
             assert 5 not in train.tolist()
+
+
+@pytest.mark.parametrize("args", [(0.1, float("nan"), 100), (0.1, float("inf"), 100), (float("nan"), 0.0, 100), (0.1, 0.0, float("nan")),
+                                  (0.1, 0.0, float("inf")), (0.1, 0.0, 100, float("nan")), (0.1, 0.0, 100, 0.0, float("inf"))])
+def test_psr_refuses_any_non_finite_input(args):
+    """A NaN or infinite sharpe, benchmark, n_obs, skew or kurtosis raises instead of returning a NaN probability."""
+    with pytest.raises(ValueError, match="finite"):
+        ov.probabilistic_sharpe_ratio(*args)
