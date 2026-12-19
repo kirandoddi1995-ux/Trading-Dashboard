@@ -220,3 +220,13 @@ def test_first_suspect_lookback_longer_than_the_start_is_clipped():
 def test_summarise_vetoes_follows_reason_order_not_alphabet():
     """Report keys follow REASONS order."""
     assert list(pg.summarise_vetoes(["RATIO", "RANGE", "JUMP", "INVALID"])) == list(pg.REASONS)
+
+
+def test_ratio_needs_one_common_ratio_not_two_different_ones():
+    """Open at 0.667x and Close at 0.6x of the previous Close each sit near a known ratio, but not the same one."""
+    bars = _bars([100, 100, 100], spread=0.0)
+    row = bars.index[1]
+    bars.loc[row, ["Open", "High", "Low", "Close"]] = [66.7, 66.7, 60.0, 60.0]
+    assert not _col(bars, "RATIO")[1]
+    bars.loc[row, ["Open", "High", "Low", "Close"]] = [66.7, 66.7, 66.0, 66.0]      # both near 2:3 bonus
+    assert _col(bars, "RATIO")[1]

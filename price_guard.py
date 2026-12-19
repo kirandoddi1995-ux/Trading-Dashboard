@@ -39,11 +39,11 @@ PRICES = ("Open", "High", "Low", "Close")
 REASONS = ("INVALID", "RANGE", "JUMP", "RATIO")        # priority order of `reason_at`
 
 
-def _near_ratio(move: pd.Series) -> pd.Series:
-    """True where `move` is within RATIO_TOL (relative) of any KNOWN_RATIOS entry; NaN is False."""
-    hit = pd.Series(False, index=move.index)
+def _common_ratio(move_open: pd.Series, move_close: pd.Series) -> pd.Series:
+    """True where Open and Close are BOTH within RATIO_TOL (relative) of the SAME KNOWN_RATIOS entry; NaN is False."""
+    hit = pd.Series(False, index=move_open.index)
     for ratio in KNOWN_RATIOS:
-        hit |= (move / ratio - 1).abs() <= RATIO_TOL
+        hit |= ((move_open / ratio - 1).abs() <= RATIO_TOL) & ((move_close / ratio - 1).abs() <= RATIO_TOL)
     return hit
 
 
@@ -57,7 +57,7 @@ def bar_flags(bars: pd.DataFrame) -> pd.DataFrame:
     move_open, move_close = valid["Open"] / prev, valid["Close"] / prev
     jump = (move_open.ge(MAX_MOVE) | move_open.le(1 / MAX_MOVE)
             | move_close.ge(MAX_MOVE) | move_close.le(1 / MAX_MOVE))
-    ratio = _near_ratio(move_open) & _near_ratio(move_close)
+    ratio = _common_ratio(move_open, move_close)
     flags = pd.DataFrame({"INVALID": invalid, "RANGE": (high / low).gt(MAX_RANGE),
                           "JUMP": jump, "RATIO": ratio}, index=bars.index)
     return flags.fillna(False).astype(bool)

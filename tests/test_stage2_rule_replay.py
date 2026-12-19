@@ -1635,3 +1635,25 @@ def test_baseline_vetoes_a_window_holding_a_bar_that_cannot_be_real(monkeypatch)
     assert replay.baseline(bad, 0, nifty) == {"pass": False, "category": "SuspectPriceBar", "reason": "RANGE"}
     clean = _path([(100, 101, 99, 100), (100, 101, 99, 101), (101, 103, 100, 102), (1, 1, 1, 1)])
     assert replay.baseline(clean, 0, nifty)["pass"]          # the last bar (a jump to 1) lies outside the window
+
+
+def test_summarise_reports_baseline_vetoes_by_reason_in_both_reports():
+    """The report shows how many baseline windows the guard removed, by reason, even when blind (counts only)."""
+    rows = [{"ticker": "A", "day": "2024-01-02", "variant": replay.BASELINE, "pass": False, "category": "SuspectPriceBar", "reason": "RANGE"},
+            {"ticker": "A", "day": "2024-01-03", "variant": replay.BASELINE, "pass": False, "category": "SuspectPriceBar", "reason": "RANGE"},
+            {"ticker": "B", "day": "2024-01-02", "variant": replay.BASELINE, "pass": False, "category": "SuspectPriceBar", "reason": "JUMP"},
+            {"ticker": "B", "day": "2024-01-03", "variant": replay.BASELINE, "pass": False, "category": "BaselineUnavailable"},
+            {"ticker": "C", "day": "2024-01-03", "variant": replay.VARIANTS[0], "pass": False, "category": "SuspectPriceBar", "reason": "RATIO"}]
+    for complete in (True, False):
+        assert replay.summarise(rows, complete=complete)["baseline_vetoed_windows"] == {"RANGE": 2, "JUMP": 1}
+    assert replay.summarise([], complete=True)["baseline_vetoed_windows"] == {}
+
+
+def test_guarded_version_is_new_and_old_sets_still_summarise_alone():
+    """v3 is the guarded version; v1 and v2 shard sets stay readable on their own, and a mixed set is refused."""
+    assert replay.VERSION == "stage2-rule-replay-v3"
+    assert {"stage2-rule-replay-v1", "stage2-rule-replay-v2", replay.VERSION} <= set(replay.KNOWN_VERSIONS)
+    old = [("stage2-rule-replay-v2", i, 8, "h", "nifty500") for i in range(8)]
+    assert not replay.shard_problems(old)
+    mixed = [*old[:7], (replay.VERSION, 7, 8, "h", "nifty500")]
+    assert any("version" in p for p in replay.shard_problems(mixed))

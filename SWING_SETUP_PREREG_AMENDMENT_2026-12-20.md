@@ -18,3 +18,6 @@ The 7 Dec replay (run 47748516835, report frozen in the Project at `claude/swing
 ## Rules for the rerun
 - The 7 Dec result is not re-summarised or re-cut. The v1.3 rerun is a new look on the same pre-registered rules and is read once.
 - The same verdict thresholds apply. A different verdict is reported as is, not as a rescue of v1.2.
+
+## Stage 2 replay (same guard, baseline only)
+`stage2_rule_replay.py` moves to `stage2-rule-replay-v3`: a baseline window holding a flagged bar is refused (`SuspectPriceBar`) and the report carries `baseline_vetoed_windows` by reason, in the blind and the complete report (counts only). Stage 2 decisions are not vetoed by the guard; its engine and the files in STAGE2_CODE_FILES are untouched. v1 and v2 shard sets still summarise on their own; a set never mixes versions.

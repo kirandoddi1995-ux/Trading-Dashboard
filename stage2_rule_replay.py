@@ -149,8 +149,8 @@ from scheduled_collector import fetch_nse_universe
 
 LOGGER = logging.getLogger("stage2_rule_replay")
 
-VERSION = "stage2-rule-replay-v2"                     # v2: holdout universe; entry / exit day / gaps in rows
-KNOWN_VERSIONS = ("stage2-rule-replay-v1", VERSION)   # v1 = the 17 Nov run (re-summarised, never re-run)
+VERSION = "stage2-rule-replay-v3"                     # v3 (20 Dec): baseline windows holding a bar that cannot be real are vetoed
+KNOWN_VERSIONS = ("stage2-rule-replay-v1", "stage2-rule-replay-v2", VERSION)   # v1 = the 17 Nov run (re-summarised, never re-run); a set never mixes versions
 HORIZON = APP_DEFAULT_SETTINGS.custom_days            # 15 sessions, the app default
 UNIVERSES = {"nifty500": 8, "holdout": 20, "live": 24}   # universe -> shard count (the workflow's matrix)
 SHARDS = UNIVERSES["nifty500"]
@@ -977,10 +977,12 @@ def summarise(rows: Iterable[Mapping[str, Any]], *, complete: bool = True, unive
     is blind: counts only, no outcome statistic anywhere (a repeat run must not have seen them)."""
     rows = list(rows)
     variants = {variant: _variant_summary([r for r in rows if r["variant"] == variant]) for variant in VARIANTS}
+    vetoed = price_guard.summarise_vetoes([r["reason"] for r in rows if r["variant"] == BASELINE
+                                           and r.get("category") == "SuspectPriceBar"])   # counts only: safe in a blind report
     if not complete:
         return {"version": VERSION, "horizon": HORIZON, "step": STEP, "costs_bps": COSTS_BPS,
                 "stocks": len({r["ticker"] for r in rows}), "days": len({r["day"] for r in rows}),
-                "complete": False, "variants": {v: {k: e[k] for k in COUNT_KEYS} for v, e in variants.items()},
+                "baseline_vetoed_windows": vetoed, "complete": False, "variants": {v: {k: e[k] for k in COUNT_KEYS} for v, e in variants.items()},
                 "baseline_excess_60bp": None, "choice_rule_winner": None, "universe": universe, "period": period,
                 **_tests(rows, complete=False, universe=universe, period=period)}
     base = [r for r in rows if r["variant"] == BASELINE and r.get("pass")]
@@ -993,7 +995,7 @@ def summarise(rows: Iterable[Mapping[str, Any]], *, complete: bool = True, unive
             if entry["buy_excess_60bp"].get("n") and baseline_60.get("n") else None)
     return {"version": VERSION, "horizon": HORIZON, "step": STEP, "costs_bps": COSTS_BPS,
             "stocks": len({r["ticker"] for r in rows}), "days": len({r["day"] for r in rows}),
-            "complete": complete, "variants": variants, "baseline_excess_60bp": baseline_60,
+            "baseline_vetoed_windows": vetoed, "complete": complete, "variants": variants, "baseline_excess_60bp": baseline_60,
             "choice_rule_winner": (max(eligible, key=lambda v: eligible[v]["buy_excess_60bp"]["mean"])
                                    if eligible and complete else None),
             "universe": universe, "period": period, **_tests(rows, complete=complete, universe=universe, period=period)}
