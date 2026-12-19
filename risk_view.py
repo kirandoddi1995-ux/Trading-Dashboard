@@ -8,6 +8,8 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 
+from decimal import Decimal, ROUND_FLOOR
+
 import numpy as np
 import pandas as pd
 
@@ -32,6 +34,18 @@ def _need(name: str, value, *, positive: bool = False, low: float | None = None,
     if high is not None and x > high:
         raise ValueError(f"{name} must be at most {high}")
     return x
+
+
+def _d(x) -> Decimal:
+    """A typed number as the decimal it was typed as (9.7 is 9.7, not 9.699999999999999), so a budget boundary is not lost to binary rounding."""
+    return Decimal(repr(float(x)))
+
+
+class PositionCounts:
+    """Whole units allowed by the risk budget and by the position limit, and the smaller of the two."""
+
+    def __init__(self, qty: int, risk_based_qty: int, capital_based_qty: int) -> None:
+        self.qty, self.risk_based_qty, self.capital_based_qty = max(qty, 0), max(risk_based_qty, 0), max(capital_based_qty, 0)
 
 
 def atr_stop(bars: pd.DataFrame, entry: float, direction: str = "long", multiplier: float = 1.5, length: int = 14) -> dict:
@@ -64,8 +78,11 @@ def size_trade(capital: float, risk_pct: float, max_position_pct: float, entry: 
     if (direction == "long" and stop >= entry) or (direction == "short" and stop <= entry):
         raise ValueError(f"a {direction} stop must be {'below' if direction == 'long' else 'above'} the entry")
     engine = RiskEngine(capital, risk_pct, max_position_pct)
-    per_unit = engine.calculate_risk_per_unit(entry, stop, cost_buffer, gap_buffer_pct)
-    sizing = engine.calculate_position_size(per_unit, entry, lot)
+    per_unit_exact = abs(_d(entry) - _d(stop)) * (1 + _d(gap_buffer_pct) / 100) + _d(cost_buffer)
+    per_unit = float(per_unit_exact)
+    qty_by_risk = int((_d(capital) * _d(risk_pct) / 100 / (per_unit_exact * lot)).to_integral_value(ROUND_FLOOR))
+    qty_by_capital = int((_d(capital) * _d(max_position_pct) / 100 / (_d(entry) * lot)).to_integral_value(ROUND_FLOOR))
+    sizing = PositionCounts(min(qty_by_risk, qty_by_capital), qty_by_risk, qty_by_capital)
     distance = abs(entry - stop)
     target = entry + reward_multiple * distance if direction == "long" else entry - reward_multiple * distance
     if target <= 0:
@@ -102,21 +119,24 @@ def heat(positions: pd.DataFrame, capital: float) -> dict:
 
 
 def returns_frame(closes: Mapping[str, pd.Series]) -> pd.DataFrame:
-    """Simple daily returns of the chosen stocks on the dates ALL of them traded; ValueError when fewer than `MIN_RETURNS` common sessions or any close is not positive."""
+    """Simple one-session returns of the chosen stocks, kept only where every stock has the close of that session AND of the session before it (a gap never becomes a two-session return); ValueError when fewer than `MIN_RETURNS` common sessions or any close is not positive."""
     if len(closes) < 1:
         raise ValueError("no closes given")
-    frame = pd.concat({str(k): pd.to_numeric(v, errors="coerce") for k, v in closes.items()}, axis=1).sort_index().dropna()
-    if not (frame > 0).all().all() or not np.isfinite(frame.to_numpy()).all():
+    frame = pd.concat({str(k): pd.to_numeric(v, errors="coerce") for k, v in closes.items()}, axis=1).sort_index()
+    frame = frame[~frame.index.duplicated(keep="last")]
+    values = frame.to_numpy(dtype=float)
+    if not (np.isnan(values) | (np.isfinite(values) & (values > 0))).all():
         raise ValueError("closes must be positive and finite")
-    out = frame.pct_change().dropna()
+    # one-session returns on the union calendar: a stock missing a day has no return for that day AND the next one (never a two-session move), and nothing is filled forward
+    out = (frame / frame.shift(1) - 1.0).dropna()
     if len(out) < MIN_RETURNS:
-        raise ValueError(f"only {len(out)} common sessions: at least {MIN_RETURNS} are needed")
+        raise ValueError(f"only {len(out)} common sessions (a day counts only when every stock also has the day before): at least {MIN_RETURNS} are needed")
     return out
 
 
 def portfolio_risk(returns: pd.DataFrame, values: Mapping[str, float]) -> dict:
     """Volatility, one-day historical VaR / expected shortfall, drawdown and each stock's share of the variance for a long-only portfolio held at the rupee `values` (weights are fixed, so daily-rebalanced).
-    VaR 95 is the loss that the worst 5% of the stored days equalled or exceeded; ES 95 is the average of those days. Both come from the history only: they say nothing about a day worse than any in it."""
+    VaR 95 is the loss at the 5th percentile of the stored days; ES 95 is the average of the worst 5% of them (a day only partly inside the 5% counts in proportion). Both come from the history only: they say nothing about a day worse than any in it."""
     names = list(returns.columns)
     if set(values) != set(names):
         raise ValueError("values must name exactly the stocks in the returns")
@@ -132,10 +152,19 @@ def portfolio_risk(returns: pd.DataFrame, values: Mapping[str, float]) -> dict:
     curve = np.concatenate([[1.0], np.cumprod(1.0 + portfolio.to_numpy())])      # starts at 1 so a loss on the first day counts
     drawdown = (curve / np.maximum.accumulate(curve) - 1.0) * 100.0
 
+    ordered = np.sort(portfolio.to_numpy())
+
     def tail(level: float) -> tuple[float, float]:
-        """Loss (percent, never negative) at the `level` tail and the mean of the days at or beyond it."""
-        cut = float(np.percentile(portfolio, 100.0 - level))
-        return max(-cut * 100.0, 0.0), max(-float(portfolio[portfolio <= cut].mean()) * 100.0, 0.0)
+        """Loss (percent, never negative) at the `level` tail, and the average of the worst (100 - level)% of the days (a partly covered day counts in proportion)."""
+        cut = float(np.percentile(ordered, 100.0 - level))
+        want = len(ordered) * (100.0 - level) / 100.0
+        whole = int(want)
+        weights = np.zeros(len(ordered))
+        weights[:whole] = 1.0
+        if whole < len(ordered):
+            weights[whole] = want - whole
+        mean_tail = float(weights @ ordered / weights.sum())
+        return max(-cut * 100.0, 0.0), max(-mean_tail * 100.0, 0.0)
     var95, es95 = tail(95.0)
     var99, es99 = tail(99.0)
     share = (w * (cov @ w) / var * 100.0) if var > 0 else np.full(len(names), np.nan)

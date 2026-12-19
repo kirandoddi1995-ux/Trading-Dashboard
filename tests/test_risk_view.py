@@ -123,14 +123,13 @@ def close_path(returns, start=100.0, end="2026-12-18"):
     return pd.Series(values, index=pd.bdate_range(end=end, periods=len(values)))
 
 
-def test_returns_frame_keeps_only_the_common_sessions_and_needs_sixty():
-    """Two stocks, one missing a day: that day is dropped for both; 59 common returns, a non-positive close and no stocks are refused."""
+def test_returns_frame_keeps_only_one_session_returns_shared_by_every_stock_and_needs_sixty():
+    """Two stocks, one missing a day: that day AND the next are dropped (the next one would span two sessions for one stock and one for the other); 98 clean returns, and a non-positive close and no stocks are refused."""
     a = close_path([0.01] * 100)
     b = close_path([0.02] * 100).drop(a.index[50])
     frame = rv.returns_frame({"A": a, "B": b})
-    assert list(frame.columns) == ["A", "B"] and len(frame) == 99 and a.index[50] not in frame.index
-    gap = frame.loc[a.index[51]]       # the return across the missing day spans two sessions for BOTH stocks, so they stay aligned
-    assert gap["A"] == pytest.approx(1.01 ** 2 - 1) and gap["B"] == pytest.approx(1.02 ** 2 - 1)
+    assert list(frame.columns) == ["A", "B"] and len(frame) == 98 and a.index[50] not in frame.index and a.index[51] not in frame.index
+    assert (frame["A"].round(9) == 0.01).all() and (frame["B"].round(9) == 0.02).all()      # no two-session move survives
     assert rv.returns_frame({"A": close_path([0.01] * 60)}).shape == (60, 1)
     with pytest.raises(ValueError, match="only 59 common sessions"):
         rv.returns_frame({"A": close_path([0.01] * 59)})
@@ -312,7 +311,7 @@ def test_the_atr_stop_comes_from_the_bars_and_resets_when_the_entry_changes(monk
     out.selectbox(key="atr_symbol").select(first).run()
     out.button[0].click().run()
     assert not out.exception and not out.error and out.calls == ["NSE_EQ|" + nse_industry.members()[first]["isin"]]
-    assert any("ATR 14 = 2.00, so the stop is 97.00" in c.value for c in out.caption)
+    assert any("ATR 14 = 2.00 from bars to" in c.value and "so the stop is 97.00" in c.value for c in out.caption)
     assert {m.label: m.value for m in out.metric}["Quantity (lots)"] == "2,000"
     out.number_input(key="size_entry").set_value(120.0).run()
     assert any("Read the bars to set the stop" in i.value for i in out.info) and not any(m.label == "Quantity (lots)" for m in out.metric)
@@ -460,3 +459,67 @@ def test_a_scan_window_that_opens_after_the_atr_button_check_stops_the_stop_read
     out.button[0].click().run()
     assert not out.exception and not out.error and out.calls == [] and any("about to start or running" in i.value for i in out.info)
     assert "atr_stop" not in out.session_state
+
+
+def test_expected_shortfall_averages_only_the_stated_tail_fraction():
+    """200 flat sessions but one loss of 25%: both VaR cutoffs are 0, ES 95 averages the worst 10 days (25/10 = 2.5) and ES 99 the worst 2 (12.5); a tail covering 2.5 days counts the third in proportion."""
+    r = np.zeros(200)
+    r[7] = -0.25
+    out = rv.portfolio_risk(pd.DataFrame({"A": r}, index=pd.bdate_range("2026-01-01", periods=200)), {"A": 1000.0})
+    assert out["var95_pct"] == 0.0 and out["var99_pct"] == 0.0
+    assert out["es95_pct"] == pytest.approx(2.5) and out["es99_pct"] == pytest.approx(12.5)
+    q = np.zeros(250)
+    q[:3] = [-0.10, -0.06, -0.04]                  # 1% of 250 days = 2.5 days: (10 + 6 + 0.5 x 4) / 2.5 = 7.2
+    got = rv.portfolio_risk(pd.DataFrame({"A": q}, index=pd.bdate_range("2026-01-01", periods=250)), {"A": 1000.0})
+    assert got["es99_pct"] == pytest.approx(7.2)
+
+
+def test_sizing_keeps_a_unit_that_exactly_fits_the_budget():
+    """30 rupees of capital at 1% risk is 0.30; a 0.30 stop distance is one unit (binary rounding made it 0.3000000000000007 and zero units). 11 rupees at a 30% cap is 3.30: three units at 1.10."""
+    one = rv.size_trade(capital=30.0, risk_pct=1.0, max_position_pct=100.0, entry=10.0, stop=9.7)
+    assert one["qty_by_risk"] == 1 and one["qty"] == 1
+    three = rv.size_trade(capital=11.0, risk_pct=100.0, max_position_pct=30.0, entry=1.10, stop=1.0)
+    assert three["qty_by_capital"] == 3
+    over = rv.size_trade(capital=30.0, risk_pct=1.0, max_position_pct=100.0, entry=10.0, stop=9.69)
+    assert over["qty_by_risk"] == 0 and over["ok"] is False          # 0.31 a unit really does exceed the 0.30 budget
+
+
+def test_changing_the_atr_multiple_invalidates_the_held_stop_and_stale_bars_warn(monkeypatch):
+    """Stop set at 1.5 x ATR 2 = 97. Changing the multiple to 3 resets (no quantity from the old stop); setting it again gives 94. Bars a month old warn that the ATR and stop are stale and name the bar date."""
+    first = sorted(nse_industry.members())[0]
+    out = run_page(monkeypatch, loader=lambda k: stock_bars([0.0] * 60))
+    out.radio(key="size_mode").set_value("ATR from daily bars").run()
+    out.selectbox(key="atr_symbol").select(first).run()
+    out.button[0].click().run()
+    assert any("so the stop is 97.00" in c.value for c in out.caption)
+    out.number_input(key="atr_multiple").set_value(3.0).run()
+    assert any("ATR multiple changes" in i.value for i in out.info) and not any(m.label == "Quantity (lots)" for m in out.metric)
+    out.button[0].click().run()
+    assert any("so the stop is 94.00" in c.value for c in out.caption)
+    month_ago = (pd.Timestamp.now().normalize() - pd.Timedelta(days=30)).date()
+    out = run_page(monkeypatch, loader=lambda k: stock_bars([0.0] * 60, end=month_ago))
+    out.radio(key="size_mode").set_value("ATR from daily bars").run()
+    out.button[0].click().run()
+    assert any("stale" in w.value and str(month_ago) in w.value for w in out.warning)
+
+
+def test_a_stock_whose_candle_answer_is_empty_is_named_and_the_others_still_compute(monkeypatch):
+    """One stock returns no rows at all: it is listed as having no closes, no IndexError, and the other stock alone still gives metrics."""
+    a, b = two_symbols()
+    isin_b = nse_industry.members()[b]["isin"]
+    out = run_page(monkeypatch, loader=lambda k: (pd.DataFrame({"High": [], "Low": [], "Close": []}, index=pd.DatetimeIndex([])) if k.endswith(isin_b) else stock_bars()))
+    pick_two(out)
+    assert not out.exception and any(f"{b} (no closes returned)" in w.value for w in out.warning)
+    assert any(m.label == "Volatility (annual)" for m in out.metric)
+
+
+def test_trailing_missing_closes_do_not_hide_a_stale_last_real_bar(monkeypatch):
+    """Closes that are blank for the last 20 sessions: the stale check uses the last REAL close (about a month old), so the warning appears and the numbers still compute."""
+    def loader(key):
+        """Valid bars whose final 20 closes are missing."""
+        bars = stock_bars(n=200)
+        bars.loc[bars.index[-20:], "Close"] = float("nan")
+        return bars
+    out = run_page(monkeypatch, loader=loader)
+    pick_two(out)
+    assert not out.exception and any("Stale last bar" in w.value for w in out.warning) and any(m.label == "Volatility (annual)" for m in out.metric)

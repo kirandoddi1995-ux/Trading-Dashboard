@@ -89,8 +89,9 @@ with sizing:
         multiple = st.number_input("ATR multiple", min_value=0.1, value=1.5, step=0.25, key="atr_multiple")
         if st.button("Read daily bars and set the stop") and _ready(token, now):
             try:
-                found = rv.atr_stop(_bars("NSE_EQ|" + members[symbol]["isin"], today, token), float(entry), direction, float(multiple))
-                st.session_state["atr_stop"] = (symbol, float(entry), direction, found["atr"], found["stop"])
+                bars = _bars("NSE_EQ|" + members[symbol]["isin"], today, token)
+                found = rv.atr_stop(bars, float(entry), direction, float(multiple))
+                st.session_state["atr_stop"] = (symbol, float(entry), direction, float(multiple), found["atr"], found["stop"], pd.Timestamp(bars.index[-1]).date().isoformat())
             except guard.ScanWindowOpen:
                 st.info("The live scan is about to start or running, so the read was stopped. Try again after it ends.")
             except PermissionError:
@@ -100,11 +101,13 @@ with sizing:
             except Exception as exc:
                 st.error(f"Daily bars could not be read for {symbol} ({type(exc).__name__}).")
         held = st.session_state.get("atr_stop")
-        if held and held[:3] == (symbol, float(entry), direction):
-            stop = held[4]
-            st.caption(f"ATR 14 = {held[3]:.2f}, so the stop is {stop:.2f}.")
+        if held and held[:4] == (symbol, float(entry), direction, float(multiple)):
+            stop = held[5]
+            st.caption(f"ATR 14 = {held[4]:.2f} from bars to {held[6]}, so the stop is {stop:.2f}.")
+            if (dt.date.fromisoformat(today) - dt.date.fromisoformat(held[6])).days > STALE_DAYS:
+                st.warning(f"The last bar is from {held[6]}: the stock may be suspended, so this ATR and stop are stale.")
         else:
-            st.info("Read the bars to set the stop (it resets when the stock, entry or direction changes).")
+            st.info("Read the bars to set the stop (it resets when the stock, entry, direction or ATR multiple changes).")
     if stop is not None:
         try:
             r = rv.size_trade(capital, risk_pct, cap_pct, float(entry), float(stop), float(reward), direction, float(cost), float(gap), int(lot))
@@ -151,7 +154,11 @@ with portfolio:
         closes, failed, denied, stopped = {}, [], False, False
         for s in picks:
             try:
-                closes[s] = _bars("NSE_EQ|" + members[s]["isin"], today, token)["Close"]     # the scan guard runs inside, before every attempt
+                series = pd.to_numeric(_bars("NSE_EQ|" + members[s]["isin"], today, token)["Close"], errors="coerce").dropna()     # the scan guard runs inside, before every attempt
+                if series.empty:
+                    failed.append(f"{s} (no closes returned)")
+                else:
+                    closes[s] = series
             except guard.ScanWindowOpen:
                 stopped = True
                 break
@@ -167,7 +174,7 @@ with portfolio:
         else:
             if failed:
                 st.warning("Left out because their closes could not be read: " + ", ".join(failed) + ".")
-            old = [s for s, c in closes.items() if (dt.date.fromisoformat(today) - pd.Timestamp(c.dropna().index[-1]).date()).days > STALE_DAYS] if closes else []
+            old = [s for s, c in closes.items() if (dt.date.fromisoformat(today) - pd.Timestamp(c.index[-1]).date()).days > STALE_DAYS] if closes else []
             if old:
                 st.warning("Stale last bar (may be suspended): " + ", ".join(old) + ".")
             try:
