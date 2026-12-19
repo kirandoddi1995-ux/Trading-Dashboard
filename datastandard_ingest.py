@@ -9,6 +9,7 @@ Rules that keep this source from corrupting the Moneycontrol rows already stored
     length is dropped whole, balance sheet included, so an interim balance sheet is never stored as an annual one;
   * `available_at` = period end + 90 days. The compact result carries no filing date, and 90 days is a conservative bound on the 60-day results deadline: never earlier than the real
     filing, so a back-test cannot look ahead (the exact filing date can be added later);
+  * EPS (basic, rupees per share, as filed, unrounded) goes into the `ratios` statement undivided, only beside profit-and-loss lines: the page implies shares = net profit / EPS, so without it P/E, P/B, EV and the yields stay blank;
   * `source` carries the filing's document id, so every stored figure traces back to its filing;
   * missing or non-finite numbers are dropped, never zero-filled (a filed zero, such as no borrowings, is kept; only a zero owners' profit beside a non-zero profit for the period is treated as unfilled).
 The provider's figures are licensed: they live in the database, never in the repo (tests use invented numbers).
@@ -39,7 +40,9 @@ NET_PROFIT = ("Profit or loss attributable to owners of parent", "Profit loss fo
 BORROWINGS = ("Borrowings current", "Borrowings noncurrent")
 CAPEX = "Purchase of property plant and equipment classified as investing activities"
 DIVIDENDS = "Dividends paid classified as financing activities"
-LINE_NAMES = tuple(dict.fromkeys([n for m in DIRECT.values() for n in m] + list(NET_PROFIT) + list(BORROWINGS) + [CAPEX, DIVIDENDS]))
+EPS = "Basic earnings loss per share from continuing and discontinued operations"   # rupees per share, as filed (not crore)
+LINE_NAMES = tuple(dict.fromkeys([n for m in DIRECT.values() for n in m] + list(NET_PROFIT) + list(BORROWINGS) + [CAPEX, DIVIDENDS, EPS]))
+STATEMENTS = ("profit-loss", "balance-sheet", "cash-flow", "ratios")
 META = ("company", "fiscal_year", "period_start", "period_end", "basis", "document_id")
 
 
@@ -66,8 +69,8 @@ def is_year(start: Any, end: date, quarter: Any = None) -> bool:
 
 def lines_by_statement(get: Mapping[str, Any]) -> dict[str, dict[str, float]]:
     """Ratio inputs per statement from one period's figures (`get` maps a DataStandard line name to rupees). Only full-year periods reach it (`rows_from_screen` drops the rest).
-    Derived: ebit and ebitda from operating profit; total_debt = current + non-current borrowings; total_liabilities = assets - equity; dividends negative, capex positive."""
-    out: dict[str, dict[str, float]] = {"profit-loss": {}, "balance-sheet": {}, "cash-flow": {}}
+    eps is stored as filed, in rupees, in the `ratios` statement. Derived: ebit and ebitda from operating profit; total_debt = current + non-current borrowings; total_liabilities = assets - equity; dividends negative, capex positive."""
+    out: dict[str, dict[str, float]] = {k: {} for k in STATEMENTS}
     for statement, mapping in DIRECT.items():
         out[statement] = {name: v for key, name in mapping.items() if (v := crore(get.get(key))) is not None}
     pl, bs, cf = out["profit-loss"], out["balance-sheet"], out["cash-flow"]
@@ -93,12 +96,17 @@ def lines_by_statement(get: Mapping[str, Any]) -> dict[str, dict[str, float]]:
         cf["capex"] = abs(v)
     if (v := crore(get.get(DIVIDENDS))) is not None:
         cf["dividends_paid"] = -abs(v) if v else 0.0   # no negative zero in the stored JSON
+    eps = get.get(EPS)
+    if isinstance(eps, (int, float)) and not isinstance(eps, bool) and math.isfinite(eps):
+        out["ratios"]["eps"] = float(eps) + 0.0   # the page implies shares = net profit / eps (same sign), so the price ratios need it; unrounded as filed; + 0.0 drops a negative zero
     return out
 
 
-def rows_from_screen(results: Mapping[str, Any], *, observed_at: datetime) -> list[dict[str, Any]]:
+def rows_from_screen(results: Mapping[str, Any], *, observed_at: datetime, eps_only: bool = False) -> list[dict[str, Any]]:
     """Filing rows from the `results` table of a compact `screen_companies` answer ({"columns": [{"name": ...}], "rows": [[...]]}), one per symbol, period and statement.
-    A missing column, bad symbol, unknown basis or bad date raises ValueError, as does one period filed twice with different figures; periods with no usable line are dropped."""
+    A missing column, bad symbol, unknown basis or bad date raises ValueError, as does one period filed twice with different figures; periods with no usable line are dropped.
+    A period without profit-and-loss lines is dropped whole (EPS alone must never create a newest "year" with no income figures). `eps_only=True` is the backfill for companies stored before EPS was
+    read: it keeps only the `ratios` rows, to be inserted for periods already stored (`compact_sql(..., only_existing=True)`)."""
     names = [c["name"] for c in results.get("columns") or []]
     missing = [m for m in META if m not in names]
     if missing:
@@ -120,8 +128,11 @@ def rows_from_screen(results: Mapping[str, Any], *, observed_at: datetime) -> li
         get = {n: raw[at[n]] for n in LINE_NAMES if n in at}
         available = datetime.combine(end + timedelta(days=LAG_DAYS), time(0), tzinfo=timezone.utc)
         source = f"{SOURCE}#doc={raw[at['document_id']]}"
-        for statement, lines in lines_by_statement(get).items():
-            if not lines:
+        by_statement = lines_by_statement(get)
+        if not eps_only and not by_statement["profit-loss"]:
+            continue   # a balance sheet with no income figures is an interim or odd period (seen: a half-year filing at a new year end): as the newest "year" it would blank every income ratio
+        for statement, lines in by_statement.items():
+            if not lines or (eps_only and statement != "ratios"):
                 continue
             row = fi.filing_row(symbol, end, basis, statement, lines, observed_at=observed_at, available_at=available, source=source)
             key = (symbol, end, basis, statement)
@@ -152,19 +163,22 @@ def insert_sql(rows: Iterable[Mapping[str, Any]]) -> str:
             + ",".join(values) + " ON CONFLICT(filing_id) DO NOTHING")
 
 
-def compact_sql(rows: Iterable[Mapping[str, Any]]) -> str:
+def compact_sql(rows: Iterable[Mapping[str, Any]], *, only_existing: bool = False) -> str:
     """The same insert as `insert_sql` in a short form for a SQL console: one tuple per symbol and period (the statements' stored lines side by side, empty text for a missing statement),
     with the key, source, availability and observation time rebuilt in SQL exactly as `fundamental_ingest.filing_row` and `rows_from_screen` build them (key = sha256 of
-    source|symbol|period end|annual|basis|statement|lines; available_at = period end + 90 days; observed_at = now). Insert-only; empty string when there is nothing to insert."""
+    source|symbol|period end|annual|basis|statement|lines; available_at = period end + 90 days; observed_at = now). Insert-only; empty string when there is nothing to insert.
+    `only_existing` (the EPS backfill) inserts a row only for a period whose profit-loss row is already stored, so EPS can never add a period of its own."""
     periods: dict[tuple, dict[str, str]] = {}
     for r in rows:
         periods.setdefault((r["symbol"], r["period_end"].isoformat(), r["basis"], r["source"].removeprefix(f"{SOURCE}#doc=")), {})[r["statement"]] = r["lines"]
     if not periods:
         return ""
-    tuples = ",".join(f"({_lit(sym)},{_lit(end)},{_lit(basis[0])},{_lit(doc)},{_lit(s.get('profit-loss', ''))},{_lit(s.get('balance-sheet', ''))},{_lit(s.get('cash-flow', ''))})"
+    tuples = ",".join(f"({_lit(sym)},{_lit(end)},{_lit(basis[0])},{_lit(doc)},{_lit(s.get('profit-loss', ''))},{_lit(s.get('balance-sheet', ''))},{_lit(s.get('cash-flow', ''))},{_lit(s.get('ratios', ''))})"
                       for (sym, end, basis, doc), s in periods.items())
     return (f"INSERT INTO {fi.SCHEMA}.fundamental_filings(filing_id,symbol,period_end,period_type,basis,statement,source,available_at,observed_at,lines) "
             f"SELECT encode(sha256(convert_to(src||'|'||sym||'|'||e||'|annual|'||bs||'|'||st||'|'||body,'UTF8')),'hex'),sym,e::date,'annual',bs,st,src,"
             f"((e::date+{LAG_DAYS})::timestamp AT TIME ZONE 'UTC'),now(),body::jsonb "
-            f"FROM (SELECT sym,e,CASE b WHEN 'c' THEN 'consolidated' ELSE 'standalone' END bs,'{SOURCE}#doc='||doc src,pl,bsh,cf FROM (VALUES {tuples}) v(sym,e,b,doc,pl,bsh,cf)) p "
-            f"CROSS JOIN LATERAL (VALUES ('profit-loss',pl),('balance-sheet',bsh),('cash-flow',cf)) s(st,body) WHERE body<>'' ON CONFLICT(filing_id) DO NOTHING")
+            f"FROM (SELECT sym,e,CASE b WHEN 'c' THEN 'consolidated' ELSE 'standalone' END bs,'{SOURCE}#doc='||doc src,pl,bsh,cf,rt FROM (VALUES {tuples}) v(sym,e,b,doc,pl,bsh,cf,rt)) p "
+            f"CROSS JOIN LATERAL (VALUES ('profit-loss',pl),('balance-sheet',bsh),('cash-flow',cf),('ratios',rt)) s(st,body) WHERE body<>''"
+            + (" AND EXISTS (SELECT 1 FROM " + fi.SCHEMA + ".fundamental_filings f WHERE f.symbol=p.sym AND f.period_end=p.e::date AND f.basis=p.bs AND f.statement='profit-loss')" if only_existing else "")
+            + " ON CONFLICT(filing_id) DO NOTHING")
