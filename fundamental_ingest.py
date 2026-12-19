@@ -53,7 +53,7 @@ def _value(items: Mapping[str, Sequence], key: str, i: int) -> float | None:
 
 
 def canonical_lines(statement: str, items: Mapping[str, Sequence], i: int) -> dict[str, float]:
-    """Ratio inputs for period index `i` of one statement. Derived lines: ebit = pbt + finance costs; ebitda = ebit + depreciation; total_debt = long + short term borrowings
+    """Ratio inputs for period index `i` of one statement. Derived lines: ebit = pbt + finance costs - other income; ebitda = ebit + depreciation; total_debt = long + short term borrowings
     (the current portion of long-term debt sits in other current liabilities and is not separable); total_liabilities = total assets - shareholders' funds (minority interest counts
     as a liability); gross_profit = revenue - materials, purchases, direct expenses and inventory change, only when materials or purchases are non-zero (services companies have none, so no gross profit rather than a meaningless one); dividends are stored negative.
     Capex is not in this provider's cash flow, so it is never stored (FCF stays undefined rather than guessed)."""
@@ -65,7 +65,7 @@ def canonical_lines(statement: str, items: Mapping[str, Sequence], i: int) -> di
         if profit is not None:
             out["net_profit"] = profit
         if "pbt" in out and "interest_expense" in out:
-            out["ebit"] = out["pbt"] + out["interest_expense"]
+            out["ebit"] = out["pbt"] + out["interest_expense"] - out.get("other_income", 0.0)   # operating: other income never lifts EBIT/EBITDA (same rule as the NSE parser)
             if "depreciation" in out:
                 out["ebitda"] = out["ebit"] + out["depreciation"]
         dividend = _value(items, "EquityShareDividend", i)
@@ -152,6 +152,16 @@ def insert_rows(repo: Any, sql: str, rows: Iterable[Mapping[str, Any]]) -> int:
     return new
 
 
+def _operating(lines: dict[str, float]) -> dict[str, float]:
+    """Copy of `lines` with ebit and ebitda recomputed without other income (older stored Moneycontrol rows included it); unchanged when pbt or finance costs are missing, idempotent for rows already derived this way."""
+    if "pbt" not in lines or "interest_expense" not in lines:
+        return lines
+    out = dict(lines, ebit=lines["pbt"] + lines["interest_expense"] - lines.get("other_income", 0.0))
+    if "depreciation" in lines:
+        out["ebitda"] = out["ebit"] + lines["depreciation"]
+    return out
+
+
 def ratio_inputs(rows: Iterable[Mapping[str, Any]], basis: str = "consolidated", as_of: datetime | None = None) -> list[dict[str, float]]:
     """`[cur, prev, prev2, ...]` line dicts (newest fiscal year first) merged across statements, from one symbol's annual rows of one basis.
     Rows not yet public at `as_of` are ignored; where the same period and statement appear twice the row with the latest `available_at` wins.
@@ -172,5 +182,5 @@ def ratio_inputs(rows: Iterable[Mapping[str, Any]], basis: str = "consolidated",
         if not 350 <= (keep[-1] - e).days <= 380:
             break
         keep.append(e)
-    return [merged[e] for e in keep]
+    return [_operating(merged[e]) for e in keep]
 
