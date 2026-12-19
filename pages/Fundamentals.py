@@ -57,28 +57,44 @@ class ScanWindowOpen(Exception):
     """The live collector's scan window opened while prices were being read (nothing is cached for that read)."""
 
 
+ATTEMPTS = 2
+
+
+def _blocked(now: dt.datetime) -> bool:
+    """True from fv.SCAN_LEAD_MINUTES before a live-scan window until it ends (the collector shares this Upstox quota)."""
+    return setups.in_scan_window(now) or setups.in_scan_window(now + dt.timedelta(minutes=fv.SCAN_LEAD_MINUTES))
+
+
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
 def _closes(symbols: tuple, today_iso: str, _token_value: str) -> dict:
-    """Last closes from Upstox for `symbols` (NIFTY 500 members only), kept for six hours: {"prices", "missing", "failed"}."""
+    """Last closes from Upstox for `symbols` (NIFTY 500 members only), kept for six hours: {"prices", "missing", "failed"}.
+    The scan guard runs before every attempt, retries included."""
+    import time
     import momentum_paper as paper
     today = dt.date.fromisoformat(today_iso)
-    load = paper.upstox_loader(_token_value, today=today, days=30)
+    load = paper.upstox_loader(_token_value, today=today, days=30, attempts=1)
     members = nse_industry.members()
     prices, missing, failed = {}, [], []
     for symbol in symbols:
         if symbol not in members:
             missing.append(symbol)
             continue
-        if setups.in_scan_window(dt.datetime.now(IST)):     # re-checked before every request: a read that started earlier must not run into the live scan
-            raise ScanWindowOpen()
-        try:
-            hit = fv.last_close(load("NSE_EQ|" + members[symbol]["isin"]), today)
-        except PermissionError:
-            raise
-        except Exception as exc:
-            failed.append(f"{symbol} ({type(exc).__name__})")
-            continue
-        if hit is None:
+        hit, error = None, None
+        for attempt in range(ATTEMPTS):
+            if _blocked(dt.datetime.now(IST)):     # re-checked before every request: a read that started earlier must not run into the live scan
+                raise ScanWindowOpen()
+            try:
+                hit, error = fv.last_close(load("NSE_EQ|" + members[symbol]["isin"]), today), None
+                break
+            except PermissionError:
+                raise
+            except Exception as exc:
+                error = type(exc).__name__
+                if attempt + 1 < ATTEMPTS:
+                    time.sleep(1.0)
+        if error:
+            failed.append(f"{symbol} ({error})")
+        elif hit is None:
             failed.append(f"{symbol} (no recent close)")
         else:
             prices[symbol] = {"price": hit[0], "date": hit[1].isoformat()}
@@ -110,13 +126,14 @@ basis = st.radio("Statements", ["consolidated", "standalone"], horizontal=True)
 members = nse_industry.members()
 symbols = sorted({str(r["symbol"]) for r in rows})
 token, today = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"), dt.datetime.now(IST).date().isoformat()
-window = setups.in_scan_window(dt.datetime.now(IST))
+window = _blocked(dt.datetime.now(IST))
+batch = symbols[:fv.PRICE_READ_MAX]
 if token and window:
-    st.info("The live scan is running (10:07 / 14:37 IST) and shares the Upstox quota: prices cannot be read until it ends.")
-elif token and st.button(f"Read last closes from Upstox for {len(symbols)} stocks (one request each; cached 6 hours) to fill the valuation columns"):
+    st.info("The live scan (10:07 / 14:37 IST) shares the Upstox quota, so prices are not read from 15 minutes before it starts until it ends.")
+elif token and st.button(f"Read last closes from Upstox for {len(batch)} stocks (one request each; cached 6 hours) to fill the valuation columns"):
     with st.spinner("Reading daily prices..."):
         try:
-            st.session_state["closes"] = (today, _closes(tuple(symbols), today, token))
+            st.session_state["closes"] = (today, _closes(tuple(batch), today, token))
         except PermissionError:
             st.session_state.pop("closes", None)
             st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
@@ -124,6 +141,8 @@ elif token and st.button(f"Read last closes from Upstox for {len(symbols)} stock
             st.info("The live scan started while prices were being read, so the read was stopped and nothing was kept. Try again after it ends.")
 kept = st.session_state.get("closes")
 closes = kept[1] if token and kept and kept[0] == today else {"prices": {}, "missing": [], "failed": []}
+if len(symbols) > len(batch):
+    st.caption(f"Prices are read for the first {len(batch)} of {len(symbols)} stored stocks (alphabetical) per click, to protect the shared Upstox quota; the rest stay blank.")
 if not token:
     st.caption("No Upstox token on this server: valuation columns (P/E, P/B, EV/EBITDA, yields) stay blank.")
 for label, names in (("No NIFTY 500 instrument key for", closes["missing"]), ("No usable price for", closes["failed"])):

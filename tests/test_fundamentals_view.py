@@ -397,7 +397,7 @@ def test_a_token_and_a_price_click_fill_the_valuation_columns(monkeypatch):
     industry, names = one_industry(5)
     rows = [r for s in names for r in rows_for(s)]
 
-    def loader(token, today, days):
+    def loader(token, today, days, attempts=2):
         """A loader that checks the token and serves a rising two-day series."""
         assert token == "TOK"
         return lambda key: pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today]))
@@ -416,7 +416,7 @@ def test_a_rejected_token_clears_prices_and_says_so(monkeypatch):
     industry, names = one_industry(5)
     rows = [r for s in names for r in rows_for(s)]
 
-    def loader(token, today, days):
+    def loader(token, today, days, attempts=2):
         """A loader whose every request is refused."""
         def load(key):
             """Refuse."""
@@ -566,7 +566,7 @@ def test_stored_closes_are_ignored_once_the_token_is_gone(monkeypatch):
     import momentum_paper
     industry, names = one_industry(5)
     rows = [r for s in names for r in rows_for(s)]
-    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days: (lambda key: pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today]))))
+    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today]))))
     out = run_page(monkeypatch, rows=rows, token="TOK")
     out.button[0].click().run()
     out.selectbox[0].select("Valuation (needs a price)").run()
@@ -583,11 +583,62 @@ def test_prices_are_not_read_during_the_live_scan_window_and_a_window_that_opens
     industry, names = one_industry(5)
     rows = [r for s in names for r in rows_for(s)]
     served = []
-    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days: (lambda key: (served.append(key), pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today])))[1]))
+    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: (served.append(key), pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today])))[1]))
     out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: True)
-    assert any("live scan is running" in i.value for i in out.info) and not out.button and served == []
-    answers = itertools.chain([False, False], itertools.repeat(True))
+    assert any("shares the Upstox quota" in i.value for i in out.info) and not out.button and served == []
+    answers = itertools.chain([False] * 4, itertools.repeat(True))   # every check asks twice (now, and now + the lead)
     out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: next(answers))
     out.button[0].click().run()
     assert not out.exception and any("scan started while prices were being read" in i.value for i in out.info) and served == []
     assert "closes" not in out.session_state and not any("Prices as of" in c.value for c in out.caption)
+
+
+def test_a_failed_request_is_retried_only_while_the_scan_window_stays_closed_and_the_loader_never_retries_itself(monkeypatch):
+    """The loader is built with one attempt; the page retries once, and the window is checked before the retry: it closes at the retry, so the read stops and keeps nothing."""
+    import momentum_paper
+    industry, names = one_industry(5)
+    rows = [r for s in names for r in rows_for(s)]
+    built, calls = [], []
+
+    def loader(token, today, days, attempts=2):
+        """Record the attempts the page asked for; every request fails."""
+        built.append(attempts)
+        return lambda key: (calls.append(key), (_ for _ in ()).throw(RuntimeError("boom")))[1]
+    monkeypatch.setattr(momentum_paper, "upstox_loader", loader)
+    import time
+    pauses, real_sleep = [], time.sleep
+    monkeypatch.setattr("time.sleep", lambda secs: pauses.append(secs) if secs == 1.0 else real_sleep(secs))   # only the page's one-second retry pause is skipped
+    out = run_page(monkeypatch, rows=rows, token="TOK")
+    out.button[0].click().run()
+    assert built == [1] and len(calls) == 2 * len(names)            # one retry each, none inside the loader
+    assert pauses == [1.0] * len(names)                             # a pause between the two tries only, not after the last
+    import itertools
+    calls.clear()
+    answers = itertools.chain([False] * 6, itertools.repeat(True))   # open, page check x2 twice, first request x2, then the retry's check is True
+    out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: next(answers))
+    out.button[0].click().run()
+    assert len(calls) == 1 and any("scan started while prices were being read" in i.value for i in out.info)
+
+
+def test_prices_wait_until_the_lead_before_the_scan_window_and_one_click_reads_at_most_the_cap(monkeypatch):
+    """The window check is asked for now and for now plus the lead (so a window opening within 15 minutes blocks reads); more stored stocks than PRICE_READ_MAX read only the cap and a caption says so."""
+    import datetime as dt
+    import momentum_paper
+    industry, names = one_industry(5)
+    rows = [r for s in names for r in rows_for(s)]
+    served = []
+    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: (served.append(key), pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today])))[1]))
+    seen = []
+    out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: (seen.append(now), False)[1])
+    assert seen[1] - seen[0] == dt.timedelta(minutes=15)
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    ref = dt.datetime.now(ist)
+    out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: now >= ref + dt.timedelta(minutes=30))
+    assert out.button, "a window more than the lead away leaves reads open"
+    out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: now >= ref + dt.timedelta(minutes=10))
+    assert not out.button and any("15 minutes before" in i.value for i in out.info), "a window opening inside the lead blocks the read"
+    monkeypatch.setattr("fundamentals_view.PRICE_READ_MAX", 3)
+    out = run_page(monkeypatch, rows=rows, token="TOK")
+    assert any("first 3 of 5 stored stocks" in c.value for c in out.caption) and "for 3 stocks" in out.button[0].label
+    out.button[0].click().run()
+    assert len(served) == 3

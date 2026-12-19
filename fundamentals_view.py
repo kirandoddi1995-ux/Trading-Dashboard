@@ -28,6 +28,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
 }
 QUALITY = ("roce", "roe", "net_margin", "interest_coverage", "cash_conversion_cfo_to_profit", "debt_to_equity", "piotroski_f")
 TREND_LINES = ("revenue", "ebitda", "net_profit", "cfo", "total_debt", "equity")
+PRICE_READ_MAX = 60       # stocks priced per click: with one retry that is at most 120 requests, so a read cannot drain the collector's shared Upstox quota
+SCAN_LEAD_MINUTES = 15   # no price read starts, or continues, within this long before a live-scan window opens
 # Textbook rules of thumb, shown as context only; a flag is never a signal.
 FLAG_RULES: tuple[tuple[str, str, float, str], ...] = (
     ("interest_coverage", "<", 1.5, "interest cover below 1.5x"),
