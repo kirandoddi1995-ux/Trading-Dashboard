@@ -74,8 +74,12 @@ def lines_by_statement(get: Mapping[str, Any], full_year: bool) -> dict[str, dic
         out[statement] = {name: v for key, name in mapping.items() if (v := crore(get.get(key))) is not None}
     pl, bs, cf = out["profit-loss"], out["balance-sheet"], out["cash-flow"]
     profits = [v for key in NET_PROFIT if (v := crore(get.get(key))) is not None]
-    if full_year and profits:   # a filed zero owners' share beside a non-zero profit is an unfilled tag, not a real zero (seen in a real filing), so the first non-zero wins
-        pl["net_profit"] = next((v for v in profits if v), profits[0])
+    if full_year and profits:
+        # Owners' share is preferred, but a filed 0 or a tiny figure (seen: 0 beside 588, 29 beside 1,425) beside the profit for the period is an unfilled or mis-scaled tag, not a real share:
+        # accept it only when it has the sign of, and at least a tenth of, the profit for the period.
+        owners, period = profits if len(profits) == 2 else (None, profits[0])
+        ok = owners is not None and owners * period > 0 and abs(owners) >= 0.1 * abs(period)
+        pl["net_profit"] = owners if ok else period
     if "pbt" in pl and "other_income" not in pl:
         del pl["pbt"]
     if "pbt" in pl and "interest_expense" in pl:

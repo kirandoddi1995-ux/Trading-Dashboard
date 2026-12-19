@@ -71,6 +71,15 @@ def test_a_filed_zero_owners_profit_beside_a_real_profit_is_not_used():
     assert both[(date(2025, 3, 31), "profit-loss")]["net_profit"] == 0.0
 
 
+def test_a_tiny_or_wrong_sign_owners_profit_is_not_used_but_a_real_minority_share_is():
+    """Owners' share under a tenth of the profit for the period, or of the opposite sign, is a mis-scaled tag (a real filing had 29 beside 1,425); 70 beside 95 is a real minority split."""
+    for owners, want in ((7 * CR, 95.0), (-60 * CR, 95.0), (70 * CR, 70.0), (9.5 * CR, 9.5)):
+        got = _by(di.rows_from_screen(_screen(_row(**{"Profit or loss attributable to owners of parent": owners})), observed_at=T0))
+        assert got[(date(2025, 3, 31), "profit-loss")]["net_profit"] == want
+    loss = _by(di.rows_from_screen(_screen(_row(**{"Profit or loss attributable to owners of parent": -40 * CR, "Profit loss for period": -50 * CR})), observed_at=T0))
+    assert loss[(date(2025, 3, 31), "profit-loss")]["net_profit"] == -40.0
+
+
 def test_only_full_years_keep_flow_lines():
     """A short-start, unreadable-start or quarterly period keeps its balance sheet but no profit or cash flow line; a missing start with an empty quarter is a full year."""
     for over in ({"period_start": "2024-10-01"}, {"period_start": "garbage"}, {"quarter": "Q4"}):
