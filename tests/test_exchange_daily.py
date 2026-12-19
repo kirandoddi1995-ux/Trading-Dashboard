@@ -1,0 +1,351 @@
+"""exchange_daily: strict parsers for NSE's free daily files, change detection and the run loop (fake NSE, fake database, invented numbers)."""
+import json
+from datetime import date, datetime, timezone
+
+import pytest
+
+import derivative_restrictions as dr
+import exchange_daily as ed
+
+DAY = date(2026, 12, 18)
+NOW = datetime(2026, 12, 18, 14, 0, tzinfo=timezone.utc)
+HEAD = "SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, CLOSE_PRICE, AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER\n"
+
+
+def line(symbol, *, series="EQ", day="18-Dec-2026", traded="1000", deliv="400", pct="40.00"):
+    """One bhavcopy line with invented prices."""
+    return f"{symbol}, {series}, {day}, 10, 10, 11, 9, 10, 10, 10, {traded}, 1.0, 5, {deliv}, {pct}\n"
+
+
+def raw(*lines, head=HEAD):
+    """A file as bytes."""
+    return (head + "".join(lines)).encode()
+
+
+UNIVERSE = [f"S{i}" for i in range(10)]
+
+
+def test_delivery_parses_universe_eq_rows_and_skips_dashes_other_series_and_outsiders():
+    """Only EQ rows of universe stocks with a reported delivery are kept; a dash is 'not reported', never zero."""
+    data = raw(*(line(s, deliv=str(100 + i), pct=f"{10 + i}.50") for i, s in enumerate(UNIVERSE)), line("OUT"), line("BEX", series="BE", deliv="-", pct="-"),
+               line("S0", series="BE"), line("S1X", deliv="-", pct="-"))
+    rows = ed.parse_delivery(data, DAY, UNIVERSE, observed_at=NOW)
+    assert [r["symbol"] for r in rows] == UNIVERSE and rows[3]["value"] == 13.5 and rows[3]["qty"] == 103.0
+    assert {r["kind"] for r in rows} == {"delivery"} and rows[0]["trade_date"] == DAY and rows[0]["key"] == "" and rows[0]["source"] == ed.SOURCE_DELIVERY
+
+
+def test_delivery_without_a_universe_keeps_every_eq_row():
+    """No universe: all reported EQ rows (used for a dry look at a file)."""
+    assert [r["symbol"] for r in ed.parse_delivery(raw(line("A"), line("B"), line("C", series="GS")), DAY, None, observed_at=NOW)] == ["A", "B"]
+
+
+@pytest.mark.parametrize("bad, why", [
+    (raw(line("S0", day="17-Dec-2026"), *(line(s) for s in UNIVERSE[1:])), "dated"),
+    (raw(line("S0", traded="100", deliv="101", pct="40"), *(line(s) for s in UNIVERSE[1:])), "above traded"),
+    (raw(line("S0", pct="100.5"), *(line(s) for s in UNIVERSE[1:])), "above 100%"),
+    (raw(line("S0", pct="-1"), *(line(s) for s in UNIVERSE[1:])), "impossible"),
+    (raw(line("S0", pct="abc"), *(line(s) for s in UNIVERSE[1:])), "unreadable figure"),
+    (raw(line("S0", day="18/12/2026"), *(line(s) for s in UNIVERSE[1:])), "unreadable date"),
+    (raw(line("S0"), line("S0"), *(line(s) for s in UNIVERSE[1:])), "twice"),
+    (raw(*(line(s) for s in UNIVERSE[:7])), "covers 7 of 10"),
+    (raw(), "covers 0 of 10"),
+    (raw(line("S0"), head=HEAD.replace("DELIV_PER", "DELIV_PCT")), "header changed"),
+    (b"", "empty file"),
+    (b"\xff\xfe\x00", "not UTF-8")])
+def test_delivery_refuses_a_file_that_cannot_be_right(bad, why):
+    """Wrong day, impossible figures, duplicates, a partial file, a changed header or an empty file stop the run instead of storing a guess."""
+    with pytest.raises(ed.FactError, match=why):
+        ed.parse_delivery(bad, DAY, UNIVERSE, observed_at=NOW)
+
+
+def test_delivery_row_dates_are_case_insensitive():
+    """NSE prints months as 'Dec' in this file; 'DEC' is read the same."""
+    rows = ed.parse_delivery(raw(*(line(s, day="18-DEC-2026") for s in UNIVERSE)), DAY, UNIVERSE, observed_at=NOW)
+    assert len(rows) == 10
+
+
+def ban_file(day, *symbols):
+    """A ban file with the header the existing parser accepts."""
+    return ("Securities in Ban For Trade Date\n" if False else "SYMBOL\n" + "".join(s + "\n" for s in symbols)).encode()
+
+
+def test_ban_rows_include_a_file_row_so_an_empty_day_is_still_recorded():
+    """Banned symbols become fo_ban rows; the sentinel fo_ban_file row (symbol '*') carries their count and the file's hash."""
+    rows = ed.ban_rows(ban_file(DAY, "IDEA", "RBLBANK"), DAY, observed_at=NOW)
+    assert [(r["kind"], r["symbol"]) for r in rows] == [("fo_ban_file", "*"), ("fo_ban", "IDEA"), ("fo_ban", "RBLBANK")]
+    assert rows[0]["value"] == 2.0 and len(json.loads(rows[0]["detail"])["sha256"]) == 64
+    empty = ed.ban_rows(ban_file(DAY), DAY, observed_at=NOW)
+    assert [(r["kind"], r["value"]) for r in empty] == [("fo_ban_file", 0.0)]
+
+
+@pytest.mark.parametrize("bad", [b"", b"NOTSYMBOL\nIDEA\n", b"SYMBOL\nid ea\n", b"SYMBOL\nIDEA\nIDEA\n"])
+def test_ban_rows_refuse_a_bad_file(bad):
+    """An empty file, a changed header, a malformed member or a duplicate is a FactError."""
+    with pytest.raises(ed.FactError, match="ban file"):
+        ed.ban_rows(bad, DAY, observed_at=NOW)
+
+
+DEAL_HEAD = "Date,Symbol,Security Name,Client Name,Buy/Sell,Quantity Traded,Trade Price / Wght. Avg. Price,Remarks\n"
+
+
+def test_deals_parse_with_stable_keys_and_normalised_client_names():
+    """Each deal carries a content-hash key, so the same deal read twice is one row; client spacing and case do not change the key."""
+    a = ("18-DEC-2026,ABC,Abc Ltd,Fund  One,BUY,\"1,00,000\",250.50,-\n18-DEC-2026,ABC,Abc Ltd,Fund Two,SELL,5000,251.00,-\n"
+         "18-DEC-2026,XYZ&CO,Xyz,Fund One,buy,10,99.9,-\n")
+    rows = ed.parse_deals((DEAL_HEAD + a).encode(), "bulk_deal", observed_at=NOW)
+    assert [r["symbol"] for r in rows] == ["ABC", "ABC", "XYZ&CO"] and rows[0]["qty"] == 100000.0 and rows[0]["value"] == 250.5
+    assert json.loads(rows[0]["detail"]) == {"client": "FUND ONE", "side": "BUY", "name": "Abc Ltd"} and rows[0]["trade_date"] == DAY
+    again = ed.parse_deals((DEAL_HEAD + a.replace("Fund  One", "FUND ONE")).encode(), "bulk_deal", observed_at=NOW)
+    assert [r["key"] for r in again] == [r["key"] for r in rows] and len({r["key"] for r in rows}) == 3
+    assert {r["source"] for r in rows} == {ed.SOURCE_BULK} and ed.parse_deals((DEAL_HEAD + a).encode(), "block_deal", observed_at=NOW)[0]["source"] == ed.SOURCE_BLOCK
+
+
+def test_deals_header_only_or_a_no_records_line_is_no_deals():
+    """No deals today is a normal day, not an error."""
+    assert ed.parse_deals(DEAL_HEAD.encode(), "bulk_deal", observed_at=NOW) == []
+    assert ed.parse_deals((DEAL_HEAD + "No Records,,,,,,,\n").encode(), "block_deal", observed_at=NOW) == []
+
+
+@pytest.mark.parametrize("body, why", [
+    ("18-DEC-2026,ABC,A,C,HOLD,10,5,-\n", "side"), ("18-DEC-2026,ABC,A,C,BUY,0,5,-\n", "without quantity"),
+    ("18-DEC-2026,ABC,A,C,BUY,10,0,-\n", "without quantity"), ("18-DEC-2026,ABC,A,C,BUY,-5,5,-\n", "impossible"),
+    ("18-DEC-2026,ABC,A,C,BUY,ten,5,-\n", "unreadable figure"), ("2026-12-18,ABC,A,C,BUY,10,5,-\n", "unreadable date")])
+def test_deals_refuse_impossible_rows(body, why):
+    """An unknown side, a zero or negative or unreadable figure, or an unreadable date raises."""
+    with pytest.raises(ed.FactError, match=why):
+        ed.parse_deals((DEAL_HEAD + body).encode(), "bulk_deal", observed_at=NOW)
+
+
+def test_deals_refuse_a_changed_header_and_an_unknown_kind():
+    """A renamed column and a kind that is not a deal both raise."""
+    with pytest.raises(ed.FactError, match="header changed"):
+        ed.parse_deals(DEAL_HEAD.replace("Client Name", "Who").encode(), "bulk_deal", observed_at=NOW)
+    with pytest.raises(ed.FactError, match="not a deal"):
+        ed.parse_deals(DEAL_HEAD.encode(), "delivery", observed_at=NOW)
+
+
+def test_membership_first_run_writes_a_base_then_only_changes():
+    """No stored set: every member once with key 'base'. Later: adds and drops only; an unchanged list writes nothing."""
+    first = ed.membership_rows(None, ["B", "A"], DAY, observed_at=NOW)
+    assert [(r["kind"], r["symbol"], r["key"]) for r in first] == [("index_add", "A", "base"), ("index_add", "B", "base")]
+    later = ed.membership_rows({"A", "B"}, ["B", "C"], DAY, observed_at=NOW)
+    assert [(r["kind"], r["symbol"], r["key"]) for r in later] == [("index_add", "C", ""), ("index_drop", "A", "")]
+    assert ed.membership_rows({"A"}, ["A"], DAY, observed_at=NOW) == []
+    with pytest.raises(ed.FactError, match="empty"):
+        ed.membership_rows({"A"}, [], DAY, observed_at=NOW)
+
+
+def test_stored_members_replays_events_and_handles_re_entry():
+    """The latest event per symbol decides; a stock dropped and later re-added is a member; nothing stored is None."""
+    d1, d2, d3 = date(2026, 1, 1), date(2026, 6, 1), date(2026, 12, 1)
+    events = [("index_add", "A", d1), ("index_add", "B", d1), ("index_drop", "A", d2), ("index_add", "A", d3), ("index_drop", "B", d2)]
+    assert ed.stored_members(events) == {"A"}
+    assert ed.stored_members([("index_add", "X", d1), ("index_drop", "X", d1)]) == set()          # same day: the drop wins
+    assert ed.stored_members([]) is None
+
+
+def test_row_validates_kind_symbol_and_numbers():
+    """Unknown kinds, bad symbols and non-finite figures cannot become rows; '*' is allowed for file-level rows."""
+    for kw in ({"kind": "nope", "symbol": "A"}, {"kind": "delivery", "symbol": "a b"}, {"kind": "delivery", "symbol": "A", "value": float("nan")},
+               {"kind": "delivery", "symbol": "A", "qty": float("inf")}):
+        with pytest.raises(ed.FactError):
+            ed.row(day=DAY, source="s", observed_at=NOW, **kw)
+    assert ed.row("fo_ban_file", DAY, "*", source="s", observed_at=NOW)["symbol"] == "*"
+    assert ed.row("delivery", DAY, "M&M", source="s", observed_at=NOW, detail={"b": 1, "a": 2})["detail"] == '{"a":2,"b":1}'
+
+
+def test_weekdays_back_skips_weekends_and_is_oldest_first():
+    """Friday 18 Dec 2026 and 3 weekdays back: Wed, Thu, Fri; over a weekend it walks past it."""
+    assert ed.weekdays_back(date(2026, 12, 18), 3) == [date(2026, 12, 16), date(2026, 12, 17), date(2026, 12, 18)]
+    assert ed.weekdays_back(date(2026, 12, 20), 2) == [date(2026, 12, 17), date(2026, 12, 18)]         # a Sunday
+    assert ed.weekdays_back(date(2026, 12, 21), 3) == [date(2026, 12, 17), date(2026, 12, 18), date(2026, 12, 21)]
+
+
+NIFTY_HEAD = "Company Name,Industry,Symbol,Series,ISIN Code\n"
+
+
+def nifty(symbols):
+    """A NIFTY 500 file with enough members to pass the parser's size check."""
+    return (NIFTY_HEAD + "".join(f"Co {s},Industry,{s},EQ,INE{i:06d}01{i % 10}\n" for i, s in enumerate(symbols))).encode()
+
+
+class FakeDb:
+    """Records inserted rows and serves stored index events."""
+
+    def __init__(self, events=()):
+        self.events, self.rows = list(events), []
+
+    def connect(self):
+        """Context manager like the real repository."""
+        outer = self
+
+        class Conn:
+            def __enter__(self_inner):
+                return self_inner
+
+            def __exit__(self_inner, *a):
+                return False
+
+            def cursor(self_inner):
+                return Cur()
+
+            def commit(self_inner):
+                pass
+
+        class Cur:
+            rowcount = 1
+
+            def __enter__(self_cur):
+                return self_cur
+
+            def __exit__(self_cur, *a):
+                return False
+
+            def execute(self_cur, sql, params=None):
+                """Record the insert and report one new row unless the key was already stored."""
+                if params is not None:
+                    key = (params["kind"], params["trade_date"], params["symbol"], params["key"])
+                    self_cur.rowcount = 0 if key in {(r["kind"], r["trade_date"], r["symbol"], r["key"]) for r in outer.rows} else 1
+                    if self_cur.rowcount:
+                        outer.rows.append(params)
+                self_cur.last = sql
+
+            def fetchall(self_cur):
+                return outer.events
+
+        return Conn()
+
+
+MEMBERS = [f"S{i}" for i in range(500)]
+
+
+def files(day, *, ban=b"SYMBOL\nIDEA\n", deals=True):
+    """A fake NSE: url -> (status, body) for one day."""
+    delivery = raw(*(line(s, day=f"{day:%d-%b-%Y}") for s in MEMBERS))
+    table = {ed.delivery_url(day): (200, delivery), dr.ban_url(day): (200, ban) if ban is not None else (404, b""), ed.nse_industry.URL: (200, nifty(MEMBERS))}
+    if deals:
+        table[ed.BULK_URL] = (200, (DEAL_HEAD + f"{day:%d-%b-%Y},ABC,A,C,BUY,10,5,-\n").encode())
+        table[ed.BLOCK_URL] = (200, DEAL_HEAD.encode())
+    return lambda url: table.get(url, (404, b""))
+
+
+def test_collect_reports_a_status_per_file_and_reads_deals_only_when_asked():
+    """404 is 'missing' (a holiday), any other non-200 is 'unavailable', and the deals files are skipped for past days."""
+    rows, status = ed.collect(DAY, get=files(DAY), universe=MEMBERS, observed_at=NOW)
+    assert status == {"delivery": "ok", "ban": "ok", "bulk": "ok", "block": "ok"} and {r["kind"] for r in rows} == {"delivery", "fo_ban", "fo_ban_file", "bulk_deal"}
+    rows, status = ed.collect(DAY, get=files(DAY), universe=MEMBERS, observed_at=NOW, deals=False)
+    assert set(status) == {"delivery", "ban"} and not any(r["kind"] == "bulk_deal" for r in rows)
+    _, status = ed.collect(DAY, get=lambda url: (404, b""), universe=MEMBERS, observed_at=NOW)
+    assert set(status.values()) == {"missing"}
+    _, status = ed.collect(DAY, get=lambda url: (None, b""), universe=MEMBERS, observed_at=NOW, deals=False)
+    assert set(status.values()) == {"unavailable"}
+
+
+def test_run_dry_run_writes_nothing_and_counts_only():
+    """A dry run offers rows but inserts none and reads no database."""
+    out = ed.run([DAY], get=files(DAY), repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
+    assert out["rows_new"] == 0 and out["rows_offered"] == 500 + 2 + 1 + 500 and out["per_kind"]["delivery"] == 500 and out["dry_run"] is True
+    assert out["missing_days"] == 0 and out["files_unavailable"] == 0 and out["index_changes"] == 0
+
+
+def test_run_inserts_once_and_a_rerun_adds_nothing():
+    """Real run: rows go in; the same run again offers the same rows and none are new (insert-only keys)."""
+    db = FakeDb()
+    first = ed.run([DAY], get=files(DAY), repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
+    assert first["rows_new"] == first["rows_offered"] == len(db.rows) and {r["kind"] for r in db.rows} >= {"delivery", "fo_ban", "index_add"}
+    events = [(r["kind"], r["symbol"], r["trade_date"]) for r in db.rows if r["kind"].startswith("index_")]
+    again = ed.run([DAY], get=files(DAY), repo=FakeDb(events), universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
+    assert again["index_changes"] == 0
+    db2 = FakeDb(events)
+    db2.rows = list(db.rows)
+    second = ed.run([DAY], get=files(DAY), repo=db2, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
+    assert second["rows_new"] == 0 and second["rows_offered"] > 0
+
+
+def test_run_counts_holidays_and_stops_on_a_bad_file():
+    """A 404 day is counted as missing; a delivery file that fails its checks raises and writes nothing for that day."""
+    holiday = ed.run([DAY], get=lambda url: (404, b""), repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
+    assert holiday["missing_days"] == 1 and holiday["rows_offered"] == 0 and holiday["files_unavailable"] == 1      # only the index list is 'unavailable'
+    bad = files(DAY)
+    broken = lambda url: (200, raw(line("S0", pct="900"))) if url == ed.delivery_url(DAY) else bad(url)
+    db = FakeDb()
+    with pytest.raises(ed.FactError):
+        ed.run([DAY], get=broken, repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
+    assert db.rows == []
+    short_index = lambda url: (200, b"Company Name,Industry,Symbol,Series,ISIN Code\n") if url == ed.nse_industry.URL else bad(url)
+    with pytest.raises(ed.FactError, match="NIFTY 500 list"):
+        ed.run([DAY], get=short_index, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
+
+
+def test_run_records_index_changes_against_the_stored_set():
+    """With a stored set the run writes only the joiners and leavers."""
+    stored = [("index_add", s, date(2026, 1, 1)) for s in MEMBERS[1:]] + [("index_add", "OLD", date(2026, 1, 1))]
+    db = FakeDb(stored)
+    out = ed.run([DAY], get=files(DAY), repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
+    adds = [r["symbol"] for r in db.rows if r["kind"] == "index_add"]
+    drops = [r["symbol"] for r in db.rows if r["kind"] == "index_drop"]
+    assert out["index_changes"] == 2 and adds == ["S0"] and drops == ["OLD"]
+
+
+def test_main_argument_checks(monkeypatch, capsys):
+    """--days-back must be 1..MAX_DAYS_BACK and a real run needs DATABASE_URL; both exit 2 before any network use."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    def reached(*a, **k):
+        """Fail the test if main goes past its argument checks."""
+        raise AssertionError("argument check skipped")
+
+    monkeypatch.setattr(ed.nse_industry, "members", reached)
+    assert ed.main(["--dry-run", "--days-back", "0"]) == 2
+    assert ed.main(["--dry-run", "--days-back", str(ed.MAX_DAYS_BACK + 1)]) == 2
+    assert ed.main(["--days-back", "1"]) == 2
+    capsys.readouterr()
+
+
+def test_workflow_is_weekday_read_only_with_preflight_before_any_write():
+    """Weekdays after NSE posts the file; contents read only; a dry run reads no secret; the real load comes after the storage admission; inputs never go straight into a shell line."""
+    import pathlib
+    text = (pathlib.Path(__file__).resolve().parents[1] / ".github" / "workflows" / "exchange-daily.yml").read_text(encoding="utf-8")
+    assert "cron: '30 13 * * 1-5'" in text and "permissions:\n  contents: read" in text
+    assert "default: true" in text and "type: boolean" in text
+    dry = text.split("- name: Dry run")[1].split("- name: Load")[0]
+    assert "DATABASE_URL" not in dry and "--dry-run" in dry
+    load = text.split("- name: Load")[1]
+    assert "--dry-run" not in load and "secrets.DATABASE_URL" in load
+    assert text.index("collector_storage_preflight.py --check") < text.index("- name: Load")
+    assert all("${{" not in line for line in text.splitlines() if line.strip().startswith("run:"))
+
+
+def test_delivery_dash_for_a_universe_stock_is_missing_not_zero():
+    """A trade-for-trade style dash on a universe EQ row drops that stock for the day; it is never stored as 0% delivery."""
+    rows = ed.parse_delivery(raw(line("S0", deliv="-", pct="-"), *(line(s) for s in UNIVERSE[1:])), DAY, UNIVERSE, observed_at=NOW)
+    assert [r["symbol"] for r in rows] == UNIVERSE[1:]
+
+
+@pytest.mark.parametrize("figure", ["nan", "inf", "-inf"])
+def test_delivery_refuses_non_finite_figures(figure):
+    """NaN and infinity parse as floats in Python; they must be refused as impossible, not stored."""
+    with pytest.raises(ed.FactError, match="impossible"):
+        ed.parse_delivery(raw(line("S0", pct=figure), *(line(s) for s in UNIVERSE[1:])), DAY, UNIVERSE, observed_at=NOW)
+
+
+def test_deal_key_depends_on_the_client():
+    """Two deals equal in everything but the client are two rows, not one."""
+    body = (DEAL_HEAD + "18-DEC-2026,ABC,Abc Ltd,Fund One,SELL,5000,251.00,-\n18-DEC-2026,ABC,Abc Ltd,Fund Two,SELL,5000,251.00,-\n").encode()
+    keys = [r["key"] for r in ed.parse_deals(body, "bulk_deal", observed_at=NOW)]
+    assert len(set(keys)) == 2
+
+
+def test_run_reads_deals_only_for_today_and_counts_unavailable_files():
+    """A past day never reads the latest-day deals files; a 503 on a file is counted as unavailable, not as a holiday."""
+    out = ed.run([DAY], get=files(DAY), repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=date(2026, 12, 21))
+    assert "bulk_deal" not in out["per_kind"] and out["files_unavailable"] == 0
+    base = files(DAY)
+    flaky = lambda url: (503, b"") if url == dr.ban_url(DAY) else base(url)
+    out = ed.run([DAY], get=flaky, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
+    assert out["files_unavailable"] == 1 and out["missing_days"] == 0 and "fo_ban_file" not in out["per_kind"]
+
+
+def test_insert_sql_is_insert_only():
+    """Facts are never overwritten: the statement targets the facts table and does nothing on a key clash."""
+    assert "quant_app.exchange_daily_facts" in ed.INSERT_SQL and "DO NOTHING" in ed.INSERT_SQL and "UPDATE" not in ed.INSERT_SQL
