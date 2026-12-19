@@ -48,7 +48,9 @@ def _finite(value: Any) -> float | None:
 
 
 def read_filings(repo: Any) -> list[dict[str, Any]]:
-    """All annual filing rows through `repo.connect()` in a READ ONLY transaction (the page can never write); a failure is raised, never hidden."""
+    """All annual filing rows through `repo.connect()` in a READ ONLY transaction (the page can never write); a failure is raised, never hidden.
+    `repo.ensure_schema()` runs first, so the repository's role and schema checks (restricted runtime role, validated schema) hold before any filing is read."""
+    repo.ensure_schema()
     with repo.connect() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
         cur = conn.execute(FILINGS_SQL)
@@ -118,15 +120,23 @@ def history(rows: Sequence[Mapping[str, Any]], symbol: str, basis: str = "consol
 
 
 def peers(table: pd.DataFrame, members: Mapping[str, Mapping[str, str]], min_peers: int = fr.MIN_PEERS) -> pd.DataFrame:
-    """Per symbol: industry, peer-group size, peer percentile of the quality ratios and their equal-weight composite (0-100, 100 = best of its group).
-    Ranked only inside one NSE industry; Financial Services stays unranked (banks, NBFCs and insurers are not comparable and the type is not stored)."""
+    """Per symbol: industry, peer-group size, the fiscal year ranked in, peer percentile of the quality ratios and their equal-weight composite (0-100, 100 = best of its group).
+    Ranked only inside one NSE industry AND one fiscal year: each industry uses the latest fiscal year that at least `min_peers` of its companies share, and a company whose latest year differs
+    is left unranked (it neither counts toward the minimum nor receives a percentile). Financial Services stays unranked (banks, NBFCs and insurers are not comparable and the type is not stored)."""
     if table.empty:
         return pd.DataFrame()
     industry = {s: members.get(s, {}).get("industry") for s in table.index}
-    groups = {s: fr.peer_group(i) for s, i in industry.items()}
+    raw = {s: fr.peer_group(i) for s, i in industry.items()}
+    chosen: dict[str, Any] = {}
+    for group in {g for g in raw.values() if g}:
+        counts = table.loc[[s for s, g in raw.items() if g == group], "fy_end"].value_counts()
+        enough = [year for year, n in counts.items() if n >= min_peers]
+        chosen[group] = max(enough) if enough else None
+    groups = {s: (g if g and chosen[g] is not None and table.loc[s, "fy_end"] == chosen[g] else None) for s, g in raw.items()}
     pct = fr.peer_percentiles(table, groups, QUALITY, min_peers=min_peers)
     size = pd.Series({s: sum(1 for g in groups.values() if g is not None and g == groups[s]) if groups[s] else 0 for s in table.index})
-    out = pd.concat([pd.Series(industry, name="industry"), size.rename("group_size"), pct], axis=1)
+    ranked_year = pd.Series({s: chosen[groups[s]] if groups[s] else None for s in table.index}, name="peer_fy", dtype="object")
+    out = pd.concat([pd.Series(industry, name="industry"), size.rename("group_size"), ranked_year, pct], axis=1)
     out["quality_composite"] = fr.quality_composite(pct, list(pct.columns))
     return out
 

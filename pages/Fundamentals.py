@@ -12,6 +12,7 @@ from deployment_security import require_streamlit_auth  # noqa: E402
 require_streamlit_auth(st)
 
 import datetime as dt  # noqa: E402
+import hashlib  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
 
@@ -19,6 +20,7 @@ import pandas as pd  # noqa: E402
 
 import fundamentals_view as fv  # noqa: E402
 import nse_industry  # noqa: E402
+import swing_setups as setups  # noqa: E402
 from production_repository import ProductionRepository, RepositoryUnavailable  # noqa: E402
 
 LOGGER = logging.getLogger("fundamentals_page")
@@ -46,9 +48,13 @@ def _repository(url: str) -> ProductionRepository:
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _filings(_repo: ProductionRepository, url_tag: str) -> list:
-    """All annual filing rows, kept for 15 minutes (the repository is left out of the cache key)."""
+def _filings(_repo: ProductionRepository, identity: str) -> list:
+    """All annual filing rows, kept for 15 minutes. `identity` (a one-way tag of the database URL) is the cache key, so pointing the app at another database never serves the old one's rows."""
     return fv.read_filings(_repo)
+
+
+class ScanWindowOpen(Exception):
+    """The live collector's scan window opened while prices were being read (nothing is cached for that read)."""
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -63,6 +69,8 @@ def _closes(symbols: tuple, today_iso: str, _token_value: str) -> dict:
         if symbol not in members:
             missing.append(symbol)
             continue
+        if setups.in_scan_window(dt.datetime.now(IST)):     # re-checked before every request: a read that started earlier must not run into the live scan
+            raise ScanWindowOpen()
         try:
             hit = fv.last_close(load("NSE_EQ|" + members[symbol]["isin"]), today)
         except PermissionError:
@@ -86,7 +94,7 @@ if not url.startswith(("postgresql://", "postgres://")):
     st.info("The database is not configured on this server, so no stored filings can be read.")
     st.stop()
 try:
-    rows = _filings(_repository(url), "v1")
+    rows = _filings(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
 except RepositoryUnavailable as exc:
     st.error(f"The stored filings could not be read: {exc}")
     st.stop()
@@ -102,15 +110,20 @@ basis = st.radio("Statements", ["consolidated", "standalone"], horizontal=True)
 members = nse_industry.members()
 symbols = sorted({str(r["symbol"]) for r in rows})
 token, today = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"), dt.datetime.now(IST).date().isoformat()
-if token and st.button(f"Read last closes from Upstox for {len(symbols)} stocks (one request each; cached 6 hours) to fill the valuation columns"):
+window = setups.in_scan_window(dt.datetime.now(IST))
+if token and window:
+    st.info("The live scan is running (10:07 / 14:37 IST) and shares the Upstox quota: prices cannot be read until it ends.")
+elif token and st.button(f"Read last closes from Upstox for {len(symbols)} stocks (one request each; cached 6 hours) to fill the valuation columns"):
     with st.spinner("Reading daily prices..."):
         try:
             st.session_state["closes"] = (today, _closes(tuple(symbols), today, token))
         except PermissionError:
             st.session_state.pop("closes", None)
             st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
+        except ScanWindowOpen:
+            st.info("The live scan started while prices were being read, so the read was stopped and nothing was kept. Try again after it ends.")
 kept = st.session_state.get("closes")
-closes = kept[1] if kept and kept[0] == today else {"prices": {}, "missing": [], "failed": []}
+closes = kept[1] if token and kept and kept[0] == today else {"prices": {}, "missing": [], "failed": []}
 if not token:
     st.caption("No Upstox token on this server: valuation columns (P/E, P/B, EV/EBITDA, yields) stay blank.")
 for label, names in (("No NIFTY 500 instrument key for", closes["missing"]), ("No usable price for", closes["failed"])):
@@ -132,16 +145,18 @@ with screen:
     cols = [c for c in fv.GROUPS[group] if c in table.columns]
     shown = table[["fy_end", "years"] + cols].join(peer[["industry"]]).round(2)
     # eps is the first valuation column and is not comparable across companies, so that group stays in symbol order
-    ranked = shown if group.startswith("Valuation") or not cols else shown.sort_values(cols[0], ascending=False, na_position="last")
+    # one industry at a time, never one ranking across unlike companies; EPS (first valuation column) is not comparable, so that group keeps symbol order inside each industry
+    by_industry = shown.sort_values("industry", kind="stable", na_position="last")
+    ranked = by_industry if group.startswith("Valuation") or not cols else shown.sort_values(["industry", cols[0]], ascending=[True, False], na_position="last", kind="stable")
     st.dataframe(ranked, width="stretch")
     if group.startswith("Valuation"):
         st.caption("Valuation pairs the last close with the last FILED annual year, so it is trailing and can be months stale after a quarter's results. "
                    "Blank where no price was read or the ratio is undefined (for example P/E on a loss).")
     st.subheader("Percentile inside the same NSE industry")
     st.caption(f"0-100, 100 = best of its industry (lower-is-better ratios are flipped). Needs at least {fv.fr.MIN_PEERS} companies of the industry in the stored set, "
-               "so most cells are blank until more companies are loaded. Financial Services are never ranked (banks, NBFCs and insurers are not comparable). "
+               "and the same latest fiscal year (a company on another year is left blank), so most cells are blank until more companies are loaded. Financial Services are never ranked (banks, NBFCs and insurers are not comparable). "
                "The composite is the plain average of the seven quality ratios: a description, not a score to act on.")
-    st.dataframe(peer.round(1).sort_values("quality_composite", ascending=False, na_position="last"), width="stretch")
+    st.dataframe(peer.round(1).sort_values(["industry", "quality_composite"], ascending=[True, False], na_position="last", kind="stable"), width="stretch")
 with company:
     symbol = st.selectbox("Company", list(table.index), format_func=lambda s: f"{s}: {members.get(s, {}).get('name', '')}".rstrip(": "))
     latest = table.loc[symbol]

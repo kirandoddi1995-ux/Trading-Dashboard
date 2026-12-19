@@ -174,12 +174,21 @@ class _Conn:
 class _Repo:
     """Repository stand-in with a connect() context manager."""
 
-    def __init__(self):
+    def __init__(self, refuse=None):
         self.conn = _Conn()
+        self.events = []
+        self.refuse = refuse
+
+    def ensure_schema(self):
+        """Record the validation call; raise the configured refusal (a privileged role, a wrong schema)."""
+        self.events.append("ensure_schema")
+        if self.refuse:
+            raise self.refuse
 
     def connect(self):
         """Context manager yielding the recording connection."""
         from contextlib import contextmanager
+        self.events.append("connect")
 
         @contextmanager
         def cm():
@@ -194,6 +203,15 @@ def test_read_filings_runs_read_only_first_and_maps_rows():
     assert repo.conn.sql[0] == "SET TRANSACTION READ ONLY" and repo.conn.sql[1] == fv.FILINGS_SQL and len(repo.conn.sql) == 2
     assert rows == [{"symbol": "AAA", "period_end": date(2026, 3, 31)}, {"symbol": "BBB", "period_end": date(2026, 3, 31)}]
     assert fv.FILINGS_SQL.lstrip().upper().startswith("SELECT") and not any(w in fv.FILINGS_SQL.upper() for w in ("INSERT", "UPDATE", "DELETE"))
+    assert repo.events == ["ensure_schema", "connect"]
+
+
+def test_a_repository_that_refuses_validation_is_never_read():
+    """If the role or schema check raises, no connection is opened and no SQL runs, and the refusal reaches the caller."""
+    repo = _Repo(refuse=RuntimeError("privileged role"))
+    with pytest.raises(RuntimeError, match="privileged role"):
+        fv.read_filings(repo)
+    assert repo.events == ["ensure_schema"] and repo.conn.sql == []
 
 
 def test_every_group_ratio_exists_in_the_ratio_output():
@@ -245,15 +263,24 @@ class FakeRepo:
     """Stand-in for ProductionRepository: serves invented filings, or raises when `fail` is set."""
     rows: list = []
     fail: Exception | None = None
+    schema_fail: Exception | None = None
     made_with: list = []
+    events: list = []
 
     def __init__(self, url, **kw):
         """Record how the page built the repository."""
         FakeRepo.made_with.append((url, kw))
 
+    def ensure_schema(self):
+        """Record the validation call; raise the configured refusal."""
+        FakeRepo.events.append("ensure_schema")
+        if FakeRepo.schema_fail:
+            raise FakeRepo.schema_fail
+
     def connect(self):
         """Context manager yielding a connection that answers SET and SELECT."""
         from contextlib import contextmanager
+        FakeRepo.events.append("connect")
         if FakeRepo.fail:
             raise FakeRepo.fail
 
@@ -268,15 +295,17 @@ class FakeRepo:
         return cm()
 
 
-def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token=""):
-    """Run the page with a fake repository; returns the AppTest after the first run."""
+def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, window=lambda now: False):
+    """Run the page with a fake repository and a patched live-scan window (default: closed); returns the AppTest after the first run."""
     import streamlit as st
     from streamlit.testing.v1 import AppTest
     import production_repository
+    import swing_setups
     st.cache_data.clear()
     st.cache_resource.clear()
-    FakeRepo.rows, FakeRepo.fail, FakeRepo.made_with = list(rows), fail, []
+    FakeRepo.rows, FakeRepo.fail, FakeRepo.schema_fail, FakeRepo.made_with, FakeRepo.events = list(rows), fail, schema_fail, [], []
     monkeypatch.setattr(production_repository, "ProductionRepository", FakeRepo)
+    monkeypatch.setattr(swing_setups, "in_scan_window", window)
     for name in ("DATABASE_URL", "UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     if url:
@@ -433,3 +462,132 @@ def test_the_company_tab_shows_the_key_lines_as_a_table_beside_the_chart_and_the
     ratio_table = next(t for t in tables if "roce" in t.index)
     assert lines_table.shape[1] == 3 and "revenue" not in ratio_table.index
     assert any("price-based rows (P/E, P/B, EV/EBITDA, yields) stay blank" in c.value for c in out.caption)
+
+
+def test_peers_rank_only_inside_one_fiscal_year_and_say_which():
+    """Five FY2026 companies and one still on FY2025 in one industry: the five are ranked in FY2026 and the sixth is left blank (and does not count)."""
+    table, _ = fv.ratio_table(peer_rows(5) + rows_for("OLD", years=(2025, 2024, 2023), total_debt=999))
+    p = fv.peers(table, members_for(table.index))
+    ranked = p.drop(index="OLD")
+    assert (ranked["group_size"] == 5).all() and (ranked["peer_fy"] == table.loc["C0", "fy_end"]).all() and ranked["quality_composite"].notna().all()
+    assert p.loc["OLD", "group_size"] == 0 and p.loc["OLD", "peer_fy"] is None and pd.isna(p.loc["OLD", "quality_composite"]) and p.loc["OLD", "debt_to_equity_peer_pct"] != p.loc["OLD", "debt_to_equity_peer_pct"]
+
+
+def test_two_years_with_too_few_companies_each_rank_nobody_even_with_six_in_the_industry():
+    """Four on FY2026 and two on FY2025: no year has five companies, so nobody is ranked; five on FY2026 plus five on FY2025 ranks each year on its own latest-year rule (FY2026 wins)."""
+    split = peer_rows(4) + rows_for("X1", years=(2025, 2024, 2023)) + rows_for("X2", years=(2025, 2024, 2023))
+    table, _ = fv.ratio_table(split)
+    p = fv.peers(table, members_for(table.index))
+    assert p["quality_composite"].isna().all() and (p["group_size"] == 0).all() and p["peer_fy"].isna().all()
+    mixed = peer_rows(5) + sum((rows_for(f"Y{i}", years=(2025, 2024, 2023), total_debt=300 + i) for i in range(5)), [])
+    both, _ = fv.ratio_table(mixed)
+    q = fv.peers(both, members_for(both.index))
+    assert q.loc[[f"C{i}" for i in range(5)], "quality_composite"].notna().all() and q.loc[[f"Y{i}" for i in range(5)], "quality_composite"].isna().all()
+
+
+def test_each_industry_picks_its_own_fiscal_year():
+    """Industry A is all FY2026 and industry B all FY2025 (five each): both rank, each in its own year."""
+    a = [r for i in range(5) for r in rows_for(f"A{i}", total_debt=100 + 50 * i)]
+    b = [r for i in range(5) for r in rows_for(f"B{i}", years=(2025, 2024, 2023), total_debt=100 + 50 * i)]
+    table, _ = fv.ratio_table(a + b)
+    members = {**members_for([f"A{i}" for i in range(5)], "Capital Goods"), **members_for([f"B{i}" for i in range(5)], "Healthcare")}
+    p = fv.peers(table, members)
+    assert p["quality_composite"].notna().all() and p.loc["A0", "peer_fy"] != p.loc["B0", "peer_fy"] and (p["group_size"] == 5).all()
+
+
+def two_industries(n=5):
+    """Two real NSE industries with at least n symbols each (from the committed snapshot): [(industry, symbols), (industry, symbols)]."""
+    by = {}
+    for symbol, row in nse_industry.members().items():
+        by.setdefault(row["industry"], []).append(symbol)
+    picks = [(i, sorted(s)[:n]) for i, s in sorted(by.items()) if len(s) >= n and i != "Financial Services"]
+    return picks[:2]
+
+
+def test_the_screen_and_the_composite_table_sort_inside_each_industry_never_across_them(monkeypatch):
+    """Two industries of five: industries are contiguous in both tables, and inside each the first ratio (ROE) / composite falls from top to bottom."""
+    rows = []
+    for _, names in two_industries(5):
+        for i, s in enumerate(names):
+            rows += rows_for(s, net_profit=100.0 + 40 * i, total_debt=100 + 600 * (len(names) - i))
+    out = run_page(monkeypatch, rows=rows)
+    screen = next(d.value for d in out.dataframe if "years" in d.value.columns and "industry" in d.value.columns)
+    peer_table = next(d.value for d in out.dataframe if "quality_composite" in d.value.columns)
+    for table, column in ((screen, "roe"), (peer_table, "quality_composite")):
+        assert list(table["industry"]) == sorted(table["industry"]) and table["industry"].nunique() == 2
+        for _, part in table.groupby("industry"):
+            assert part[column].dropna().is_monotonic_decreasing
+
+
+def test_valuation_stays_in_symbol_order_inside_each_industry(monkeypatch):
+    """Valuation group, two industries: industries contiguous, and inside each the symbols in alphabetical order whatever the EPS."""
+    rows = []
+    for _, names in two_industries(5):
+        for i, s in enumerate(names):
+            rows += rows_for(s, eps=20.0 - 3 * i)
+    out = run_page(monkeypatch, rows=rows)
+    out.selectbox[0].select("Valuation (needs a price)").run()
+    val = next(d.value for d in out.dataframe if "eps" in d.value.columns)
+    assert list(val["industry"]) == sorted(val["industry"])
+    for _, part in val.groupby("industry"):
+        assert list(part.index) == sorted(part.index)
+
+
+def test_the_peer_table_shows_the_fiscal_year_it_ranked_in(monkeypatch):
+    """Five same-industry companies: the percentile table carries a peer_fy column with the year, and its caption states the same-year rule."""
+    industry, names = one_industry(5)
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)])
+    peer_table = next(d.value for d in out.dataframe if "quality_composite" in d.value.columns)
+    assert peer_table["peer_fy"].notna().all() and any("same latest fiscal year" in c.value for c in out.caption)
+
+
+def test_a_schema_or_role_refusal_stops_the_page_before_any_filing_is_read(monkeypatch):
+    """ensure_schema raising RepositoryUnavailable: the message is shown, the connection is never opened, no table appears."""
+    from production_repository import RepositoryUnavailable
+    out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], schema_fail=RepositoryUnavailable("runtime role is privileged"))
+    assert any("runtime role is privileged" in e.value for e in out.error) and FakeRepo.events == ["ensure_schema"] and not out.dataframe
+    ok = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
+    assert FakeRepo.events == ["ensure_schema", "connect"] and not ok.error
+
+
+def test_a_different_database_is_never_served_the_previous_ones_rows(monkeypatch):
+    """Same server process, DATABASE_URL changes: the cache is keyed on the database identity, so the new database's six companies show instead of the old five."""
+    industry, names = one_industry(6)
+    out = run_page(monkeypatch, rows=[r for s in names[:5] for r in rows_for(s)])
+    assert any("5 companies with consolidated statements" in c.value for c in out.caption)
+    FakeRepo.rows = [r for s in names for r in rows_for(s)]
+    monkeypatch.setenv("DATABASE_URL", "postgresql://app@other-marker-host/quant")
+    out.run()
+    assert any("6 companies with consolidated statements" in c.value for c in out.caption)
+
+
+def test_stored_closes_are_ignored_once_the_token_is_gone(monkeypatch):
+    """Prices read with a token fill P/E; after the token is removed the same session shows blank valuation and the no-token caption."""
+    import momentum_paper
+    industry, names = one_industry(5)
+    rows = [r for s in names for r in rows_for(s)]
+    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days: (lambda key: pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today]))))
+    out = run_page(monkeypatch, rows=rows, token="TOK")
+    out.button[0].click().run()
+    out.selectbox[0].select("Valuation (needs a price)").run()
+    assert next(d.value for d in out.dataframe if "pe" in d.value.columns)["pe"].notna().all()
+    monkeypatch.delenv("UPSTOX_TOKEN")
+    out.run()
+    assert next(d.value for d in out.dataframe if "pe" in d.value.columns)["pe"].isna().all() and any("No Upstox token" in c.value for c in out.caption)
+
+
+def test_prices_are_not_read_during_the_live_scan_window_and_a_window_that_opens_mid_read_stops_it(monkeypatch):
+    """Window open from the start: an info note and no button. Window opening after the first check: the read stops, nothing is kept, the note says so and the valuation stays blank."""
+    import itertools
+    import momentum_paper
+    industry, names = one_industry(5)
+    rows = [r for s in names for r in rows_for(s)]
+    served = []
+    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days: (lambda key: (served.append(key), pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today])))[1]))
+    out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: True)
+    assert any("live scan is running" in i.value for i in out.info) and not out.button and served == []
+    answers = itertools.chain([False, False], itertools.repeat(True))
+    out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: next(answers))
+    out.button[0].click().run()
+    assert not out.exception and any("scan started while prices were being read" in i.value for i in out.info) and served == []
+    assert "closes" not in out.session_state and not any("Prices as of" in c.value for c in out.caption)
