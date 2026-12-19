@@ -61,13 +61,14 @@ if not rows:
     st.stop()
 
 st.subheader("Summary")
-st.caption("Point returns run from the last date back 1, 3, 5, 10 years (blank when the history is shorter). Benchmark columns need 60 shared dates.")
+st.caption("Point returns run from the last date back 1, 3, 5, 10 years (blank when the history is shorter). Volatility, Sharpe and drawdown need 30 returns; benchmark columns need 60 shared dates.")
 table = pd.DataFrame(rows)
 st.dataframe(table.drop(columns=["_rolling"]), hide_index=True, width="stretch")
 
 st.subheader("Rolling returns")
 st.caption("Annualised return over every window of that length: how much the answer depends on when you started.")
-roll = [{"Fund file": r["Fund file"], "Window": w, **{k.replace("_", " "): v for k, v in s.items()}}
+roll = [{"Fund file": r["Fund file"], "Window": w, "Windows": s["windows"], "Min %/yr": s["min"], "Median %/yr": s["median"], "Max %/yr": s["max"],
+         "Windows below 0, %": round(100 * s["share_negative"], 1)}
         for r in rows for w, s in r["_rolling"].items() if s]
 if roll:
     st.dataframe(pd.DataFrame(roll), hide_index=True, width="stretch")

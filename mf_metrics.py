@@ -54,7 +54,8 @@ def _csv_rows(lines: list[str]) -> list[tuple[str, str]]:
     value_col = next((i for i, h in enumerate(head) if i != date_col and any(w in h for w in VALUE_WORDS)), None)
     if date_col is None or value_col is None:
         return []
-    return [(r[date_col], r[value_col]) for r in table[1:] if len(r) > max(date_col, value_col)]
+    cell = lambda r, i: r[i] if len(r) > i else ""  # a short row becomes an unreadable one, so it is counted as dropped
+    return [(cell(r, date_col), cell(r, value_col)) for r in table[1:] if r]
 
 
 def _rows(text: str) -> list[tuple[str, str]]:

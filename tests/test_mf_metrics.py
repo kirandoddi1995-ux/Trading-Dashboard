@@ -36,6 +36,12 @@ def test_parse_bytes_refuses_oversize_uploads_and_survives_bad_encoding():
     assert m.parse_bytes(b"")[0].empty
 
 
+def test_short_rows_are_counted_as_dropped_and_blank_lines_are_not():
+    """A row with a date but no value cell is dropped and counted; a blank line is ignored."""
+    s, dropped = m.parse_series("Date,NAV\n01-01-2026,10\n02-01-2026\n\n03-01-2026,12\n")
+    assert list(s.values) == [10.0, 12.0] and dropped == 1
+
+
 def test_duplicate_dates_keep_the_last_value_and_the_series_is_sorted():
     """Two rows for one date keep the later row; output is date-sorted."""
     s, _ = m.parse_series("Date,NAV\n02-01-2026,11\n01-01-2026,10\n02-01-2026,12\n")
