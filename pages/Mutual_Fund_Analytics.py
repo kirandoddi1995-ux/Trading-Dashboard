@@ -31,12 +31,20 @@ if len(funds) > MAX_FILES:
     st.stop()
 
 
-bench = mf.parse_bytes(bench_file.getvalue(), MAX_BYTES)[0] if bench_file else None
-if bench_file and bench.empty:
-    st.warning("The benchmark file had no readable rows; showing funds without it.")
+bench = None
+if bench_file:
+    try:
+        bench = mf.parse_bytes(bench_file.getvalue(), MAX_BYTES)[0]
+    except ValueError:
+        bench = pd.Series(dtype=float)
+    if bench.empty:
+        st.warning("The benchmark file was too large or had no readable rows; showing funds without it.")
 rows, skipped = [], []
 for up in funds:
-    series, dropped = mf.parse_bytes(up.getvalue(), MAX_BYTES)
+    try:
+        series, dropped = mf.parse_bytes(up.getvalue(), MAX_BYTES)
+    except ValueError:
+        series, dropped = pd.Series(dtype=float), 0
     if len(series) < 2:
         skipped.append(up.name)
         continue
@@ -45,10 +53,10 @@ for up in funds:
     rows.append({"Fund file": up.name, "From": out["from"], "To": out["to"], "Points": out["points"],
                  **{f"{k} %/yr": v for k, v in out["returns"].items()},
                  "Volatility %": out["risk"]["volatility_pct"], "Sharpe": out["risk"]["sharpe"], "Max drawdown %": out["risk"]["max_drawdown_pct"],
-                 "Beta": b.get("beta"), "Alpha %": b.get("alpha_pct"), "Up capture": b.get("up_capture"), "Down capture": b.get("down_capture"),
+                 "Beta": b.get("beta"), "Alpha %": b.get("alpha_pct"), "Tracking error %": b.get("tracking_error_pct"), "Up capture": b.get("up_capture"), "Down capture": b.get("down_capture"),
                  "Rows skipped": dropped, "_rolling": out["rolling"]})
 if skipped:
-    st.warning("No readable NAV rows in: " + ", ".join(skipped))
+    st.warning("Too large (over 5 MB) or no readable NAV rows in: " + ", ".join(skipped))
 if not rows:
     st.stop()
 

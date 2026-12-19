@@ -18,15 +18,16 @@ from index_analytics import _num
 
 DATE_FORMATS = ("%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y", "%d-%b-%Y", "%d %b %Y", "%d-%B-%Y")
 VALUE_WORDS = ("nav", "net asset", "close", "value", "price")
+MIN_VALUE, MAX_VALUE = 1e-6, 1e9   # outside this a NAV is a data error, and ratios between values could overflow
 MIN_RETURNS = 30
 MIN_ALIGNED = 60
 TOLERANCE_DAYS = 7
 
 
 def _parse_date(text: str, fmt: str | None) -> tuple[Any, str | None]:
-    """(date, format) for one cell: tries `fmt` first, else every known format; (None, fmt) when nothing fits."""
+    """(date, format) for one cell: tries `fmt` (the format of the previous row) first, then every other known format, and returns the format that worked; (None, fmt) when nothing fits."""
     cell = (text or "").strip()
-    for f in ((fmt,) if fmt else DATE_FORMATS):
+    for f in ((fmt,) if fmt else ()) + tuple(f for f in DATE_FORMATS if f != fmt):
         try:
             return datetime.strptime(cell, f), f
         except ValueError:
@@ -38,13 +39,16 @@ def _json_rows(body: str) -> list[tuple[str, str]]:
     """(date, nav) pairs from the mfapi.in JSON shape; [] when it does not parse."""
     try:
         return [(str(d.get("date", "")), str(d.get("nav", ""))) for d in json.loads(body).get("data", [])]
-    except (ValueError, AttributeError, TypeError):
+    except (ValueError, AttributeError, TypeError, RecursionError):
         return []
 
 
 def _csv_rows(lines: list[str]) -> list[tuple[str, str]]:
     """(date, value) pairs from a comma or semicolon CSV whose header has a Date column and a NAV/Close/Value/Price column; [] otherwise."""
-    table = list(csv.reader(lines, delimiter=";" if lines[0].count(";") > lines[0].count(",") else ","))
+    try:
+        table = list(csv.reader(lines, delimiter=";" if lines[0].count(";") > lines[0].count(",") else ","))
+    except csv.Error:
+        return []
     head = [h.strip().casefold() for h in table[0]]
     date_col = next((i for i, h in enumerate(head) if "date" in h), None)
     value_col = next((i for i, h in enumerate(head) if i != date_col and any(w in h for w in VALUE_WORDS)), None)
@@ -62,12 +66,12 @@ def _rows(text: str) -> list[tuple[str, str]]:
 
 
 def parse_series(text: str) -> tuple[pd.Series, int]:
-    """(series, dropped): a date-indexed positive finite float series, sorted, one value per date (the last one wins), from one uploaded file; dropped counts rows with a bad date or value. Empty series when the layout is not recognised."""
+    """(series, dropped): a date-indexed float series with values between 1e-6 and 1e9, sorted, one value per date (the last one wins), from one uploaded file; dropped counts rows with a bad date or value. Empty series when the layout is not recognised."""
     pairs, fmt, got, dropped = _rows(text), None, {}, 0
     for date_text, value_text in pairs:
         day, fmt = _parse_date(date_text, fmt)
         value = _num(value_text)
-        if day is None or value is None or value <= 0:
+        if day is None or value is None or not MIN_VALUE <= value <= MAX_VALUE:
             dropped += 1
             continue
         got[pd.Timestamp(day)] = value
@@ -75,8 +79,10 @@ def parse_series(text: str) -> tuple[pd.Series, int]:
 
 
 def parse_bytes(raw: bytes, limit: int = 5_000_000) -> tuple[pd.Series, int]:
-    """parse_series for an upload: only the first `limit` bytes are read, decoded as UTF-8 with replacement."""
-    return parse_series(raw[:limit].decode("utf-8", errors="replace"))
+    """parse_series for an upload, decoded as UTF-8 with replacement. A file over `limit` bytes raises ValueError: reading a prefix would silently analyse part of the history."""
+    if len(raw) > limit:
+        raise ValueError(f"file is {len(raw)} bytes, limit {limit}")
+    return parse_series(raw.decode("utf-8", errors="replace"))
 
 
 def obs_per_year(s: pd.Series) -> float | None:
@@ -94,7 +100,8 @@ def point_return(s: pd.Series, years: int) -> float | None:
     if before.empty or (cutoff - before.index[-1]).days > TOLERANCE_DAYS:
         return None
     span = (s.index[-1] - before.index[-1]).days / 365.25
-    return round(100 * ((s.iloc[-1] / before.iloc[-1]) ** (1 / span) - 1), 2)
+    result = 100 * ((s.iloc[-1] / before.iloc[-1]) ** (1 / span) - 1)
+    return round(float(result), 2) if math.isfinite(result) else None
 
 
 def rolling_summary(s: pd.Series, years: int) -> dict[str, Any] | None:
@@ -110,7 +117,10 @@ def rolling_summary(s: pd.Series, years: int) -> dict[str, Any] | None:
     start = idx[pos[ok]]
     span = (idx[ok] - start).days / 365.25
     ret = 100 * ((s.values[ok] / s.values[pos[ok]]) ** (1 / span) - 1)
-    return {"windows": int(ok.sum()), "min": round(float(ret.min()), 2), "median": round(float(np.median(ret)), 2),
+    ret = ret[np.isfinite(ret)]
+    if not ret.size:
+        return None
+    return {"windows": int(ret.size), "min": round(float(ret.min()), 2), "median": round(float(np.median(ret)), 2),
             "max": round(float(ret.max()), 2), "share_negative": round(float((ret < 0).mean()), 4)}
 
 
@@ -122,6 +132,8 @@ def risk(s: pd.Series, rf_pct: float = 0.0) -> dict[str, Any]:
     if ppy is None or len(r) < MIN_RETURNS:
         return out
     vol = float(r.std(ddof=1)) * math.sqrt(ppy)
+    if not math.isfinite(vol):
+        return out
     out["volatility_pct"] = round(100 * vol, 2)
     if vol > 1e-12:
         out["sharpe"] = round((float(r.mean()) * ppy - rf_pct / 100) / vol, 2)
@@ -145,6 +157,8 @@ def vs_benchmark(fund: pd.Series, bench: pd.Series, rf_pct: float = 0.0) -> dict
     rf_obs = rf_pct / 100 / ppy if ppy else 0.0
     f, b = ret.iloc[:, 0], ret.iloc[:, 1]
     var = float(b.var(ddof=1))
+    if not math.isfinite(var):
+        return None
     beta = float(f.cov(b)) / var if var > 1e-18 else None
     up, down = b > 0, b < 0
 

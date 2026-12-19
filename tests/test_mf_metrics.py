@@ -3,6 +3,7 @@ from datetime import date
 
 import numpy as np
 import pandas as pd
+import pytest
 
 import mf_metrics as m
 
@@ -24,10 +25,12 @@ def test_parse_csv_comma_semicolon_json_and_bad_rows():
     assert m.parse_series("")[0].empty and m.parse_series("a,b\n1,2\n")[0].empty and m.parse_series("{broken")[0].empty
 
 
-def test_parse_bytes_caps_the_read_and_survives_bad_encoding():
-    """Only the first `limit` bytes are parsed, and undecodable bytes do not raise."""
+def test_parse_bytes_refuses_oversize_uploads_and_survives_bad_encoding():
+    """An upload over the limit is refused, not truncated; undecodable bytes drop only their row."""
     raw = b"Date,NAV\n01-01-2026,10\n02-01-2026,11\n03-01-2026,12\n"
-    assert len(m.parse_bytes(raw)[0]) == 3 and len(m.parse_bytes(raw, limit=len(b"Date,NAV\n01-01-2026,10\n02-01-2026,11\n"))[0]) == 2
+    assert len(m.parse_bytes(raw)[0]) == 3
+    with pytest.raises(ValueError):
+        m.parse_bytes(raw, limit=len(raw) - 1)   # never analyse a prefix
     got, dropped = m.parse_bytes(b"Date,NAV\n01-01-2026,10\n02-01-2026,\xff\n")
     assert list(got.values) == [10.0] and dropped == 1
     assert m.parse_bytes(b"")[0].empty
@@ -156,3 +159,21 @@ def test_page_stops_at_the_gate_when_not_signed_in_and_asks_for_files_when_signe
     assert not out.exception and any("Authentication is not configured" in e.value for e in out.error) and not out.title
     inn = _run(monkeypatch, auth=True)
     assert not inn.exception and inn.title[0].value == "Mutual fund analytics" and any("Upload one or more" in i.value for i in inn.info)
+
+
+def test_mixed_date_formats_in_one_file_and_hostile_inputs():
+    """Rows in different known date formats all parse; a CSV field over the csv module's limit and deeply nested JSON give an empty series instead of an exception; absurd NAVs are dropped; extreme but allowed NAVs never give inf or NaN."""
+    mixed, dropped = m.parse_series("Date,NAV\n01-01-2026,10\n2026-01-02,11\n03/01/2026,12\n")
+    assert list(mixed.values) == [10.0, 11.0, 12.0] and dropped == 0
+    assert m.parse_series("Date,NAV\n01-01-2026," + "9" * 200_000 + "\n")[0].empty
+    assert m.parse_series('{"data":' + "[" * 100_000 + "]" * 100_000 + "}")[0].empty
+    s, dropped = m.parse_series("Date,NAV\n01-01-2026,1e-300\n02-01-2026,1e300\n03-01-2026,5\n")
+    assert list(s.values) == [5.0] and dropped == 2
+    idx = pd.bdate_range("2000-01-01", periods=400)
+    wild = pd.Series(np.where(np.arange(400) % 2 == 0, 1e-6, 1e9), index=idx)
+    risk = m.risk(wild)
+    assert all(np.isfinite(v) for v in (risk["volatility_pct"], risk["sharpe"]) if v is not None)
+    point = m.point_return(wild, 1)
+    assert point is None or np.isfinite(point)
+    roll = m.rolling_summary(wild, 1)
+    assert roll is None or np.isfinite(roll["max"])
