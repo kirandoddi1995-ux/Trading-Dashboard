@@ -16,6 +16,7 @@ import os  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import nse_industry  # noqa: E402
+import scan_guard as guard  # noqa: E402
 import swing_setups as setups  # noqa: E402
 import technical_view as tv  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
@@ -45,7 +46,7 @@ def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
     """One instrument's cleaned daily bars, kept for 15 minutes (the token is left out of the cache key)."""
     import momentum_paper as paper
     today = dt.date.fromisoformat(today_iso)
-    return tv.clean_bars(paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS)(key))
+    return tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS, attempts=1), key))
 
 
 st.title("Technical analysis (research)")
@@ -58,8 +59,8 @@ today = now.date().isoformat()
 if not token:
     st.warning("The Upstox token is not configured on the server: prices are unavailable.")
     st.stop()
-if setups.in_scan_window(now):
-    st.info("The live scan is running (10:07 / 14:37 IST) and shares the Upstox quota: try again after it.")
+if guard.blocked(now):
+    st.info("The live scan (10:07 / 14:37 IST) shares the Upstox quota, so prices are not read from 15 minutes before it starts until it ends: try again after it.")
     st.stop()
 names = {s: f"{s}: {row['name']}" for s, row in sorted(members.items())}
 choice = st.selectbox("Instrument", [INDEX_LABEL] + list(names), format_func=lambda s: names.get(s, s))
@@ -69,18 +70,20 @@ try:
 except PermissionError:
     st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
     st.stop()
+except guard.ScanWindowOpen:
+    st.info("The live scan is about to start or running, so the read was stopped. Try again after it ends.")
+    st.stop()
 except Exception as exc:
     st.error(f"Daily prices could not be read for {choice} ({type(exc).__name__}).")
     st.stop()
 bench = None
 if choice != INDEX_LABEL:
-    if setups.in_scan_window(dt.datetime.now(IST)):     # re-checked before the second request: a read that started earlier must not run into the live scan
+    try:
+        bench = _bars(NIFTY_KEY, today, token)["Close"]
+    except guard.ScanWindowOpen:     # the guard also runs inside _bars, before every attempt
         st.caption("The live scan started, so NIFTY's bars were not read: relative strength is not shown.")
-    else:
-        try:
-            bench = _bars(NIFTY_KEY, today, token)["Close"]
-        except Exception:
-            st.caption("NIFTY's bars could not be read: relative strength is not shown.")
+    except Exception:
+        st.caption("NIFTY's bars could not be read: relative strength is not shown.")
 if len(bars) < tv.MIN_BARS:
     st.info(f"Only {len(bars)} daily bars are available (at least {tv.MIN_BARS} are needed).")
     st.stop()

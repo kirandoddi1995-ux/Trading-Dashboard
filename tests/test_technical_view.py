@@ -214,8 +214,8 @@ def run_page(monkeypatch, auth=True, token="TOK", loader=None, in_window=False):
     if token:
         monkeypatch.setenv("UPSTOX_TOKEN", token)
     monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: in_window)
-    calls = []
-    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda t, today, days: (lambda key: (calls.append(key), loader(key))[1]))
+    calls, built = [], []
+    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda t, today, days, attempts=2: (built.append(attempts), lambda key: (calls.append(key), loader(key))[1])[1])
     app = AppTest.from_file(str(PAGE), default_timeout=90)
     if auth:
         monkeypatch.setenv("QUANT_ALLOW_INSECURE_LOCAL", "1")
@@ -224,7 +224,7 @@ def run_page(monkeypatch, auth=True, token="TOK", loader=None, in_window=False):
         monkeypatch.delenv("QUANT_ALLOW_INSECURE_LOCAL", raising=False)
         app.secrets["APP_ENV"], app.secrets["APP_AUTH_MODE"] = "production", "oidc"
     out = app.run()
-    out.calls = calls
+    out.calls, out.built = calls, built
     return out
 
 
@@ -244,7 +244,7 @@ def test_signed_out_no_token_and_a_running_scan_each_stop_before_any_price_is_re
     out = run_page(monkeypatch, token="", loader=lambda k: fresh_bars())
     assert any("token is not configured" in w.value for w in out.warning) and out.calls == []
     out = run_page(monkeypatch, in_window=True, loader=lambda k: fresh_bars())
-    assert any("live scan is running" in i.value for i in out.info) and out.calls == []
+    assert any("shares the Upstox quota" in i.value for i in out.info) and out.calls == []
 
 
 def test_a_stock_shows_five_tabs_the_chart_and_the_readings(monkeypatch):
@@ -305,8 +305,10 @@ def test_a_scan_window_that_opens_before_the_benchmark_read_skips_only_the_bench
     import swing_setups
     first = sorted(nse_industry.members())[0]
     out = run_page(monkeypatch, loader=lambda k: fresh_bars())
-    answers = itertools.chain([False], itertools.repeat(True))
+    import streamlit as st
+    answers = itertools.chain([False] * 4, itertools.repeat(True))      # every check asks twice (now, and now + the lead): page check, then the stock's read; the NIFTY read finds it open
     monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: next(answers))
+    st.cache_data.clear()
     out.calls.clear()
     out.selectbox[0].select(first).run()
     assert not out.exception and not out.error and "NSE_INDEX|Nifty 50" not in out.calls
@@ -377,3 +379,59 @@ def test_the_swing_setup_is_shown_for_a_stock_and_never_for_the_index(monkeypatc
     stock_run = run_page(monkeypatch, loader=lambda k: fresh_bars())
     stock_run.selectbox[0].select(first).run()
     assert any("state" in d.value.columns and list(d.value["state"]) == ["FORMING"] for d in stock_run.dataframe)
+
+
+def test_scan_guard_blocks_inside_the_lead_and_the_window_and_checks_before_every_attempt(monkeypatch):
+    """blocked() asks now and now plus 15 minutes; guarded() checks before each attempt, retries a failure once after a pause, never retries a rejected token, and stops when the window opens between attempts."""
+    import datetime as dt
+    import scan_guard as sg
+    import swing_setups
+    t0 = dt.datetime(2026, 12, 21, 9, 30, tzinfo=sg.IST)
+    opens = dt.datetime(2026, 12, 21, 9, 55, tzinfo=sg.IST)
+    monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: now >= opens)
+    assert not sg.blocked(t0 + dt.timedelta(minutes=9)) and sg.blocked(t0 + dt.timedelta(minutes=10)) and sg.blocked(t0 + dt.timedelta(minutes=30))
+    pauses, tries = [], []
+    monkeypatch.setattr("time.sleep", pauses.append)
+    flaky = iter([RuntimeError("x"), "ok"])
+    def load(key):
+        """Fail once, then serve."""
+        tries.append(key)
+        item = next(flaky)
+        if isinstance(item, Exception):
+            raise item
+        return item
+    assert sg.guarded(load, "K", clock=lambda: t0) == "ok" and tries == ["K", "K"] and pauses == [1.0]
+    tries.clear(); pauses.clear()
+    def denied(key):
+        """Token refused."""
+        tries.append(key)
+        raise PermissionError("no")
+    with pytest.raises(PermissionError):
+        sg.guarded(denied, "K", clock=lambda: t0)
+    assert tries == ["K"] and pauses == []
+    times = iter([t0, opens])
+    tries.clear()
+    def broken(key):
+        """Always fails."""
+        tries.append(key)
+        raise RuntimeError("down")
+    with pytest.raises(sg.ScanWindowOpen):
+        sg.guarded(broken, "K", clock=lambda: next(times))
+    assert tries == ["K"]
+    with pytest.raises(RuntimeError):
+        sg.guarded(broken, "K", attempts=2, clock=lambda: t0)
+
+
+def test_the_page_builds_its_loader_with_one_attempt_and_stops_when_a_window_opens_within_the_lead(monkeypatch):
+    """The loader must not retry on its own (the guarded retry does); a scan window opening 10 minutes from now already blocks the page, though in_scan_window(now) itself is False."""
+    import datetime as dt
+    import swing_setups
+    out = run_page(monkeypatch, loader=lambda k: fresh_bars())
+    assert out.built and set(out.built) == {1}
+    ref = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    st_clear = __import__("streamlit").cache_data.clear
+    monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: now >= ref + dt.timedelta(minutes=10))
+    st_clear()
+    out.calls.clear()
+    out = out.run()
+    assert any("15 minutes before" in i.value for i in out.info) and out.calls == []
