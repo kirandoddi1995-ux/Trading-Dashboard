@@ -80,11 +80,20 @@ def test_a_tiny_or_wrong_sign_owners_profit_is_not_used_but_a_real_minority_shar
     assert loss[(date(2025, 3, 31), "profit-loss")]["net_profit"] == -40.0
 
 
-def test_only_full_years_keep_flow_lines():
-    """A short-start, unreadable-start or quarterly period keeps its balance sheet but no profit or cash flow line; a missing start with an empty quarter is a full year."""
+def test_owners_profit_is_judged_in_rupees_before_rounding_to_crore():
+    """A small company's real owners' share must not be rejected because it rounds to 0.00 crore: 40,000 against 150,000 rupees is 27%, so it is kept."""
+    small = di.lines_by_statement({"Profit or loss attributable to owners of parent": 40_000, "Profit loss for period": 150_000})
+    assert small["profit-loss"]["net_profit"] == 0.0
+    shaved = di.lines_by_statement({"Profit or loss attributable to owners of parent": 40_000, "Profit loss for period": 950 * CR})
+    assert shaved["profit-loss"]["net_profit"] == 950.0
+
+
+def test_only_full_years_are_stored_so_an_interim_balance_sheet_never_poses_as_annual():
+    """A short-start, unreadable-start or quarterly period makes no row at all (not even a balance sheet); a missing start with an empty quarter is a full year."""
     for over in ({"period_start": "2024-10-01"}, {"period_start": "garbage"}, {"quarter": "Q4"}):
-        got = _by(di.rows_from_screen(_screen(_row(**over)), observed_at=T0))
-        assert set(got) == {(date(2025, 3, 31), "balance-sheet")}
+        assert di.rows_from_screen(_screen(_row(**over)), observed_at=T0) == []
+    both = _by(di.rows_from_screen(_screen(_row(), _row(quarter="Q2", period_end="2025-09-30")), observed_at=T0))
+    assert {k[0] for k in both} == {date(2025, 3, 31)}
     annual_report = _by(di.rows_from_screen(_screen(_row(period_start=None)), observed_at=T0))
     assert set(annual_report) == {(date(2025, 3, 31), s) for s in ("profit-loss", "balance-sheet", "cash-flow")}
     assert di.is_year("2024-04-01", date(2025, 3, 31)) and di.is_year("2025-01-01", date(2025, 12, 31)) and di.is_year(None, date(2025, 3, 31))
@@ -105,6 +114,8 @@ def test_missing_nonfinite_and_boolean_values_are_dropped_but_a_filed_zero_is_ke
     assert di.crore(0) == 0.0 and di.crore(-35 * CR) == -35.0
     got = _by(di.rows_from_screen(_screen(_row(**{"Borrowings current": 0, "Borrowings noncurrent": 0, "Revenue from operations": math.nan})), observed_at=T0))
     assert got[(date(2025, 3, 31), "balance-sheet")]["total_debt"] == 0.0 and "revenue" not in got[(date(2025, 3, 31), "profit-loss")]
+    one_missing = _by(di.rows_from_screen(_screen(_row(**{"Borrowings current": 110 * CR, "Borrowings noncurrent": None})), observed_at=T0))
+    assert "total_debt" not in one_missing[(date(2025, 3, 31), "balance-sheet")] and one_missing[(date(2025, 3, 31), "balance-sheet")]["equity"] == 500.0
     no_debt = _by(di.rows_from_screen(_screen(_row(**{"Borrowings current": None, "Borrowings noncurrent": None})), observed_at=T0))
     assert "total_debt" not in no_debt[(date(2025, 3, 31), "balance-sheet")]
     blank = {n: None for n in di.LINE_NAMES}
@@ -179,10 +190,12 @@ def test_insert_sql_is_insert_only_and_escapes_quotes():
 
 def test_compact_sql_groups_statements_per_period_and_rebuilds_the_row_fields():
     """One tuple per symbol and period carries the three statements side by side (empty text where one is missing); key, availability and source are rebuilt in SQL."""
-    rows = di.rows_from_screen(_screen(_row(0), _row(1, period_start="2023-10-01")), observed_at=T0)
+    rows = di.rows_from_screen(_screen(_row(0), _row(1, **{n: None for n in di.LINE_NAMES if n in ("Revenue from operations", "Other income", "Finance costs", "Depreciation depletion and amortisation expense",
+                                                                                    "Profit before tax", "Profit or loss attributable to owners of parent", "Profit loss for period",
+                                                                                    "Cash flows from used in operating activities", di.CAPEX, di.DIVIDENDS)})), observed_at=T0)
     sql = di.compact_sql(rows)
     assert sql.startswith("INSERT INTO quant_app.fundamental_filings(") and sql.endswith("ON CONFLICT(filing_id) DO NOTHING")
-    assert sql.count("('TESTCO','2025-03-31','c','doc-2025',") == 1 and sql.count("('TESTCO','2024-03-31','c','doc-2024','','{") == 1   # short period: no profit or cash-flow text
+    assert sql.count("('TESTCO','2025-03-31','c','doc-2025',") == 1 and sql.count("('TESTCO','2024-03-31','c','doc-2024','','{") == 1   # balance sheet only: no profit or cash-flow text
     assert "sha256(convert_to(src||'|'||sym||'|'||e||'|annual|'||bs||'|'||st||'|'||body" in sql and f"e::date+{di.LAG_DAYS}" in sql and sql.count("::jsonb") == 1
     assert "WHERE body<>'' ON CONFLICT" in sql   # a missing statement (empty text) must not become a row
     assert di.compact_sql([]) == ""

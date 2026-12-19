@@ -5,8 +5,8 @@ Rules that keep this source from corrupting the Moneycontrol rows already stored
   * fill-only: `fill_only` drops every symbol the table already holds from any source, so no company's history mixes two sources' definitions (growth across the join would be distorted);
   * operating EBIT: `ebit = pbt + finance costs - other income` (the project rule). When the filing gives no other income, `pbt` is not stored at all, because the read-time EBIT
     (`fundamental_ingest._operating`) would otherwise silently include other income; those ratios stay undefined rather than wrong;
-  * only full years: a flow line (profit, cash flow) needs an empty quarter and either no start date (annual-report rows) or a start about a year before the period end;
-    balance-sheet lines need no start. A quarter or any other length is dropped;
+  * only full years: a period needs an empty quarter and either no start date (annual-report rows) or a start about a year before the period end; a quarter, half-year or any other
+    length is dropped whole, balance sheet included, so an interim balance sheet is never stored as an annual one;
   * `available_at` = period end + 90 days. The compact result carries no filing date, and 90 days is a conservative bound on the 60-day results deadline: never earlier than the real
     filing, so a back-test cannot look ahead (the exact filing date can be added later);
   * `source` carries the filing's document id, so every stored figure traces back to its filing;
@@ -64,22 +64,20 @@ def is_year(start: Any, end: date, quarter: Any = None) -> bool:
     return 350 <= days <= 380
 
 
-def lines_by_statement(get: Mapping[str, Any], full_year: bool) -> dict[str, dict[str, float]]:
-    """Ratio inputs per statement from one period's figures (`get` maps a DataStandard line name to rupees). Flow statements need `full_year`.
+def lines_by_statement(get: Mapping[str, Any]) -> dict[str, dict[str, float]]:
+    """Ratio inputs per statement from one period's figures (`get` maps a DataStandard line name to rupees). Only full-year periods reach it (`rows_from_screen` drops the rest).
     Derived: ebit and ebitda from operating profit; total_debt = current + non-current borrowings; total_liabilities = assets - equity; dividends negative, capex positive."""
     out: dict[str, dict[str, float]] = {"profit-loss": {}, "balance-sheet": {}, "cash-flow": {}}
     for statement, mapping in DIRECT.items():
-        if statement != "balance-sheet" and not full_year:
-            continue
         out[statement] = {name: v for key, name in mapping.items() if (v := crore(get.get(key))) is not None}
     pl, bs, cf = out["profit-loss"], out["balance-sheet"], out["cash-flow"]
-    profits = [v for key in NET_PROFIT if (v := crore(get.get(key))) is not None]
-    if full_year and profits:
+    profits = [v for key in NET_PROFIT if crore(v := get.get(key)) is not None]   # rupees: the unfilled-zero test runs before rounding to crore
+    if profits:
         # Owners' share is preferred, but a filed 0 or a tiny figure (seen: 0 beside 588, 29 beside 1,425) beside the profit for the period is an unfilled or mis-scaled tag, not a real share:
         # accept it only when it has the sign of, and at least a tenth of, the profit for the period.
         owners, period = profits if len(profits) == 2 else (None, profits[0])
         ok = owners is not None and owners * period > 0 and abs(owners) >= 0.1 * abs(period)
-        pl["net_profit"] = owners if ok else period
+        pl["net_profit"] = crore(owners if ok else period)
     if "pbt" in pl and "other_income" not in pl:
         del pl["pbt"]
     if "pbt" in pl and "interest_expense" in pl:
@@ -87,15 +85,14 @@ def lines_by_statement(get: Mapping[str, Any], full_year: bool) -> dict[str, dic
         if "depreciation" in pl:
             pl["ebitda"] = round(pl["ebit"] + pl["depreciation"], 2)
     debts = [crore(get.get(k)) for k in BORROWINGS]
-    if any(d is not None for d in debts):
-        bs["total_debt"] = round(sum(d or 0.0 for d in debts), 2)
+    if all(d is not None for d in debts):   # one missing component means total debt is unknown, not that it is zero (D/E would be understated)
+        bs["total_debt"] = round(sum(debts), 2)
     if "total_assets" in bs and "equity" in bs:
         bs["total_liabilities"] = round(bs["total_assets"] - bs["equity"], 2)
-    if full_year:
-        if (v := crore(get.get(CAPEX))) is not None:
-            cf["capex"] = abs(v)
-        if (v := crore(get.get(DIVIDENDS))) is not None:
-            cf["dividends_paid"] = -abs(v) if v else 0.0   # no negative zero in the stored JSON
+    if (v := crore(get.get(CAPEX))) is not None:
+        cf["capex"] = abs(v)
+    if (v := crore(get.get(DIVIDENDS))) is not None:
+        cf["dividends_paid"] = -abs(v) if v else 0.0   # no negative zero in the stored JSON
     return out
 
 
@@ -118,10 +115,12 @@ def rows_from_screen(results: Mapping[str, Any], *, observed_at: datetime) -> li
         if basis not in ("consolidated", "standalone"):
             raise ValueError(f"{symbol}: unknown basis {basis!r}")
         end = date.fromisoformat(str(raw[at["period_end"]]))
+        if not is_year(raw[at["period_start"]], end, raw[at["quarter"]] if "quarter" in at else None):
+            continue   # an interim balance sheet would be stored as annual and could outrank the annual one at read time (ratio_years takes the newest period)
         get = {n: raw[at[n]] for n in LINE_NAMES if n in at}
         available = datetime.combine(end + timedelta(days=LAG_DAYS), time(0), tzinfo=timezone.utc)
         source = f"{SOURCE}#doc={raw[at['document_id']]}"
-        for statement, lines in lines_by_statement(get, is_year(raw[at["period_start"]], end, raw[at["quarter"]] if "quarter" in at else None)).items():
+        for statement, lines in lines_by_statement(get).items():
             if not lines:
                 continue
             row = fi.filing_row(symbol, end, basis, statement, lines, observed_at=observed_at, available_at=available, source=source)
