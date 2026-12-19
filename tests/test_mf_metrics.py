@@ -1,0 +1,158 @@
+"""mf_metrics: NAV files -> point and rolling returns, risk, benchmark statistics (invented, synthetic series)."""
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+import mf_metrics as m
+
+
+def growth(rate=0.10, start="2016-01-01", end="2026-12-18"):
+    """A business-day NAV series compounding at `rate` a year."""
+    idx = pd.bdate_range(start, end)
+    return pd.Series(100 * (1 + rate) ** ((idx - idx[0]).days.values / 365.25), index=idx)
+
+
+def test_parse_csv_comma_semicolon_json_and_bad_rows():
+    """Comma and semicolon CSV, a BOM and the mfapi.in JSON all give the same sorted series; bad date, bad or non-positive value rows are counted as dropped; unknown layouts give an empty series."""
+    comma = "\ufeffDate,NAV\n19-12-2026,12.5\n18-12-2026,12.0\nxx,1\n17-12-2026,-3\n16-12-2026,abc\n"
+    s, dropped = m.parse_series(comma)
+    assert list(s.values) == [12.0, 12.5] and s.index[0] == pd.Timestamp(2026, 12, 18) and dropped == 3
+    semi = m.parse_series("Scheme;Date;Net Asset Value\nA;2026-12-18;12.0\nA;2026-12-19;12.5\n")[0]
+    js = m.parse_series('{"meta":{},"data":[{"date":"19-12-2026","nav":"12.50"},{"date":"18-12-2026","nav":"12.00"}]}')[0]
+    assert list(semi.values) == list(js.values) == [12.0, 12.5]
+    assert m.parse_series("")[0].empty and m.parse_series("a,b\n1,2\n")[0].empty and m.parse_series("{broken")[0].empty
+
+
+def test_parse_bytes_caps_the_read_and_survives_bad_encoding():
+    """Only the first `limit` bytes are parsed, and undecodable bytes do not raise."""
+    raw = b"Date,NAV\n01-01-2026,10\n02-01-2026,11\n03-01-2026,12\n"
+    assert len(m.parse_bytes(raw)[0]) == 3 and len(m.parse_bytes(raw, limit=len(b"Date,NAV\n01-01-2026,10\n02-01-2026,11\n"))[0]) == 2
+    got, dropped = m.parse_bytes(b"Date,NAV\n01-01-2026,10\n02-01-2026,\xff\n")
+    assert list(got.values) == [10.0] and dropped == 1
+    assert m.parse_bytes(b"")[0].empty
+
+
+def test_duplicate_dates_keep_the_last_value_and_the_series_is_sorted():
+    """Two rows for one date keep the later row; output is date-sorted."""
+    s, _ = m.parse_series("Date,NAV\n02-01-2026,11\n01-01-2026,10\n02-01-2026,12\n")
+    assert list(s.values) == [10.0, 12.0]
+
+
+def test_point_return_matches_constant_growth_and_is_none_when_history_is_short():
+    """10%-a-year growth gives 10.0 for 1, 5 and 10 years; a 12-year window on 11 years of data is None; empty is None."""
+    s = growth()
+    assert [m.point_return(s, y) for y in (1, 5, 10)] == [10.0, 10.0, 10.0] and m.point_return(s, 12) is None and m.point_return(s[:0], 1) is None
+
+
+def test_rolling_summary_is_flat_for_constant_growth_and_shows_negative_windows():
+    """Constant growth has min = median = max = 10 and no negative windows; a series that ends 20% lower shows negative windows and share_negative above zero."""
+    r = m.rolling_summary(growth(), 3)
+    assert r["min"] == r["median"] == r["max"] == 10.0 and r["share_negative"] == 0.0 and r["windows"] > 1000
+    s = growth(0.0)
+    s.iloc[-400:] *= 0.8
+    assert m.rolling_summary(s, 1)["share_negative"] > 0 and m.rolling_summary(s, 1)["min"] < 0
+    assert m.rolling_summary(growth(end="2017-06-01"), 3) is None
+    assert m.rolling_summary(growth(0.0), 1)["share_negative"] == 0.0   # exactly flat is not a loss
+
+
+def test_risk_volatility_sharpe_and_drawdown():
+    """Zero-noise growth has a drawdown of 0 and no peak/trough; a 50% crash and full recovery gives -50 and the right dates; too few points leave everything None; zero volatility gives no Sharpe."""
+    flat = pd.Series(100.0, index=pd.bdate_range("2020-01-01", periods=100))
+    assert m.risk(flat)["sharpe"] is None and m.risk(flat)["volatility_pct"] == 0.0
+    s = growth(0.0, "2020-01-01", "2020-12-31")
+    s.loc["2020-06-01":"2020-06-30"] *= 0.5
+    got = m.risk(s)
+    assert got["max_drawdown_pct"] == -50.0 and got["drawdown_trough"].month == 6 and got["drawdown_peak"] == date(2020, 5, 29)
+    assert m.risk(growth()[:10])["volatility_pct"] is None
+    assert m.risk(growth())["max_drawdown_pct"] == 0.0 and m.risk(growth())["drawdown_peak"] is None
+
+
+def test_sharpe_uses_the_risk_free_rate():
+    """A higher risk-free rate lowers Sharpe by (rf / volatility)."""
+    rng = np.random.default_rng(3)
+    idx = pd.bdate_range("2020-01-01", periods=500)
+    s = pd.Series(100 * np.cumprod(1 + rng.normal(0.0006, 0.01, 500)), index=idx)
+    a, b = m.risk(s, 0.0), m.risk(s, 6.0)
+    assert abs((a["sharpe"] - b["sharpe"]) - 6.0 / a["volatility_pct"]) < 0.02
+
+
+def test_benchmark_statistics_for_a_levered_fund():
+    """A fund that moves 2x the benchmark every day has beta 2, alpha 0, capture 2 both ways; too few shared dates gives None; a zero-variance benchmark gives no beta or alpha."""
+    rng = np.random.default_rng(1)
+    idx = pd.bdate_range("2020-01-01", periods=400)
+    ret = rng.normal(0.0004, 0.01, 400)
+    bench = pd.Series(100 * np.cumprod(1 + ret), index=idx)
+    fund = pd.Series(100 * np.cumprod(1 + 2 * ret), index=idx)
+    got = m.vs_benchmark(fund, bench)
+    assert got["beta"] == 2.0 and got["alpha_pct"] == 0.0 and got["up_capture"] == 2.0 and got["down_capture"] == 2.0 and got["aligned_points"] == 400
+    assert m.vs_benchmark(fund[:30], bench[:30]) is None
+    flat = m.vs_benchmark(fund, pd.Series(100.0, index=idx))
+    assert flat["beta"] is None and flat["alpha_pct"] is None and flat["up_capture"] is None
+
+
+def test_up_and_down_capture_are_not_swapped_and_a_data_gap_blocks_a_window():
+    """A fund taking 1.5x of up days and 0.5x of down days has up capture 1.5 and down 0.5; a month with no NAVs before the cutoff makes the point return None and drops rolling windows."""
+    rng = np.random.default_rng(5)
+    idx = pd.bdate_range("2020-01-01", periods=400)
+    ret = rng.normal(0.0003, 0.01, 400)
+    bench = pd.Series(100 * np.cumprod(1 + ret), index=idx)
+    fund = pd.Series(100 * np.cumprod(1 + np.where(ret > 0, 1.5 * ret, 0.5 * ret)), index=idx)
+    got = m.vs_benchmark(fund, bench)
+    assert got["up_capture"] == 1.5 and got["down_capture"] == 0.5
+    s = growth()
+    holed = s.drop(s["2025-12-01":"2025-12-31"].index)
+    assert m.point_return(s, 1) == 10.0 and m.point_return(holed, 1) is None
+    assert m.rolling_summary(holed, 1)["windows"] < m.rolling_summary(s, 1)["windows"] - 5
+
+
+def test_benchmark_uses_only_shared_dates():
+    """A benchmark with every other date missing still aligns on the shared dates only."""
+    rng = np.random.default_rng(2)
+    idx = pd.bdate_range("2020-01-01", periods=400)
+    fund = pd.Series(100 * np.cumprod(1 + rng.normal(0, 0.01, 400)), index=idx)
+    assert m.vs_benchmark(fund, fund.iloc[::2])["aligned_points"] == 200
+
+
+def test_analyse_collects_everything_and_handles_no_benchmark():
+    """analyse returns dates, returns, rolling, risk; benchmark is None without one (or with an empty one)."""
+    s = growth()
+    out = m.analyse(s)
+    assert out["from"] == date(2016, 1, 1) and out["returns"]["3y"] == 10.0 and out["rolling"]["5y"]["median"] == 10.0 and out["benchmark"] is None
+    assert m.analyse(s, pd.Series(dtype=float))["benchmark"] is None and m.analyse(s, s)["benchmark"]["beta"] == 1.0
+
+
+import ast
+from pathlib import Path
+
+PAGE = Path(__file__).resolve().parents[1] / "pages" / "Mutual_Fund_Analytics.py"
+
+
+def test_the_page_signs_in_first_and_has_no_order_or_database_code():
+    """Same gate as the other pages: streamlit, page config, sign-in gate, then everything else; no app import, orders, database or network."""
+    body = [n for n in ast.parse(PAGE.read_text(encoding="utf-8")).body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
+    assert ast.unparse(body[0]) == "import streamlit as st" and ast.unparse(body[1]).startswith("st.set_page_config(")
+    assert ast.unparse(body[2]) == "from deployment_security import require_streamlit_auth" and ast.unparse(body[3]) == "require_streamlit_auth(st)"
+    text = PAGE.read_text(encoding="utf-8")
+    assert all(bad not in text for bad in ("import app\n", "place_order", "order/place", "psycopg", "DATABASE_URL", "requests"))
+
+
+def _run(monkeypatch, auth):
+    """Run the page signed in or not."""
+    from streamlit.testing.v1 import AppTest
+    app = AppTest.from_file(str(PAGE), default_timeout=30)
+    if auth:
+        monkeypatch.setenv("QUANT_ALLOW_INSECURE_LOCAL", "1")
+        app.secrets["APP_ENV"], app.secrets["APP_AUTH_MODE"] = "development", "disabled"
+    else:
+        monkeypatch.delenv("QUANT_ALLOW_INSECURE_LOCAL", raising=False)
+        app.secrets["APP_ENV"], app.secrets["APP_AUTH_MODE"] = "production", "oidc"
+    return app.run()
+
+
+def test_page_stops_at_the_gate_when_not_signed_in_and_asks_for_files_when_signed_in(monkeypatch):
+    """Signed out: an authentication error and no title. Signed in with no upload: the title and the upload prompt."""
+    out = _run(monkeypatch, auth=False)
+    assert not out.exception and any("Authentication is not configured" in e.value for e in out.error) and not out.title
+    inn = _run(monkeypatch, auth=True)
+    assert not inn.exception and inn.title[0].value == "Mutual fund analytics" and any("Upload one or more" in i.value for i in inn.info)
