@@ -192,12 +192,11 @@ def test_insert_sql_is_insert_only_and_escapes_quotes():
 
 def test_compact_sql_groups_statements_per_period_and_rebuilds_the_row_fields():
     """One tuple per symbol and period carries the three statements side by side (empty text where one is missing); key, availability and source are rebuilt in SQL."""
-    rows = di.rows_from_screen(_screen(_row(0), _row(1, **{n: None for n in di.LINE_NAMES if n in ("Revenue from operations", "Other income", "Finance costs", "Depreciation depletion and amortisation expense",
-                                                                                    "Profit before tax", "Profit or loss attributable to owners of parent", "Profit loss for period",
-                                                                                    "Cash flows from used in operating activities", di.CAPEX, di.DIVIDENDS)})), observed_at=T0)
+    rows = di.rows_from_screen(_screen(_row(0), _row(1, **{n: None for n in ("Cash flows from used in operating activities", di.CAPEX, di.DIVIDENDS)})), observed_at=T0)
     sql = di.compact_sql(rows)
     assert sql.startswith("INSERT INTO quant_app.fundamental_filings(") and sql.endswith("ON CONFLICT(filing_id) DO NOTHING")
-    assert sql.count("('TESTCO','2025-03-31','c','doc-2025',") == 1 and sql.count("('TESTCO','2024-03-31','c','doc-2024','','{") == 1   # balance sheet only: no profit or cash-flow text
+    assert sql.count("('TESTCO','2025-03-31','c','doc-2025',") == 1 and sql.count("('TESTCO','2024-03-31','c','doc-2024',") == 1
+    assert sql.count("}','','{\"eps\":8.1}')") == 1   # 2024 has no cash-flow text: an empty string sits between its balance sheet and its ratios
     assert "sha256(convert_to(src||'|'||sym||'|'||e||'|annual|'||bs||'|'||st||'|'||body" in sql and f"e::date+{di.LAG_DAYS}" in sql and sql.count("::jsonb") == 1
     assert "WHERE body<>'' ON CONFLICT" in sql   # a missing statement (empty text) must not become a row
     assert di.compact_sql([]) == ""
@@ -228,15 +227,6 @@ def test_a_loss_keeps_its_negative_eps_and_unusable_eps_is_dropped_not_zeroed():
     assert [r["lines"] for r in zero if r["statement"] == "ratios"] == ['{"eps":0.0}']
 
 
-def test_an_eps_only_screen_row_backfills_just_the_ratios_statement():
-    """A screen asking for EPS alone (to backfill companies stored before EPS was read) yields only `ratios` rows, in the same source and key scheme as the full load."""
-    only = _row(**{n: None for n in di.LINE_NAMES if n != di.EPS})
-    rows = di.rows_from_screen(_screen(only), observed_at=T0)
-    assert [r["statement"] for r in rows] == ["ratios"] and rows[0]["source"] == f"{di.SOURCE}#doc=doc-2025"
-    full = {r["statement"]: r for r in di.rows_from_screen(_screen(_row()), observed_at=T0)}
-    assert rows[0]["filing_id"] == full["ratios"]["filing_id"]   # re-running the full load later cannot double the row
-
-
 def test_compact_sql_carries_the_ratios_statement_with_the_same_key_as_the_python_row():
     """The SQL-side key (source|symbol|end|annual|basis|statement|lines) must equal the Python key, or a re-run would insert duplicates."""
     import hashlib
@@ -251,8 +241,26 @@ def test_a_period_with_a_balance_sheet_but_no_income_figures_is_not_stored():
     """A balance sheet with no profit-and-loss lines (seen: a half-year filing at a new year end) would become the newest 'year' and blank every income ratio, so it is dropped;
     a row that has EPS alone (the backfill case) is still kept."""
     income = ("Revenue from operations", "Other income", "Finance costs", "Depreciation depletion and amortisation expense", "Profit before tax",
-              "Profit or loss attributable to owners of parent", "Profit loss for period", di.EPS)
+              "Profit or loss attributable to owners of parent", "Profit loss for period")
     bs_only = {n: None for n in income}
-    assert di.rows_from_screen(_screen(_row(**bs_only)), observed_at=T0) == []
-    kept = _by(di.rows_from_screen(_screen(_row(**{**bs_only, di.EPS: 9.0})), observed_at=T0))
-    assert set(kept) == {(date(2025, 3, 31), "balance-sheet"), (date(2025, 3, 31), "cash-flow"), (date(2025, 3, 31), "ratios")}
+    assert di.rows_from_screen(_screen(_row(**bs_only)), observed_at=T0) == []   # EPS beside no income figures does not keep the period either
+    assert di.rows_from_screen(_screen(_row(**{**bs_only, di.EPS: None})), observed_at=T0) == []
+
+
+def test_eps_backfill_keeps_only_ratios_rows_and_sql_inserts_them_only_for_stored_periods():
+    """`eps_only` (companies stored before EPS was read) yields ratios rows alone, whatever else the screen carries; the SQL adds a row only where that period's profit-loss row exists."""
+    rows = di.rows_from_screen(_screen(_row()), observed_at=T0, eps_only=True)
+    assert [r["statement"] for r in rows] == ["ratios"] and rows[0]["lines"] == '{"eps":9.0}'
+    only = _row(**{n: None for n in di.LINE_NAMES if n != di.EPS})
+    assert [r["statement"] for r in di.rows_from_screen(_screen(only), observed_at=T0, eps_only=True)] == ["ratios"]
+    assert di.rows_from_screen(_screen(only), observed_at=T0) == []   # the normal load never lets EPS alone create a period
+    guarded, plain = di.compact_sql(rows, only_existing=True), di.compact_sql(rows)
+    assert "EXISTS (SELECT 1 FROM quant_app.fundamental_filings f WHERE f.symbol=p.sym AND f.period_end=p.e::date AND f.basis=p.bs AND f.statement='profit-loss')" in guarded
+    assert "'','','','{\"eps\":9.0}')" in plain   # a backfill tuple has no profit, balance-sheet or cash-flow text: all three stay empty, never "{}"
+    assert "EXISTS" not in plain and guarded.endswith("ON CONFLICT(filing_id) DO NOTHING")
+
+
+def test_eps_keeps_the_precision_it_was_filed_with():
+    """A tiny filed EPS is stored unrounded (rounding 0.00004 to 0.0 would make the page reject it)."""
+    got = _by(di.rows_from_screen(_screen(_row(**{di.EPS: 0.00014})), observed_at=T0))
+    assert got[(date(2025, 3, 31), "ratios")] == {"eps": 0.00014}
