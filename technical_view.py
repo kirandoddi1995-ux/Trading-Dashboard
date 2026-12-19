@@ -13,6 +13,7 @@ import pandas as pd
 import indicator_library as il
 
 MIN_BARS = 60
+SETUP_MIN_BARS = 253   # swing_setups.setup_state returns None below this (one year of sessions plus one); a test keeps the two in step
 TIMEFRAMES = (("Daily", None), ("Weekly", "W-FRI"), ("Monthly", "ME"))
 FAST, SLOW = 10, 20          # bars of the timeframe being read
 PATTERN_BARS = 5
@@ -53,6 +54,8 @@ def _lean(value: float, hi: float, lo: float, hi_text: str, lo_text: str, mid_up
         return hi_text
     if value <= lo:
         return lo_text
+    if value == mid:
+        return f"at {mid:g}: neither side"
     return mid_up if value > mid else mid_down
 
 
@@ -72,12 +75,12 @@ def readings(wide: pd.DataFrame) -> pd.DataFrame:
     for n in (20, 50, 200):
         sma, c = v(f"SMA_{n}"), v("Close")
         gap = None if sma is None or c is None or sma <= 0 else (c / sma - 1.0) * 100.0
-        add("Trend", f"Close vs SMA {n} (%)", gap, None if gap is None else ("above" if gap > 0 else "below") + f" the {n}-day average")
+        add("Trend", f"Close vs SMA {n} (%)", gap, None if gap is None else ("above" if gap > 0 else "below" if gap < 0 else "level with") + f" the {n}-day average")
     s50, s200 = v("SMA_50"), v("SMA_200")
     gap = None if s50 is None or s200 is None or s200 <= 0 else (s50 / s200 - 1.0) * 100.0
-    add("Trend", "SMA 50 vs SMA 200 (%)", gap, None if gap is None else "50-day above 200-day" if gap > 0 else "50-day below 200-day")
+    add("Trend", "SMA 50 vs SMA 200 (%)", gap, None if gap is None else "50-day above 200-day" if gap > 0 else "50-day below 200-day" if gap < 0 else "50-day level with 200-day")
     adx, dmp, dmn = v("ADX_14"), v("DMP_14"), v("DMN_14")
-    side = "" if dmp is None or dmn is None else ("; +DI above -DI" if dmp > dmn else "; -DI above +DI")
+    side = "" if dmp is None or dmn is None else ("; +DI above -DI" if dmp > dmn else "; -DI above +DI" if dmp < dmn else "; +DI level with -DI")
     add("Trend", "ADX 14", adx, None if adx is None else ("no clear trend (below 20)" if adx < 20 else "trend developing (20-25)" if adx < 25 else "trending (25 or more)") + side)
     st = v("SUPERTd_10_3.0")
     add("Trend", "Supertrend direction", st, None if st is None else "price above the Supertrend line" if st > 0 else "price below the Supertrend line")
@@ -85,7 +88,7 @@ def readings(wide: pd.DataFrame) -> pd.DataFrame:
     cloud = None if a is None or b is None or c is None else (c - max(a, b)) / c * 100.0 if c > max(a, b) else (c - min(a, b)) / c * 100.0 if c < min(a, b) else 0.0
     add("Trend", "Close vs Ichimoku cloud (%)", cloud, None if cloud is None else "above the cloud" if cloud > 0 else "below the cloud" if cloud < 0 else "inside the cloud")
     rsi = v("RSI_14")
-    add("Momentum", "RSI 14", rsi, None if rsi is None else _lean(rsi, 70, 30, "70 or more: overbought zone by convention", "30 or less: oversold zone by convention", "above 50: momentum leans up", "50 or below: momentum leans down"))
+    add("Momentum", "RSI 14", rsi, None if rsi is None else _lean(rsi, 70, 30, "70 or more: overbought zone by convention", "30 or less: oversold zone by convention", "above 50: momentum leans up", "below 50: momentum leans down"))
     hist = v("MACDh_12_26_9")
     add("Momentum", "MACD histogram", hist, None if hist is None else "MACD above its signal line" if hist > 0 else "MACD below its signal line" if hist < 0 else "MACD on its signal line")
     k = v("STOCHk_14_3_3")
@@ -125,13 +128,13 @@ def readings(wide: pd.DataFrame) -> pd.DataFrame:
     add("Position", "Distance from 52-week high (%)", off, None if off is None else f"{abs(off):.1f}% below the high" if off < 0 else "at the high")
     rs, mrs = v("RS_55"), v("MRS_200")
     add("Relative strength", "RS vs benchmark, 55 bars (%)", rs, None if rs is None else "outperforming" if rs > 0 else "underperforming" if rs < 0 else "level")
-    add("Relative strength", "Mansfield RS 200 (%)", mrs, None if mrs is None else "above its own 200-bar average (leadership)" if mrs > 0 else "below its own 200-bar average")
+    add("Relative strength", "Mansfield RS 200 (%)", mrs, None if mrs is None else "above its own 200-bar average (leadership)" if mrs > 0 else "below its own 200-bar average" if mrs < 0 else "on its own 200-bar average")
     return pd.DataFrame(rows)
 
 
 def levels(bars: pd.DataFrame, wide: pd.DataFrame) -> pd.DataFrame:
     """Reference prices around the last close, nearest first: moving averages, 20-day channel, 52-week range, pivots of the last bar, the 60-bar Fibonacci grid and the latest swing points.
-    Columns: level, price, distance_pct (from the close, negative = below), side (above / below)."""
+    Columns: level, price, distance_pct (from the close, negative = below), side (above / below / at the close)."""
     last, close = wide.iloc[-1], _num(bars["Close"].iloc[-1])
     if close is None:
         return pd.DataFrame(columns=["level", "price", "distance_pct", "side"])
@@ -146,7 +149,7 @@ def levels(bars: pd.DataFrame, wide: pd.DataFrame) -> pd.DataFrame:
     year = bars.tail(252)
     if len(year) >= 252:
         rows["52-week high"], rows["52-week low"] = _num(year["High"].max()), _num(year["Low"].min())
-    out = [{"level": n, "price": p, "distance_pct": (p / close - 1.0) * 100.0, "side": "above" if p > close else "below"} for n, p in rows.items() if p is not None and p > 0]
+    out = [{"level": n, "price": p, "distance_pct": (p / close - 1.0) * 100.0, "side": "above" if p > close else "below" if p < close else "at"} for n, p in rows.items() if p is not None and p > 0]
     frame = pd.DataFrame(out, columns=["level", "price", "distance_pct", "side"])
     return frame.reindex(frame["distance_pct"].abs().sort_values().index).reset_index(drop=True)
 

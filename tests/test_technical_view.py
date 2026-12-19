@@ -54,8 +54,8 @@ def test_indicators_need_sixty_bars():
 def test_rsi_zones_are_inclusive_and_the_midline_side_is_named():
     """RSI 70 and 30 are the zones; 69.9 and 30.1 are not; exactly 50 is not 'above 50'."""
     assert "overbought" in reading(one_row(RSI_14=70.0), "RSI 14")[1] and "oversold" in reading(one_row(RSI_14=30.0), "RSI 14")[1]
-    assert reading(one_row(RSI_14=69.9), "RSI 14")[1] == "above 50: momentum leans up" and reading(one_row(RSI_14=30.1), "RSI 14")[1].startswith("50 or below")
-    assert reading(one_row(RSI_14=50.0), "RSI 14")[1].startswith("50 or below")
+    assert reading(one_row(RSI_14=69.9), "RSI 14")[1] == "above 50: momentum leans up" and reading(one_row(RSI_14=30.1), "RSI 14")[1].startswith("below 50")
+    assert reading(one_row(RSI_14=50.0), "RSI 14")[1].startswith("at 50")
 
 
 def test_a_missing_or_non_finite_indicator_reads_n_a_not_a_guess():
@@ -435,3 +435,30 @@ def test_the_page_builds_its_loader_with_one_attempt_and_stops_when_a_window_ope
     out.calls.clear()
     out = out.run()
     assert any("15 minutes before" in i.value for i in out.info) and out.calls == []
+
+
+def test_equal_values_are_described_as_equal_not_as_below_or_negative():
+    """Close equal to its average, equal averages, equal DI lines, RSI/Stochastic/MFI at 50, CCI at 0, Mansfield at 0 and a level at the close: each says level/at, never 'below' or 'negative'."""
+    out = tv.readings(one_row(Close=100.0, SMA_20=100.0, SMA_50=100.0, SMA_200=100.0, DMP_14=20.0, DMN_14=20.0, ADX_14=30.0, RSI_14=50.0, STOCHk_14_3_3=50.0, MFI_14=50.0, CCI_20=0.0, MRS_200=0.0)).set_index("indicator")["reading"]
+    assert out["Close vs SMA 20 (%)"] == "level with the 20-day average" and out["SMA 50 vs SMA 200 (%)"] == "50-day level with 200-day"
+    assert "+DI level with -DI" in out["ADX 14"]
+    assert all(out[n].startswith("at ") for n in ("RSI 14", "Stochastic %K", "MFI 14")) and out["CCI 20"] == "at 0: neither side"
+    assert out["Mansfield RS 200 (%)"] == "on its own 200-bar average"
+    lv = tv.levels(bars(300).assign(Close=100.0), one_row(PIV_P=100.0)).set_index("level")
+    assert lv.loc["Pivot", "side"] == "at" and lv.loc["Pivot", "distance_pct"] == 0.0
+
+
+def test_the_setup_minimum_matches_the_detector_and_a_sixty_bar_stock_page_does_not_break(monkeypatch):
+    """swing_setups answers None at 252 bars and does not at SETUP_MIN_BARS; and a stock with exactly 60 bars renders (no slider with equal bounds) and says setup history is too short."""
+    import swing_setups
+    b = bars(300)
+    assert swing_setups.setup_state(b.tail(tv.SETUP_MIN_BARS - 1)) is None
+    monkeypatch.setattr(swing_setups, "features", lambda bars: (_ for _ in ()).throw(RuntimeError("reached the detector")))
+    with pytest.raises(RuntimeError, match="reached"):
+        swing_setups.setup_state(b.tail(tv.SETUP_MIN_BARS))      # the first length the detector accepts
+    monkeypatch.undo()
+    first = sorted(nse_industry.members())[0]
+    out = run_page(monkeypatch, loader=lambda k: fresh_bars(60))
+    out.selectbox[0].select(first).run()
+    assert not out.exception and not out.error
+    assert any("Too little history for a setup read: 60 daily bars" in m.value for m in out.markdown)

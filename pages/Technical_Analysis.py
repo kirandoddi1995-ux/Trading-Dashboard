@@ -99,7 +99,8 @@ right.metric("Daily bars read", f"{len(bars):,}")
 
 chart, read, level, frames, extras = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup"])
 with chart:
-    shown = st.slider("Bars shown", 60, min(len(wide), 750), min(250, len(wide)))
+    top = min(len(wide), 750)
+    shown = st.slider("Bars shown", 60, top, min(250, top)) if top > 60 else top     # a slider needs min < max
     st.plotly_chart(tv.figure(wide, shown), width="stretch")
 with read:
     table = tv.readings(wide)
@@ -129,5 +130,9 @@ with extras:
     if state:
         st.dataframe(pd.DataFrame([state]).round(2), hide_index=True, width="stretch")
         st.caption("Levels are estimates at today's ATR. The pre-registered replay decides whether this setup is worth anything; until then it is only displayed.")
+    elif choice == INDEX_LABEL:
+        st.write("Not applicable to an index.")
+    elif len(bars) < tv.SETUP_MIN_BARS:
+        st.write(f"Too little history for a setup read: {len(bars)} daily bars, at least {tv.SETUP_MIN_BARS} are needed.")
     else:
-        st.write("No setup forming or fired at the last close." if choice != INDEX_LABEL else "Not applicable to an index.")
+        st.write("No setup forming or fired at the last close.")
