@@ -1,7 +1,7 @@
 name: Exchange daily facts (research data)
 
 # exchange_daily.py: NSE's free daily files -> quant_app.exchange_daily_facts, insert-only: delivery % (NIFTY 500 only), the F&O ban list, bulk and block deals,
-# NIFTY 500 membership changes. Free: no key, no credits. Weekdays 19:00 IST (after NSE posts the delivery file); manual runs can backfill up to 40 weekdays of delivery and ban files.
+# NIFTY 500 membership changes, participant-wise F&O open interest; macro_series.py: USD/INR, Brent and India's 10-year yield from FRED. Free: no key, no credits. Weekdays 19:00 IST (after NSE posts the delivery file); manual runs can backfill up to 40 weekdays of delivery and ban files.
 # A pull request that changes the parser runs a DRY run against NSE's real files (fetch and parse, write nothing, no secret), so a format change fails before it merges.
 # A real run needs the repository secret DATABASE_URL (already used by the collector) and passes the read-only storage admission first. No orders, no app change.
 on:
@@ -14,6 +14,11 @@ on:
         required: false
         default: '1'
         type: string
+      macro_days_back:
+        description: Days of macro history to read (empty = each series' own short window)
+        required: false
+        default: ''
+        type: string
       dry_run:
         description: Fetch and parse only, write nothing
         required: false
@@ -22,6 +27,7 @@ on:
   pull_request:
     paths:
       - exchange_daily.py
+      - macro_series.py
       - .github/workflows/exchange-daily.yml
 
 permissions:
@@ -58,9 +64,19 @@ jobs:
         env:
           DAYS_BACK: ${{ inputs.days_back || '3' }}
         run: python exchange_daily.py --dry-run --days-back "$DAYS_BACK"
+      - name: Macro dry run (fetch and parse, no write, no secret)
+        if: ${{ !cancelled() && env.REAL_RUN != 'true' }}
+        run: python macro_series.py --dry-run
       - name: Load
         if: ${{ env.REAL_RUN == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DAYS_BACK: ${{ inputs.days_back || '3' }}
         run: python exchange_daily.py --days-back "$DAYS_BACK"
+      - name: Macro load (runs even if the exchange load failed)
+        if: ${{ !cancelled() && env.REAL_RUN == 'true' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          MACRO_DAYS: ${{ inputs.macro_days_back }}
+        run: |
+          if [ -n "$MACRO_DAYS" ]; then python macro_series.py --days-back "$MACRO_DAYS"; else python macro_series.py; fi
