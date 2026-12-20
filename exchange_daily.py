@@ -290,8 +290,8 @@ def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: dateti
         code, body = get(url)
         if code == 404:
             status[name] = "missing"
-        elif code == 200 and body:
-            rows += parse(body)
+        elif code == 200:
+            rows += parse(body)                                 # an empty 200 is a broken download: the parser refuses it
             status[name] = "ok"
         else:
             status[name] = "unavailable"

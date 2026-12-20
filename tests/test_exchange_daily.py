@@ -543,3 +543,12 @@ def test_main_prints_the_file_probe_only_for_a_dry_run(monkeypatch, capsys):
     assert ed.main([]) == 0
     printed = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert "file_probe" not in printed and printed["dry_run"] is False and printed["rows_new"] > 0
+
+
+@pytest.mark.parametrize("url_of", [lambda: ed.delivery_url(DAY), lambda: ed.ban_url(DAY), lambda: ed.BULK_URL, lambda: ed.BLOCK_URL])
+def test_an_empty_200_response_is_a_refused_file_not_a_skipped_one(url_of):
+    """A 200 with no bytes is a broken download: the day stops with a FactError instead of storing the other files' rows."""
+    base = files(DAY)
+    get = lambda url: (200, b"") if url == url_of() else base(url)
+    with pytest.raises(ed.FactError):
+        ed.collect(DAY, get=get, universe=MEMBERS, observed_at=NOW)
