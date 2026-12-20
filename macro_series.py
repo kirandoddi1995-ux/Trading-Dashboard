@@ -114,7 +114,7 @@ def fetch(url: str) -> tuple[int | None, bytes]:
     if not re.fullmatch(r"https://fred\.stlouisfed\.org/graph/fredgraph\.csv\?id=[A-Z0-9]+&cosd=\d{4}-\d{2}-\d{2}", url):
         raise ValueError("only FRED series URLs are fetched")
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "trading-dashboard-research"}), timeout=30) as response:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) trading-dashboard-research", "Accept": "text/csv,*/*"}), timeout=30) as response:
             return response.status, response.read(2_000_000)
     except urllib.error.HTTPError as exc:
         log.warning("%s answered HTTP %s", url, exc.code)
