@@ -478,3 +478,10 @@ def test_exact_tie_between_events_goes_to_the_later_listed_and_load_events_reads
             return Conn()
 
     assert ed.load_events(Repo()) == [("index_add", "X", d, t)] and "observed_at" in sql[0].split("FROM")[0]
+
+
+def test_summary_counts_the_status_of_each_file():
+    """The summary says per file how many days were ok, missing (404) or unavailable, so a file that is always missing cannot hide."""
+    base = files(DAY, ban=None)
+    out = ed.run([DAY], get=base, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
+    assert out["file_status"] == {"delivery": {"ok": 1}, "ban": {"missing": 1}, "bulk": {"ok": 1}, "block": {"ok": 1}}

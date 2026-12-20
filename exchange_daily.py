@@ -283,7 +283,7 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
     """Collect and (unless dry_run) insert. Returns counts only. A FactError on any file stops the run before anything of that day is written.
     The live NIFTY 500 list is read first and, when it is whole, is the universe for today's delivery file (an old day uses the committed list)."""
     universe = list(universe)
-    summary: dict[str, Any] = {"days": len(days), "rows_offered": 0, "rows_new": 0, "missing_days": 0, "files_unavailable": 0, "dry_run": dry_run, "per_kind": {}}
+    summary: dict[str, Any] = {"days": len(days), "rows_offered": 0, "rows_new": 0, "missing_days": 0, "files_unavailable": 0, "dry_run": dry_run, "per_kind": {}, "file_status": {}}
     code, body = get(nse_industry.URL)
     live: set[str] | None = None
     if code == 200 and body:
@@ -297,6 +297,9 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
         rows, status = collect(day, get=get, universe=sorted(live) if live and day == today else universe, observed_at=now, deals=(day == today))
         summary["files_unavailable"] += sum(v == "unavailable" for v in status.values())
         summary["missing_days"] += status.get("delivery") == "missing"
+        for name, state in status.items():
+            counts = summary["file_status"].setdefault(name, {})
+            counts[state] = counts.get(state, 0) + 1
         summary["rows_offered"] += len(rows)
         for r in rows:
             summary["per_kind"][r["kind"]] = summary["per_kind"].get(r["kind"], 0) + 1
