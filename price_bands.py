@@ -58,7 +58,7 @@ def fill_check(side: str, bar: Mapping[str, float], prev_close: float, band_pct:
     limits = band_limits(prev_close, band_pct)
     if limits is not None:
         lower, upper = limits
-        if high > upper + 1e-9 or low < lower - 1e-9:
+        if any(float(bar[k]) > upper + 1e-9 or float(bar[k]) < lower - 1e-9 for k in ("Open", "High", "Low", "Close")):
             return False, "OUT_OF_BAND"
         if side == "BUY" and low >= upper - 1e-9:
             return False, "UPPER_LOCK"

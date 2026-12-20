@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import re
+from decimal import Decimal
 from collections.abc import Iterable, Mapping
 
 import pandas as pd
@@ -18,43 +19,53 @@ import pandas as pd
 import price_guard
 
 DIVIDEND_RULE = 0.02
-BONUS = re.compile(r"\bbonus\b[^0-9]*(\d+)\s*:\s*(\d+)", re.I)
-MONEY = r"(?:\b(?:rs|re|inr)\b\.?)?\s*([\d.]+)"
+END = r"(?!\.?\d)"                      # a number must end where the token ends: "1:1.5" and "1.2.3" are not read as 1:1 and 1.2
+BONUS = re.compile(r"\bbonus\b[^0-9]*(\d+)\s*:\s*(\d+)" + END, re.I)
+MONEY = r"(?:\b(?:rs|re|inr)\b\.?)?\s*(\d[\d,]*(?:\.\d+)?)" + END
 FACE_VALUE = re.compile(r"face\s*value\s*(split|consolidation)\b.*?\bfrom\s*" + MONEY + r"\D*?\bto\s*" + MONEY, re.I | re.S)
-DIVIDEND = re.compile(r"\bdividend\b.*?\b(?:rs|re|inr)\b\.?\s*([\d.]+)", re.I | re.S)
+DIVIDEND = re.compile(r"\bdividend\b.*?\b(?:rs|re|inr)\b\.?\s*(\d[\d,]*(?:\.\d+)?)" + END, re.I | re.S)
+
+
+def _number(token: str) -> float:
+    """A figure written with grouping commas ("1,250.50") as a float."""
+    return float(token.replace(",", ""))
 
 
 def parse_purpose(text: str) -> dict | None:
-    """{"kind": BONUS|SPLIT|CONSOLIDATION, ...} or {"kind": "DIVIDEND", "amount": x}, or None for a purpose this does not know."""
+    """{"kind": BONUS|SPLIT|CONSOLIDATION, ...} or {"kind": "DIVIDEND", "amount": x}, or None for a purpose this does not know.
+    A purpose that holds two different actions (a bonus together with a split, say) is also None, so `plan` counts it as unparsed
+    instead of applying only one of them."""
     text = str(text or "")
-    if m := BONUS.search(text):
+    found = [(kind, m) for kind, rx in (("BONUS", BONUS), ("FACE", FACE_VALUE), ("DIVIDEND", DIVIDEND)) if (m := rx.search(text))]
+    if len(found) != 1:
+        return None
+    kind, m = found[0]
+    if kind == "BONUS":
         a, b = int(m[1]), int(m[2])
         return {"kind": "BONUS", "a": a, "b": b} if a > 0 and b > 0 else None
-    if m := FACE_VALUE.search(text):
-        try:
-            old, new = float(m[2]), float(m[3])
-        except ValueError:
-            return None
+    if kind == "FACE":
+        old, new = _number(m[2]), _number(m[3])
         return {"kind": m[1].upper(), "old_fv": old, "new_fv": new} if old > 0 and new > 0 and old != new else None
-    if m := DIVIDEND.search(text):
-        try:
-            amount = float(m[1])
-        except ValueError:
-            return None
-        return {"kind": "DIVIDEND", "amount": amount} if math.isfinite(amount) and amount > 0 else None
-    return None
+    amount = _number(m[1])
+    return {"kind": "DIVIDEND", "amount": amount} if math.isfinite(amount) and amount > 0 else None
 
 
 def extraordinary_dividend(amount: float, prev_close: float) -> bool:
-    """True when a cash dividend is 2% or more of the previous close (F&O strikes are then adjusted)."""
+    """True when a cash dividend is 2% or more of the previous close (F&O strikes are then adjusted). Decimal arithmetic, so 0.58 on 29 is exactly 2%."""
     if not (math.isfinite(amount) and math.isfinite(prev_close) and amount > 0 and prev_close > 0):
         raise ValueError("amount and prev_close must be positive finite numbers")
-    return amount / prev_close >= DIVIDEND_RULE
+    return Decimal(str(amount)) >= Decimal(str(prev_close)) * Decimal(str(DIVIDEND_RULE))
+
+
+def _day(value) -> pd.Timestamp:
+    """The calendar day of a date or timestamp, its own local day: a time zone is dropped, not converted (as price_guard does)."""
+    stamp = pd.Timestamp(value)
+    return (stamp.tz_localize(None) if stamp.tzinfo is not None else stamp).normalize()
 
 
 def plan(actions: Iterable[Mapping], as_of) -> dict[str, list]:
     """Split raw actions ({"ex_date", "purpose"}) into `apply` (price actions known by as_of), `future`, `dividends` and `unparsed`."""
-    cutoff = pd.Timestamp(as_of).normalize()
+    cutoff = _day(as_of)
     out: dict[str, list] = {"apply": [], "future": [], "dividends": [], "unparsed": []}
     for action in actions:
         if action.get("ex_date") is None:
@@ -64,7 +75,7 @@ def plan(actions: Iterable[Mapping], as_of) -> dict[str, list]:
             out["unparsed"].append(dict(action))
         elif parsed["kind"] == "DIVIDEND":
             out["dividends"].append({"ex_date": action["ex_date"], "amount": parsed["amount"]})
-        elif pd.Timestamp(action["ex_date"]).normalize() > cutoff:
+        elif _day(action["ex_date"]) > cutoff:
             out["future"].append({**parsed, "ex_date": action["ex_date"]})
         else:
             out["apply"].append({**parsed, "ex_date": action["ex_date"]})

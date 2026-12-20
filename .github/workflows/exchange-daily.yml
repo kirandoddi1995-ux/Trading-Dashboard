@@ -55,6 +55,7 @@ jobs:
       - name: Install pinned runtime
         run: python -m pip install -r requirements.txt
       - name: Read-only storage admission before any write
+        id: admission
         if: ${{ env.REAL_RUN == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -68,15 +69,17 @@ jobs:
         if: ${{ !cancelled() && env.REAL_RUN != 'true' }}
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
-        run: python macro_series.py --dry-run
+          MACRO_DAYS: ${{ inputs.macro_days_back }}
+        run: |
+          if [ -n "$MACRO_DAYS" ]; then python macro_series.py --dry-run --days-back "$MACRO_DAYS"; else python macro_series.py --dry-run; fi
       - name: Load
         if: ${{ env.REAL_RUN == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DAYS_BACK: ${{ inputs.days_back || '3' }}
         run: python exchange_daily.py --days-back "$DAYS_BACK"
-      - name: Macro load (runs even if the exchange load failed)
-        if: ${{ !cancelled() && env.REAL_RUN == 'true' }}
+      - name: Macro load (runs even if the exchange load failed, never without storage admission)
+        if: ${{ !cancelled() && env.REAL_RUN == 'true' && steps.admission.outcome == 'success' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}

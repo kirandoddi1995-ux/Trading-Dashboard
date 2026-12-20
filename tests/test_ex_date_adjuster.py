@@ -13,7 +13,11 @@ import ex_date_adjuster as ex
     ("Dividend - Rs 5 Per Share", {"kind": "DIVIDEND", "amount": 5.0}),
     ("Special Dividend - Re 1 Per Share", {"kind": "DIVIDEND", "amount": 1.0}),
     ("Interim Dividend Declared - Rs. 5.50 Per Share", {"kind": "DIVIDEND", "amount": 5.5}),
-    ("Annual General Meeting", None), ("Bonus 0:1", None), ("Face Value Split - From Rs 0 To Rs 2", None), ("Face Value Split - From Rs 1.2.3 To Rs 2", None), ("Dividend - Rs 0 Per Share", None), ("Dividend - Rs 1.2.3 Per Share", None), ("Face Value Split - From Rs 10 To Rs 10", None), ("", None), (None, None),
+    ("Dividend - Rs 1,250 Per Share", {"kind": "DIVIDEND", "amount": 1250.0}),
+    ("Face Value Consolidation - From Rs 2 To Rs 1,000", {"kind": "CONSOLIDATION", "old_fv": 2.0, "new_fv": 1000.0}),
+    ("Bonus 1:1.5", None), ("Bonus 1.5:1", None), ("Bonus 1:1 / Face Value Split - From Rs 10 To Rs 2", None),
+    ("Bonus 1:1 / Dividend - Rs 5 Per Share", None),
+    ("Annual General Meeting", None), ("Bonus 0:1", None), ("Face Value Split - From Rs 0 To Rs 2", None), ("Face Value Split - From Rs 1.2.3 To Rs 2", None), ("Face Value Split - From Rs 10 To Rs 2.5.1", None), ("Dividend - Rs 0 Per Share", None), ("Dividend - Rs 1.2.3 Per Share", None), ("Face Value Split - From Rs 10 To Rs 10", None), ("", None), (None, None),
 ])
 def test_purpose_text_becomes_an_action_or_none(text, expected):
     """Known purposes parse; anything else is None (counted as unparsed by `plan`), never guessed."""
@@ -23,6 +27,7 @@ def test_purpose_text_becomes_an_action_or_none(text, expected):
 def test_the_two_percent_dividend_rule():
     """2% or more of the previous close is extraordinary (F&O adjusted); less is not; bad numbers raise."""
     assert ex.extraordinary_dividend(2, 100) and not ex.extraordinary_dividend(1.99, 100)
+    assert ex.extraordinary_dividend(0.58, 29) and not ex.extraordinary_dividend(0.57, 29)
     for bad in ((0, 100), (2, 0), (float("nan"), 100)):
         with pytest.raises(ValueError):
             ex.extraordinary_dividend(*bad)
@@ -50,3 +55,10 @@ def test_adjust_as_of_halves_earlier_prices_for_a_one_to_one_bonus_and_doubles_v
     assert out["Close"].tolist() == [50.0, 50.0, 50.0, 100.0, 100.0] and out["Volume"].tolist() == [20.0, 20.0, 20.0, 10.0, 10.0]
     assert counts == {"apply": 1, "future": 1, "dividends": 1, "unparsed": 1} and bars["Close"].eq(100.0).all()
     assert ex.adjust_as_of(bars, ACTIONS, "2026-12-09")[0]["Close"].eq(100.0).all()
+
+
+def test_time_zone_aware_ex_dates_are_compared_by_their_own_calendar_day():
+    """An ex-date stamped +05:30 compares with a plain as-of day without an error, and keeps its local day."""
+    actions = [{"ex_date": "2026-12-10T00:00:00+05:30", "purpose": "Bonus 1:1"}]
+    assert len(ex.plan(actions, "2026-12-10")["apply"]) == 1 and len(ex.plan(actions, "2026-12-09")["future"]) == 1
+    assert len(ex.plan([{"ex_date": "2026-12-10", "purpose": "Bonus 1:1"}], pd.Timestamp("2026-12-10T09:00:00+05:30"))["apply"]) == 1

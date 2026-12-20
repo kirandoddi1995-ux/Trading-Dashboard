@@ -26,11 +26,12 @@ import fundamental_load as fl
 log = logging.getLogger("macro_series")
 URL = "https://api.stlouisfed.org/fred/series/observations?series_id={id}&observation_start={start}&file_type=json&api_key={key}"
 # FRED posts the daily series weekly (a Monday value can reach it a week later), so 10 days is the safe "known by" lag.
-# id -> (name, lag in days before the value counts as known, window in days read each run, lowest and highest value that can be real)
-SERIES: dict[str, tuple[str, int, int, float, float]] = {
-    "DEXINUS": ("usd_inr", 10, 21, 10.0, 300.0),
-    "DCOILBRENTEU": ("brent_usd", 10, 21, 0.0, 500.0),
-    "INDIRLTLT01STM": ("india_10y_yield", 110, 240, 0.0, 50.0),
+# id -> (name, lag in days before the value counts as known, window in days read each run, lowest and highest value that can be real,
+#        monthly: dated the 1st of the month, so the window starts on the 1st of its month)
+SERIES: dict[str, tuple[str, int, int, float, float, bool]] = {
+    "DEXINUS": ("usd_inr", 10, 21, 10.0, 300.0, False),
+    "DCOILBRENTEU": ("brent_usd", 10, 21, 0.0, 500.0, False),
+    "INDIRLTLT01STM": ("india_10y_yield", 110, 240, 0.0, 50.0, True),
 }
 INSERT_SQL = ("INSERT INTO quant_app.macro_series (series_id, obs_date, value, available_at, source, observed_at) "
               "VALUES (%(series_id)s, %(obs_date)s, %(value)s, %(available_at)s, %(source)s, %(observed_at)s) ON CONFLICT (series_id, obs_date) DO NOTHING")
@@ -46,7 +47,7 @@ def parse(raw: bytes, series_id: str, start: date, today: date, *, observed_at: 
     or a record that is not exactly two cells is a MacroError. An empty value is a missing day and is skipped."""
     if series_id not in SERIES:
         raise MacroError(f"unknown series {series_id!r}")
-    name, lag, _, low, high = SERIES[series_id]
+    name, lag, _, low, high, _ = SERIES[series_id]
     try:
         doc = json.loads(raw.decode("utf-8"))
     except (UnicodeError, ValueError) as exc:
@@ -77,7 +78,7 @@ def parse(raw: bytes, series_id: str, start: date, today: date, *, observed_at: 
         if not math.isfinite(value) or not low <= value <= high:
             raise MacroError(f"{series_id}: {value} on {day} cannot be real (expected {low}..{high})")
         out[day] = {"series_id": series_id, "obs_date": day, "value": value, "source": f"fred/{series_id}", "observed_at": observed_at,
-                    "available_at": datetime(day.year, day.month, day.day, tzinfo=timezone.utc) + timedelta(days=lag)}
+                    "available_at": max(datetime(day.year, day.month, day.day, tzinfo=timezone.utc) + timedelta(days=lag), observed_at)}
     return list(out.values())
 
 
@@ -85,8 +86,10 @@ def run(*, get: Get, repo: Any | None, today: date, now: datetime, dry_run: bool
     """Read every series; a bad or unreachable one leaves only itself unwritten. Raises one MacroError after the loop. Returns counts only."""
     summary: dict[str, Any] = {"dry_run": dry_run, "rows_offered": 0, "rows_new": 0, "status": {}}
     errors: list[str] = []
-    for series_id, (name, _, window, _, _) in SERIES.items():
+    for series_id, (name, _, window, _, _, monthly) in SERIES.items():
         start = today - timedelta(days=days_back or window)
+        if monthly:
+            start = start.replace(day=1)
         code, body = get(URL.format(id=series_id, start=start, key=key))
         if code != 200 or not body:
             summary["status"][name] = "missing" if code == 404 else "unavailable"
@@ -110,15 +113,14 @@ def fetch(url: str) -> tuple[int | None, bytes]:
     """HTTP GET with a short timeout; (status, body), or (None, b"") when the network failed."""
     if not re.fullmatch(r"https://api\.stlouisfed\.org/fred/series/observations\?series_id=[A-Z0-9]+&observation_start=\d{4}-\d{2}-\d{2}&file_type=json&api_key=[A-Za-z0-9]+", url):
         raise ValueError("only FRED series URLs are fetched")
-    series = url.split("series_id=")[1].split("&")[0]   # the only part of the URL that is ever logged: it also carries the key
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "trading-dashboard-research", "Accept": "application/json"}), timeout=30) as response:
             return response.status, response.read(2_000_000)
     except urllib.error.HTTPError as exc:
-        log.warning("%s answered HTTP %s", series, exc.code)
+        log.warning("FRED answered HTTP %s", exc.code)
         return exc.code, b""
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        log.warning("%s unreachable: %s", series, type(exc).__name__)
+        log.warning("FRED unreachable: %s", type(exc).__name__)
         return None, b""
 
 

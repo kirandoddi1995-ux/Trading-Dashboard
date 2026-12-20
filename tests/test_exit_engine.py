@@ -81,7 +81,7 @@ def test_bad_input_raises_instead_of_being_skipped(make):
         ee.simulate_long(*make())
 
 
-@pytest.mark.parametrize("kwargs", [{"chandelier_mult": 0}, {"partial_frac": 1.0}, {"breakeven_r": 3.0}, {"cost_pct": 0.5}, {"cost_pct": float("nan")}, {"time_stop_bars": 0}])
+@pytest.mark.parametrize("kwargs", [{"chandelier_mult": 0}, {"partial_frac": 1.0}, {"breakeven_r": 3.0}, {"cost_pct": 0.5}, {"cost_pct": float("nan")}, {"time_stop_bars": 0}, {"time_stop_bars": float("nan")}, {"time_stop_bars": 2.5}, {"time_stop_bars": True}, {"time_stop_bars": 3, "time_stop_min_r": float("nan")}])
 def test_bad_rules_are_refused(kwargs):
     """Rule constants are validated when the rules are made."""
     with pytest.raises(ValueError):

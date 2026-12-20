@@ -1,6 +1,6 @@
 """macro_series: strict FRED parsing, point-in-time dates, per-series isolation (fake network, fake database, invented numbers)."""
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -20,10 +20,11 @@ def csv(series, *rows, head=None):
 
 def test_parse_keeps_values_skips_empty_days_and_sets_available_at_late():
     """An empty value is a missing day; available_at is the observation date plus the series' lag, never earlier."""
-    rows = ms.parse(csv("DEXINUS", ("2026-12-07", "83.5"), ("2026-12-08", "."), ("2026-12-09", "83.6")), "DEXINUS", START, TODAY, observed_at=NOW)
+    early = datetime(2026, 12, 8, tzinfo=timezone.utc)
+    rows = ms.parse(csv("DEXINUS", ("2026-12-07", "83.5"), ("2026-12-08", "."), ("2026-12-09", "83.6")), "DEXINUS", START, TODAY, observed_at=early)
     assert [(r["obs_date"], r["value"]) for r in rows] == [(date(2026, 12, 7), 83.5), (date(2026, 12, 9), 83.6)]
-    assert rows[0]["available_at"] == datetime(2026, 12, 17, tzinfo=timezone.utc) and rows[0]["source"] == "fred/DEXINUS" and rows[0]["observed_at"] == NOW
-    monthly = ms.parse(csv("INDIRLTLT01STM", ("2026-07-01", "6.78")), "INDIRLTLT01STM", date(2026, 6, 1), TODAY, observed_at=NOW)
+    assert rows[0]["available_at"] == datetime(2026, 12, 17, tzinfo=timezone.utc) and rows[0]["source"] == "fred/DEXINUS" and rows[0]["observed_at"] == early
+    monthly = ms.parse(csv("INDIRLTLT01STM", ("2026-07-01", "6.78")), "INDIRLTLT01STM", date(2026, 6, 1), TODAY, observed_at=datetime(2026, 9, 1, tzinfo=timezone.utc))
     assert monthly[0]["available_at"] == datetime(2026, 10, 19, tzinfo=timezone.utc)
 
 
@@ -129,7 +130,7 @@ def test_days_back_sets_the_window_and_fetch_only_accepts_fred_urls():
     """The start date in the URL follows --days-back; any other URL is refused before a network call."""
     seen = []
     ms.run(get=lambda url: seen.append(url) or (404, b""), repo=None, today=TODAY, now=NOW, dry_run=True, key="abc", days_back=30)
-    assert all("observation_start=2026-11-18" in u and u.endswith("&api_key=abc") for u in seen) and len(seen) == 3
+    assert [u.split("observation_start=")[1][:10] for u in seen] == ["2026-11-18", "2026-11-18", "2026-11-01"] and all(u.endswith("&api_key=abc") for u in seen) and len(seen) == 3
     with pytest.raises(ValueError):
         ms.fetch("https://example.com/x.csv")
 
@@ -194,7 +195,7 @@ def test_fetch_turns_http_errors_and_network_failures_into_a_status_and_logs_why
 
     monkeypatch.setattr(ms.urllib.request, "urlopen", refuse)
     with caplog.at_level("WARNING", logger="macro_series"):
-        assert ms.fetch(url) == (403, b"") and "DEXINUS answered HTTP 403" in caplog.text and "SECRETKEY1" not in caplog.text
+        assert ms.fetch(url) == (403, b"") and "FRED answered HTTP 403" in caplog.text and "SECRETKEY1" not in caplog.text
 
     def dead(request, timeout):
         raise urllib.error.URLError("timed out")
@@ -208,3 +209,16 @@ def test_a_body_with_a_stray_invalid_byte_is_refused_not_repaired():
     """Undecodable bytes are never dropped to make the file parse."""
     with pytest.raises(ms.MacroError, match="unreadable"):
         ms.parse(b'{"observations": []}\xff', "DEXINUS", START, TODAY, observed_at=NOW)
+
+
+def test_a_revised_value_found_late_is_not_backdated():
+    """A value first seen long after its date is available from when it was seen, never from the old lag date."""
+    row = ms.parse(csv("DEXINUS", ("2026-12-01", "83.5")), "DEXINUS", START - timedelta(days=10), TODAY, observed_at=NOW)[0]
+    assert row["available_at"] == NOW
+
+
+def test_the_monthly_yield_window_starts_on_the_first_of_its_month():
+    """FRED dates a monthly value the 1st, so the default 240-day window must not start mid-month and reject April 1."""
+    table = dict(GOOD, INDIRLTLT01STM=(200, csv("INDIRLTLT01STM", ("2026-04-01", "6.9"), ("2026-07-01", "6.78"))))
+    out = ms.run(get=fake(table), repo=None, today=TODAY, now=NOW, dry_run=True, key="abc")
+    assert out["status"]["india_10y_yield"] == "ok" and out["rows_offered"] == 4

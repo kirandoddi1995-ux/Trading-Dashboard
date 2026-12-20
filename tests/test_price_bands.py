@@ -73,3 +73,10 @@ def test_a_bad_open_or_close_is_refused_even_when_high_and_low_look_fine(name):
     row[name] = float("nan")
     with pytest.raises(ValueError):
         pb.fill_check("BUY", row, 100, 5)
+
+
+@pytest.mark.parametrize("row", [bar(106, 101, 99, 100), bar(100, 101, 99, 94), bar(94, 101, 99, 100), bar(100, 101, 99, 106)])
+def test_an_open_or_close_outside_the_band_is_out_of_band_even_with_high_and_low_inside(row):
+    """The band applies to all four prices, so a bar whose Open or Close is outside it is refused as bad data."""
+    assert pb.fill_check("BUY", row, 100, 5) == (False, "OUT_OF_BAND")
+    assert pb.fill_check("SELL", row, 100, 5) == (False, "OUT_OF_BAND")

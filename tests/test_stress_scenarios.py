@@ -63,3 +63,10 @@ def test_edges_are_allowed_but_a_true_bool_is_not_a_beta_and_an_exact_limit_is_n
 def test_a_big_beta_cannot_push_a_gain_past_plus_one_hundred_percent():
     """Gains are capped at +100% as losses are at -100%."""
     assert ss.shocks({"X": {"beta": 5, "sector": "IT", "kind": "EQUITY"}}, {"c": {"market": 0.5}})["c"] == {"X": 1.0}
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_a_non_finite_weight_is_refused_rather_than_hiding_every_breach(bad):
+    """NaN would make every scenario NaN and `breaches` would then report none."""
+    with pytest.raises(ValueError):
+        ss.portfolio_pnl({"A": bad}, ss.shocks(EXPO))

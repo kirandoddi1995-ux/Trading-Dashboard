@@ -47,8 +47,10 @@ class ExitRules:
             raise ValueError("need breakeven_r < lock_r < tight_r")
         if not math.isfinite(self.cost_pct) or not 0 <= self.cost_pct < 0.1:
             raise ValueError("cost_pct must be a fraction in [0, 0.1)")
-        if self.time_stop_bars is not None and self.time_stop_bars < 1:
-            raise ValueError("time_stop_bars must be at least 1")
+        if self.time_stop_bars is not None and (isinstance(self.time_stop_bars, bool) or not isinstance(self.time_stop_bars, int) or self.time_stop_bars < 1):
+            raise ValueError("time_stop_bars must be a whole number of at least 1")
+        if not math.isfinite(self.time_stop_min_r):
+            raise ValueError("time_stop_min_r must be finite")
 
 
 def _check(bars: pd.DataFrame, entry: float, stop: float) -> None:

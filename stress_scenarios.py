@@ -56,6 +56,8 @@ def shocks(exposures: Mapping[str, Mapping], scenarios: Mapping[str, Mapping] | 
 
 def portfolio_pnl(weights: Mapping[str, float], shocked: Mapping[str, Mapping[str, float]]) -> dict[str, float]:
     """Portfolio return under each scenario (weights as fractions of capital; short is negative). A weight with no shock raises."""
+    if not all(math.isfinite(float(w)) for w in weights.values()):
+        raise ValueError("every weight must be a finite number")
     out = {}
     for name, per_symbol in shocked.items():
         missing = set(weights) - set(per_symbol)
