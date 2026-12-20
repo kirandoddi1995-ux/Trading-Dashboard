@@ -23,13 +23,11 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-import derivative_restrictions as dr
 import exchange_probe as ep
 import fundamental_ingest as fi
 import fundamental_load as fl
 import nse_fundamental_load as nfl
 import nse_industry
-from derivative_contracts import FoundationError
 
 log = logging.getLogger("exchange_daily")
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -151,14 +149,42 @@ def parse_delivery(raw: bytes, day: date, universe: Iterable[str] | None, *, obs
     return list(out.values())
 
 
-def ban_rows(raw: bytes, day: date, *, observed_at: datetime) -> list[dict[str, Any]]:
-    """One `fo_ban` row per banned symbol plus one `fo_ban_file` row (symbol '*', value = how many) so a day with nobody banned is still a recorded day."""
+def ban_url(day: date) -> str:
+    """NSE's dated F&O ban file (the list in force for trade date `day`)."""
+    return f"{ARCHIVE}archives/fo/sec_ban/fo_secban_{day:%d%m%Y}.csv"
+
+
+BAN_TITLE = re.compile(r"Securities in Ban For Trade Date (\d{2}-[A-Z]{3}-\d{4}):?", re.IGNORECASE)
+
+
+def parse_ban(raw: bytes, day: date) -> list[str]:
+    """The banned symbols in NSE's file: a title line naming the trade date (it must be `day`), then `n,SYMBOL` lines numbered 1, 2, 3... An empty list is a
+    title and nothing else (or a 'no securities' line). Anything else, including a wrong date, a gap in the numbering, a bad or repeated symbol or an
+    extra cell, is a FactError."""
     try:
-        snapshot = dr.parse_ban(raw, trading_date=day, source=dr.ban_url(day), received_at=observed_at)
-    except FoundationError as exc:
-        raise FactError(f"ban file: {exc}") from None
-    rows = [row("fo_ban", day, s, source=SOURCE_BAN, observed_at=observed_at, value=1.0) for s in sorted(snapshot.symbols)]
-    return [row("fo_ban_file", day, "*", source=SOURCE_BAN, observed_at=observed_at, value=float(len(rows)), detail={"sha256": snapshot.sha256}), *rows]
+        lines = [ln.strip() for ln in raw.decode("utf-8-sig").splitlines() if ln.strip()]
+    except UnicodeError:
+        raise FactError("ban file: not UTF-8") from None
+    title = BAN_TITLE.fullmatch(lines[0]) if lines else None
+    if title is None:
+        raise FactError("ban file: title line changed or file empty")
+    if _day(title.group(1), "ban file") != day:
+        raise FactError(f"ban file is for {title.group(1)}, expected {day}")
+    symbols: list[str] = []
+    for line in lines[1:]:
+        cells = [c.strip() for c in line.split(",")]
+        if len(cells) == 1 and "NOSECURIT" in re.sub(r"[^A-Z]", "", line.upper()):
+            continue
+        if len(cells) != 2 or cells[0] != str(len(symbols) + 1) or not SYMBOL.fullmatch(cells[1]) or cells[1] in symbols:
+            raise FactError(f"ban file: unexpected line {line!r}")
+        symbols.append(cells[1])
+    return symbols
+
+
+def ban_rows(raw: bytes, day: date, *, observed_at: datetime) -> list[dict[str, Any]]:
+    """One `fo_ban` row per banned symbol plus one `fo_ban_file` row (symbol '*', value = how many, detail = the file's hash) so a day with nobody banned is still a recorded day."""
+    rows = [row("fo_ban", day, s, source=SOURCE_BAN, observed_at=observed_at, value=1.0) for s in sorted(parse_ban(raw, day))]
+    return [row("fo_ban_file", day, "*", source=SOURCE_BAN, observed_at=observed_at, value=float(len(rows)), detail={"sha256": hashlib.sha256(raw).hexdigest()}), *rows]
 
 
 def parse_deals(raw: bytes, kind: str, *, observed_at: datetime) -> list[dict[str, Any]]:
@@ -256,7 +282,7 @@ def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: dateti
     status: dict[str, str] = {}
     plan: list[tuple[str, str, Callable[[bytes], list[dict[str, Any]]]]] = [
         ("delivery", delivery_url(day), lambda raw: parse_delivery(raw, day, universe, observed_at=observed_at)),
-        ("ban", dr.ban_url(day), lambda raw: ban_rows(raw, day, observed_at=observed_at))]
+        ("ban", ban_url(day), lambda raw: ban_rows(raw, day, observed_at=observed_at))]
     if deals:
         plan += [("bulk", BULK_URL, lambda raw: parse_deals(raw, "bulk_deal", observed_at=observed_at)),
                  ("block", BLOCK_URL, lambda raw: parse_deals(raw, "block_deal", observed_at=observed_at))]
@@ -315,17 +341,14 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
     return summary
 
 
-BAN_LATEST_URL = ARCHIVE + "content/fo/fo_secban.csv"
-
-
-def probe_ban(get: Get, day: date) -> dict[str, Any]:
-    """What NSE answers for the ban file, for the dry-run log: the undated latest file (status and its first line), the dated file under the older
-    archive path and the dated file under the current path."""
-    code, body = get(BAN_LATEST_URL)
-    stamp = f"{day:%d%m%Y}"
-    return {"latest": [code, body[:60].decode("utf-8", "replace") if body else ""],
-            "archives_path": get(f"{ARCHIVE}archives/fo/sec_ban/fo_secban_{stamp}.csv")[0],
-            "content_path": get(dr.ban_url(day))[0]}
+def probe_files(get: Get) -> dict[str, Any]:
+    """First 160 bytes and status of the files whose layout is only seen on a trading day (the latest ban file and the bulk and block deal files),
+    for the dry-run log, so a weekend or past-day dry run still shows their real header."""
+    out: dict[str, Any] = {}
+    for name, url in (("ban_latest", ARCHIVE + "content/fo/fo_secban.csv"), ("bulk", BULK_URL), ("block", BLOCK_URL)):
+        code, body = get(url)
+        out[name] = [code, body[:160].decode("utf-8", "replace") if body else ""]
+    return out
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -360,7 +383,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         log.error("bad file, nothing further written: %s", exc)
         return 1
     if args.dry_run:
-        summary["ban_probe"] = probe_ban(get, weekdays_back(today, 1)[0])
+        summary["file_probe"] = probe_files(get)
     print(json.dumps(summary, sort_keys=True))
     return 1 if summary["files_unavailable"] else 0     # a required file that did not answer is a failed run (dry or real); a 404 is a holiday, not this
 

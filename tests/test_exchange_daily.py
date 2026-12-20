@@ -4,7 +4,6 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-import derivative_restrictions as dr
 import exchange_daily as ed
 
 DAY = date(2026, 12, 18)
@@ -64,25 +63,38 @@ def test_delivery_row_dates_are_case_insensitive():
     assert len(rows) == 10
 
 
-def ban_file(day, *symbols):
-    """A ban file with the header the existing parser accepts."""
-    return ("Securities in Ban For Trade Date\n" if False else "SYMBOL\n" + "".join(s + "\n" for s in symbols)).encode()
+def ban_file(day, *symbols, title=None):
+    """A ban file in NSE's layout: a title naming the trade date, then numbered symbol lines."""
+    head = title if title is not None else f"Securities in Ban For Trade Date {day:%d-%b-%Y}:".upper()
+    return (head + "\n" + "".join(f"{i},{s}\n" for i, s in enumerate(symbols, 1))).encode()
 
 
 def test_ban_rows_include_a_file_row_so_an_empty_day_is_still_recorded():
     """Banned symbols become fo_ban rows; the sentinel fo_ban_file row (symbol '*') carries their count and the file's hash."""
     rows = ed.ban_rows(ban_file(DAY, "IDEA", "RBLBANK"), DAY, observed_at=NOW)
     assert [(r["kind"], r["symbol"]) for r in rows] == [("fo_ban_file", "*"), ("fo_ban", "IDEA"), ("fo_ban", "RBLBANK")]
-    assert rows[0]["value"] == 2.0 and len(json.loads(rows[0]["detail"])["sha256"]) == 64
+    import hashlib
+    assert rows[0]["value"] == 2.0 and json.loads(rows[0]["detail"])["sha256"] == hashlib.sha256(ban_file(DAY, "IDEA", "RBLBANK")).hexdigest()
     empty = ed.ban_rows(ban_file(DAY), DAY, observed_at=NOW)
     assert [(r["kind"], r["value"]) for r in empty] == [("fo_ban_file", 0.0)]
 
 
-@pytest.mark.parametrize("bad", [b"", b"NOTSYMBOL\nIDEA\n", b"SYMBOL\nid ea\n", b"SYMBOL\nIDEA\nIDEA\n"])
+@pytest.mark.parametrize("bad", [b"", b"SYMBOL\nIDEA\n", ban_file(DAY, "IDEA").replace(b"18-DEC", b"19-DEC"), b"Securities in Ban For Trade Date 18-DEC-2026:\nIDEA\n",
+                                 b"Securities in Ban For Trade Date 18-DEC-2026:\n2,IDEA\n", b"Securities in Ban For Trade Date 18-DEC-2026:\n1,id ea\n",
+                                 b"Securities in Ban For Trade Date 18-DEC-2026:\n1,IDEA\n2,IDEA\n", b"Securities in Ban For Trade Date 18-DEC-2026:\n1,IDEA,x\n",
+                                 b"Securities in Ban For Trade Date 18-DEC-2026:\n1,IDEA\n3,RBLBANK\n", b"\xff\xfe"])
 def test_ban_rows_refuse_a_bad_file(bad):
-    """An empty file, a changed header, a malformed member or a duplicate is a FactError."""
+    """An empty file, an old-style header, a wrong date, a missing or skipped number, a malformed or repeated symbol or an extra cell is a FactError."""
     with pytest.raises(ed.FactError, match="ban file"):
         ed.ban_rows(bad, DAY, observed_at=NOW)
+
+
+def test_ban_title_accepts_case_and_colon_variants_and_a_no_securities_line():
+    """The title is matched ignoring case and the trailing colon; an empty list may carry a 'no securities' line."""
+    assert ed.parse_ban(b"securities in ban for trade date 18-dec-2026\n1,IDEA\n", DAY) == ["IDEA"]
+    assert ed.parse_ban(b"Securities in Ban For Trade Date 18-DEC-2026:\nNo Securities in Ban Period\n", DAY) == []
+    assert ed.parse_ban(b"\n\nSecurities in Ban For Trade Date 18-DEC-2026:\n\n1, IDEA \n\n", DAY) == ["IDEA"]
+    assert ed.ban_url(DAY) == "https://nsearchives.nseindia.com/archives/fo/sec_ban/fo_secban_18122026.csv"
 
 
 DEAL_HEAD = "Date,Symbol,Security Name,Client Name,Buy/Sell,Quantity Traded,Trade Price / Wght. Avg. Price,Remarks\n"
@@ -223,10 +235,11 @@ class FakeDb:
 MEMBERS = [f"S{i}" for i in range(500)]
 
 
-def files(day, *, ban=b"SYMBOL\nIDEA\n", deals=True):
+def files(day, *, ban="default", deals=True):
     """A fake NSE: url -> (status, body) for one day."""
+    ban = ban_file(day, "IDEA") if ban == "default" else ban
     delivery = raw(*(line(s, day=f"{day:%d-%b-%Y}") for s in MEMBERS))
-    table = {ed.delivery_url(day): (200, delivery), dr.ban_url(day): (200, ban) if ban is not None else (404, b""), ed.nse_industry.URL: (200, nifty(MEMBERS))}
+    table = {ed.delivery_url(day): (200, delivery), ed.ban_url(day): (200, ban) if ban is not None else (404, b""), ed.nse_industry.URL: (200, nifty(MEMBERS))}
     if deals:
         table[ed.BULK_URL] = (200, (DEAL_HEAD + f"{day:%d-%b-%Y},ABC,A,C,BUY,10,5,-\n").encode())
         table[ed.BLOCK_URL] = (200, DEAL_HEAD.encode())
@@ -345,7 +358,7 @@ def test_run_reads_deals_only_for_today_and_counts_unavailable_files():
     out = ed.run([DAY], get=files(DAY), repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=date(2026, 12, 21))
     assert "bulk_deal" not in out["per_kind"] and out["files_unavailable"] == 0
     base = files(DAY)
-    flaky = lambda url: (503, b"") if url == dr.ban_url(DAY) else base(url)
+    flaky = lambda url: (503, b"") if url == ed.ban_url(DAY) else base(url)
     out = ed.run([DAY], get=flaky, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
     assert out["files_unavailable"] == 1 and out["missing_days"] == 0 and "fo_ban_file" not in out["per_kind"]
 
@@ -421,7 +434,7 @@ def test_todays_delivery_uses_the_live_member_list():
     """A stock that has just joined the index gets its delivery row today (the committed list is older); past days still use the committed list."""
     members = MEMBERS + ["NEWCO"]
     delivery = raw(*(line(s) for s in members))
-    table = {ed.delivery_url(DAY): (200, delivery), dr.ban_url(DAY): (200, b"SYMBOL\nIDEA\n"), ed.nse_industry.URL: (200, nifty(members))}
+    table = {ed.delivery_url(DAY): (200, delivery), ed.ban_url(DAY): (200, ban_file(DAY, "IDEA")), ed.nse_industry.URL: (200, nifty(members))}
     get = lambda url: table.get(url, (404, b""))
     today = ed.run([DAY], get=get, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
     assert today["per_kind"]["delivery"] == 501
@@ -437,7 +450,7 @@ def test_main_fails_when_a_required_file_does_not_answer(monkeypatch, capsys):
     monkeypatch.setattr(ed.nse_industry, "members", lambda: set(MEMBERS))
     monkeypatch.setattr(ed.ep, "make_opener", lambda: None)
     base = files(day, deals=False)
-    fine, down = base, (lambda url: (503, b"") if url == dr.ban_url(day) else base(url))
+    fine, down = base, (lambda url: (503, b"") if url == ed.ban_url(day) else base(url))
     for get, expected in ((fine, 0), (down, 1), (lambda url: (503, b""), 1)):
         monkeypatch.setattr(ed.nfl, "make_get", lambda opener, g=get: g)
         assert ed.main(["--dry-run"]) == expected
@@ -487,16 +500,15 @@ def test_summary_counts_the_status_of_each_file():
     assert out["file_status"] == {"delivery": {"ok": 1}, "ban": {"missing": 1}, "bulk": {"ok": 1}, "block": {"ok": 1}}
 
 
-def test_probe_ban_reports_what_nse_answers_for_each_candidate_url():
-    """The dry-run probe shows the latest file's status and first line, and the status of the two dated paths for the day."""
-    day = date(2026, 12, 18)
-    table = {ed.BAN_LATEST_URL: (200, b"Symbol\nIDEA\n" + b"x" * 100), f"{ed.ARCHIVE}archives/fo/sec_ban/fo_secban_18122026.csv": (503, b"")}
-    assert ed.probe_ban(lambda url: table.get(url, (404, b"")), day) == {"latest": [200, ("Symbol\nIDEA\n" + "x" * 100)[:60]], "archives_path": 503, "content_path": 404}
-    assert ed.probe_ban(lambda url: (404, b""), day) == {"latest": [404, ""], "archives_path": 404, "content_path": 404}
+def test_probe_files_shows_status_and_first_bytes_of_the_files_only_seen_on_a_trading_day():
+    """The dry-run probe returns each file's status and its first 160 bytes (empty text when nothing came back)."""
+    table = {ed.ARCHIVE + "content/fo/fo_secban.csv": (200, b"Securities in Ban For Trade Date 21-DEC-2026:\n1,AMBUJACEM\n"), ed.BULK_URL: (200, b"x" * 300)}
+    out = ed.probe_files(lambda url: table.get(url, (503, b"")))
+    assert out == {"ban_latest": [200, "Securities in Ban For Trade Date 21-DEC-2026:\n1,AMBUJACEM\n"], "bulk": [200, "x" * 160], "block": [503, ""]}
 
 
-def test_main_prints_the_ban_probe_only_for_a_dry_run(monkeypatch, capsys):
-    """A dry run adds the ban-file probe to its summary; a real run (fake database) does not make those extra requests."""
+def test_main_prints_the_file_probe_only_for_a_dry_run(monkeypatch, capsys):
+    """A dry run adds the file probe to its summary; a real run (fake database) does not make those extra requests."""
     from datetime import datetime as real_datetime
     day = ed.weekdays_back(real_datetime.now(timezone.utc).astimezone(ed.IST).date(), 1)[0]
     monkeypatch.setattr(ed.nse_industry, "members", lambda: set(MEMBERS))
@@ -505,7 +517,7 @@ def test_main_prints_the_ban_probe_only_for_a_dry_run(monkeypatch, capsys):
     monkeypatch.setattr(ed.fl, "Db", lambda url: FakeDb())
     monkeypatch.setenv("DATABASE_URL", "postgresql://fake")
     assert ed.main(["--dry-run"]) == 0
-    assert "ban_probe" in json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert "file_probe" in json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert ed.main([]) == 0
     printed = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert "ban_probe" not in printed and printed["dry_run"] is False and printed["rows_new"] > 0
+    assert "file_probe" not in printed and printed["dry_run"] is False and printed["rows_new"] > 0
