@@ -393,9 +393,11 @@ def test_member_list_is_parsed_strictly():
     """Every constituent row must be whole, EQ, with a valid symbol and ISIN, none twice, and the count must be near 500."""
     good = nifty(MEMBERS).decode()
     assert ed.parse_members(good) == set(MEMBERS)
+    assert ed.parse_members(good.replace("S0,EQ,", "S0,RR,", 1)) == set(MEMBERS)          # a REIT is not series EQ
     rows = good.splitlines(keepends=True)
     for bad, why in [(rows[0] + rows[1].replace("INE", "XXX") + "".join(rows[2:]), "bad row"),
-                     (good.replace(",EQ,", ",BE,", 1), "bad row"),
+                     (good.replace(",EQ,", ",,", 1), r"bad row for 'S0' \(series ''"),
+                     (good.replace(",EQ,", ",EQUITY,", 1), "bad row"),
                      (good.replace("Co S1,Industry,S1,", "Co S1,Industry,s 1,", 1), "bad row"),
                      (good + rows[1], "twice"),
                      ("".join(rows[:-20]), "members, expected"),

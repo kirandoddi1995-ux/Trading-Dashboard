@@ -46,6 +46,7 @@ MIN_COVERAGE = 0.8             # a delivery file naming under 80% of the univers
 MAX_DAYS_BACK = 40             # per run: about 20,000 rows, inside the storage admission allowance
 SYMBOL = re.compile(r"[A-Z0-9&_.-]{1,20}")
 ISIN = re.compile(r"IN[A-Z0-9]{10}")
+SERIES = re.compile(r"[A-Z0-9]{1,3}")        # EQ for shares, other short codes for REITs and InvITs in the list
 MEMBERS_RANGE = (490, 510)     # the NIFTY 500 list holds 500 stocks; far from that the file is not the list
 INSERT_SQL = ("INSERT INTO quant_app.exchange_daily_facts (kind, trade_date, symbol, key, value, qty, detail, source, observed_at) "
               "VALUES (%(kind)s, %(trade_date)s, %(symbol)s, %(key)s, %(value)s, %(qty)s, %(detail)s, %(source)s, %(observed_at)s) "
@@ -189,13 +190,13 @@ def parse_deals(raw: bytes, kind: str, *, observed_at: datetime) -> list[dict[st
 
 
 def parse_members(text: str) -> set[str]:
-    """The NIFTY 500 constituents, strictly: needs Symbol, Series and ISIN Code columns; every record must be whole, series EQ, a valid symbol and ISIN,
+    """The NIFTY 500 constituents, strictly: needs Symbol, Series and ISIN Code columns; every record must be whole, series EQ, a valid symbol, a short series code (REITs are not EQ) and a valid ISIN,
     no symbol twice, and the count within MEMBERS_RANGE. Any doubt is a FactError, because a missing row would be stored as a removal from the index."""
     members: set[str] = set()
     for cells in _table(text.encode("utf-8"), ("SYMBOL", "SERIES", "ISINCODE"), "NIFTY 500 list"):
         symbol = cells["SYMBOL"]
-        if not SYMBOL.fullmatch(symbol) or cells["SERIES"] != "EQ" or not ISIN.fullmatch(cells["ISINCODE"]):
-            raise FactError(f"NIFTY 500 list: bad row for {symbol!r}")
+        if not SYMBOL.fullmatch(symbol) or not SERIES.fullmatch(cells["SERIES"]) or not ISIN.fullmatch(cells["ISINCODE"]):
+            raise FactError(f"NIFTY 500 list: bad row for {symbol!r} (series {cells['SERIES']!r}, ISIN {cells['ISINCODE']!r})")
         if symbol in members:
             raise FactError(f"NIFTY 500 list: {symbol} twice")
         members.add(symbol)
