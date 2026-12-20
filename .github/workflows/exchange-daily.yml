@@ -1,0 +1,66 @@
+name: Exchange daily facts (research data)
+
+# exchange_daily.py: NSE's free daily files -> quant_app.exchange_daily_facts, insert-only: delivery % (NIFTY 500 only), the F&O ban list, bulk and block deals,
+# NIFTY 500 membership changes. Free: no key, no credits. Weekdays 19:00 IST (after NSE posts the delivery file); manual runs can backfill up to 40 weekdays of delivery and ban files.
+# A pull request that changes the parser runs a DRY run against NSE's real files (fetch and parse, write nothing, no secret), so a format change fails before it merges.
+# A real run needs the repository secret DATABASE_URL (already used by the collector) and passes the read-only storage admission first. No orders, no app change.
+on:
+  schedule:
+    - cron: '30 13 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      days_back:
+        description: Weekdays to load, ending today (delivery and ban files; deals only for today)
+        required: false
+        default: '1'
+        type: string
+      dry_run:
+        description: Fetch and parse only, write nothing
+        required: false
+        default: true
+        type: boolean
+  pull_request:
+    paths:
+      - exchange_daily.py
+      - .github/workflows/exchange-daily.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exchange-daily-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHONUNBUFFERED: '1'
+      REAL_RUN: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read-only storage admission before any write
+        if: ${{ env.REAL_RUN == 'true' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python collector_storage_preflight.py --check
+      - name: Dry run (fetch and parse, no write, no secret)
+        if: ${{ env.REAL_RUN != 'true' }}
+        env:
+          DAYS_BACK: ${{ inputs.days_back || '3' }}
+        run: python exchange_daily.py --dry-run --days-back "$DAYS_BACK"
+      - name: Load
+        if: ${{ env.REAL_RUN == 'true' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DAYS_BACK: ${{ inputs.days_back || '3' }}
+        run: python exchange_daily.py --days-back "$DAYS_BACK"
