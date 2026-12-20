@@ -290,7 +290,7 @@ def test_run_counts_holidays_and_stops_on_a_bad_file():
     db = FakeDb()
     with pytest.raises(ed.FactError):
         ed.run([DAY], get=broken, repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
-    assert not [r for r in db.rows if r["kind"] in ("delivery", "fo_ban", "fo_ban_file")]          # the broken day writes none of its dated files
+    assert not [r for r in db.rows if r["kind"] == "delivery"]          # the broken file writes nothing; the day's other files are kept
     short_index = lambda url: (200, b"Company Name,Industry,Symbol,Series,ISIN Code\n") if url == ed.nse_industry.URL else bad(url)
     with pytest.raises(ed.FactError, match="NIFTY 500 list"):
         ed.run([DAY], get=short_index, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
@@ -447,14 +447,34 @@ def test_a_bad_earlier_day_does_not_stop_today_and_is_not_written():
 
 
 def test_a_bad_dated_file_on_the_last_day_still_stores_that_days_deals():
-    """The bulk and block files are overwritten the next trading day, so a bad delivery file today must not stop them being read and stored."""
+    """The bulk and block files are overwritten the next trading day, so a bad delivery file today must not stop them (or the ban file) being read and stored."""
     base = files(DAY)
     get = lambda url: (200, raw(line("S0", pct="900"))) if url == ed.delivery_url(DAY) else base(url)
     db = FakeDb()
-    with pytest.raises(ed.FactError, match=f"{DAY}: "):
+    with pytest.raises(ed.FactError, match=f"{DAY} delivery"):
         ed.run([DAY], get=get, repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
     kinds = {r["kind"] for r in db.rows}
-    assert "bulk_deal" in kinds and not kinds & {"delivery", "fo_ban"}
+    assert {"bulk_deal", "fo_ban"} <= kinds and "delivery" not in kinds
+
+
+@pytest.mark.parametrize("bad_url, lost, kept", [(ed.BULK_URL, "bulk_deal", "block_deal"), (ed.BLOCK_URL, "block_deal", "bulk_deal")])
+def test_one_bad_deal_file_never_costs_the_other(bad_url, lost, kept):
+    """Bulk and block files are read and kept independently: a rejected one is reported, the other is stored."""
+    base = files(DAY)
+    block = (200, (DEAL_HEAD + f"{DAY:%d-%b-%Y},XYZ,B,C,SELL,20,6,-\n").encode())
+    get = lambda url: (200, b"junk,header\n1,2\n") if url == bad_url else block if url == ed.BLOCK_URL else base(url)
+    db = FakeDb()
+    with pytest.raises(ed.FactError):
+        ed.run([DAY], get=get, repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
+    kinds = {r["kind"] for r in db.rows}
+    assert kept in kinds and lost not in kinds and "delivery" in kinds
+
+
+def test_a_csv_level_error_is_a_refused_file_not_a_crash():
+    """A field larger than the csv module's limit raises csv.Error; it must surface as a FactError so the per-file handler records it."""
+    big = b"Date,Symbol,Security Name,Client Name,Buy/Sell,Quantity Traded,Trade Price / Wght. Avg. Price,Remarks\n" + b"18-DEC-2026,IDEA,x," + b"y" * 200000 + b",BUY,1,1,\n"
+    with pytest.raises(ed.FactError, match="unreadable CSV"):
+        ed.parse_deals(big, "bulk_deal", observed_at=NOW)
 
 
 def both(*getters):

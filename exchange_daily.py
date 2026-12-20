@@ -83,24 +83,27 @@ def _table(raw: bytes, needed: Sequence[str], what: str, *, aliases: Mapping[str
         text = raw.decode("utf-8-sig")
     except UnicodeError:
         raise FactError(f"{what}: not UTF-8") from None
-    reader = csv.reader(io.StringIO(text))
-    header = next(reader, None)
-    if not header:
-        raise FactError(f"{what}: empty file")
-    names = [re.sub(r"[^A-Z0-9]", "", h.upper()) for h in header]
-    names = [(aliases or {}).get(n, n) for n in names]
-    missing = [n for n in needed if n not in names]
-    if missing:
-        raise FactError(f"{what}: header changed, missing {missing}")
-    if len(set(names)) != len(names):
-        raise FactError(f"{what}: header changed, duplicate columns after normalising")
-    out = []
-    for cells in reader:
-        if not cells or not any(c.strip() for c in cells) or (skip is not None and skip(cells)):
-            continue
-        if len(cells) < len(names) or any(c.strip() for c in cells[len(names):]):
-            raise FactError(f"{what}: a record has {len(cells)} cells, the header {len(names)} (partial file?)")
-        out.append(dict(zip(names, (c.strip() for c in cells))))
+    try:
+        reader = csv.reader(io.StringIO(text))
+        header = next(reader, None)
+        if not header:
+            raise FactError(f"{what}: empty file")
+        names = [re.sub(r"[^A-Z0-9]", "", h.upper()) for h in header]
+        names = [(aliases or {}).get(n, n) for n in names]
+        missing = [n for n in needed if n not in names]
+        if missing:
+            raise FactError(f"{what}: header changed, missing {missing}")
+        if len(set(names)) != len(names):
+            raise FactError(f"{what}: header changed, duplicate columns after normalising")
+        out = []
+        for cells in reader:
+            if not cells or not any(c.strip() for c in cells) or (skip is not None and skip(cells)):
+                continue
+            if len(cells) < len(names) or any(c.strip() for c in cells[len(names):]):
+                raise FactError(f"{what}: a record has {len(cells)} cells, the header {len(names)} (partial file?)")
+            out.append(dict(zip(names, (c.strip() for c in cells))))
+    except csv.Error as exc:
+        raise FactError(f"{what}: unreadable CSV ({exc})") from None
     return out
 
 
@@ -275,15 +278,14 @@ def weekdays_back(end: date, count: int) -> list[date]:
 Get = Callable[[str], "tuple[int | None, bytes]"]
 
 
-def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: datetime, deals: bool = True, dated: bool = True) -> tuple[list[dict[str, Any]], dict[str, str]]:
+def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: datetime, deals: bool = True, errors: list[FactError] | None = None) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """All rows for one trading day and a status per file ('ok', 'missing' for a 404 such as a holiday, or 'unavailable'); FactError on a bad file.
-    Bulk and block files only ever hold the latest trading day, so the caller asks for them (`deals`) once per run, apart from the dated files (`dated`) so that a bad dated file cannot make the day's deals unreachable."""
+    Bulk and block files only ever hold the latest trading day, so the caller asks for them (`deals`) once per run. With `errors` given, a bad file is appended there (status 'bad') and the other files are still read and kept, so one bad file never costs the day's other rows; without it the first bad file raises."""
     rows: list[dict[str, Any]] = []
     status: dict[str, str] = {}
-    plan: list[tuple[str, str, Callable[[bytes], list[dict[str, Any]]]]] = []
-    if dated:
-        plan += [("delivery", delivery_url(day), lambda raw: parse_delivery(raw, day, universe, observed_at=observed_at)),
-                 ("ban", ban_url(day), lambda raw: ban_rows(raw, day, observed_at=observed_at))]
+    plan: list[tuple[str, str, Callable[[bytes], list[dict[str, Any]]]]] = [
+        ("delivery", delivery_url(day), lambda raw: parse_delivery(raw, day, universe, observed_at=observed_at)),
+        ("ban", ban_url(day), lambda raw: ban_rows(raw, day, observed_at=observed_at))]
     if deals:
         plan += [("bulk", BULK_URL, lambda raw: parse_deals(raw, "bulk_deal", observed_at=observed_at)),
                  ("block", BLOCK_URL, lambda raw: parse_deals(raw, "block_deal", observed_at=observed_at))]
@@ -292,8 +294,14 @@ def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: dateti
         if code == 404:
             status[name] = "missing"
         elif code == 200:
-            rows += parse(body)                                 # an empty 200 is a broken download: the parser refuses it
-            status[name] = "ok"
+            try:
+                rows += parse(body)                             # an empty 200 is a broken download: the parser refuses it
+                status[name] = "ok"
+            except FactError as exc:
+                if errors is None:
+                    raise
+                errors.append(FactError(f"{day} {name}: {exc}"))
+                status[name] = "bad"
         else:
             status[name] = "unavailable"
     return rows, status
@@ -307,7 +315,7 @@ def load_events(repo: Any) -> list[tuple[str, str, date, datetime]]:
 
 
 def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[str], dry_run: bool, now: datetime, today: date) -> dict[str, Any]:
-    """Collect and (unless dry_run) insert. Returns counts only. A FactError on a day's files leaves that day unwritten; the other days are still collected and stored, and the run raises one FactError after the loop. A refused NIFTY 500 list likewise skips only the index events and the latest-day live universe, so the dated deal files are not lost.
+    """Collect and (unless dry_run) insert. Returns counts only. A FactError on one file leaves only that file unwritten; every other file and day is still collected and stored, and the run raises one FactError after the loop. A refused NIFTY 500 list likewise skips only the index events and the latest-day live universe, so the dated deal files are not lost.
     The live NIFTY 500 list is read first and, when it is whole, is the universe for the latest day's delivery file (earlier days use the committed list). The bulk and block deal files hold only the latest trading day, so they are read once, with the run's last day (a weekend run therefore gets Friday's deals)."""
     universe = list(universe)
     summary: dict[str, Any] = {"days": len(days), "rows_offered": 0, "rows_new": 0, "missing_days": 0, "files_unavailable": 0, "dry_run": dry_run, "per_kind": {}, "file_status": {}}
@@ -325,18 +333,7 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
         summary["files_unavailable"] += 1
     errors: list[FactError] = [list_error] if list_error is not None else []
     for day in days:
-        last = day == days[-1]
-        rows, status = [], {}
-        for label, kw in ((str(day), {"dated": True, "deals": False}), (f"{day} deal files", {"dated": False, "deals": True})):
-            if kw["deals"] and not last:
-                continue
-            try:
-                got, state = collect(day, get=get, universe=sorted(live) if live and last else universe, observed_at=now, **kw)
-            except FactError as exc:
-                errors.append(FactError(f"{label}: {exc}"))      # that part stays unwritten; the other part and later days are still read
-                continue
-            rows += got
-            status.update(state)
+        rows, status = collect(day, get=get, universe=sorted(live) if live and day == days[-1] else universe, observed_at=now, deals=(day == days[-1]), errors=errors)
         summary["files_unavailable"] += sum(v == "unavailable" for v in status.values())
         summary["missing_days"] += status.get("delivery") == "missing"
         for name, state in status.items():
