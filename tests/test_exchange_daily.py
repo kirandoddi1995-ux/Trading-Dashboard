@@ -82,7 +82,9 @@ def test_ban_rows_include_a_file_row_so_an_empty_day_is_still_recorded():
 @pytest.mark.parametrize("bad", [b"", b"SYMBOL\nIDEA\n", ban_file(DAY, "IDEA").replace(b"18-DEC", b"19-DEC"), b"Securities in Ban For Trade Date 18-DEC-2026:\nIDEA\n",
                                  b"Securities in Ban For Trade Date 18-DEC-2026:\n2,IDEA\n", b"Securities in Ban For Trade Date 18-DEC-2026:\n1,id ea\n",
                                  b"Securities in Ban For Trade Date 18-DEC-2026:\n1,IDEA\n2,IDEA\n", b"Securities in Ban For Trade Date 18-DEC-2026:\n1,IDEA,x\n",
-                                 b"Securities in Ban For Trade Date 18-DEC-2026:\n1,IDEA\n3,RBLBANK\n", b"\xff\xfe"])
+                                 b"Securities in Ban For Trade Date 18-DEC-2026:\n1,IDEA\n3,RBLBANK\n", b"\xff\xfe",
+                                 b"Securities in Ban For Trade Date 18-DEC-2026:\nNo Securities in Ban Period\n1,IDEA\n", b"Securities in Ban For Trade Date 18-DEC-2026:\n1,IDEA\nNo Securities in Ban Period\n",
+                                 b"Securities in Ban For Trade Date 18-DEC-2026:\nNo Securities in Ban Period\nNo Securities in Ban Period\n"])
 def test_ban_rows_refuse_a_bad_file(bad):
     """An empty file, an old-style header, a wrong date, a missing or skipped number, a malformed or repeated symbol or an extra cell is a FactError."""
     with pytest.raises(ed.FactError, match="ban file"):

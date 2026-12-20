@@ -170,11 +170,11 @@ def parse_ban(raw: bytes, day: date) -> list[str]:
         raise FactError("ban file: title line changed or file empty")
     if _day(title.group(1), "ban file") != day:
         raise FactError(f"ban file is for {title.group(1)}, expected {day}")
+    if len(lines) == 2 and "," not in lines[1] and "NOSECURIT" in re.sub(r"[^A-Z]", "", lines[1].upper()):
+        return []                                   # the no-securities notice is valid only as the file's sole body line
     symbols: list[str] = []
     for line in lines[1:]:
         cells = [c.strip() for c in line.split(",")]
-        if len(cells) == 1 and "NOSECURIT" in re.sub(r"[^A-Z]", "", line.upper()):
-            continue
         if len(cells) != 2 or cells[0] != str(len(symbols) + 1) or not SYMBOL.fullmatch(cells[1]) or cells[1] in symbols:
             raise FactError(f"ban file: unexpected line {line!r}")
         symbols.append(cells[1])
