@@ -306,7 +306,7 @@ def load_events(repo: Any) -> list[tuple[str, str, date, datetime]]:
 
 
 def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[str], dry_run: bool, now: datetime, today: date) -> dict[str, Any]:
-    """Collect and (unless dry_run) insert. Returns counts only. A FactError on a day file stops the run before anything of that day is written; a refused NIFTY 500 list skips only the index events and the latest-day live universe, and is raised after the day loop so the dated deal files are not lost.
+    """Collect and (unless dry_run) insert. Returns counts only. A FactError on a day's files leaves that day unwritten; the other days are still collected and stored, and the run raises one FactError after the loop. A refused NIFTY 500 list likewise skips only the index events and the latest-day live universe, so the dated deal files are not lost.
     The live NIFTY 500 list is read first and, when it is whole, is the universe for the latest day's delivery file (earlier days use the committed list). The bulk and block deal files hold only the latest trading day, so they are read once, with the run's last day (a weekend run therefore gets Friday's deals)."""
     universe = list(universe)
     summary: dict[str, Any] = {"days": len(days), "rows_offered": 0, "rows_new": 0, "missing_days": 0, "files_unavailable": 0, "dry_run": dry_run, "per_kind": {}, "file_status": {}}
@@ -322,8 +322,13 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
             list_error = exc                       # the deal files hold only today, so the day loop still runs; the error is raised after it
     else:
         summary["files_unavailable"] += 1
+    errors: list[FactError] = [list_error] if list_error is not None else []
     for day in days:
-        rows, status = collect(day, get=get, universe=sorted(live) if live and day == days[-1] else universe, observed_at=now, deals=(day == days[-1]))
+        try:
+            rows, status = collect(day, get=get, universe=sorted(live) if live and day == days[-1] else universe, observed_at=now, deals=(day == days[-1]))
+        except FactError as exc:
+            errors.append(FactError(f"{day}: {exc}"))      # that day stays unwritten; later days (and today's dated deal files) are still read
+            continue
         summary["files_unavailable"] += sum(v == "unavailable" for v in status.values())
         summary["missing_days"] += status.get("delivery") == "missing"
         for name, state in status.items():
@@ -341,8 +346,8 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
         summary["rows_offered"] += len(rows)
         if rows and not dry_run:
             summary["rows_new"] += fi.insert_rows(repo, INSERT_SQL, rows)
-    if list_error is not None:
-        raise list_error                           # index events are skipped and the run fails, after the day files were stored
+    if errors:
+        raise FactError("; ".join(str(e) for e in errors))      # the run fails only after every good day was stored
     return summary
 
 

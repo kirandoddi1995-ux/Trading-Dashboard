@@ -282,7 +282,7 @@ def test_run_inserts_once_and_a_rerun_adds_nothing():
 
 
 def test_run_counts_holidays_and_stops_on_a_bad_file():
-    """A 404 day is counted as missing; a delivery file that fails its checks raises and writes nothing for that day."""
+    """A 404 day is counted as missing; a delivery file that fails its checks raises (after the loop) and writes none of that day's files."""
     holiday = ed.run([DAY], get=lambda url: (404, b""), repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
     assert holiday["missing_days"] == 1 and holiday["rows_offered"] == 0 and holiday["files_unavailable"] == 1      # only the index list is 'unavailable'
     bad = files(DAY)
@@ -290,7 +290,7 @@ def test_run_counts_holidays_and_stops_on_a_bad_file():
     db = FakeDb()
     with pytest.raises(ed.FactError):
         ed.run([DAY], get=broken, repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
-    assert db.rows == []
+    assert not [r for r in db.rows if r["kind"] in ("delivery", "fo_ban", "fo_ban_file", "bulk_deal", "block_deal")]          # the broken day writes none of its files
     short_index = lambda url: (200, b"Company Name,Industry,Symbol,Series,ISIN Code\n") if url == ed.nse_industry.URL else bad(url)
     with pytest.raises(ed.FactError, match="NIFTY 500 list"):
         ed.run([DAY], get=short_index, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
@@ -434,6 +434,16 @@ def test_a_refused_member_list_still_stores_the_days_files_then_fails_the_run(mo
         ed.run([DAY], get=get, repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
     kinds = {r["kind"] for r in db.rows}
     assert {"delivery", "fo_ban", "bulk_deal"} <= kinds and not kinds & {"index_add", "index_drop"}
+
+
+def test_a_bad_earlier_day_does_not_stop_today_and_is_not_written():
+    """A broken file on a past day of the lookback leaves that day unwritten, but today's files (and the dated deal files) are still stored; the run then fails."""
+    inner = both(files(DAY0, deals=False), files(DAY))
+    get = lambda url: (200, b"") if url == ed.delivery_url(DAY0) else inner(url)
+    db = FakeDb()
+    with pytest.raises(ed.FactError, match=f"{DAY0}"):
+        ed.run([DAY0, DAY], get=get, repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
+    assert {r["trade_date"] for r in db.rows if r["kind"] == "delivery"} == {DAY} and any(r["kind"] == "bulk_deal" for r in db.rows)
 
 
 def both(*getters):
