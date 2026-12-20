@@ -53,8 +53,12 @@ def fill_check(side: str, bar: Mapping[str, float], prev_close: float, band_pct:
         _positive(bar[name], name)
     if high < low:
         raise ValueError("bar High is below Low")
-    if bar.get("Volume") is not None and float(bar["Volume"]) <= 0:
-        return False, "NO_VOLUME"
+    if bar.get("Volume") is not None:
+        volume = float(bar["Volume"])
+        if not math.isfinite(volume):
+            raise ValueError("bar Volume is not finite")
+        if volume <= 0:
+            return False, "NO_VOLUME"
     limits = band_limits(prev_close, band_pct)
     if limits is not None:
         lower, upper = limits

@@ -49,6 +49,9 @@ def test_ban_blocks_opening_only_and_series_blocks_intraday_only():
 def test_no_volume_and_bad_bars():
     """Zero volume cannot fill; a bad bar or side raises."""
     assert pb.fill_check("BUY", bar(100, 101, 99, 100, v=0), 100, 5) == (False, "NO_VOLUME")
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            pb.fill_check("BUY", bar(100, 101, 99, 100, v=bad), 100, 5)
     assert pb.fill_check("BUY", {"Open": 100, "High": 101, "Low": 99, "Close": 100}, 100, 5) == (True, "OK")
     with pytest.raises(ValueError):
         pb.fill_check("HOLD", bar(100, 101, 99, 100), 100, 5)
