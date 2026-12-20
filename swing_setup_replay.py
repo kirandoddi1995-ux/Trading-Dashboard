@@ -46,17 +46,21 @@ from typing import Any
 import pandas as pd
 
 import intraday_drift
+import price_guard
 import stage2_rule_replay as s2
 import swing_setups as setups
 
 LOGGER = logging.getLogger("swing_setup_replay")
-VERSION = "swing-setup-replay-v1.2"   # v1.1 (6 Dec): skipped entries counted; v1.2 (7 Dec): only the
-                                      # pre-registered universe and history make a complete run (both before any run)
+VERSION = "swing-setup-replay-v1.3"   # v1.1 (6 Dec): skipped entries counted; v1.2 (7 Dec): only the
+                                      # pre-registered universe and history make a complete run (both before any run);
+                                      # v1.3 (20 Dec): price_guard vetoes windows holding a bar that cannot be real
 UNIVERSE, DAYS = "nifty500", 3000   # pre-registered: the current NIFTY 500, 3,000 days of history
 GATED, UNGATED = "vcp-mkt200-3r40-v1", "vcp-3r40-v1"
 VARIANTS = (GATED, UNGATED)
 BASELINE = "baseline-open-40-sessions"
 SKIPPED = "skipped-entry"      # a signal with no valid trade (open at or below the stop, or risk over 25%)
+VETOED = "vetoed-window"       # a trade or baseline window holding a bar price_guard flags (counted, never silent)
+SIGNAL_LOOKBACK = 60           # sessions before a signal that price_guard also checks (stop and ATR read them)
 MIN_YEAR_BUYS = 5
 WARMUP = 253            # sessions before the first possible signal (a 252-session high, then one close)
 
@@ -64,6 +68,7 @@ WARMUP = 253            # sessions before the first possible signal (a 252-sessi
 def replay_stock(ticker: str, bars: pd.DataFrame, nifty: pd.DataFrame) -> list[dict]:
     """Every counted Buy of both variants for one stock, and its baseline rows."""
     f = setups.features(bars)
+    flags = price_guard.bar_flags(bars)
     up = setups.market_up(nifty).reindex(bars.index).fillna(False).astype(bool)
     sessions = set(nifty.index)
     rows: list[dict] = []
@@ -84,6 +89,12 @@ def replay_stock(ticker: str, bars: pd.DataFrame, nifty: pd.DataFrame) -> list[d
             result = s2.outcome(bars, start, trade[0], trade[1], nifty, setups.HORIZON)
             if result is None:
                 continue
+            suspect = price_guard.first_suspect(bars, signal_index, result["exit_index"],
+                                                lookback=SIGNAL_LOOKBACK, flags=flags)
+            if suspect:   # not traded: a bar in the lookback or the holding window cannot be real
+                rows.append({"ticker": ticker, "variant": VETOED, "of": variant, "day": str(bars.index[start].date()),
+                             "reason": suspect[1]})
+                continue
             busy[variant] = result.pop("exit_index")
             rows.append({"ticker": ticker, "variant": variant, "day": str(bars.index[start].date()),
                          "risk_pct": (1 - trade[0] / float(bars["Open"].iloc[start])) * 100, **result})
@@ -92,6 +103,9 @@ def replay_stock(ticker: str, bars: pd.DataFrame, nifty: pd.DataFrame) -> list[d
             base = s2.baseline(bars, start, nifty, setups.HORIZON)
             if base.get("pass"):
                 rows.append({"ticker": ticker, "variant": BASELINE, "day": str(bars.index[start].date()), **base})
+            elif base.get("category") == "SuspectPriceBar":
+                rows.append({"ticker": ticker, "variant": VETOED, "of": BASELINE, "day": str(bars.index[start].date()),
+                             "reason": base["reason"]})
     return rows
 
 
@@ -126,9 +140,12 @@ def summarise(rows: Sequence[Mapping[str, Any]], *, complete: bool) -> dict:
     counts only (blind)."""
     by = {v: [r for r in rows if r["variant"] == v] for v in (*VARIANTS, BASELINE)}
     skipped = [r["reason"] for r in rows if r["variant"] == SKIPPED]
+    vetoed = [r for r in rows if r["variant"] == VETOED]
     head = {"version": VERSION, "horizon_sessions": setups.HORIZON, "costs_bps": list(s2.COSTS_BPS),
             "stocks": len({r["ticker"] for r in rows}), "complete": complete,
-            "skipped_entries": {k: skipped.count(k) for k in sorted(set(skipped))}}
+            "skipped_entries": {k: skipped.count(k) for k in sorted(set(skipped))},
+            "vetoed_windows": {of: price_guard.summarise_vetoes([r["reason"] for r in vetoed if r["of"] == of])
+                               for of in sorted({r["of"] for r in vetoed})}}
     if not complete:
         return {**head, "variants": {v: {"buys": len(by[v])} for v in VARIANTS}, "baseline_rows": len(by[BASELINE])}
     baseline_60 = s2._stats(_excess(by[BASELINE], 60))

@@ -205,3 +205,44 @@ def test_shards_carry_drift_and_the_report_is_blind_when_incomplete(tmp_path, mo
     replay.summarise_files([shard, shard], out)   # shard 0 twice: incomplete, blind
     assert json.loads(out.read_text())["intraday_drift"] == {"stocks": 1}
     capsys.readouterr()
+
+
+def test_a_bad_bar_in_the_holding_window_vetoes_the_buy_and_is_counted():
+    """v1.3: price_guard refuses a trade whose holding window holds a bar that cannot be real; the veto is a
+    counted row and shows in the report by variant and reason (never a silent drop)."""
+    bars = _bars(after=[1.0 + 0.01 * k for k in range(1, 60)])
+    bars.iloc[RISE + BASE + 3, bars.columns.get_loc("Low")] = 0.01
+    rows = replay.replay_stock("T", bars, _nifty(bars.index))
+    assert not [r for r in rows if r["variant"] in replay.VARIANTS]
+    vetoes = [r for r in rows if r["variant"] == replay.VETOED and r["of"] in replay.VARIANTS]
+    assert sorted(r["of"] for r in vetoes) == sorted(replay.VARIANTS) and {r["reason"] for r in vetoes} == {"RANGE"}
+    head = replay.summarise(rows, complete=False)["vetoed_windows"]
+    assert head[replay.GATED] == {"RANGE": 1} and head[replay.UNGATED] == {"RANGE": 1}
+    assert replay.summarise(rows, complete=True)["vetoed_windows"] == head
+    assert replay.VERSION.endswith("v1.3")
+
+
+def test_a_bad_bar_just_before_the_signal_vetoes_it_but_one_far_back_does_not():
+    """The stop and ATR read the last sessions, so the guard looks SIGNAL_LOOKBACK bars back; an older bad bar is left alone."""
+    good = _bars(after=[1.0 + 0.01 * k for k in range(1, 60)])
+    signal = RISE + BASE
+    assert replay.SIGNAL_LOOKBACK == 60
+    for offset, expect_veto in ((59, True), (80, False)):
+        bars = good.copy()
+        bars.iloc[signal - offset, bars.columns.get_loc("Low")] = 0.01
+        rows = replay.replay_stock("T", bars, _nifty(bars.index))
+        assert bool([r for r in rows if r["variant"] == replay.VETOED and r["of"] in replay.VARIANTS]) is expect_veto
+
+
+def test_a_vetoed_baseline_window_is_counted_not_averaged():
+    """A baseline window holding a bad bar becomes a VETOED row of the baseline, not a BASELINE row."""
+    bars = _bars(after=[1.0 + 0.01 * k for k in range(1, 400)])
+    nifty = _nifty(bars.index)
+    clean = replay.replay_stock("T", bars, nifty)
+    bars.iloc[-20, bars.columns.get_loc("Low")] = 0.01
+    dirty = replay.replay_stock("T", bars, nifty)
+    n_clean = sum(r["variant"] == replay.BASELINE for r in clean)
+    n_dirty = sum(r["variant"] == replay.BASELINE for r in dirty)
+    vetoed = [r for r in dirty if r["variant"] == replay.VETOED and r["of"] == replay.BASELINE]
+    assert vetoed and n_dirty < n_clean and {r["reason"] for r in vetoed} == {"RANGE"}
+    assert n_dirty + len(vetoed) >= n_clean - 1      # windows moved from averaged to vetoed, not lost (edge: data end)
