@@ -290,7 +290,7 @@ def test_run_counts_holidays_and_stops_on_a_bad_file():
     db = FakeDb()
     with pytest.raises(ed.FactError):
         ed.run([DAY], get=broken, repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
-    assert not [r for r in db.rows if r["kind"] in ("delivery", "fo_ban", "fo_ban_file", "bulk_deal", "block_deal")]          # the broken day writes none of its files
+    assert not [r for r in db.rows if r["kind"] in ("delivery", "fo_ban", "fo_ban_file")]          # the broken day writes none of its dated files
     short_index = lambda url: (200, b"Company Name,Industry,Symbol,Series,ISIN Code\n") if url == ed.nse_industry.URL else bad(url)
     with pytest.raises(ed.FactError, match="NIFTY 500 list"):
         ed.run([DAY], get=short_index, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
@@ -444,6 +444,17 @@ def test_a_bad_earlier_day_does_not_stop_today_and_is_not_written():
     with pytest.raises(ed.FactError, match=f"{DAY0}"):
         ed.run([DAY0, DAY], get=get, repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
     assert {r["trade_date"] for r in db.rows if r["kind"] == "delivery"} == {DAY} and any(r["kind"] == "bulk_deal" for r in db.rows)
+
+
+def test_a_bad_dated_file_on_the_last_day_still_stores_that_days_deals():
+    """The bulk and block files are overwritten the next trading day, so a bad delivery file today must not stop them being read and stored."""
+    base = files(DAY)
+    get = lambda url: (200, raw(line("S0", pct="900"))) if url == ed.delivery_url(DAY) else base(url)
+    db = FakeDb()
+    with pytest.raises(ed.FactError, match=f"{DAY}: "):
+        ed.run([DAY], get=get, repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
+    kinds = {r["kind"] for r in db.rows}
+    assert "bulk_deal" in kinds and not kinds & {"delivery", "fo_ban"}
 
 
 def both(*getters):

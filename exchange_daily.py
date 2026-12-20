@@ -275,14 +275,15 @@ def weekdays_back(end: date, count: int) -> list[date]:
 Get = Callable[[str], "tuple[int | None, bytes]"]
 
 
-def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: datetime, deals: bool = True) -> tuple[list[dict[str, Any]], dict[str, str]]:
+def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: datetime, deals: bool = True, dated: bool = True) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """All rows for one trading day and a status per file ('ok', 'missing' for a 404 such as a holiday, or 'unavailable'); FactError on a bad file.
-    Bulk and block files only ever hold the latest trading day, so the caller asks for them (`deals`) once per run."""
+    Bulk and block files only ever hold the latest trading day, so the caller asks for them (`deals`) once per run, apart from the dated files (`dated`) so that a bad dated file cannot make the day's deals unreachable."""
     rows: list[dict[str, Any]] = []
     status: dict[str, str] = {}
-    plan: list[tuple[str, str, Callable[[bytes], list[dict[str, Any]]]]] = [
-        ("delivery", delivery_url(day), lambda raw: parse_delivery(raw, day, universe, observed_at=observed_at)),
-        ("ban", ban_url(day), lambda raw: ban_rows(raw, day, observed_at=observed_at))]
+    plan: list[tuple[str, str, Callable[[bytes], list[dict[str, Any]]]]] = []
+    if dated:
+        plan += [("delivery", delivery_url(day), lambda raw: parse_delivery(raw, day, universe, observed_at=observed_at)),
+                 ("ban", ban_url(day), lambda raw: ban_rows(raw, day, observed_at=observed_at))]
     if deals:
         plan += [("bulk", BULK_URL, lambda raw: parse_deals(raw, "bulk_deal", observed_at=observed_at)),
                  ("block", BLOCK_URL, lambda raw: parse_deals(raw, "block_deal", observed_at=observed_at))]
@@ -324,11 +325,18 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
         summary["files_unavailable"] += 1
     errors: list[FactError] = [list_error] if list_error is not None else []
     for day in days:
-        try:
-            rows, status = collect(day, get=get, universe=sorted(live) if live and day == days[-1] else universe, observed_at=now, deals=(day == days[-1]))
-        except FactError as exc:
-            errors.append(FactError(f"{day}: {exc}"))      # that day stays unwritten; later days (and today's dated deal files) are still read
-            continue
+        last = day == days[-1]
+        rows, status = [], {}
+        for label, kw in ((str(day), {"dated": True, "deals": False}), (f"{day} deal files", {"dated": False, "deals": True})):
+            if kw["deals"] and not last:
+                continue
+            try:
+                got, state = collect(day, get=get, universe=sorted(live) if live and last else universe, observed_at=now, **kw)
+            except FactError as exc:
+                errors.append(FactError(f"{label}: {exc}"))      # that part stays unwritten; the other part and later days are still read
+                continue
+            rows += got
+            status.update(state)
         summary["files_unavailable"] += sum(v == "unavailable" for v in status.values())
         summary["missing_days"] += status.get("delivery") == "missing"
         for name, state in status.items():
