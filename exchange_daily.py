@@ -315,14 +315,17 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
     return summary
 
 
-def probe_ban(get: Get, day: date) -> dict[str, int | None]:
-    """HTTP status of the ban file named for the weekday before, the day itself and the weekday after (the file is described as 'for the next trade date',
-    so which date's name carries a given day is worth seeing in the dry-run log)."""
-    before = weekdays_back(day - timedelta(days=1), 1)[0]
-    after = day + timedelta(days=1)
-    while after.weekday() >= 5:
-        after += timedelta(days=1)
-    return {d.isoformat(): get(dr.ban_url(d))[0] for d in (before, day, after)}
+BAN_LATEST_URL = ARCHIVE + "content/fo/fo_secban.csv"
+
+
+def probe_ban(get: Get, day: date) -> dict[str, Any]:
+    """What NSE answers for the ban file, for the dry-run log: the undated latest file (status and its first line), the dated file under the older
+    archive path and the dated file under the current path."""
+    code, body = get(BAN_LATEST_URL)
+    stamp = f"{day:%d%m%Y}"
+    return {"latest": [code, body[:60].decode("utf-8", "replace") if body else ""],
+            "archives_path": get(f"{ARCHIVE}archives/fo/sec_ban/fo_secban_{stamp}.csv")[0],
+            "content_path": get(dr.ban_url(day))[0]}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

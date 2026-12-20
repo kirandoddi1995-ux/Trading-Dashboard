@@ -487,18 +487,12 @@ def test_summary_counts_the_status_of_each_file():
     assert out["file_status"] == {"delivery": {"ok": 1}, "ban": {"missing": 1}, "bulk": {"ok": 1}, "block": {"ok": 1}}
 
 
-def test_probe_ban_asks_for_the_neighbouring_weekdays():
-    """Monday: the Friday before, Monday itself and Tuesday; Friday: Thursday, Friday and the Monday after (weekends have no files)."""
-    asked = []
-
-    def get(url):
-        """Record the url and answer 404."""
-        asked.append(url)
-        return 404, b""
-
-    assert ed.probe_ban(get, date(2026, 12, 21)) == {"2026-12-18": 404, "2026-12-21": 404, "2026-12-22": 404}
-    assert ed.probe_ban(get, date(2026, 12, 18)) == {"2026-12-17": 404, "2026-12-18": 404, "2026-12-21": 404}
-    assert asked[1] == dr.ban_url(date(2026, 12, 21)) and len(asked) == 6
+def test_probe_ban_reports_what_nse_answers_for_each_candidate_url():
+    """The dry-run probe shows the latest file's status and first line, and the status of the two dated paths for the day."""
+    day = date(2026, 12, 18)
+    table = {ed.BAN_LATEST_URL: (200, b"Symbol\nIDEA\n" + b"x" * 100), f"{ed.ARCHIVE}archives/fo/sec_ban/fo_secban_18122026.csv": (503, b"")}
+    assert ed.probe_ban(lambda url: table.get(url, (404, b"")), day) == {"latest": [200, ("Symbol\nIDEA\n" + "x" * 100)[:60]], "archives_path": 503, "content_path": 404}
+    assert ed.probe_ban(lambda url: (404, b""), day) == {"latest": [404, ""], "archives_path": 404, "content_path": 404}
 
 
 def test_main_prints_the_ban_probe_only_for_a_dry_run(monkeypatch, capsys):
