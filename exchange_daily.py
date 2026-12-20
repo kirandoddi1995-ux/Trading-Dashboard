@@ -1,4 +1,4 @@
-"""Free NSE daily files -> `quant_app.exchange_daily_facts`: delivery %, the F&O ban list, bulk and block deals, NIFTY 500 membership changes.
+"""Free NSE daily files -> `quant_app.exchange_daily_facts`: delivery %, the F&O ban list, bulk and block deals, NIFTY 500 membership changes, participant-wise F&O open interest.
 
 WHY: these are the cheap, official, point-in-time facts the research studies could not see (delivery %, ban status, big-client prints, index adds and drops).
 They are stored, not traded on: a signal from any of them needs its own pre-registration first. Nothing here places orders or touches the app.
@@ -37,9 +37,10 @@ SOURCE_BAN = "nse-archives/fo_secban"
 SOURCE_BULK = "nse-archives/bulk"
 SOURCE_BLOCK = "nse-archives/block"
 SOURCE_INDEX = "nse-archives/ind_nifty500list"
+SOURCE_PARTICIPANT = "nse-archives/fao_participant_oi"
 BULK_URL = ARCHIVE + "content/equities/bulk.csv"
 BLOCK_URL = ARCHIVE + "content/equities/block.csv"
-KINDS = ("delivery", "fo_ban", "fo_ban_file", "bulk_deal", "block_deal", "index_add", "index_drop")
+KINDS = ("delivery", "fo_ban", "fo_ban_file", "bulk_deal", "block_deal", "index_add", "index_drop", "participant_oi")
 MIN_COVERAGE = 0.8             # a delivery file naming under 80% of the universe is partial or the wrong file
 MAX_DAYS_BACK = 40             # per run: about 20,000 rows, inside the storage admission allowance
 SYMBOL = re.compile(r"[A-Z0-9&_.-]{1,20}")
@@ -146,10 +147,71 @@ def parse_delivery(raw: bytes, day: date, universe: Iterable[str] | None, *, obs
             raise FactError(f"delivery file: {cells['SYMBOL']} delivery above traded quantity or above 100%")
         if cells["SYMBOL"] in out:
             raise FactError(f"delivery file: {cells['SYMBOL']} twice in series EQ")
-        out[cells["SYMBOL"]] = row("delivery", day, cells["SYMBOL"], source=SOURCE_DELIVERY, observed_at=observed_at, value=pct, qty=delivered)
+        extra = {k: _number(cells.get(col, ""), "delivery file") for k, col in (("trades", "NOOFTRADES"), ("turnover_lacs", "TURNOVERLACS"))}
+        out[cells["SYMBOL"]] = row("delivery", day, cells["SYMBOL"], source=SOURCE_DELIVERY, observed_at=observed_at, value=pct, qty=delivered,
+                                   detail={k: v for k, v in extra.items() if v is not None})
     if wanted and len(out) < MIN_COVERAGE * len(wanted):
         raise FactError(f"delivery file covers {len(out)} of {len(wanted)} universe stocks")
     return list(out.values())
+
+
+PARTICIPANTS = ("CLIENT", "DII", "FII", "PRO")
+PARTICIPANT_TOLERANCE = 5   # NSE's own 18 Dec 2026 file has Pro shorts 1 contract off their printed total; more than 5 is damage
+PARTICIPANT_TITLE = re.compile(r"as on\s+([A-Za-z]{3,9}\s+\d{1,2},\s*\d{4})", re.IGNORECASE)
+PARTICIPANT_LONG = ("FUTUREINDEXLONG", "FUTURESTOCKLONG", "OPTIONINDEXCALLLONG", "OPTIONINDEXPUTLONG", "OPTIONSTOCKCALLLONG", "OPTIONSTOCKPUTLONG")
+PARTICIPANT_SHORT = tuple(name.replace("LONG", "SHORT") for name in PARTICIPANT_LONG)
+
+
+def participant_url(day: date) -> str:
+    """NSE's participant-wise open interest file (contracts held long and short by Client, DII, FII and Pro) for `day`."""
+    return f"{ARCHIVE}content/nsccl/fao_participant_oi_{day:%d%m%Y}.csv"
+
+
+def parse_participant_oi(raw: bytes, day: date, *, observed_at: datetime) -> list[dict[str, Any]]:
+    """12 rows per participant (symbol CLIENT / DII / FII / PRO, key = the column, value = contracts) from the file whose first line is a title dated `day`.
+    A title for another day, a changed header, a missing or repeated participant, a participant whose long (or short) columns do not add to its
+    total (within 5 contracts: the real file is sometimes 1 off), a TOTAL row that is not the sum of the four, or total long different from total short is a FactError, and nothing is stored."""
+    head, _, body = raw.partition(b"\n")
+    try:
+        title = PARTICIPANT_TITLE.search(head.decode("utf-8-sig"))
+    except UnicodeError:
+        raise FactError("participant OI file: not UTF-8") from None
+    if title is None:
+        raise FactError("participant OI file: no 'as on <date>' title line")
+    text = re.sub(r"\s+", " ", title[1]).replace(", ", ",").title()
+    for fmt in ("%b %d,%Y", "%B %d,%Y"):
+        try:
+            titled = datetime.strptime(text, fmt).date()
+            break
+        except ValueError:
+            continue
+    else:
+        raise FactError(f"participant OI file: unreadable title date {title[1]!r}")
+    if titled != day:
+        raise FactError(f"participant OI file is dated {titled}, expected {day}")
+    columns = PARTICIPANT_LONG + PARTICIPANT_SHORT
+    seen: dict[str, dict[str, float]] = {}
+    for cells in _table(body, ("CLIENTTYPE",) + columns + ("TOTALLONGCONTRACTS", "TOTALSHORTCONTRACTS"), "participant OI file"):
+        who = cells["CLIENTTYPE"].upper()
+        if who not in PARTICIPANTS + ("TOTAL",):
+            raise FactError(f"participant OI file: unknown client type {cells['CLIENTTYPE']!r}")
+        if who in seen:
+            raise FactError(f"participant OI file: {who} twice")
+        figures = {c: _number(cells[c], "participant OI file") for c in columns + ("TOTALLONGCONTRACTS", "TOTALSHORTCONTRACTS")}
+        if any(v is None for v in figures.values()):
+            raise FactError(f"participant OI file: {who} has an empty figure")
+        if (abs(sum(figures[c] for c in PARTICIPANT_LONG) - figures["TOTALLONGCONTRACTS"]) > PARTICIPANT_TOLERANCE
+                or abs(sum(figures[c] for c in PARTICIPANT_SHORT) - figures["TOTALSHORTCONTRACTS"]) > PARTICIPANT_TOLERANCE):
+            raise FactError(f"participant OI file: {who} columns do not add to its total")
+        seen[who] = figures
+    if set(seen) != set(PARTICIPANTS) | {"TOTAL"}:
+        raise FactError(f"participant OI file: expected Client, DII, FII, Pro and Total, got {sorted(seen)}")
+    for c in columns + ("TOTALLONGCONTRACTS", "TOTALSHORTCONTRACTS"):
+        if abs(sum(seen[p][c] for p in PARTICIPANTS) - seen["TOTAL"][c]) > PARTICIPANT_TOLERANCE:
+            raise FactError(f"participant OI file: TOTAL {c} is not the sum of the four participants")
+    if abs(seen["TOTAL"]["TOTALLONGCONTRACTS"] - seen["TOTAL"]["TOTALSHORTCONTRACTS"]) > PARTICIPANT_TOLERANCE:
+        raise FactError("participant OI file: total long differs from total short")
+    return [row("participant_oi", day, who, source=SOURCE_PARTICIPANT, observed_at=observed_at, key=c, value=seen[who][c]) for who in PARTICIPANTS for c in columns]
 
 
 def ban_url(day: date) -> str:
@@ -285,7 +347,8 @@ def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: dateti
     status: dict[str, str] = {}
     plan: list[tuple[str, str, Callable[[bytes], list[dict[str, Any]]]]] = [
         ("delivery", delivery_url(day), lambda raw: parse_delivery(raw, day, universe, observed_at=observed_at)),
-        ("ban", ban_url(day), lambda raw: ban_rows(raw, day, observed_at=observed_at))]
+        ("ban", ban_url(day), lambda raw: ban_rows(raw, day, observed_at=observed_at)),
+        ("participant_oi", participant_url(day), lambda raw: parse_participant_oi(raw, day, observed_at=observed_at))]
     if deals:
         plan += [("bulk", BULK_URL, lambda raw: parse_deals(raw, "bulk_deal", observed_at=observed_at)),
                  ("block", BLOCK_URL, lambda raw: parse_deals(raw, "block_deal", observed_at=observed_at))]

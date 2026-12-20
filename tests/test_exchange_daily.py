@@ -237,11 +237,46 @@ class FakeDb:
 MEMBERS = [f"S{i}" for i in range(500)]
 
 
+PART_HEAD = ("Client Type,Future Index Long,Future Index Short,Future Stock Long,Future Stock Short,Option Index Call Long,Option Index Put Long,"
+             "Option Index Call Short,Option Index Put Short,Option Stock Call Long,Option Stock Put Long,Option Stock Call Short,Option Stock Put Short,"
+             "Total Long Contracts,Total Short Contracts")
+PART_NAMES = [h.upper().replace(" ", "") for h in PART_HEAD.split(",")][1:13]
+
+
+def participant_figures():
+    """Invented, balanced contracts: each participant's shorts are the next one's longs, so total long equals total short."""
+    longs = [[(k + 1) * 10 * (j + 1) for j in range(6)] for k in range(4)]
+    out = []
+    for k in range(4):
+        shorts = longs[(k + 1) % 4]
+        d = {}
+        for j, name in enumerate(("FUTUREINDEXLONG", "FUTURESTOCKLONG", "OPTIONINDEXCALLLONG", "OPTIONINDEXPUTLONG", "OPTIONSTOCKCALLLONG", "OPTIONSTOCKPUTLONG")):
+            d[name], d[name.replace("LONG", "SHORT")] = longs[k][j], shorts[j]
+        out.append(d)
+    return out
+
+
+def participant_file(day, *, title=None, edit=None, drop=None):
+    """A participant OI file as bytes; `edit(rows)` changes the row dicts (who -> columns) before it is written."""
+    rows = {w: d for w, d in zip(("Client", "DII", "FII", "Pro"), participant_figures())}
+    for d in rows.values():
+        d["TOTALLONGCONTRACTS"] = sum(v for k, v in d.items() if k.endswith("LONG"))
+        d["TOTALSHORTCONTRACTS"] = sum(v for k, v in d.items() if k.endswith("SHORT"))
+    rows["TOTAL"] = {k: sum(rows[w][k] for w in ("Client", "DII", "FII", "Pro")) for k in rows["Client"]}
+    if edit:
+        edit(rows)
+    lines = [title or f"Participant wise Open Interest (no. of contracts) in Equity Derivatives as on {day:%b} {day.day}, {day.year}", PART_HEAD]
+    for who, d in rows.items():
+        if who != drop:
+            lines.append(",".join([who] + [str(d[n]) for n in PART_NAMES + ["TOTALLONGCONTRACTS", "TOTALSHORTCONTRACTS"]]))
+    return ("\n".join(lines) + "\n").encode()
+
+
 def files(day, *, ban="default", deals=True):
     """A fake NSE: url -> (status, body) for one day."""
     ban = ban_file(day, "IDEA") if ban == "default" else ban
     delivery = raw(*(line(s, day=f"{day:%d-%b-%Y}") for s in MEMBERS))
-    table = {ed.delivery_url(day): (200, delivery), ed.ban_url(day): (200, ban) if ban is not None else (404, b""), ed.nse_industry.URL: (200, nifty(MEMBERS))}
+    table = {ed.delivery_url(day): (200, delivery), ed.ban_url(day): (200, ban) if ban is not None else (404, b""), ed.participant_url(day): (200, participant_file(day)), ed.nse_industry.URL: (200, nifty(MEMBERS))}
     if deals:
         table[ed.BULK_URL] = (200, (DEAL_HEAD + f"{day:%d-%b-%Y},ABC,A,C,BUY,10,5,-\n").encode())
         table[ed.BLOCK_URL] = (200, DEAL_HEAD.encode())
@@ -251,9 +286,9 @@ def files(day, *, ban="default", deals=True):
 def test_collect_reports_a_status_per_file_and_reads_deals_only_when_asked():
     """404 is 'missing' (a holiday), any other non-200 is 'unavailable', and the deals files are skipped for past days."""
     rows, status = ed.collect(DAY, get=files(DAY), universe=MEMBERS, observed_at=NOW)
-    assert status == {"delivery": "ok", "ban": "ok", "bulk": "ok", "block": "ok"} and {r["kind"] for r in rows} == {"delivery", "fo_ban", "fo_ban_file", "bulk_deal"}
+    assert status == {"delivery": "ok", "ban": "ok", "participant_oi": "ok", "bulk": "ok", "block": "ok"} and {r["kind"] for r in rows} == {"delivery", "fo_ban", "fo_ban_file", "bulk_deal", "participant_oi"}
     rows, status = ed.collect(DAY, get=files(DAY), universe=MEMBERS, observed_at=NOW, deals=False)
-    assert set(status) == {"delivery", "ban"} and not any(r["kind"] == "bulk_deal" for r in rows)
+    assert set(status) == {"delivery", "ban", "participant_oi"} and not any(r["kind"] == "bulk_deal" for r in rows)
     _, status = ed.collect(DAY, get=lambda url: (404, b""), universe=MEMBERS, observed_at=NOW)
     assert set(status.values()) == {"missing"}
     _, status = ed.collect(DAY, get=lambda url: (None, b""), universe=MEMBERS, observed_at=NOW, deals=False)
@@ -263,7 +298,7 @@ def test_collect_reports_a_status_per_file_and_reads_deals_only_when_asked():
 def test_run_dry_run_writes_nothing_and_counts_only():
     """A dry run offers rows but inserts none and reads no database."""
     out = ed.run([DAY], get=files(DAY), repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
-    assert out["rows_new"] == 0 and out["rows_offered"] == 500 + 2 + 1 + 500 and out["per_kind"]["delivery"] == 500 and out["dry_run"] is True
+    assert out["rows_new"] == 0 and out["rows_offered"] == 500 + 2 + 1 + 500 + 48 and out["per_kind"]["delivery"] == 500 and out["dry_run"] is True
     assert out["missing_days"] == 0 and out["files_unavailable"] == 0 and out["index_changes"] == 0
 
 
@@ -578,7 +613,7 @@ def test_summary_counts_the_status_of_each_file():
     """The summary says per file how many days were ok, missing (404) or unavailable, so a file that is always missing cannot hide."""
     base = files(DAY, ban=None)
     out = ed.run([DAY], get=base, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
-    assert out["file_status"] == {"delivery": {"ok": 1}, "ban": {"missing": 1}, "bulk": {"ok": 1}, "block": {"ok": 1}}
+    assert out["file_status"] == {"delivery": {"ok": 1}, "ban": {"missing": 1}, "participant_oi": {"ok": 1}, "bulk": {"ok": 1}, "block": {"ok": 1}}
 
 
 def test_probe_files_shows_status_and_first_bytes_of_the_files_only_seen_on_a_trading_day():
@@ -611,3 +646,123 @@ def test_an_empty_200_response_is_a_refused_file_not_a_skipped_one(url_of):
     get = lambda url: (200, b"") if url == url_of() else base(url)
     with pytest.raises(ed.FactError):
         ed.collect(DAY, get=get, universe=MEMBERS, observed_at=NOW)
+
+
+def test_delivery_keeps_trades_and_turnover_when_reported_and_skips_blank_ones():
+    """The same file holds NO_OF_TRADES and TURNOVER_LACS: kept in detail, a blank or dash is left out (never zero), a negative one is a FactError."""
+    rows = ed.parse_delivery(raw(*(line(s) for s in UNIVERSE)), DAY, UNIVERSE, observed_at=NOW)
+    assert json.loads(rows[0]["detail"]) == {"trades": 5.0, "turnover_lacs": 1.0}
+    blank = raw(*(line(s).replace(", 1.0, 5,", ", -, ,") for s in UNIVERSE))
+    assert all(r["detail"] is None for r in ed.parse_delivery(blank, DAY, UNIVERSE, observed_at=NOW))
+    with pytest.raises(ed.FactError, match="impossible"):
+        ed.parse_delivery(raw(*(line(s).replace(", 1.0, 5,", ", 1.0, -5,") for s in UNIVERSE)), DAY, UNIVERSE, observed_at=NOW)
+
+
+def test_participant_oi_gives_twelve_rows_for_each_of_the_four_participants():
+    """Symbol is the participant, key the column, value the contracts; the TOTAL row is checked, not stored."""
+    rows = ed.parse_participant_oi(participant_file(DAY), DAY, observed_at=NOW)
+    assert len(rows) == 48 and {r["symbol"] for r in rows} == {"CLIENT", "DII", "FII", "PRO"} and {r["kind"] for r in rows} == {"participant_oi"}
+    got = {(r["symbol"], r["key"]): r["value"] for r in rows}
+    assert got[("CLIENT", "FUTUREINDEXLONG")] == 10.0 and got[("DII", "FUTUREINDEXSHORT")] == 30.0 and got[("PRO", "OPTIONSTOCKPUTSHORT")] == 60.0
+    assert all(r["trade_date"] == DAY and r["source"] == ed.SOURCE_PARTICIPANT for r in rows)
+
+
+@pytest.mark.parametrize("what, make, message", [
+    ("another day", lambda: participant_file(date(2026, 12, 17)), "dated"),
+    ("no title", lambda: participant_file(DAY, title="Participant wise Open Interest"), "title"),
+    ("bad title date", lambda: participant_file(DAY, title="Participant wise OI as on Foo 99, 2026"), "title date"),
+    ("total row missing", lambda: participant_file(DAY, drop="TOTAL"), "expected"),
+    ("a participant missing", lambda: participant_file(DAY, drop="FII"), "expected"),
+    ("unknown client type", lambda: participant_file(DAY).replace(b"\nPro,", b"\nBroker,"), "unknown client"),
+    ("participant twice", lambda: participant_file(DAY).replace(b"\nPro,", b"\nFII,"), "twice"),
+    ("header changed", lambda: participant_file(DAY).replace(b"Future Index Long", b"Index Futures Long"), "header changed"),
+    ("columns do not add to the total", lambda: participant_file(DAY, edit=lambda r: r["DII"].update(TOTALLONGCONTRACTS=1)), "do not add"),
+    ("total is not the sum", lambda: participant_file(DAY, edit=lambda r: r["TOTAL"].update(FUTUREINDEXLONG=1)), "TOTAL"),
+    ("negative figure", lambda: participant_file(DAY, edit=lambda r: r["FII"].update(FUTUREINDEXLONG=-5)), "impossible"),
+    ("empty figure", lambda: participant_file(DAY).replace(b"\nPro,40,", b"\nPro,,"), "empty"),
+    ("not UTF-8", lambda: b"\xff\xfe\x00bad\n", "UTF-8"),
+])
+def test_participant_oi_refuses_a_file_that_cannot_be_real(what, make, message):
+    """Every way the file can be wrong raises a FactError naming it, so nothing partial is stored."""
+    with pytest.raises(ed.FactError, match=message):
+        ed.parse_participant_oi(make(), DAY, observed_at=NOW)
+
+
+def test_participant_oi_total_long_must_equal_total_short():
+    """Every long has a short on the other side, so a file whose totals differ is damaged even if each row adds up."""
+    def bad(rows):
+        """Raise DII and TOTAL longs together so each row and the TOTAL sum still add up."""
+        for who in ("DII", "TOTAL"):
+            rows[who]["FUTUREINDEXLONG"] += 10
+            rows[who]["TOTALLONGCONTRACTS"] += 10
+    with pytest.raises(ed.FactError, match="total long differs"):
+        ed.parse_participant_oi(participant_file(DAY, edit=bad), DAY, observed_at=NOW)
+
+
+def test_participant_oi_accepts_a_spelled_out_month_in_the_title():
+    """NSE could print 'December' instead of 'Dec'; the same file is still read, and the date check still applies."""
+    day = date(2026, 12, 18)
+    title = "Participant wise Open Interest (no. of contracts) in Equity Derivatives as on December 18, 2026"
+    assert len(ed.parse_participant_oi(participant_file(day, title=title), day, observed_at=NOW)) == 48
+    with pytest.raises(ed.FactError, match="dated"):
+        ed.parse_participant_oi(participant_file(day, title=title.replace("18", "17")), day, observed_at=NOW)
+
+
+@pytest.mark.parametrize("edit, message", [
+    (lambda r: r["FII"].__setitem__("FUTUREINDEXSHORT", r["FII"]["FUTUREINDEXSHORT"] + 10), "do not add to its total"),
+    (lambda r: r["FII"].__setitem__("FUTUREINDEXLONG", r["FII"]["FUTUREINDEXLONG"] + 10), "do not add to its total"),
+    (lambda r: [r["TOTAL"].__setitem__(k, r["TOTAL"][k] + 10) for k in ("FUTUREINDEXLONG", "TOTALLONGCONTRACTS")], "not the sum"),
+])
+def test_participant_oi_names_which_check_failed(edit, message):
+    """Each arithmetic check is told apart by its own message, so one cannot hide behind another."""
+    day = date(2026, 12, 18)
+    with pytest.raises(ed.FactError, match=message):
+        ed.parse_participant_oi(participant_file(day, edit=edit), day, observed_at=NOW)
+
+
+def test_participant_oi_accepts_nses_own_one_contract_rounding_and_refuses_six():
+    """The real 18 Dec 2026 file has Pro shorts 1 under their printed total; 5 off is tolerated, 6 off is damage."""
+    day = date(2026, 12, 18)
+
+    def off(n):
+        """Pro's printed short total n above what its columns add to (TOTAL kept consistent)."""
+        def edit(rows):
+            """Raise the printed totals only."""
+            for who in ("Pro", "TOTAL"):
+                rows[who]["TOTALSHORTCONTRACTS"] += n
+            for who in ("Pro", "TOTAL"):
+                rows[who]["TOTALLONGCONTRACTS"] += n
+        return edit
+
+    assert len(ed.parse_participant_oi(participant_file(day, edit=off(1)), day, observed_at=NOW)) == 48
+    assert len(ed.parse_participant_oi(participant_file(day, edit=off(5)), day, observed_at=NOW)) == 48
+    with pytest.raises(ed.FactError, match="do not add"):
+        ed.parse_participant_oi(participant_file(day, edit=off(6)), day, observed_at=NOW)
+
+
+@pytest.mark.parametrize("fields", [("TOTALLONGCONTRACTS",), ("TOTALSHORTCONTRACTS",)])
+def test_participant_oi_each_side_is_checked_on_its_own_when_the_columns_fall_short_of_the_total(fields):
+    """A printed total six above what the columns add to is damage on the long side and on the short side separately."""
+    day = date(2026, 12, 18)
+
+    def edit(rows):
+        """Raise one printed total in Pro and TOTAL so every other check still holds."""
+        for who in ("Pro", "TOTAL"):
+            rows[who][fields[0]] += 6
+
+    with pytest.raises(ed.FactError, match="do not add"):
+        ed.parse_participant_oi(participant_file(day, edit=edit), day, observed_at=NOW)
+
+
+def test_participant_oi_more_shorts_than_longs_is_refused_too():
+    """Total short above total long (by more than the tolerance) is damage, whichever side is bigger."""
+    day = date(2026, 12, 18)
+
+    def edit(rows):
+        """Add 10 short contracts to Pro and TOTAL consistently, with no long to match."""
+        for who in ("Pro", "TOTAL"):
+            rows[who]["FUTUREINDEXSHORT"] += 10
+            rows[who]["TOTALSHORTCONTRACTS"] += 10
+
+    with pytest.raises(ed.FactError, match="differs"):
+        ed.parse_participant_oi(participant_file(day, edit=edit), day, observed_at=NOW)
