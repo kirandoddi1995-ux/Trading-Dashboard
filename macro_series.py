@@ -117,8 +117,10 @@ def fetch(url: str) -> tuple[int | None, bytes]:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "trading-dashboard-research"}), timeout=30) as response:
             return response.status, response.read(2_000_000)
     except urllib.error.HTTPError as exc:
+        log.warning("%s answered HTTP %s", url, exc.code)
         return exc.code, b""
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        log.warning("%s unreachable: %r", url, exc)
         return None, b""
 
 

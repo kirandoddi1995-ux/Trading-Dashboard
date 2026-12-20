@@ -162,3 +162,23 @@ def test_fetch_refuses_a_url_with_extra_parameters_and_the_insert_never_overwrit
     with pytest.raises(ValueError):
         ms.fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=A&x=1&cosd=2026-01-01")
     assert "ON CONFLICT (series_id, obs_date) DO NOTHING" in ms.INSERT_SQL
+
+
+def test_fetch_turns_http_errors_and_network_failures_into_a_status_and_logs_why(monkeypatch, caplog):
+    """A refusal keeps its HTTP code; a dead network gives (None, b''); both say why in the log."""
+    import urllib.error
+    url = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXINUS&cosd=2026-12-01"
+
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError(url, 403, "Forbidden", None, None)
+
+    monkeypatch.setattr(ms.urllib.request, "urlopen", refuse)
+    with caplog.at_level("WARNING", logger="macro_series"):
+        assert ms.fetch(url) == (403, b"") and "HTTP 403" in caplog.text
+
+    def dead(request, timeout):
+        raise urllib.error.URLError("timed out")
+
+    monkeypatch.setattr(ms.urllib.request, "urlopen", dead)
+    with caplog.at_level("WARNING", logger="macro_series"):
+        assert ms.fetch(url) == (None, b"") and "unreachable" in caplog.text
