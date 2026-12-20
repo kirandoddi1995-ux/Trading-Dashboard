@@ -129,7 +129,8 @@ def test_membership_first_run_writes_a_base_then_only_changes():
     first = ed.membership_rows(None, ["B", "A"], DAY, observed_at=NOW)
     assert [(r["kind"], r["symbol"], r["key"]) for r in first] == [("index_add", "A", "base"), ("index_add", "B", "base")]
     later = ed.membership_rows({"A", "B"}, ["B", "C"], DAY, observed_at=NOW)
-    assert [(r["kind"], r["symbol"], r["key"]) for r in later] == [("index_add", "C", ""), ("index_drop", "A", "")]
+    assert [(r["kind"], r["symbol"], r["key"]) for r in later] == [("index_add", "C", ed.event_key(NOW)), ("index_drop", "A", ed.event_key(NOW))]
+    assert ed.event_key(NOW) == "20261218T140000000000" and ed.event_key(NOW) != ed.event_key(NOW.replace(microsecond=1))
     assert ed.membership_rows({"A"}, ["A"], DAY, observed_at=NOW) == []
     with pytest.raises(ed.FactError, match="empty"):
         ed.membership_rows({"A"}, [], DAY, observed_at=NOW)
@@ -138,9 +139,12 @@ def test_membership_first_run_writes_a_base_then_only_changes():
 def test_stored_members_replays_events_and_handles_re_entry():
     """The latest event per symbol decides; a stock dropped and later re-added is a member; nothing stored is None."""
     d1, d2, d3 = date(2026, 1, 1), date(2026, 6, 1), date(2026, 12, 1)
-    events = [("index_add", "A", d1), ("index_add", "B", d1), ("index_drop", "A", d2), ("index_add", "A", d3), ("index_drop", "B", d2)]
+    t = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    events = [("index_add", "A", d1, t), ("index_add", "B", d1, t), ("index_drop", "A", d2, t), ("index_add", "A", d3, t), ("index_drop", "B", d2, t)]
     assert ed.stored_members(events) == {"A"}
-    assert ed.stored_members([("index_add", "X", d1), ("index_drop", "X", d1)]) == set()          # same day: the drop wins
+    assert ed.stored_members([("index_add", "X", d1, t), ("index_drop", "X", d1, t.replace(hour=1))]) == set()          # same day: the later observation wins
+    assert ed.stored_members([("index_drop", "X", d1, t), ("index_add", "X", d1, t.replace(hour=1))]) == {"X"}         # dropped then re-added the same day
+    assert ed.stored_members([("index_add", "X", d1, t.replace(hour=1)), ("index_drop", "X", d1, t)]) == {"X"}         # arrival order does not matter
     assert ed.stored_members([]) is None
 
 
@@ -253,7 +257,7 @@ def test_run_inserts_once_and_a_rerun_adds_nothing():
     db = FakeDb()
     first = ed.run([DAY], get=files(DAY), repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
     assert first["rows_new"] == first["rows_offered"] == len(db.rows) and {r["kind"] for r in db.rows} >= {"delivery", "fo_ban", "index_add"}
-    events = [(r["kind"], r["symbol"], r["trade_date"]) for r in db.rows if r["kind"].startswith("index_")]
+    events = [(r["kind"], r["symbol"], r["trade_date"], r["observed_at"]) for r in db.rows if r["kind"].startswith("index_")]
     again = ed.run([DAY], get=files(DAY), repo=FakeDb(events), universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
     assert again["index_changes"] == 0
     db2 = FakeDb(events)
@@ -279,7 +283,7 @@ def test_run_counts_holidays_and_stops_on_a_bad_file():
 
 def test_run_records_index_changes_against_the_stored_set():
     """With a stored set the run writes only the joiners and leavers."""
-    stored = [("index_add", s, date(2026, 1, 1)) for s in MEMBERS[1:]] + [("index_add", "OLD", date(2026, 1, 1))]
+    stored = [("index_add", s, date(2026, 1, 1), NOW) for s in MEMBERS[1:]] + [("index_add", "OLD", date(2026, 1, 1), NOW)]
     db = FakeDb(stored)
     out = ed.run([DAY], get=files(DAY), repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
     adds = [r["symbol"] for r in db.rows if r["kind"] == "index_add"]
@@ -333,7 +337,7 @@ def test_deal_key_depends_on_the_client():
     """Two deals equal in everything but the client are two rows, not one."""
     body = (DEAL_HEAD + "18-DEC-2026,ABC,Abc Ltd,Fund One,SELL,5000,251.00,-\n18-DEC-2026,ABC,Abc Ltd,Fund Two,SELL,5000,251.00,-\n").encode()
     keys = [r["key"] for r in ed.parse_deals(body, "bulk_deal", observed_at=NOW)]
-    assert len(set(keys)) == 2
+    assert len(set(keys)) == 2 and not any("-" in k for k in keys)          # distinct by the client itself, not by the repeat number
 
 
 def test_run_reads_deals_only_for_today_and_counts_unavailable_files():
@@ -349,3 +353,126 @@ def test_run_reads_deals_only_for_today_and_counts_unavailable_files():
 def test_insert_sql_is_insert_only():
     """Facts are never overwritten: the statement targets the facts table and does nothing on a key clash."""
     assert "quant_app.exchange_daily_facts" in ed.INSERT_SQL and "DO NOTHING" in ed.INSERT_SQL and "UPDATE" not in ed.INSERT_SQL
+
+
+def test_header_that_normalises_to_a_duplicate_is_refused():
+    """DELIV_PER and DELIV PER both become DELIVPER; the later cell must not silently win."""
+    head = HEAD.replace("DELIV_PER", "DELIV_PER, DELIV PER")
+    with pytest.raises(ed.FactError, match="duplicate columns"):
+        ed.parse_delivery(raw(line("S0"), head=head), DAY, None, observed_at=NOW)
+
+
+def test_deal_records_must_be_as_wide_as_the_header():
+    """A truncated record is a partial file, not a deal; extra empty cells are tolerated, extra data is not."""
+    with pytest.raises(ed.FactError, match="cells"):
+        ed.parse_deals((DEAL_HEAD + "18-DEC-2026,ABC,A,C,BUY,10,5\n").encode(), "bulk_deal", observed_at=NOW)
+    with pytest.raises(ed.FactError, match="cells"):
+        ed.parse_deals((DEAL_HEAD + "18-DEC-2026,ABC,A,C,BUY,10,5,-,extra\n").encode(), "bulk_deal", observed_at=NOW)
+    assert len(ed.parse_deals((DEAL_HEAD + "18-DEC-2026,ABC,A,C,BUY,10,5,-,\n").encode(), "bulk_deal", observed_at=NOW)) == 1
+
+
+def test_a_deal_with_a_bad_symbol_is_refused_but_no_records_lines_are_not_deals():
+    """Only a recognised 'no records' line is skipped; an empty or malformed symbol on a real record stops the file."""
+    for symbol in ("", "a b"):
+        with pytest.raises(ed.FactError, match="bad symbol"):
+            ed.parse_deals((DEAL_HEAD + f"18-DEC-2026,{symbol},A,C,BUY,10,5,-\n").encode(), "bulk_deal", observed_at=NOW)
+    assert ed.parse_deals((DEAL_HEAD + "NO RECORDS\n").encode(), "bulk_deal", observed_at=NOW) == []
+    with pytest.raises(ed.FactError, match="bad symbol"):
+        ed.parse_deals((DEAL_HEAD + "No Records,x,,,,,,\n").encode(), "bulk_deal", observed_at=NOW)
+
+
+def test_identical_deals_in_one_file_are_two_rows_with_stable_keys():
+    """Two equal records are both kept (the second key is numbered) and a second read of the same file gives the same keys."""
+    body = (DEAL_HEAD + "18-DEC-2026,ABC,A,C,BUY,10,5,-\n" * 3).encode()
+    keys = [r["key"] for r in ed.parse_deals(body, "bulk_deal", observed_at=NOW)]
+    assert len(set(keys)) == 3 and keys[1] == keys[0] + "-2" and keys[2] == keys[0] + "-3"
+    assert keys == [r["key"] for r in ed.parse_deals(body, "bulk_deal", observed_at=NOW)]
+
+
+def test_member_list_is_parsed_strictly():
+    """Every constituent row must be whole, EQ, with a valid symbol and ISIN, none twice, and the count must be near 500."""
+    good = nifty(MEMBERS).decode()
+    assert ed.parse_members(good) == set(MEMBERS)
+    rows = good.splitlines(keepends=True)
+    for bad, why in [(rows[0] + rows[1].replace("INE", "XXX") + "".join(rows[2:]), "bad row"),
+                     (good.replace(",EQ,", ",BE,", 1), "bad row"),
+                     (good.replace("Co S1,Industry,S1,", "Co S1,Industry,s 1,", 1), "bad row"),
+                     (good + rows[1], "twice"),
+                     ("".join(rows[:-20]), "members, expected"),
+                     (good + "".join(f"Co N{i},Industry,N{i},EQ,INE9{i:05d}015\n" for i in range(11)), "members, expected"),
+                     (good.replace("ISIN Code", "ISIN"), "header changed"),
+                     (good + "Co Z,Industry,Z,EQ\n", "cells")]:
+        with pytest.raises(ed.FactError, match=why):
+            ed.parse_members(bad)
+
+
+def test_one_blank_isin_row_cannot_become_a_removal():
+    """The old permissive parser would drop the row and the run would store a false index_drop; now the whole list is refused."""
+    broken = nifty(MEMBERS).decode().replace("INE000000010", "", 1)
+    base = files(DAY)
+    get = lambda url: (200, broken.encode()) if url == ed.nse_industry.URL else base(url)
+    with pytest.raises(ed.FactError, match="NIFTY 500 list"):
+        ed.run([DAY], get=get, repo=FakeDb([("index_add", s, date(2026, 1, 1), NOW) for s in MEMBERS]), universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
+
+
+def test_todays_delivery_uses_the_live_member_list():
+    """A stock that has just joined the index gets its delivery row today (the committed list is older); past days still use the committed list."""
+    members = MEMBERS + ["NEWCO"]
+    delivery = raw(*(line(s) for s in members))
+    table = {ed.delivery_url(DAY): (200, delivery), dr.ban_url(DAY): (200, b"SYMBOL\nIDEA\n"), ed.nse_industry.URL: (200, nifty(members))}
+    get = lambda url: table.get(url, (404, b""))
+    today = ed.run([DAY], get=get, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
+    assert today["per_kind"]["delivery"] == 501
+    past = ed.run([DAY], get=get, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=date(2026, 12, 21))
+    assert past["per_kind"]["delivery"] == 500
+
+
+def test_main_fails_when_a_required_file_does_not_answer(monkeypatch, capsys):
+    """Exit 0 only when every file answered (200 or a holiday 404); an unavailable file fails a dry run and a real run alike, even if other files gave rows."""
+    from datetime import datetime as real_datetime
+    monkeypatch.setenv("DATABASE_URL", "")
+    day = ed.weekdays_back(real_datetime.now(timezone.utc).astimezone(ed.IST).date(), 1)[0]
+    monkeypatch.setattr(ed.nse_industry, "members", lambda: set(MEMBERS))
+    monkeypatch.setattr(ed.ep, "make_opener", lambda: None)
+    base = files(day, deals=False)
+    fine, down = base, (lambda url: (503, b"") if url == dr.ban_url(day) else base(url))
+    for get, expected in ((fine, 0), (down, 1), (lambda url: (503, b""), 1)):
+        monkeypatch.setattr(ed.nfl, "make_get", lambda opener, g=get: g)
+        assert ed.main(["--dry-run"]) == expected
+    capsys.readouterr()
+
+
+def test_exact_tie_between_events_goes_to_the_later_listed_and_load_events_reads_observation_time():
+    """On an identical date and observation time the later listed event wins; the stored-event query returns the observation time that orders them."""
+    t, d = datetime(2026, 1, 1, tzinfo=timezone.utc), date(2026, 1, 1)
+    assert ed.stored_members([("index_add", "X", d, t), ("index_drop", "X", d, t)]) == set()
+    sql = []
+
+    class Repo:
+        """Captures the statement and answers with one event."""
+
+        def connect(self):
+            """Connection-shaped context manager."""
+            class Cur:
+                def __enter__(s):
+                    return s
+
+                def __exit__(s, *a):
+                    return False
+
+                def execute(s, statement, params=None):
+                    """Remember the statement."""
+                    sql.append(statement)
+
+                def fetchall(s):
+                    """One stored event."""
+                    return [("index_add", "X", d, t)]
+
+            class Conn(Cur):
+                def cursor(s):
+                    """The cursor."""
+                    return Cur()
+
+            return Conn()
+
+    assert ed.load_events(Repo()) == [("index_add", "X", d, t)] and "observed_at" in sql[0].split("FROM")[0]

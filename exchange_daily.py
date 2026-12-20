@@ -45,6 +45,8 @@ KINDS = ("delivery", "fo_ban", "fo_ban_file", "bulk_deal", "block_deal", "index_
 MIN_COVERAGE = 0.8             # a delivery file naming under 80% of the universe is partial or the wrong file
 MAX_DAYS_BACK = 40             # per run: about 20,000 rows, inside the storage admission allowance
 SYMBOL = re.compile(r"[A-Z0-9&_.-]{1,20}")
+ISIN = re.compile(r"IN[A-Z0-9]{10}")
+MEMBERS_RANGE = (490, 510)     # the NIFTY 500 list holds 500 stocks; far from that the file is not the list
 INSERT_SQL = ("INSERT INTO quant_app.exchange_daily_facts (kind, trade_date, symbol, key, value, qty, detail, source, observed_at) "
               "VALUES (%(kind)s, %(trade_date)s, %(symbol)s, %(key)s, %(value)s, %(qty)s, %(detail)s, %(source)s, %(observed_at)s) "
               "ON CONFLICT (kind, trade_date, symbol, key) DO NOTHING")
@@ -73,8 +75,11 @@ def row(kind: str, day: date, symbol: str, *, source: str, observed_at: datetime
             "detail": json.dumps(detail, sort_keys=True, separators=(",", ":")) if detail else None}
 
 
-def _table(raw: bytes, needed: Sequence[str], what: str, *, aliases: Mapping[str, str] | None = None) -> list[dict[str, str]]:
-    """CSV rows keyed by normalised header (upper case, spaces and punctuation removed). Every `needed` column must exist or FactError."""
+def _table(raw: bytes, needed: Sequence[str], what: str, *, aliases: Mapping[str, str] | None = None,
+           skip: Callable[[list[str]], bool] | None = None) -> list[dict[str, str]]:
+    """CSV rows keyed by normalised header (upper case, spaces and punctuation removed). Every `needed` column must exist, no two columns may
+    normalise to the same name, and every record must be exactly as wide as the header (extra cells only if empty): otherwise FactError, so a
+    changed or truncated file is refused. `skip` names records that are not data (a 'no records' line)."""
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeError:
@@ -88,7 +93,16 @@ def _table(raw: bytes, needed: Sequence[str], what: str, *, aliases: Mapping[str
     missing = [n for n in needed if n not in names]
     if missing:
         raise FactError(f"{what}: header changed, missing {missing}")
-    return [dict(zip(names, (c.strip() for c in cells))) for cells in reader if cells and any(c.strip() for c in cells)]
+    if len(set(names)) != len(names):
+        raise FactError(f"{what}: header changed, duplicate columns after normalising")
+    out = []
+    for cells in reader:
+        if not cells or not any(c.strip() for c in cells) or (skip is not None and skip(cells)):
+            continue
+        if len(cells) < len(names) or any(c.strip() for c in cells[len(names):]):
+            raise FactError(f"{what}: a record has {len(cells)} cells, the header {len(names)} (partial file?)")
+        out.append(dict(zip(names, (c.strip() for c in cells))))
+    return out
 
 
 def _number(text: str, what: str) -> float | None:
@@ -148,15 +162,16 @@ def ban_rows(raw: bytes, day: date, *, observed_at: datetime) -> list[dict[str, 
 
 def parse_deals(raw: bytes, kind: str, *, observed_at: datetime) -> list[dict[str, Any]]:
     """Bulk or block deal rows (value = trade price, qty = quantity, key = hash of the deal, detail = client, side, name). The file carries its own dates.
-    A file with only a header or a 'no records' line is no deals, not an error."""
+    A file with only a header or a 'no records' line is no deals, not an error; any other record that is short, long or has a bad symbol is a FactError."""
     if kind not in ("bulk_deal", "block_deal"):
         raise FactError(f"not a deal kind: {kind!r}")
     source = SOURCE_BULK if kind == "bulk_deal" else SOURCE_BLOCK
     aliases = {"TRADEPRICEWGHTAVGPRICE": "PRICE", "TRADEPRICE": "PRICE", "QUANTITYTRADED": "QTY", "BUYSELL": "SIDE"}
-    out = []
-    for cells in _table(raw, ("DATE", "SYMBOL", "CLIENTNAME", "SIDE", "QTY", "PRICE"), f"{kind} file", aliases=aliases):
+    out, seen = [], {}
+    no_records = lambda cells: "NORECORD" in re.sub(r"[^A-Z]", "", cells[0].upper()) and not any(c.strip() for c in cells[1:])
+    for cells in _table(raw, ("DATE", "SYMBOL", "CLIENTNAME", "SIDE", "QTY", "PRICE"), f"{kind} file", aliases=aliases, skip=no_records):
         if not SYMBOL.fullmatch(cells["SYMBOL"]):
-            continue                                            # a footer or 'no records' line, not a deal
+            raise FactError(f"{kind} file: bad symbol {cells['SYMBOL']!r}")
         side = cells["SIDE"].upper()
         if side not in ("BUY", "SELL"):
             raise FactError(f"{kind} file: side {cells['SIDE']!r}")
@@ -165,9 +180,33 @@ def parse_deals(raw: bytes, kind: str, *, observed_at: datetime) -> list[dict[st
             raise FactError(f"{kind} file: deal without quantity or price")
         client = re.sub(r"\s+", " ", cells["CLIENTNAME"]).upper()
         key = hashlib.sha256(f"{cells['SYMBOL']}|{client}|{side}|{qty}|{price}".encode()).hexdigest()[:12]
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] > 1:
+            key = f"{key}-{seen[key]}"                          # two identical deals in one file stay two rows; the same file read again gives the same keys
         out.append(row(kind, day, cells["SYMBOL"], source=source, observed_at=observed_at, key=key, value=price, qty=qty,
                        detail={"client": client, "side": side, "name": re.sub(r"\s+", " ", cells.get("SECURITYNAME", ""))}))
     return out
+
+
+def parse_members(text: str) -> set[str]:
+    """The NIFTY 500 constituents, strictly: needs Symbol, Series and ISIN Code columns; every record must be whole, series EQ, a valid symbol and ISIN,
+    no symbol twice, and the count within MEMBERS_RANGE. Any doubt is a FactError, because a missing row would be stored as a removal from the index."""
+    members: set[str] = set()
+    for cells in _table(text.encode("utf-8"), ("SYMBOL", "SERIES", "ISINCODE"), "NIFTY 500 list"):
+        symbol = cells["SYMBOL"]
+        if not SYMBOL.fullmatch(symbol) or cells["SERIES"] != "EQ" or not ISIN.fullmatch(cells["ISINCODE"]):
+            raise FactError(f"NIFTY 500 list: bad row for {symbol!r}")
+        if symbol in members:
+            raise FactError(f"NIFTY 500 list: {symbol} twice")
+        members.add(symbol)
+    if not MEMBERS_RANGE[0] <= len(members) <= MEMBERS_RANGE[1]:
+        raise FactError(f"NIFTY 500 list: {len(members)} members, expected {MEMBERS_RANGE[0]}-{MEMBERS_RANGE[1]}")
+    return members
+
+
+def event_key(observed_at: datetime) -> str:
+    """Key of an index change: the moment it was seen, so a symbol that leaves and re-joins on one day stores both events."""
+    return f"{observed_at:%Y%m%dT%H%M%S%f}"
 
 
 def membership_rows(old: Iterable[str] | None, new: Iterable[str], day: date, *, observed_at: datetime) -> list[dict[str, Any]]:
@@ -179,19 +218,21 @@ def membership_rows(old: Iterable[str] | None, new: Iterable[str], day: date, *,
     if old is None:
         return [row("index_add", day, s, source=SOURCE_INDEX, observed_at=observed_at, key="base") for s in sorted(new_set)]
     old_set = set(old)
-    return ([row("index_add", day, s, source=SOURCE_INDEX, observed_at=observed_at) for s in sorted(new_set - old_set)]
-            + [row("index_drop", day, s, source=SOURCE_INDEX, observed_at=observed_at) for s in sorted(old_set - new_set)])
+    key = event_key(observed_at)
+    return ([row("index_add", day, s, source=SOURCE_INDEX, observed_at=observed_at, key=key) for s in sorted(new_set - old_set)]
+            + [row("index_drop", day, s, source=SOURCE_INDEX, observed_at=observed_at, key=key) for s in sorted(old_set - new_set)])
 
 
-def stored_members(events: Iterable[tuple[str, str, date]]) -> set[str] | None:
-    """Current index set from stored (kind, symbol, trade_date) add/drop events: the latest event per symbol decides; None when nothing is stored."""
-    latest: dict[str, tuple[date, str]] = {}
+def stored_members(events: Iterable[tuple[str, str, date, datetime]]) -> set[str] | None:
+    """Current index set from stored (kind, symbol, trade_date, observed_at) add/drop events: the latest event per symbol (by date, then by the
+    moment it was observed) decides; None when nothing is stored."""
+    latest: dict[str, tuple[date, datetime, str]] = {}
     seen = False
-    for kind, symbol, day in events:
+    for kind, symbol, day, observed in events:
         seen = True
-        if symbol not in latest or (day, kind) >= latest[symbol]:       # on one day a drop sorts after an add: re-entry shows as add on a later day
-            latest[symbol] = (day, kind)
-    return {s for s, (_, kind) in latest.items() if kind == "index_add"} if seen else None
+        if symbol not in latest or (day, observed) >= latest[symbol][:2]:
+            latest[symbol] = (day, observed, kind)
+    return {s for s, (_, _, kind) in latest.items() if kind == "index_add"} if seen else None
 
 
 def weekdays_back(end: date, count: int) -> list[date]:
@@ -230,19 +271,29 @@ def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: dateti
     return rows, status
 
 
-def load_events(repo: Any) -> list[tuple[str, str, date]]:
-    """Stored (kind, symbol, trade_date) index events."""
+def load_events(repo: Any) -> list[tuple[str, str, date, datetime]]:
+    """Stored (kind, symbol, trade_date, observed_at) index events."""
     with repo.connect() as conn, conn.cursor() as cur:
-        cur.execute("SELECT kind, symbol, trade_date FROM quant_app.exchange_daily_facts WHERE kind IN ('index_add','index_drop')")
+        cur.execute("SELECT kind, symbol, trade_date, observed_at FROM quant_app.exchange_daily_facts WHERE kind IN ('index_add','index_drop')")
         return [tuple(r) for r in cur.fetchall()]
 
 
 def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[str], dry_run: bool, now: datetime, today: date) -> dict[str, Any]:
-    """Collect and (unless dry_run) insert. Returns counts only. A FactError on any file stops the run before anything of that day is written."""
+    """Collect and (unless dry_run) insert. Returns counts only. A FactError on any file stops the run before anything of that day is written.
+    The live NIFTY 500 list is read first and, when it is whole, is the universe for today's delivery file (an old day uses the committed list)."""
     universe = list(universe)
     summary: dict[str, Any] = {"days": len(days), "rows_offered": 0, "rows_new": 0, "missing_days": 0, "files_unavailable": 0, "dry_run": dry_run, "per_kind": {}}
+    code, body = get(nse_industry.URL)
+    live: set[str] | None = None
+    if code == 200 and body:
+        try:
+            live = parse_members(body.decode("utf-8-sig"))
+        except UnicodeError:
+            raise FactError("NIFTY 500 list: not UTF-8") from None
+    else:
+        summary["files_unavailable"] += 1
     for day in days:
-        rows, status = collect(day, get=get, universe=universe, observed_at=now, deals=(day == today))
+        rows, status = collect(day, get=get, universe=sorted(live) if live and day == today else universe, observed_at=now, deals=(day == today))
         summary["files_unavailable"] += sum(v == "unavailable" for v in status.values())
         summary["missing_days"] += status.get("delivery") == "missing"
         summary["rows_offered"] += len(rows)
@@ -250,20 +301,13 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
             summary["per_kind"][r["kind"]] = summary["per_kind"].get(r["kind"], 0) + 1
         if rows and not dry_run:
             summary["rows_new"] += fi.insert_rows(repo, INSERT_SQL, rows)
-    code, body = get(nse_industry.URL)
-    if code == 200 and body:
-        try:
-            new = set(nse_industry.parse(body.decode("utf-8-sig")))
-        except (ValueError, UnicodeError) as exc:
-            raise FactError(f"NIFTY 500 list: {exc}") from None
+    if live:
         old = stored_members(load_events(repo)) if repo is not None else None
-        rows = membership_rows(old, new, today, observed_at=now)
+        rows = membership_rows(old, live, today, observed_at=now)
         summary["index_changes"] = len(rows) if old is not None else 0
         summary["rows_offered"] += len(rows)
         if rows and not dry_run:
             summary["rows_new"] += fi.insert_rows(repo, INSERT_SQL, rows)
-    else:
-        summary["files_unavailable"] += 1
     return summary
 
 
@@ -299,7 +343,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         log.error("bad file, nothing further written: %s", exc)
         return 1
     print(json.dumps(summary, sort_keys=True))
-    return 1 if summary["files_unavailable"] and not args.dry_run and not summary["rows_offered"] else 0
+    return 1 if summary["files_unavailable"] else 0     # a required file that did not answer is a failed run (dry or real); a 404 is a holiday, not this
 
 
 if __name__ == "__main__":
