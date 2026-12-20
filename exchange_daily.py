@@ -156,6 +156,7 @@ def parse_delivery(raw: bytes, day: date, universe: Iterable[str] | None, *, obs
 
 
 PARTICIPANTS = ("CLIENT", "DII", "FII", "PRO")
+PARTICIPANT_TOLERANCE = 5   # NSE's own 18 Dec 2026 file has Pro shorts 1 contract off their printed total; more than 5 is damage
 PARTICIPANT_TITLE = re.compile(r"as on\s+([A-Za-z]{3,9}\s+\d{1,2},\s*\d{4})", re.IGNORECASE)
 PARTICIPANT_LONG = ("FUTUREINDEXLONG", "FUTURESTOCKLONG", "OPTIONINDEXCALLLONG", "OPTIONINDEXPUTLONG", "OPTIONSTOCKCALLLONG", "OPTIONSTOCKPUTLONG")
 PARTICIPANT_SHORT = tuple(name.replace("LONG", "SHORT") for name in PARTICIPANT_LONG)
@@ -169,7 +170,7 @@ def participant_url(day: date) -> str:
 def parse_participant_oi(raw: bytes, day: date, *, observed_at: datetime) -> list[dict[str, Any]]:
     """12 rows per participant (symbol CLIENT / DII / FII / PRO, key = the column, value = contracts) from the file whose first line is a title dated `day`.
     A title for another day, a changed header, a missing or repeated participant, a participant whose long (or short) columns do not add to its
-    total, a TOTAL row that is not the sum of the four, or total long different from total short is a FactError, and nothing is stored."""
+    total (within 5 contracts: the real file is sometimes 1 off), a TOTAL row that is not the sum of the four, or total long different from total short is a FactError, and nothing is stored."""
     head, _, body = raw.partition(b"\n")
     try:
         title = PARTICIPANT_TITLE.search(head.decode("utf-8-sig"))
@@ -199,15 +200,16 @@ def parse_participant_oi(raw: bytes, day: date, *, observed_at: datetime) -> lis
         figures = {c: _number(cells[c], "participant OI file") for c in columns + ("TOTALLONGCONTRACTS", "TOTALSHORTCONTRACTS")}
         if any(v is None for v in figures.values()):
             raise FactError(f"participant OI file: {who} has an empty figure")
-        if sum(figures[c] for c in PARTICIPANT_LONG) != figures["TOTALLONGCONTRACTS"] or sum(figures[c] for c in PARTICIPANT_SHORT) != figures["TOTALSHORTCONTRACTS"]:
+        if (abs(sum(figures[c] for c in PARTICIPANT_LONG) - figures["TOTALLONGCONTRACTS"]) > PARTICIPANT_TOLERANCE
+                or abs(sum(figures[c] for c in PARTICIPANT_SHORT) - figures["TOTALSHORTCONTRACTS"]) > PARTICIPANT_TOLERANCE):
             raise FactError(f"participant OI file: {who} columns do not add to its total")
         seen[who] = figures
     if set(seen) != set(PARTICIPANTS) | {"TOTAL"}:
         raise FactError(f"participant OI file: expected Client, DII, FII, Pro and Total, got {sorted(seen)}")
     for c in columns + ("TOTALLONGCONTRACTS", "TOTALSHORTCONTRACTS"):
-        if sum(seen[p][c] for p in PARTICIPANTS) != seen["TOTAL"][c]:
+        if abs(sum(seen[p][c] for p in PARTICIPANTS) - seen["TOTAL"][c]) > PARTICIPANT_TOLERANCE:
             raise FactError(f"participant OI file: TOTAL {c} is not the sum of the four participants")
-    if seen["TOTAL"]["TOTALLONGCONTRACTS"] != seen["TOTAL"]["TOTALSHORTCONTRACTS"]:
+    if abs(seen["TOTAL"]["TOTALLONGCONTRACTS"] - seen["TOTAL"]["TOTALSHORTCONTRACTS"]) > PARTICIPANT_TOLERANCE:
         raise FactError("participant OI file: total long differs from total short")
     return [row("participant_oi", day, who, source=SOURCE_PARTICIPANT, observed_at=observed_at, key=c, value=seen[who][c]) for who in PARTICIPANTS for c in columns]
 

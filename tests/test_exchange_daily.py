@@ -693,8 +693,8 @@ def test_participant_oi_total_long_must_equal_total_short():
     def bad(rows):
         """Raise DII and TOTAL longs together so each row and the TOTAL sum still add up."""
         for who in ("DII", "TOTAL"):
-            rows[who]["FUTUREINDEXLONG"] += 1
-            rows[who]["TOTALLONGCONTRACTS"] += 1
+            rows[who]["FUTUREINDEXLONG"] += 10
+            rows[who]["TOTALLONGCONTRACTS"] += 10
     with pytest.raises(ed.FactError, match="total long differs"):
         ed.parse_participant_oi(participant_file(DAY, edit=bad), DAY, observed_at=NOW)
 
@@ -709,12 +709,60 @@ def test_participant_oi_accepts_a_spelled_out_month_in_the_title():
 
 
 @pytest.mark.parametrize("edit, message", [
-    (lambda r: r["FII"].__setitem__("FUTUREINDEXSHORT", r["FII"]["FUTUREINDEXSHORT"] + 1), "do not add to its total"),
-    (lambda r: r["FII"].__setitem__("FUTUREINDEXLONG", r["FII"]["FUTUREINDEXLONG"] + 1), "do not add to its total"),
-    (lambda r: [r["TOTAL"].__setitem__(k, r["TOTAL"][k] + 1) for k in ("FUTUREINDEXLONG", "TOTALLONGCONTRACTS")], "not the sum"),
+    (lambda r: r["FII"].__setitem__("FUTUREINDEXSHORT", r["FII"]["FUTUREINDEXSHORT"] + 10), "do not add to its total"),
+    (lambda r: r["FII"].__setitem__("FUTUREINDEXLONG", r["FII"]["FUTUREINDEXLONG"] + 10), "do not add to its total"),
+    (lambda r: [r["TOTAL"].__setitem__(k, r["TOTAL"][k] + 10) for k in ("FUTUREINDEXLONG", "TOTALLONGCONTRACTS")], "not the sum"),
 ])
 def test_participant_oi_names_which_check_failed(edit, message):
     """Each arithmetic check is told apart by its own message, so one cannot hide behind another."""
     day = date(2026, 12, 18)
     with pytest.raises(ed.FactError, match=message):
+        ed.parse_participant_oi(participant_file(day, edit=edit), day, observed_at=NOW)
+
+
+def test_participant_oi_accepts_nses_own_one_contract_rounding_and_refuses_six():
+    """The real 18 Dec 2026 file has Pro shorts 1 under their printed total; 5 off is tolerated, 6 off is damage."""
+    day = date(2026, 12, 18)
+
+    def off(n):
+        """Pro's printed short total n above what its columns add to (TOTAL kept consistent)."""
+        def edit(rows):
+            """Raise the printed totals only."""
+            for who in ("Pro", "TOTAL"):
+                rows[who]["TOTALSHORTCONTRACTS"] += n
+            for who in ("Pro", "TOTAL"):
+                rows[who]["TOTALLONGCONTRACTS"] += n
+        return edit
+
+    assert len(ed.parse_participant_oi(participant_file(day, edit=off(1)), day, observed_at=NOW)) == 48
+    assert len(ed.parse_participant_oi(participant_file(day, edit=off(5)), day, observed_at=NOW)) == 48
+    with pytest.raises(ed.FactError, match="do not add"):
+        ed.parse_participant_oi(participant_file(day, edit=off(6)), day, observed_at=NOW)
+
+
+@pytest.mark.parametrize("fields", [("TOTALLONGCONTRACTS",), ("TOTALSHORTCONTRACTS",)])
+def test_participant_oi_each_side_is_checked_on_its_own_when_the_columns_fall_short_of_the_total(fields):
+    """A printed total six above what the columns add to is damage on the long side and on the short side separately."""
+    day = date(2026, 12, 18)
+
+    def edit(rows):
+        """Raise one printed total in Pro and TOTAL so every other check still holds."""
+        for who in ("Pro", "TOTAL"):
+            rows[who][fields[0]] += 6
+
+    with pytest.raises(ed.FactError, match="do not add"):
+        ed.parse_participant_oi(participant_file(day, edit=edit), day, observed_at=NOW)
+
+
+def test_participant_oi_more_shorts_than_longs_is_refused_too():
+    """Total short above total long (by more than the tolerance) is damage, whichever side is bigger."""
+    day = date(2026, 12, 18)
+
+    def edit(rows):
+        """Add 10 short contracts to Pro and TOTAL consistently, with no long to match."""
+        for who in ("Pro", "TOTAL"):
+            rows[who]["FUTUREINDEXSHORT"] += 10
+            rows[who]["TOTALSHORTCONTRACTS"] += 10
+
+    with pytest.raises(ed.FactError, match="differs"):
         ed.parse_participant_oi(participant_file(day, edit=edit), day, observed_at=NOW)

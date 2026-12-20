@@ -66,6 +66,8 @@ jobs:
         run: python exchange_daily.py --dry-run --days-back "$DAYS_BACK"
       - name: Macro dry run (fetch and parse, no write, no secret)
         if: ${{ !cancelled() && env.REAL_RUN != 'true' }}
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: python macro_series.py --dry-run
       - name: Load
         if: ${{ env.REAL_RUN == 'true' }}
@@ -77,6 +79,7 @@ jobs:
         if: ${{ !cancelled() && env.REAL_RUN == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           MACRO_DAYS: ${{ inputs.macro_days_back }}
         run: |
           if [ -n "$MACRO_DAYS" ]; then python macro_series.py --days-back "$MACRO_DAYS"; else python macro_series.py; fi
