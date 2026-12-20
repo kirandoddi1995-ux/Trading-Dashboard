@@ -277,7 +277,7 @@ Get = Callable[[str], "tuple[int | None, bytes]"]
 
 def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: datetime, deals: bool = True) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """All rows for one trading day and a status per file ('ok', 'missing' for a 404 such as a holiday, or 'unavailable'); FactError on a bad file.
-    Bulk and block files only ever hold the latest day, so they are read for today only (`deals`)."""
+    Bulk and block files only ever hold the latest trading day, so the caller asks for them (`deals`) once per run."""
     rows: list[dict[str, Any]] = []
     status: dict[str, str] = {}
     plan: list[tuple[str, str, Callable[[bytes], list[dict[str, Any]]]]] = [
@@ -307,7 +307,7 @@ def load_events(repo: Any) -> list[tuple[str, str, date, datetime]]:
 
 def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[str], dry_run: bool, now: datetime, today: date) -> dict[str, Any]:
     """Collect and (unless dry_run) insert. Returns counts only. A FactError on any file stops the run before anything of that day is written.
-    The live NIFTY 500 list is read first and, when it is whole, is the universe for today's delivery file (an old day uses the committed list)."""
+    The live NIFTY 500 list is read first and, when it is whole, is the universe for the latest day's delivery file (earlier days use the committed list). The bulk and block deal files hold only the latest trading day, so they are read once, with the run's last day (a weekend run therefore gets Friday's deals)."""
     universe = list(universe)
     summary: dict[str, Any] = {"days": len(days), "rows_offered": 0, "rows_new": 0, "missing_days": 0, "files_unavailable": 0, "dry_run": dry_run, "per_kind": {}, "file_status": {}}
     code, body = get(nse_industry.URL)
@@ -320,7 +320,7 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
     else:
         summary["files_unavailable"] += 1
     for day in days:
-        rows, status = collect(day, get=get, universe=sorted(live) if live and day == today else universe, observed_at=now, deals=(day == today))
+        rows, status = collect(day, get=get, universe=sorted(live) if live and day == days[-1] else universe, observed_at=now, deals=(day == days[-1]))
         summary["files_unavailable"] += sum(v == "unavailable" for v in status.values())
         summary["missing_days"] += status.get("delivery") == "missing"
         for name, state in status.items():

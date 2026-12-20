@@ -353,16 +353,6 @@ def test_deal_key_depends_on_the_client():
     assert len(set(keys)) == 2 and not any("-" in k for k in keys)          # distinct by the client itself, not by the repeat number
 
 
-def test_run_reads_deals_only_for_today_and_counts_unavailable_files():
-    """A past day never reads the latest-day deals files; a 503 on a file is counted as unavailable, not as a holiday."""
-    out = ed.run([DAY], get=files(DAY), repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=date(2026, 12, 21))
-    assert "bulk_deal" not in out["per_kind"] and out["files_unavailable"] == 0
-    base = files(DAY)
-    flaky = lambda url: (503, b"") if url == ed.ban_url(DAY) else base(url)
-    out = ed.run([DAY], get=flaky, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
-    assert out["files_unavailable"] == 1 and out["missing_days"] == 0 and "fo_ban_file" not in out["per_kind"]
-
-
 def test_insert_sql_is_insert_only():
     """Facts are never overwritten: the statement targets the facts table and does nothing on a key clash."""
     assert "quant_app.exchange_daily_facts" in ed.INSERT_SQL and "DO NOTHING" in ed.INSERT_SQL and "UPDATE" not in ed.INSERT_SQL
@@ -430,16 +420,48 @@ def test_one_blank_isin_row_cannot_become_a_removal():
         ed.run([DAY], get=get, repo=FakeDb([("index_add", s, date(2026, 1, 1), NOW) for s in MEMBERS]), universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
 
 
-def test_todays_delivery_uses_the_live_member_list():
-    """A stock that has just joined the index gets its delivery row today (the committed list is older); past days still use the committed list."""
+def both(*getters):
+    """A fake NSE made of several days' files: the first getter that knows a url answers."""
+    def get(url):
+        """Answer from the first getter that does not say 404."""
+        for g in getters:
+            code, body = g(url)
+            if code != 404:
+                return code, body
+        return 404, b""
+    return get
+
+
+DAY0 = date(2026, 12, 17)
+
+
+def test_latest_day_uses_the_live_member_list_earlier_days_the_committed_one():
+    """A stock that has just joined the index gets its delivery row on the run's last day (the committed list is older); earlier days keep the committed list."""
     members = MEMBERS + ["NEWCO"]
-    delivery = raw(*(line(s) for s in members))
-    table = {ed.delivery_url(DAY): (200, delivery), ed.ban_url(DAY): (200, ban_file(DAY, "IDEA")), ed.nse_industry.URL: (200, nifty(members))}
+    table = {ed.nse_industry.URL: (200, nifty(members))}
+    for d in (DAY0, DAY):
+        table[ed.delivery_url(d)] = (200, raw(*(line(s, day=f"{d:%d-%b-%Y}") for s in members)))
+        table[ed.ban_url(d)] = (200, ban_file(d, "IDEA"))
     get = lambda url: table.get(url, (404, b""))
-    today = ed.run([DAY], get=get, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
-    assert today["per_kind"]["delivery"] == 501
-    past = ed.run([DAY], get=get, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=date(2026, 12, 21))
-    assert past["per_kind"]["delivery"] == 500
+    out = ed.run([DAY0, DAY], get=get, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
+    assert out["per_kind"]["delivery"] == 500 + 501
+
+
+def test_deal_files_are_read_once_with_the_last_day_and_unavailable_files_are_counted():
+    """The latest-day deal files are read with the last day only; a 503 on a file is counted as unavailable, not as a holiday."""
+    calls, inner = [], both(files(DAY0, deals=False), files(DAY))
+
+    def get(url):
+        """Remember the order of requests."""
+        calls.append(url)
+        return inner(url)
+
+    out = ed.run([DAY0, DAY], get=get, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
+    assert calls.count(ed.BULK_URL) == 1 and calls.index(ed.BULK_URL) > calls.index(ed.delivery_url(DAY)) and out["per_kind"]["bulk_deal"] == 1 and out["file_status"]["bulk"] == {"ok": 1} and out["files_unavailable"] == 0
+    base = files(DAY)
+    flaky = lambda url: (503, b"") if url == ed.ban_url(DAY) else base(url)
+    out = ed.run([DAY], get=flaky, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
+    assert out["files_unavailable"] == 1 and out["missing_days"] == 0 and "fo_ban_file" not in out["per_kind"]
 
 
 def test_main_fails_when_a_required_file_does_not_answer(monkeypatch, capsys):
