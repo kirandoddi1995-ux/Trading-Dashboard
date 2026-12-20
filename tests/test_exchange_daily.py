@@ -485,3 +485,33 @@ def test_summary_counts_the_status_of_each_file():
     base = files(DAY, ban=None)
     out = ed.run([DAY], get=base, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
     assert out["file_status"] == {"delivery": {"ok": 1}, "ban": {"missing": 1}, "bulk": {"ok": 1}, "block": {"ok": 1}}
+
+
+def test_probe_ban_asks_for_the_neighbouring_weekdays():
+    """Monday: the Friday before, Monday itself and Tuesday; Friday: Thursday, Friday and the Monday after (weekends have no files)."""
+    asked = []
+
+    def get(url):
+        """Record the url and answer 404."""
+        asked.append(url)
+        return 404, b""
+
+    assert ed.probe_ban(get, date(2026, 12, 21)) == {"2026-12-18": 404, "2026-12-21": 404, "2026-12-22": 404}
+    assert ed.probe_ban(get, date(2026, 12, 18)) == {"2026-12-17": 404, "2026-12-18": 404, "2026-12-21": 404}
+    assert asked[1] == dr.ban_url(date(2026, 12, 21)) and len(asked) == 6
+
+
+def test_main_prints_the_ban_probe_only_for_a_dry_run(monkeypatch, capsys):
+    """A dry run adds the ban-file probe to its summary; a real run (fake database) does not make those extra requests."""
+    from datetime import datetime as real_datetime
+    day = ed.weekdays_back(real_datetime.now(timezone.utc).astimezone(ed.IST).date(), 1)[0]
+    monkeypatch.setattr(ed.nse_industry, "members", lambda: set(MEMBERS))
+    monkeypatch.setattr(ed.ep, "make_opener", lambda: None)
+    monkeypatch.setattr(ed.nfl, "make_get", lambda opener: files(day, deals=False))
+    monkeypatch.setattr(ed.fl, "Db", lambda url: FakeDb())
+    monkeypatch.setenv("DATABASE_URL", "postgresql://fake")
+    assert ed.main(["--dry-run"]) == 0
+    assert "ban_probe" in json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert ed.main([]) == 0
+    printed = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert "ban_probe" not in printed and printed["dry_run"] is False and printed["rows_new"] > 0

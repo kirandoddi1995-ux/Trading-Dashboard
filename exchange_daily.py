@@ -315,6 +315,16 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
     return summary
 
 
+def probe_ban(get: Get, day: date) -> dict[str, int | None]:
+    """HTTP status of the ban file named for the weekday before, the day itself and the weekday after (the file is described as 'for the next trade date',
+    so which date's name carries a given day is worth seeing in the dry-run log)."""
+    before = weekdays_back(day - timedelta(days=1), 1)[0]
+    after = day + timedelta(days=1)
+    while after.weekday() >= 5:
+        after += timedelta(days=1)
+    return {d.isoformat(): get(dr.ban_url(d))[0] for d in (before, day, after)}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI: `--days-back N` (weekdays ending today IST, default 1, at most MAX_DAYS_BACK), `--dry-run`. A real run needs DATABASE_URL."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -346,6 +356,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except FactError as exc:
         log.error("bad file, nothing further written: %s", exc)
         return 1
+    if args.dry_run:
+        summary["ban_probe"] = probe_ban(get, weekdays_back(today, 1)[0])
     print(json.dumps(summary, sort_keys=True))
     return 1 if summary["files_unavailable"] else 0     # a required file that did not answer is a failed run (dry or real); a 404 is a holiday, not this
 
