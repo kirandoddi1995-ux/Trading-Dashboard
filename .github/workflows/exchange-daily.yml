@@ -56,11 +56,11 @@ jobs:
       - name: Dry run (fetch and parse, no write, no secret)
         if: ${{ env.REAL_RUN != 'true' }}
         env:
-          DAYS_BACK: ${{ inputs.days_back || '1' }}
+          DAYS_BACK: ${{ inputs.days_back || '3' }}
         run: python exchange_daily.py --dry-run --days-back "$DAYS_BACK"
       - name: Load
         if: ${{ env.REAL_RUN == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          DAYS_BACK: ${{ inputs.days_back || '1' }}
+          DAYS_BACK: ${{ inputs.days_back || '3' }}
         run: python exchange_daily.py --days-back "$DAYS_BACK"

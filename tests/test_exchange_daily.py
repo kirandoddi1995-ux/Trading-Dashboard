@@ -331,6 +331,7 @@ def test_workflow_is_weekday_read_only_with_preflight_before_any_write():
     assert "--dry-run" not in load and "secrets.DATABASE_URL" in load
     assert text.index("collector_storage_preflight.py --check") < text.index("- name: Load")
     assert all("${{" not in line for line in text.splitlines() if line.strip().startswith("run:"))
+    assert text.count("inputs.days_back || '3'") == 2          # a scheduled run re-reads three weekdays, so a file posted late is caught next day (inserts are idempotent)
 
 
 def test_delivery_dash_for_a_universe_stock_is_missing_not_zero():
@@ -404,6 +405,8 @@ def test_member_list_is_parsed_strictly():
                      (good.replace("Co S1,Industry,S1,", "Co S1,Industry,s 1,", 1), "bad row"),
                      (good + rows[1], "twice"),
                      ("".join(rows[:-20]), "members, expected"),
+                     ("".join(rows[:-1]), "499 members, expected"),
+                     (good + "Co N,Industry,N,EQ,INE9N0000015\n", "501 members, expected"),
                      (good + "".join(f"Co N{i},Industry,N{i},EQ,INE9{i:05d}015\n" for i in range(11)), "members, expected"),
                      (good.replace("ISIN Code", "ISIN"), "header changed"),
                      (good + "Co Z,Industry,Z,EQ\n", "cells")]:
@@ -418,6 +421,17 @@ def test_one_blank_isin_row_cannot_become_a_removal():
     get = lambda url: (200, broken.encode()) if url == ed.nse_industry.URL else base(url)
     with pytest.raises(ed.FactError, match="NIFTY 500 list"):
         ed.run([DAY], get=get, repo=FakeDb([("index_add", s, date(2026, 1, 1), NOW) for s in MEMBERS]), universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
+
+
+def test_a_refused_member_list_still_stores_the_days_files_then_fails_the_run(monkeypatch):
+    """The deal files hold only the latest day, so a bad constituent list must not stop them being stored; the run still fails afterwards and writes no index events."""
+    base = files(DAY)
+    get = lambda url: (200, nifty(MEMBERS[:-1])) if url == ed.nse_industry.URL else base(url)
+    db = FakeDb([("index_add", s, date(2026, 1, 1), NOW) for s in MEMBERS])
+    with pytest.raises(ed.FactError, match="499 members"):
+        ed.run([DAY], get=get, repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
+    kinds = {r["kind"] for r in db.rows}
+    assert {"delivery", "fo_ban", "bulk_deal"} <= kinds and not kinds & {"index_add", "index_drop"}
 
 
 def both(*getters):
@@ -437,14 +451,16 @@ DAY0 = date(2026, 12, 17)
 
 def test_latest_day_uses_the_live_member_list_earlier_days_the_committed_one():
     """A stock that has just joined the index gets its delivery row on the run's last day (the committed list is older); earlier days keep the committed list."""
-    members = MEMBERS + ["NEWCO"]
+    members = MEMBERS[1:] + ["NEWCO"]
     table = {ed.nse_industry.URL: (200, nifty(members))}
     for d in (DAY0, DAY):
-        table[ed.delivery_url(d)] = (200, raw(*(line(s, day=f"{d:%d-%b-%Y}") for s in members)))
+        table[ed.delivery_url(d)] = (200, raw(*(line(s, day=f"{d:%d-%b-%Y}") for s in MEMBERS + ["NEWCO"])))
         table[ed.ban_url(d)] = (200, ban_file(d, "IDEA"))
     get = lambda url: table.get(url, (404, b""))
-    out = ed.run([DAY0, DAY], get=get, repo=None, universe=MEMBERS, dry_run=True, now=NOW, today=DAY)
-    assert out["per_kind"]["delivery"] == 500 + 501
+    db = FakeDb()
+    ed.run([DAY0, DAY], get=get, repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
+    by_day = {d: {r["symbol"] for r in db.rows if r["kind"] == "delivery" and r["trade_date"] == d} for d in (DAY0, DAY)}
+    assert by_day[DAY] == set(MEMBERS[1:]) | {"NEWCO"} and by_day[DAY0] == set(MEMBERS)          # live list on the last day only; S0 left the index, NEWCO joined
 
 
 def test_deal_files_are_read_once_with_the_last_day_and_unavailable_files_are_counted():

@@ -45,7 +45,7 @@ MAX_DAYS_BACK = 40             # per run: about 20,000 rows, inside the storage 
 SYMBOL = re.compile(r"[A-Z0-9&_.-]{1,20}")
 ISIN = re.compile(r"IN[A-Z0-9]{10}")
 SERIES = re.compile(r"[A-Z0-9]{1,3}")        # EQ for shares, other short codes for REITs and InvITs in the list
-MEMBERS_RANGE = (490, 510)     # the NIFTY 500 list holds 500 stocks; far from that the file is not the list
+MEMBERS_RANGE = (500, 500)     # the NIFTY 500 list holds exactly 500 stocks; a list that lost rows would be stored as removals, so any other count is refused
 INSERT_SQL = ("INSERT INTO quant_app.exchange_daily_facts (kind, trade_date, symbol, key, value, qty, detail, source, observed_at) "
               "VALUES (%(kind)s, %(trade_date)s, %(symbol)s, %(key)s, %(value)s, %(qty)s, %(detail)s, %(source)s, %(observed_at)s) "
               "ON CONFLICT (kind, trade_date, symbol, key) DO NOTHING")
@@ -306,17 +306,20 @@ def load_events(repo: Any) -> list[tuple[str, str, date, datetime]]:
 
 
 def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[str], dry_run: bool, now: datetime, today: date) -> dict[str, Any]:
-    """Collect and (unless dry_run) insert. Returns counts only. A FactError on any file stops the run before anything of that day is written.
+    """Collect and (unless dry_run) insert. Returns counts only. A FactError on a day file stops the run before anything of that day is written; a refused NIFTY 500 list skips only the index events and the latest-day live universe, and is raised after the day loop so the dated deal files are not lost.
     The live NIFTY 500 list is read first and, when it is whole, is the universe for the latest day's delivery file (earlier days use the committed list). The bulk and block deal files hold only the latest trading day, so they are read once, with the run's last day (a weekend run therefore gets Friday's deals)."""
     universe = list(universe)
     summary: dict[str, Any] = {"days": len(days), "rows_offered": 0, "rows_new": 0, "missing_days": 0, "files_unavailable": 0, "dry_run": dry_run, "per_kind": {}, "file_status": {}}
     code, body = get(nse_industry.URL)
     live: set[str] | None = None
+    list_error: FactError | None = None
     if code == 200 and body:
         try:
             live = parse_members(body.decode("utf-8-sig"))
         except UnicodeError:
-            raise FactError("NIFTY 500 list: not UTF-8") from None
+            list_error = FactError("NIFTY 500 list: not UTF-8")
+        except FactError as exc:
+            list_error = exc                       # the deal files hold only today, so the day loop still runs; the error is raised after it
     else:
         summary["files_unavailable"] += 1
     for day in days:
@@ -338,6 +341,8 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
         summary["rows_offered"] += len(rows)
         if rows and not dry_run:
             summary["rows_new"] += fi.insert_rows(repo, INSERT_SQL, rows)
+    if list_error is not None:
+        raise list_error                           # index events are skipped and the run fails, after the day files were stored
     return summary
 
 
