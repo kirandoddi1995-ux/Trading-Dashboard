@@ -194,7 +194,7 @@ def test_fetch_turns_http_errors_and_network_failures_into_a_status_and_logs_why
 
     monkeypatch.setattr(ms.urllib.request, "urlopen", refuse)
     with caplog.at_level("WARNING", logger="macro_series"):
-        assert ms.fetch(url) == (403, b"") and "HTTP 403" in caplog.text and "SECRETKEY1" not in caplog.text
+        assert ms.fetch(url) == (403, b"") and "DEXINUS answered HTTP 403" in caplog.text and "SECRETKEY1" not in caplog.text
 
     def dead(request, timeout):
         raise urllib.error.URLError("timed out")

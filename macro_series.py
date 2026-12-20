@@ -110,14 +110,15 @@ def fetch(url: str) -> tuple[int | None, bytes]:
     """HTTP GET with a short timeout; (status, body), or (None, b"") when the network failed."""
     if not re.fullmatch(r"https://api\.stlouisfed\.org/fred/series/observations\?series_id=[A-Z0-9]+&observation_start=\d{4}-\d{2}-\d{2}&file_type=json&api_key=[A-Za-z0-9]+", url):
         raise ValueError("only FRED series URLs are fetched")
+    series = url.split("series_id=")[1].split("&")[0]   # the only part of the URL that is ever logged: it also carries the key
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "trading-dashboard-research", "Accept": "application/json"}), timeout=30) as response:
             return response.status, response.read(2_000_000)
     except urllib.error.HTTPError as exc:
-        log.warning("%s answered HTTP %s", url.rsplit("&api_key=", 1)[0], exc.code)
+        log.warning("%s answered HTTP %s", series, exc.code)
         return exc.code, b""
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        log.warning("%s unreachable: %s", url.rsplit("&api_key=", 1)[0], type(exc).__name__)
+        log.warning("%s unreachable: %s", series, type(exc).__name__)
         return None, b""
 
 
