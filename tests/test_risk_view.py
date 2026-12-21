@@ -1,5 +1,6 @@
 """Risk view: position sizing, open-risk heat, portfolio volatility / VaR / drawdown on invented numbers worked out by hand (no network)."""
 import ast
+import datetime as dt
 import math
 from pathlib import Path
 
@@ -397,6 +398,8 @@ def test_a_rejected_token_a_short_history_and_a_stale_bar_each_say_so(monkeypatc
     pick_two(out)
     assert any("common sessions" in e.value and "at least 60" in e.value for e in out.error)
     month_ago = (pd.Timestamp.now().normalize() - pd.Timedelta(days=30)).date()
+    while month_ago.weekday() >= 5:      # bars are trading days: a weekend date is never a bar date, so the test failed whenever 30 days back fell on one
+        month_ago -= dt.timedelta(days=1)
     out = run_page(monkeypatch, loader=lambda k: stock_bars(end=month_ago))
     pick_two(out)
     assert any("Stale last bar" in w.value for w in out.warning) and any(m.label == "Volatility (annual)" for m in out.metric)
@@ -497,6 +500,8 @@ def test_changing_the_atr_multiple_invalidates_the_held_stop_and_stale_bars_warn
     out.button[0].click().run()
     assert any("so the stop is 94.00" in c.value for c in out.caption)
     month_ago = (pd.Timestamp.now().normalize() - pd.Timedelta(days=30)).date()
+    while month_ago.weekday() >= 5:      # bars are trading days: a weekend date is never a bar date, so the test failed whenever 30 days back fell on one
+        month_ago -= dt.timedelta(days=1)
     out = run_page(monkeypatch, loader=lambda k: stock_bars([0.0] * 60, end=month_ago))
     out.radio(key="size_mode").set_value("ATR from daily bars").run()
     out.button[0].click().run()
