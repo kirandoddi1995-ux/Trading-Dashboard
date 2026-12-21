@@ -1,0 +1,2507 @@
+{
+ "source": "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
+ "fetched": "2026-12-05",
+ "members": 500,
+ "industries": {
+  "360ONE": {
+   "industry": "Financial Services",
+   "isin": "INE466L01038",
+   "name": "360 ONE WAM Ltd."
+  },
+  "AADHARHFC": {
+   "industry": "Financial Services",
+   "isin": "INE883F01010",
+   "name": "Aadhar Housing Finance Ltd."
+  },
+  "AARTIIND": {
+   "industry": "Chemicals",
+   "isin": "INE769A01020",
+   "name": "Aarti Industries Ltd."
+  },
+  "AAVAS": {
+   "industry": "Financial Services",
+   "isin": "INE216P01012",
+   "name": "Aavas Financiers Ltd."
+  },
+  "ABB": {
+   "industry": "Capital Goods",
+   "isin": "INE117A01022",
+   "name": "ABB India Ltd."
+  },
+  "ABBOTINDIA": {
+   "industry": "Healthcare",
+   "isin": "INE358A01014",
+   "name": "Abbott India Ltd."
+  },
+  "ABCAPITAL": {
+   "industry": "Financial Services",
+   "isin": "INE674K01013",
+   "name": "Aditya Birla Capital Ltd."
+  },
+  "ABDL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE552Z01027",
+   "name": "Allied Blenders and Distillers Ltd."
+  },
+  "ABREL": {
+   "industry": "Realty",
+   "isin": "INE055A01016",
+   "name": "Aditya Birla Real Estate Ltd."
+  },
+  "ABSLAMC": {
+   "industry": "Financial Services",
+   "isin": "INE404A01024",
+   "name": "Aditya Birla Sun Life AMC Ltd."
+  },
+  "ACC": {
+   "industry": "Construction Materials",
+   "isin": "INE012A01025",
+   "name": "ACC Ltd."
+  },
+  "ACE": {
+   "industry": "Capital Goods",
+   "isin": "INE731H01025",
+   "name": "Action Construction Equipment Ltd."
+  },
+  "ACMESOLAR": {
+   "industry": "Power",
+   "isin": "INE622W01025",
+   "name": "ACME Solar Holdings Ltd."
+  },
+  "ACUTAAS": {
+   "industry": "Healthcare",
+   "isin": "INE00FF01025",
+   "name": "Acutaas Chemicals Ltd."
+  },
+  "ADANIENSOL": {
+   "industry": "Power",
+   "isin": "INE931S01010",
+   "name": "Adani Energy Solutions Ltd."
+  },
+  "ADANIENT": {
+   "industry": "Metals & Mining",
+   "isin": "INE423A01024",
+   "name": "Adani Enterprises Ltd."
+  },
+  "ADANIGREEN": {
+   "industry": "Power",
+   "isin": "INE364U01010",
+   "name": "Adani Green Energy Ltd."
+  },
+  "ADANIPORTS": {
+   "industry": "Services",
+   "isin": "INE742F01042",
+   "name": "Adani Ports and Special Economic Zone Ltd."
+  },
+  "ADANIPOWER": {
+   "industry": "Power",
+   "isin": "INE814H01029",
+   "name": "Adani Power Ltd."
+  },
+  "AEGISLOG": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE208C01025",
+   "name": "Aegis Logistics Ltd."
+  },
+  "AEGISVOPAK": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE0INX01018",
+   "name": "Aegis Vopak Terminals Ltd."
+  },
+  "AETHER": {
+   "industry": "Chemicals",
+   "isin": "INE0BWX01014",
+   "name": "Aether Industries Ltd."
+  },
+  "AFCONS": {
+   "industry": "Construction",
+   "isin": "INE101I01011",
+   "name": "Afcons Infrastructure Ltd."
+  },
+  "AFFLE": {
+   "industry": "Information Technology",
+   "isin": "INE00WC01027",
+   "name": "Affle 3i Ltd."
+  },
+  "AIAENG": {
+   "industry": "Capital Goods",
+   "isin": "INE212H01026",
+   "name": "AIA Engineering Ltd."
+  },
+  "AIIL": {
+   "industry": "Financial Services",
+   "isin": "INE206F01022",
+   "name": "Authum Investment & Infrastructure Ltd."
+  },
+  "AJANTPHARM": {
+   "industry": "Healthcare",
+   "isin": "INE031B01049",
+   "name": "Ajanta Pharmaceuticals Ltd."
+  },
+  "ALKEM": {
+   "industry": "Healthcare",
+   "isin": "INE540L01014",
+   "name": "Alkem Laboratories Ltd."
+  },
+  "AMBER": {
+   "industry": "Consumer Durables",
+   "isin": "INE371P01015",
+   "name": "Amber Enterprises India Ltd."
+  },
+  "AMBUJACEM": {
+   "industry": "Construction Materials",
+   "isin": "INE079A01024",
+   "name": "Ambuja Cements Ltd."
+  },
+  "ANANDRATHI": {
+   "industry": "Financial Services",
+   "isin": "INE463V01026",
+   "name": "Anand Rathi Wealth Ltd."
+  },
+  "ANANTRAJ": {
+   "industry": "Realty",
+   "isin": "INE242C01024",
+   "name": "Anant Raj Ltd."
+  },
+  "ANGELONE": {
+   "industry": "Financial Services",
+   "isin": "INE732I01021",
+   "name": "Angel One Ltd."
+  },
+  "ANTHEM": {
+   "industry": "Healthcare",
+   "isin": "INE0CZ201020",
+   "name": "Anthem Biosciences Ltd."
+  },
+  "ANURAS": {
+   "industry": "Chemicals",
+   "isin": "INE930P01018",
+   "name": "Anupam Rasayan India Ltd."
+  },
+  "APARINDS": {
+   "industry": "Capital Goods",
+   "isin": "INE372A01015",
+   "name": "Apar Industries Ltd."
+  },
+  "APLAPOLLO": {
+   "industry": "Capital Goods",
+   "isin": "INE702C01027",
+   "name": "APL Apollo Tubes Ltd."
+  },
+  "APOLLOHOSP": {
+   "industry": "Healthcare",
+   "isin": "INE437A01024",
+   "name": "Apollo Hospitals Enterprise Ltd."
+  },
+  "APOLLOTYRE": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE438A01022",
+   "name": "Apollo Tyres Ltd."
+  },
+  "APTUS": {
+   "industry": "Financial Services",
+   "isin": "INE852O01025",
+   "name": "Aptus Value Housing Finance India Ltd."
+  },
+  "ARE&M": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE885A01032",
+   "name": "Amara Raja Energy & Mobility Ltd."
+  },
+  "ASAHIINDIA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE439A01020",
+   "name": "Asahi India Glass Ltd."
+  },
+  "ASHOKLEY": {
+   "industry": "Capital Goods",
+   "isin": "INE208A01029",
+   "name": "Ashok Leyland Ltd."
+  },
+  "ASIANPAINT": {
+   "industry": "Consumer Durables",
+   "isin": "INE021A01026",
+   "name": "Asian Paints Ltd."
+  },
+  "ASTERDM": {
+   "industry": "Healthcare",
+   "isin": "INE914M01019",
+   "name": "Aster DM Quality Care Ltd."
+  },
+  "ASTRAL": {
+   "industry": "Capital Goods",
+   "isin": "INE006I01046",
+   "name": "Astral Ltd."
+  },
+  "ATGL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE399L01023",
+   "name": "Adani Total Gas Ltd."
+  },
+  "ATHERENERG": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE0LEZ01016",
+   "name": "Ather Energy Ltd."
+  },
+  "ATUL": {
+   "industry": "Chemicals",
+   "isin": "INE100A01010",
+   "name": "Atul Ltd."
+  },
+  "AUBANK": {
+   "industry": "Financial Services",
+   "isin": "INE949L01017",
+   "name": "AU Small Finance Bank Ltd."
+  },
+  "AUROPHARMA": {
+   "industry": "Healthcare",
+   "isin": "INE406A01037",
+   "name": "Aurobindo Pharma Ltd."
+  },
+  "AVANTIFEED": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE871C01038",
+   "name": "Avanti Feeds Ltd."
+  },
+  "AWL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE699H01024",
+   "name": "AWL Agri Business Ltd."
+  },
+  "AXISBANK": {
+   "industry": "Financial Services",
+   "isin": "INE238A01034",
+   "name": "Axis Bank Ltd."
+  },
+  "AZAD": {
+   "industry": "Capital Goods",
+   "isin": "INE02IJ01035",
+   "name": "Azad Engineering Ltd."
+  },
+  "BAGMANE": {
+   "industry": "Realty",
+   "isin": "INE2OVN25015",
+   "name": "Bagmane Prime Office REIT"
+  },
+  "BAJAJ-AUTO": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE917I01010",
+   "name": "Bajaj Auto Ltd."
+  },
+  "BAJAJFINSV": {
+   "industry": "Financial Services",
+   "isin": "INE918I01026",
+   "name": "Bajaj Finserv Ltd."
+  },
+  "BAJAJHFL": {
+   "industry": "Financial Services",
+   "isin": "INE377Y01014",
+   "name": "Bajaj Housing Finance Ltd."
+  },
+  "BAJAJHLDNG": {
+   "industry": "Financial Services",
+   "isin": "INE118A01012",
+   "name": "Bajaj Holdings & Investment Ltd."
+  },
+  "BAJFINANCE": {
+   "industry": "Financial Services",
+   "isin": "INE296A01032",
+   "name": "Bajaj Finance Ltd."
+  },
+  "BALKRISIND": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE787D01026",
+   "name": "Balkrishna Industries Ltd."
+  },
+  "BALRAMCHIN": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE119A01028",
+   "name": "Balrampur Chini Mills Ltd."
+  },
+  "BANDHANBNK": {
+   "industry": "Financial Services",
+   "isin": "INE545U01014",
+   "name": "Bandhan Bank Ltd."
+  },
+  "BANKBARODA": {
+   "industry": "Financial Services",
+   "isin": "INE028A01039",
+   "name": "Bank of Baroda"
+  },
+  "BANKINDIA": {
+   "industry": "Financial Services",
+   "isin": "INE084A01016",
+   "name": "Bank of India"
+  },
+  "BATAINDIA": {
+   "industry": "Consumer Durables",
+   "isin": "INE176A01028",
+   "name": "Bata India Ltd."
+  },
+  "BBOX": {
+   "industry": "Information Technology",
+   "isin": "INE676A01027",
+   "name": "Black Box Ltd."
+  },
+  "BDL": {
+   "industry": "Capital Goods",
+   "isin": "INE171Z01026",
+   "name": "Bharat Dynamics Ltd."
+  },
+  "BEL": {
+   "industry": "Capital Goods",
+   "isin": "INE263A01024",
+   "name": "Bharat Electronics Ltd."
+  },
+  "BELRISE": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE894V01022",
+   "name": "Belrise Industries Ltd."
+  },
+  "BEML": {
+   "industry": "Capital Goods",
+   "isin": "INE258A01024",
+   "name": "BEML Ltd."
+  },
+  "BERGEPAINT": {
+   "industry": "Consumer Durables",
+   "isin": "INE463A01038",
+   "name": "Berger Paints India Ltd."
+  },
+  "BHARATCOAL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE05XR01022",
+   "name": "Bharat Coking Coal Ltd."
+  },
+  "BHARATFORG": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE465A01025",
+   "name": "Bharat Forge Ltd."
+  },
+  "BHARTIARTL": {
+   "industry": "Telecommunication",
+   "isin": "INE397D01024",
+   "name": "Bharti Airtel Ltd."
+  },
+  "BHARTIHEXA": {
+   "industry": "Telecommunication",
+   "isin": "INE343G01021",
+   "name": "Bharti Hexacom Ltd."
+  },
+  "BHEL": {
+   "industry": "Capital Goods",
+   "isin": "INE257A01026",
+   "name": "Bharat Heavy Electricals Ltd."
+  },
+  "BIOCON": {
+   "industry": "Healthcare",
+   "isin": "INE376G01013",
+   "name": "Biocon Ltd."
+  },
+  "BIRET": {
+   "industry": "Realty",
+   "isin": "INE0FDU25010",
+   "name": "Brookfield India Real Estate Trust"
+  },
+  "BLS": {
+   "industry": "Consumer Services",
+   "isin": "INE153T01027",
+   "name": "BLS International Services Ltd."
+  },
+  "BLUESTARCO": {
+   "industry": "Consumer Durables",
+   "isin": "INE472A01039",
+   "name": "Blue Star Ltd."
+  },
+  "BOSCHLTD": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE323A01026",
+   "name": "Bosch Ltd."
+  },
+  "BPCL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE029A01011",
+   "name": "Bharat Petroleum Corporation Ltd."
+  },
+  "BRIGADE": {
+   "industry": "Realty",
+   "isin": "INE791I01019",
+   "name": "Brigade Enterprises Ltd."
+  },
+  "BRITANNIA": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE216A01030",
+   "name": "Britannia Industries Ltd."
+  },
+  "BSE": {
+   "industry": "Financial Services",
+   "isin": "INE118H01025",
+   "name": "BSE Ltd."
+  },
+  "BSOFT": {
+   "industry": "Information Technology",
+   "isin": "INE836A01035",
+   "name": "Birlasoft Ltd."
+  },
+  "CAMS": {
+   "industry": "Financial Services",
+   "isin": "INE596I01020",
+   "name": "Computer Age Management Services Ltd."
+  },
+  "CANBK": {
+   "industry": "Financial Services",
+   "isin": "INE476A01022",
+   "name": "Canara Bank"
+  },
+  "CANFINHOME": {
+   "industry": "Financial Services",
+   "isin": "INE477A01020",
+   "name": "Can Fin Homes Ltd."
+  },
+  "CANHLIFE": {
+   "industry": "Financial Services",
+   "isin": "INE01TY01017",
+   "name": "Canara HSBC Life Insurance Company Ltd."
+  },
+  "CAPLIPOINT": {
+   "industry": "Healthcare",
+   "isin": "INE475E01026",
+   "name": "Caplin Point Laboratories Ltd."
+  },
+  "CARBORUNIV": {
+   "industry": "Capital Goods",
+   "isin": "INE120A01034",
+   "name": "Carborundum Universal Ltd."
+  },
+  "CARTRADE": {
+   "industry": "Consumer Services",
+   "isin": "INE290S01011",
+   "name": "Cartrade Tech Ltd."
+  },
+  "CASTROLIND": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE172A01027",
+   "name": "Castrol India Ltd."
+  },
+  "CCL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE421D01022",
+   "name": "CCL Products (I) Ltd."
+  },
+  "CDSL": {
+   "industry": "Financial Services",
+   "isin": "INE736A01011",
+   "name": "Central Depository Services (India) Ltd."
+  },
+  "CEATLTD": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE482A01020",
+   "name": "Ceat Ltd."
+  },
+  "CEMPRO": {
+   "industry": "Construction",
+   "isin": "INE686A01026",
+   "name": "Cemindia Projects Ltd."
+  },
+  "CENTRALBK": {
+   "industry": "Financial Services",
+   "isin": "INE483A01010",
+   "name": "Central Bank of India"
+  },
+  "CESC": {
+   "industry": "Power",
+   "isin": "INE486A01021",
+   "name": "CESC Ltd."
+  },
+  "CGCL": {
+   "industry": "Financial Services",
+   "isin": "INE180C01042",
+   "name": "Capri Global Capital Ltd."
+  },
+  "CGPOWER": {
+   "industry": "Capital Goods",
+   "isin": "INE067A01029",
+   "name": "CG Power and Industrial Solutions Ltd."
+  },
+  "CHAMBLFERT": {
+   "industry": "Chemicals",
+   "isin": "INE085A01013",
+   "name": "Chambal Fertilizers & Chemicals Ltd."
+  },
+  "CHENNPETRO": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE178A01016",
+   "name": "Chennai Petroleum Corporation Ltd."
+  },
+  "CHOICEIN": {
+   "industry": "Financial Services",
+   "isin": "INE102B01014",
+   "name": "Choice International Ltd."
+  },
+  "CHOLAFIN": {
+   "industry": "Financial Services",
+   "isin": "INE121A01024",
+   "name": "Cholamandalam Investment and Finance Company Ltd."
+  },
+  "CHOLAHLDNG": {
+   "industry": "Financial Services",
+   "isin": "INE149A01033",
+   "name": "Cholamandalam Financial Holdings Ltd."
+  },
+  "CIEINDIA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE536H01010",
+   "name": "CIE Automotive India Ltd."
+  },
+  "CIPLA": {
+   "industry": "Healthcare",
+   "isin": "INE059A01026",
+   "name": "Cipla Ltd."
+  },
+  "CLEAN": {
+   "industry": "Chemicals",
+   "isin": "INE227W01023",
+   "name": "Clean Science and Technology Ltd."
+  },
+  "CLEANMAX": {
+   "industry": "Power",
+   "isin": "INE647U01026",
+   "name": "Clean Max Enviro Energy Solutions Ltd."
+  },
+  "CMPDI": {
+   "industry": "Services",
+   "isin": "INE05HV01027",
+   "name": "Central Mine Planning & Design Institute Ltd."
+  },
+  "COALINDIA": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE522F01014",
+   "name": "Coal India Ltd."
+  },
+  "COCHINSHIP": {
+   "industry": "Capital Goods",
+   "isin": "INE704P01025",
+   "name": "Cochin Shipyard Ltd."
+  },
+  "COFORGE": {
+   "industry": "Information Technology",
+   "isin": "INE591G01025",
+   "name": "Coforge Ltd."
+  },
+  "COHANCE": {
+   "industry": "Healthcare",
+   "isin": "INE03QK01018",
+   "name": "Cohance Lifesciences Ltd."
+  },
+  "COLPAL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE259A01022",
+   "name": "Colgate Palmolive (India) Ltd."
+  },
+  "CONCOR": {
+   "industry": "Services",
+   "isin": "INE111A01025",
+   "name": "Container Corporation of India Ltd."
+  },
+  "CONCORDBIO": {
+   "industry": "Healthcare",
+   "isin": "INE338H01029",
+   "name": "Concord Biotech Ltd."
+  },
+  "COROMANDEL": {
+   "industry": "Chemicals",
+   "isin": "INE169A01031",
+   "name": "Coromandel International Ltd."
+  },
+  "CPPLUS": {
+   "industry": "Capital Goods",
+   "isin": "INE819V01029",
+   "name": "Aditya Infotech Ltd."
+  },
+  "CRAFTSMAN": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE00LO01017",
+   "name": "Craftsman Automation Ltd."
+  },
+  "CREDITACC": {
+   "industry": "Financial Services",
+   "isin": "INE741K01010",
+   "name": "CreditAccess Grameen Ltd."
+  },
+  "CRISIL": {
+   "industry": "Financial Services",
+   "isin": "INE007A01025",
+   "name": "CRISIL Ltd."
+  },
+  "CROMPTON": {
+   "industry": "Consumer Durables",
+   "isin": "INE299U01018",
+   "name": "Crompton Greaves Consumer Electricals Ltd."
+  },
+  "CUB": {
+   "industry": "Financial Services",
+   "isin": "INE491A01021",
+   "name": "City Union Bank Ltd."
+  },
+  "CUMMINSIND": {
+   "industry": "Capital Goods",
+   "isin": "INE298A01020",
+   "name": "Cummins India Ltd."
+  },
+  "CUPID": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE509F01029",
+   "name": "Cupid Ltd."
+  },
+  "CYIENT": {
+   "industry": "Information Technology",
+   "isin": "INE136B01020",
+   "name": "Cyient Ltd."
+  },
+  "DABUR": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE016A01026",
+   "name": "Dabur India Ltd."
+  },
+  "DALBHARAT": {
+   "industry": "Construction Materials",
+   "isin": "INE00R701025",
+   "name": "Dalmia Bharat Ltd."
+  },
+  "DATAPATTNS": {
+   "industry": "Capital Goods",
+   "isin": "INE0IX101010",
+   "name": "Data Patterns (India) Ltd."
+  },
+  "DEEPAKFERT": {
+   "industry": "Chemicals",
+   "isin": "INE501A01019",
+   "name": "Deepak Fertilisers & Petrochemicals Corp. Ltd."
+  },
+  "DEEPAKNTR": {
+   "industry": "Chemicals",
+   "isin": "INE288B01029",
+   "name": "Deepak Nitrite Ltd."
+  },
+  "DELHIVERY": {
+   "industry": "Services",
+   "isin": "INE148O01028",
+   "name": "Delhivery Ltd."
+  },
+  "DEVYANI": {
+   "industry": "Consumer Services",
+   "isin": "INE872J01023",
+   "name": "Devyani International Ltd."
+  },
+  "DIVISLAB": {
+   "industry": "Healthcare",
+   "isin": "INE361B01024",
+   "name": "Divi's Laboratories Ltd."
+  },
+  "DIXON": {
+   "industry": "Consumer Durables",
+   "isin": "INE935N01020",
+   "name": "Dixon Technologies (India) Ltd."
+  },
+  "DLF": {
+   "industry": "Realty",
+   "isin": "INE271C01023",
+   "name": "DLF Ltd."
+  },
+  "DMART": {
+   "industry": "Consumer Services",
+   "isin": "INE192R01011",
+   "name": "Avenue Supermarts Ltd."
+  },
+  "DOMS": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE321T01012",
+   "name": "DOMS Industries Ltd."
+  },
+  "DRREDDY": {
+   "industry": "Healthcare",
+   "isin": "INE089A01031",
+   "name": "Dr. Reddy's Laboratories Ltd."
+  },
+  "ECLERX": {
+   "industry": "Services",
+   "isin": "INE738I01010",
+   "name": "eClerx Services Ltd."
+  },
+  "EICHERMOT": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE066A01021",
+   "name": "Eicher Motors Ltd."
+  },
+  "EIDPARRY": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE126A01031",
+   "name": "E.I.D. Parry (India) Ltd."
+  },
+  "EIHOTEL": {
+   "industry": "Consumer Services",
+   "isin": "INE230A01023",
+   "name": "EIH Ltd."
+  },
+  "ELECON": {
+   "industry": "Capital Goods",
+   "isin": "INE205B01031",
+   "name": "Elecon Engineering Co. Ltd."
+  },
+  "ELGIEQUIP": {
+   "industry": "Capital Goods",
+   "isin": "INE285A01027",
+   "name": "Elgi Equipments Ltd."
+  },
+  "EMAMILTD": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE548C01032",
+   "name": "Emami Ltd."
+  },
+  "EMBASSY": {
+   "industry": "Realty",
+   "isin": "INE041025011",
+   "name": "EMBASSY OFFICE PARKS REIT"
+  },
+  "EMCURE": {
+   "industry": "Healthcare",
+   "isin": "INE168P01015",
+   "name": "Emcure Pharmaceuticals Ltd."
+  },
+  "EMMVEE": {
+   "industry": "Capital Goods",
+   "isin": "INE1C6T01020",
+   "name": "Emmvee Photovoltaic Power Ltd."
+  },
+  "ENDURANCE": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE913H01037",
+   "name": "Endurance Technologies Ltd."
+  },
+  "ENGINERSIN": {
+   "industry": "Construction",
+   "isin": "INE510A01028",
+   "name": "Engineers India Ltd."
+  },
+  "ENRIN": {
+   "industry": "Capital Goods",
+   "isin": "INE1NPP01017",
+   "name": "Siemens Energy India Ltd."
+  },
+  "ESCORTS": {
+   "industry": "Capital Goods",
+   "isin": "INE042A01014",
+   "name": "Escorts Kubota Ltd."
+  },
+  "ETERNAL": {
+   "industry": "Consumer Services",
+   "isin": "INE758T01015",
+   "name": "Eternal Ltd."
+  },
+  "EXIDEIND": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE302A01020",
+   "name": "Exide Industries Ltd."
+  },
+  "FACT": {
+   "industry": "Chemicals",
+   "isin": "INE188A01015",
+   "name": "Fertilisers and Chemicals Travancore Ltd."
+  },
+  "FEDERALBNK": {
+   "industry": "Financial Services",
+   "isin": "INE171A01029",
+   "name": "Federal Bank Ltd."
+  },
+  "FINCABLES": {
+   "industry": "Capital Goods",
+   "isin": "INE235A01022",
+   "name": "Finolex Cables Ltd."
+  },
+  "FIRSTCRY": {
+   "industry": "Consumer Services",
+   "isin": "INE02RE01045",
+   "name": "Brainbees Solutions Ltd."
+  },
+  "FIVESTAR": {
+   "industry": "Financial Services",
+   "isin": "INE128S01021",
+   "name": "Five-Star Business Finance Ltd."
+  },
+  "FLUOROCHEM": {
+   "industry": "Chemicals",
+   "isin": "INE09N301011",
+   "name": "Gujarat Fluorochemicals Ltd."
+  },
+  "FORCEMOT": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE451A01017",
+   "name": "Force Motors Ltd."
+  },
+  "FORTIS": {
+   "industry": "Healthcare",
+   "isin": "INE061F01013",
+   "name": "Fortis Healthcare Ltd."
+  },
+  "FRACTAL": {
+   "industry": "Information Technology",
+   "isin": "INE212S01015",
+   "name": "Fractal Analytics Ltd."
+  },
+  "FSL": {
+   "industry": "Services",
+   "isin": "INE684F01012",
+   "name": "Firstsource Solutions Ltd."
+  },
+  "GABRIEL": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE524A01029",
+   "name": "Gabriel India Ltd."
+  },
+  "GAIL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE129A01019",
+   "name": "GAIL (India) Ltd."
+  },
+  "GALLANTT": {
+   "industry": "Capital Goods",
+   "isin": "INE297H01019",
+   "name": "Gallantt Ispat Ltd."
+  },
+  "GESHIP": {
+   "industry": "Services",
+   "isin": "INE017A01032",
+   "name": "Great Eastern Shipping Co. Ltd."
+  },
+  "GICRE": {
+   "industry": "Financial Services",
+   "isin": "INE481Y01014",
+   "name": "General Insurance Corporation of India"
+  },
+  "GILLETTE": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE322A01010",
+   "name": "Gillette India Ltd."
+  },
+  "GLAND": {
+   "industry": "Healthcare",
+   "isin": "INE068V01023",
+   "name": "Gland Pharma Ltd."
+  },
+  "GLAXO": {
+   "industry": "Healthcare",
+   "isin": "INE159A01016",
+   "name": "Glaxosmithkline Pharmaceuticals Ltd."
+  },
+  "GLENMARK": {
+   "industry": "Healthcare",
+   "isin": "INE935A01035",
+   "name": "Glenmark Pharmaceuticals Ltd."
+  },
+  "GMDCLTD": {
+   "industry": "Metals & Mining",
+   "isin": "INE131A01031",
+   "name": "Gujarat Mineral Development Corporation Ltd."
+  },
+  "GMRAIRPORT": {
+   "industry": "Services",
+   "isin": "INE776C01039",
+   "name": "GMR Airports Ltd."
+  },
+  "GODFRYPHLP": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE260B01028",
+   "name": "Godfrey Phillips India Ltd."
+  },
+  "GODREJCP": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE102D01028",
+   "name": "Godrej Consumer Products Ltd."
+  },
+  "GODREJIND": {
+   "industry": "Diversified",
+   "isin": "INE233A01035",
+   "name": "Godrej Industries Ltd."
+  },
+  "GODREJPROP": {
+   "industry": "Realty",
+   "isin": "INE484J01027",
+   "name": "Godrej Properties Ltd."
+  },
+  "GPIL": {
+   "industry": "Capital Goods",
+   "isin": "INE177H01039",
+   "name": "Godawari Power & Ispat Ltd."
+  },
+  "GRANULES": {
+   "industry": "Healthcare",
+   "isin": "INE101D01020",
+   "name": "Granules India Ltd."
+  },
+  "GRAPHITE": {
+   "industry": "Capital Goods",
+   "isin": "INE371A01025",
+   "name": "Graphite India Ltd."
+  },
+  "GRASIM": {
+   "industry": "Construction Materials",
+   "isin": "INE047A01021",
+   "name": "Grasim Industries Ltd."
+  },
+  "GRAVITA": {
+   "industry": "Metals & Mining",
+   "isin": "INE024L01027",
+   "name": "Gravita India Ltd."
+  },
+  "GROWW": {
+   "industry": "Financial Services",
+   "isin": "INE0HOQ01053",
+   "name": "Billionbrains Garage Ventures Ltd."
+  },
+  "GRSE": {
+   "industry": "Capital Goods",
+   "isin": "INE382Z01011",
+   "name": "Garden Reach Shipbuilders & Engineers Ltd."
+  },
+  "GVT&D": {
+   "industry": "Capital Goods",
+   "isin": "INE200A01026",
+   "name": "GE Vernova T&D India Ltd."
+  },
+  "HAL": {
+   "industry": "Capital Goods",
+   "isin": "INE066F01020",
+   "name": "Hindustan Aeronautics Ltd."
+  },
+  "HAVELLS": {
+   "industry": "Consumer Durables",
+   "isin": "INE176B01034",
+   "name": "Havells India Ltd."
+  },
+  "HBLENGINE": {
+   "industry": "Capital Goods",
+   "isin": "INE292B01021",
+   "name": "HBL Engineering Ltd."
+  },
+  "HCLTECH": {
+   "industry": "Information Technology",
+   "isin": "INE860A01027",
+   "name": "HCL Technologies Ltd."
+  },
+  "HDBFS": {
+   "industry": "Financial Services",
+   "isin": "INE756I01012",
+   "name": "HDB Financial Services Ltd."
+  },
+  "HDFCAMC": {
+   "industry": "Financial Services",
+   "isin": "INE127D01025",
+   "name": "HDFC Asset Management Company Ltd."
+  },
+  "HDFCBANK": {
+   "industry": "Financial Services",
+   "isin": "INE040A01034",
+   "name": "HDFC Bank Ltd."
+  },
+  "HDFCLIFE": {
+   "industry": "Financial Services",
+   "isin": "INE795G01014",
+   "name": "HDFC Life Insurance Company Ltd."
+  },
+  "HEGAM": {
+   "industry": "Capital Goods",
+   "isin": "INE545A01024",
+   "name": "HEG Advanced Materials Ltd."
+  },
+  "HEROMOTOCO": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE158A01026",
+   "name": "Hero MotoCorp Ltd."
+  },
+  "HEXT": {
+   "industry": "Information Technology",
+   "isin": "INE093A01041",
+   "name": "Hexaware Technologies Ltd."
+  },
+  "HFCL": {
+   "industry": "Telecommunication",
+   "isin": "INE548A01028",
+   "name": "HFCL Ltd."
+  },
+  "HINDALCO": {
+   "industry": "Metals & Mining",
+   "isin": "INE038A01020",
+   "name": "Hindalco Industries Ltd."
+  },
+  "HINDCOPPER": {
+   "industry": "Metals & Mining",
+   "isin": "INE531E01026",
+   "name": "Hindustan Copper Ltd."
+  },
+  "HINDPETRO": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE094A01015",
+   "name": "Hindustan Petroleum Corporation Ltd."
+  },
+  "HINDUNILVR": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE030A01027",
+   "name": "Hindustan Unilever Ltd."
+  },
+  "HINDZINC": {
+   "industry": "Metals & Mining",
+   "isin": "INE267A01025",
+   "name": "Hindustan Zinc Ltd."
+  },
+  "HOMEFIRST": {
+   "industry": "Financial Services",
+   "isin": "INE481N01025",
+   "name": "Home First Finance Company India Ltd."
+  },
+  "HONASA": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE0J5401028",
+   "name": "Honasa Consumer Ltd."
+  },
+  "HONAUT": {
+   "industry": "Capital Goods",
+   "isin": "INE671A01010",
+   "name": "Honeywell Automation India Ltd."
+  },
+  "HSCL": {
+   "industry": "Chemicals",
+   "isin": "INE019C01026",
+   "name": "Himadri Speciality Chemical Ltd."
+  },
+  "HUDCO": {
+   "industry": "Financial Services",
+   "isin": "INE031A01017",
+   "name": "Housing & Urban Development Corporation Ltd."
+  },
+  "HYUNDAI": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE0V6F01027",
+   "name": "Hyundai Motor India Ltd."
+  },
+  "ICICIAMC": {
+   "industry": "Financial Services",
+   "isin": "INE346A01027",
+   "name": "ICICI Prudential Asset Management Company Ltd."
+  },
+  "ICICIBANK": {
+   "industry": "Financial Services",
+   "isin": "INE090A01021",
+   "name": "ICICI Bank Ltd."
+  },
+  "ICICIGI": {
+   "industry": "Financial Services",
+   "isin": "INE765G01017",
+   "name": "ICICI Lombard General Insurance Company Ltd."
+  },
+  "ICICILIFE": {
+   "industry": "Financial Services",
+   "isin": "INE726G01019",
+   "name": "ICICI Life Insurance Ltd."
+  },
+  "IDBI": {
+   "industry": "Financial Services",
+   "isin": "INE008A01015",
+   "name": "IDBI Bank Ltd."
+  },
+  "IDEA": {
+   "industry": "Telecommunication",
+   "isin": "INE669E01016",
+   "name": "Vodafone Idea Ltd."
+  },
+  "IDFCFIRSTB": {
+   "industry": "Financial Services",
+   "isin": "INE092T01019",
+   "name": "IDFC First Bank Ltd."
+  },
+  "IEX": {
+   "industry": "Financial Services",
+   "isin": "INE022Q01020",
+   "name": "Indian Energy Exchange Ltd."
+  },
+  "IFCI": {
+   "industry": "Financial Services",
+   "isin": "INE039A01010",
+   "name": "IFCI Ltd."
+  },
+  "IGIL": {
+   "industry": "Services",
+   "isin": "INE0Q9301021",
+   "name": "International Gemological Institute Ltd."
+  },
+  "IGL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE203G01027",
+   "name": "Indraprastha Gas Ltd."
+  },
+  "IIFL": {
+   "industry": "Financial Services",
+   "isin": "INE530B01024",
+   "name": "IIFL Finance Ltd."
+  },
+  "IKS": {
+   "industry": "Information Technology",
+   "isin": "INE115Q01022",
+   "name": "Inventurus Knowledge Solutions Ltd."
+  },
+  "INDHOTEL": {
+   "industry": "Consumer Services",
+   "isin": "INE053A01029",
+   "name": "Indian Hotels Co. Ltd."
+  },
+  "INDIACEM": {
+   "industry": "Construction Materials",
+   "isin": "INE383A01012",
+   "name": "India Cements Ltd."
+  },
+  "INDIAMART": {
+   "industry": "Consumer Services",
+   "isin": "INE933S01016",
+   "name": "Indiamart Intermesh Ltd."
+  },
+  "INDIANB": {
+   "industry": "Financial Services",
+   "isin": "INE562A01011",
+   "name": "Indian Bank"
+  },
+  "INDIGO": {
+   "industry": "Services",
+   "isin": "INE646L01027",
+   "name": "InterGlobe Aviation Ltd."
+  },
+  "INDUSINDBK": {
+   "industry": "Financial Services",
+   "isin": "INE095A01012",
+   "name": "IndusInd Bank Ltd."
+  },
+  "INDUSTOWER": {
+   "industry": "Telecommunication",
+   "isin": "INE121J01017",
+   "name": "Indus Towers Ltd."
+  },
+  "INFY": {
+   "industry": "Information Technology",
+   "isin": "INE009A01021",
+   "name": "Infosys Ltd."
+  },
+  "INOXINDIA": {
+   "industry": "Capital Goods",
+   "isin": "INE616N01034",
+   "name": "INOX India Ltd."
+  },
+  "INOXWIND": {
+   "industry": "Capital Goods",
+   "isin": "INE066P01011",
+   "name": "Inox Wind Ltd."
+  },
+  "INTELLECT": {
+   "industry": "Information Technology",
+   "isin": "INE306R01017",
+   "name": "Intellect Design Arena Ltd."
+  },
+  "IOB": {
+   "industry": "Financial Services",
+   "isin": "INE565A01014",
+   "name": "Indian Overseas Bank"
+  },
+  "IOC": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE242A01010",
+   "name": "Indian Oil Corporation Ltd."
+  },
+  "IPCALAB": {
+   "industry": "Healthcare",
+   "isin": "INE571A01038",
+   "name": "Ipca Laboratories Ltd."
+  },
+  "IRB": {
+   "industry": "Construction",
+   "isin": "INE821I01022",
+   "name": "IRB Infrastructure Developers Ltd."
+  },
+  "IRCON": {
+   "industry": "Construction",
+   "isin": "INE962Y01021",
+   "name": "IRCON International Ltd."
+  },
+  "IRCTC": {
+   "industry": "Consumer Services",
+   "isin": "INE335Y01020",
+   "name": "Indian Railway Catering And Tourism Corporation Ltd."
+  },
+  "IREDA": {
+   "industry": "Financial Services",
+   "isin": "INE202E01016",
+   "name": "Indian Renewable Energy Development Agency Ltd."
+  },
+  "IRFC": {
+   "industry": "Financial Services",
+   "isin": "INE053F01010",
+   "name": "Indian Railway Finance Corporation Ltd."
+  },
+  "ITC": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE154A01025",
+   "name": "ITC Ltd."
+  },
+  "ITCHOTELS": {
+   "industry": "Consumer Services",
+   "isin": "INE379A01028",
+   "name": "ITC Hotels Ltd."
+  },
+  "ITI": {
+   "industry": "Telecommunication",
+   "isin": "INE248A01017",
+   "name": "ITI Ltd."
+  },
+  "J&KBANK": {
+   "industry": "Financial Services",
+   "isin": "INE168A01041",
+   "name": "Jammu & Kashmir Bank Ltd."
+  },
+  "JAINREC": {
+   "industry": "Metals & Mining",
+   "isin": "INE0YD401026",
+   "name": "Jain Resource Recycling Ltd."
+  },
+  "JBMA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE927D01051",
+   "name": "JBM Auto Ltd."
+  },
+  "JINDALSAW": {
+   "industry": "Capital Goods",
+   "isin": "INE324A01032",
+   "name": "Jindal Saw Ltd."
+  },
+  "JINDALSTEL": {
+   "industry": "Metals & Mining",
+   "isin": "INE749A01030",
+   "name": "Jindal Steel Ltd."
+  },
+  "JIOFIN": {
+   "industry": "Financial Services",
+   "isin": "INE758E01017",
+   "name": "Jio Financial Services Ltd."
+  },
+  "JKCEMENT": {
+   "industry": "Construction Materials",
+   "isin": "INE823G01014",
+   "name": "J.K. Cement Ltd."
+  },
+  "JKTYRE": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE573A01042",
+   "name": "JK Tyre & Industries Ltd."
+  },
+  "JMFINANCIL": {
+   "industry": "Financial Services",
+   "isin": "INE780C01023",
+   "name": "JM Financial Ltd."
+  },
+  "JPPOWER": {
+   "industry": "Power",
+   "isin": "INE351F01018",
+   "name": "Jaiprakash Power Ventures Ltd."
+  },
+  "JSL": {
+   "industry": "Metals & Mining",
+   "isin": "INE220G01021",
+   "name": "Jindal Stainless Ltd."
+  },
+  "JSWCEMENT": {
+   "industry": "Construction Materials",
+   "isin": "INE718I01012",
+   "name": "JSW Cement Ltd."
+  },
+  "JSWENERGY": {
+   "industry": "Power",
+   "isin": "INE121E01018",
+   "name": "JSW Energy Ltd."
+  },
+  "JSWINFRA": {
+   "industry": "Services",
+   "isin": "INE880J01026",
+   "name": "JSW Infrastructure Ltd."
+  },
+  "JSWSTEEL": {
+   "industry": "Metals & Mining",
+   "isin": "INE019A01038",
+   "name": "JSW Steel Ltd."
+  },
+  "JUBLFOOD": {
+   "industry": "Consumer Services",
+   "isin": "INE797F01020",
+   "name": "Jubilant Foodworks Ltd."
+  },
+  "JUBLINGREA": {
+   "industry": "Chemicals",
+   "isin": "INE0BY001018",
+   "name": "Jubilant Ingrevia Ltd."
+  },
+  "JWL": {
+   "industry": "Capital Goods",
+   "isin": "INE209L01016",
+   "name": "Jupiter Wagons Ltd."
+  },
+  "JYOTICNC": {
+   "industry": "Capital Goods",
+   "isin": "INE980O01024",
+   "name": "Jyoti CNC Automation Ltd."
+  },
+  "KAJARIACER": {
+   "industry": "Consumer Durables",
+   "isin": "INE217B01036",
+   "name": "Kajaria Ceramics Ltd."
+  },
+  "KALYANKJIL": {
+   "industry": "Consumer Durables",
+   "isin": "INE303R01014",
+   "name": "Kalyan Jewellers India Ltd."
+  },
+  "KARURVYSYA": {
+   "industry": "Financial Services",
+   "isin": "INE036D01028",
+   "name": "Karur Vysya Bank Ltd."
+  },
+  "KAYNES": {
+   "industry": "Capital Goods",
+   "isin": "INE918Z01012",
+   "name": "Kaynes Technology India Ltd."
+  },
+  "KEC": {
+   "industry": "Construction",
+   "isin": "INE389H01022",
+   "name": "Kec International Ltd."
+  },
+  "KEI": {
+   "industry": "Capital Goods",
+   "isin": "INE878B01027",
+   "name": "KEI Industries Ltd."
+  },
+  "KFINTECH": {
+   "industry": "Financial Services",
+   "isin": "INE138Y01010",
+   "name": "Kfin Technologies Ltd."
+  },
+  "KIMS": {
+   "industry": "Healthcare",
+   "isin": "INE967H01025",
+   "name": "Krishna Institute of Medical Sciences Ltd."
+  },
+  "KIRLOSBROS": {
+   "industry": "Capital Goods",
+   "isin": "INE732A01036",
+   "name": "Kirloskar Brothers Ltd."
+  },
+  "KIRLOSENG": {
+   "industry": "Capital Goods",
+   "isin": "INE146L01010",
+   "name": "Kirloskar Oil Eng Ltd."
+  },
+  "KOTAKBANK": {
+   "industry": "Financial Services",
+   "isin": "INE237A01036",
+   "name": "Kotak Mahindra Bank Ltd."
+  },
+  "KPIL": {
+   "industry": "Construction",
+   "isin": "INE220B01022",
+   "name": "Kalpataru Projects International Ltd."
+  },
+  "KPITTECH": {
+   "industry": "Information Technology",
+   "isin": "INE04I401011",
+   "name": "KPIT Technologies Ltd."
+  },
+  "KPRMILL": {
+   "industry": "Textiles",
+   "isin": "INE930H01031",
+   "name": "K.P.R. Mill Ltd."
+  },
+  "KSB": {
+   "industry": "Capital Goods",
+   "isin": "INE999A01023",
+   "name": "KSB Ltd."
+  },
+  "LALPATHLAB": {
+   "industry": "Healthcare",
+   "isin": "INE600L01024",
+   "name": "Dr. Lal Path Labs Ltd."
+  },
+  "LAURUSLABS": {
+   "industry": "Healthcare",
+   "isin": "INE947Q01028",
+   "name": "Laurus Labs Ltd."
+  },
+  "LEMONTREE": {
+   "industry": "Consumer Services",
+   "isin": "INE970X01018",
+   "name": "Lemon Tree Hotels Ltd."
+  },
+  "LENSKART": {
+   "industry": "Consumer Services",
+   "isin": "INE956O01016",
+   "name": "Lenskart Solutions Ltd."
+  },
+  "LGEINDIA": {
+   "industry": "Consumer Durables",
+   "isin": "INE324D01010",
+   "name": "LG Electronics India Ltd."
+  },
+  "LICHSGFIN": {
+   "industry": "Financial Services",
+   "isin": "INE115A01026",
+   "name": "LIC Housing Finance Ltd."
+  },
+  "LICI": {
+   "industry": "Financial Services",
+   "isin": "INE0J1Y01017",
+   "name": "Life Insurance Corporation of India"
+  },
+  "LINDEINDIA": {
+   "industry": "Chemicals",
+   "isin": "INE473A01011",
+   "name": "Linde India Ltd."
+  },
+  "LLOYDSME": {
+   "industry": "Metals & Mining",
+   "isin": "INE281B01032",
+   "name": "Lloyds Metals And Energy Ltd."
+  },
+  "LODHA": {
+   "industry": "Realty",
+   "isin": "INE670K01029",
+   "name": "Lodha Developers Ltd."
+  },
+  "LT": {
+   "industry": "Construction",
+   "isin": "INE018A01030",
+   "name": "Larsen & Toubro Ltd."
+  },
+  "LTF": {
+   "industry": "Financial Services",
+   "isin": "INE498L01015",
+   "name": "L&T Finance Ltd."
+  },
+  "LTFOODS": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE818H01020",
+   "name": "LT Foods Ltd."
+  },
+  "LTM": {
+   "industry": "Information Technology",
+   "isin": "INE214T01019",
+   "name": "LTM Ltd."
+  },
+  "LTTS": {
+   "industry": "Information Technology",
+   "isin": "INE010V01017",
+   "name": "L&T Technology Services Ltd."
+  },
+  "LUPIN": {
+   "industry": "Healthcare",
+   "isin": "INE326A01037",
+   "name": "Lupin Ltd."
+  },
+  "M&M": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE101A01026",
+   "name": "Mahindra & Mahindra Ltd."
+  },
+  "M&MFIN": {
+   "industry": "Financial Services",
+   "isin": "INE774D01024",
+   "name": "Mahindra & Mahindra Financial Services Ltd."
+  },
+  "MAHABANK": {
+   "industry": "Financial Services",
+   "isin": "INE457A01014",
+   "name": "Bank of Maharashtra"
+  },
+  "MANAPPURAM": {
+   "industry": "Financial Services",
+   "isin": "INE522D01027",
+   "name": "Manappuram Finance Ltd."
+  },
+  "MANKIND": {
+   "industry": "Healthcare",
+   "isin": "INE634S01028",
+   "name": "Mankind Pharma Ltd."
+  },
+  "MARICO": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE196A01026",
+   "name": "Marico Ltd."
+  },
+  "MARUTI": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE585B01010",
+   "name": "Maruti Suzuki India Ltd."
+  },
+  "MAXHEALTH": {
+   "industry": "Healthcare",
+   "isin": "INE027H01010",
+   "name": "Max Healthcare Institute Ltd."
+  },
+  "MAZDOCK": {
+   "industry": "Capital Goods",
+   "isin": "INE249Z01020",
+   "name": "Mazagoan Dock Shipbuilders Ltd."
+  },
+  "MCX": {
+   "industry": "Financial Services",
+   "isin": "INE745G01043",
+   "name": "Multi Commodity Exchange of India Ltd."
+  },
+  "MEDANTA": {
+   "industry": "Healthcare",
+   "isin": "INE474Q01031",
+   "name": "Global Health Ltd."
+  },
+  "MEESHO": {
+   "industry": "Consumer Services",
+   "isin": "INE0VDM01015",
+   "name": "Meesho Ltd."
+  },
+  "MFSL": {
+   "industry": "Financial Services",
+   "isin": "INE180A01020",
+   "name": "Max Financial Services Ltd."
+  },
+  "MGL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE002S01010",
+   "name": "Mahanagar Gas Ltd."
+  },
+  "MINDACORP": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE842C01021",
+   "name": "Minda Corporation Ltd."
+  },
+  "MMTC": {
+   "industry": "Services",
+   "isin": "INE123F01029",
+   "name": "MMTC Ltd."
+  },
+  "MOTHERSON": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE775A01035",
+   "name": "Samvardhana Motherson International Ltd."
+  },
+  "MOTILALOFS": {
+   "industry": "Financial Services",
+   "isin": "INE338I01027",
+   "name": "Motilal Oswal Financial Services Ltd."
+  },
+  "MPHASIS": {
+   "industry": "Information Technology",
+   "isin": "INE356A01018",
+   "name": "MphasiS Ltd."
+  },
+  "MRF": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE883A01011",
+   "name": "MRF Ltd."
+  },
+  "MRPL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE103A01014",
+   "name": "Mangalore Refinery & Petrochemicals Ltd."
+  },
+  "MSUMI": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE0FS801015",
+   "name": "Motherson Sumi Wiring India Ltd."
+  },
+  "MTARTECH": {
+   "industry": "Capital Goods",
+   "isin": "INE864I01014",
+   "name": "MTAR Technologies Ltd."
+  },
+  "MUTHOOTFIN": {
+   "industry": "Financial Services",
+   "isin": "INE414G01012",
+   "name": "Muthoot Finance Ltd."
+  },
+  "NAM-INDIA": {
+   "industry": "Financial Services",
+   "isin": "INE298J01013",
+   "name": "Nippon Life India Asset Management Ltd."
+  },
+  "NATCOPHARM": {
+   "industry": "Healthcare",
+   "isin": "INE987B01026",
+   "name": "NATCO Pharma Ltd."
+  },
+  "NATIONALUM": {
+   "industry": "Metals & Mining",
+   "isin": "INE139A01034",
+   "name": "National Aluminium Co. Ltd."
+  },
+  "NAUKRI": {
+   "industry": "Consumer Services",
+   "isin": "INE663F01032",
+   "name": "Info Edge (India) Ltd."
+  },
+  "NAVA": {
+   "industry": "Power",
+   "isin": "INE725A01030",
+   "name": "Nava Ltd."
+  },
+  "NAVINFLUOR": {
+   "industry": "Chemicals",
+   "isin": "INE048G01026",
+   "name": "Navin Fluorine International Ltd."
+  },
+  "NBCC": {
+   "industry": "Construction",
+   "isin": "INE095N01031",
+   "name": "NBCC (India) Ltd."
+  },
+  "NCC": {
+   "industry": "Construction",
+   "isin": "INE868B01028",
+   "name": "NCC Ltd."
+  },
+  "NESTLEIND": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE239A01024",
+   "name": "Nestle India Ltd."
+  },
+  "NETWEB": {
+   "industry": "Information Technology",
+   "isin": "INE0NT901020",
+   "name": "Netweb Technologies India Ltd."
+  },
+  "NEULANDLAB": {
+   "industry": "Healthcare",
+   "isin": "INE794A01010",
+   "name": "Neuland Laboratories Ltd."
+  },
+  "NH": {
+   "industry": "Healthcare",
+   "isin": "INE410P01011",
+   "name": "Narayana Hrudayalaya Ltd."
+  },
+  "NHPC": {
+   "industry": "Power",
+   "isin": "INE848E01016",
+   "name": "NHPC Ltd."
+  },
+  "NIACL": {
+   "industry": "Financial Services",
+   "isin": "INE470Y01017",
+   "name": "The New India Assurance Company Ltd."
+  },
+  "NLCINDIA": {
+   "industry": "Power",
+   "isin": "INE589A01014",
+   "name": "NLC India Ltd."
+  },
+  "NMDC": {
+   "industry": "Metals & Mining",
+   "isin": "INE584A01023",
+   "name": "NMDC Ltd."
+  },
+  "NSLNISP": {
+   "industry": "Metals & Mining",
+   "isin": "INE0NNS01018",
+   "name": "NMDC Steel Ltd."
+  },
+  "NTPC": {
+   "industry": "Power",
+   "isin": "INE733E01010",
+   "name": "NTPC Ltd."
+  },
+  "NTPCGREEN": {
+   "industry": "Power",
+   "isin": "INE0ONG01011",
+   "name": "NTPC Green Energy Ltd."
+  },
+  "NUVAMA": {
+   "industry": "Financial Services",
+   "isin": "INE531F01023",
+   "name": "Nuvama Wealth Management Ltd."
+  },
+  "NUVOCO": {
+   "industry": "Construction Materials",
+   "isin": "INE118D01016",
+   "name": "Nuvoco Vistas Corporation Ltd."
+  },
+  "NYKAA": {
+   "industry": "Consumer Services",
+   "isin": "INE388Y01029",
+   "name": "FSN E-Commerce Ventures Ltd."
+  },
+  "OBEROIRLTY": {
+   "industry": "Realty",
+   "isin": "INE093I01010",
+   "name": "Oberoi Realty Ltd."
+  },
+  "OFSS": {
+   "industry": "Information Technology",
+   "isin": "INE881D01027",
+   "name": "Oracle Financial Services Software Ltd."
+  },
+  "OIL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE274J01014",
+   "name": "Oil India Ltd."
+  },
+  "OLAELEC": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE0LXG01040",
+   "name": "Ola Electric Mobility Ltd."
+  },
+  "OLECTRA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE260D01016",
+   "name": "Olectra Greentech Ltd."
+  },
+  "ONESOURCE": {
+   "industry": "Healthcare",
+   "isin": "INE013P01021",
+   "name": "Onesource Specialty Pharma Ltd."
+  },
+  "ONGC": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE213A01029",
+   "name": "Oil & Natural Gas Corporation Ltd."
+  },
+  "PAGEIND": {
+   "industry": "Textiles",
+   "isin": "INE761H01022",
+   "name": "Page Industries Ltd."
+  },
+  "PARADEEP": {
+   "industry": "Chemicals",
+   "isin": "INE088F01024",
+   "name": "Paradeep Phosphates Ltd."
+  },
+  "PATANJALI": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE619A01035",
+   "name": "Patanjali Foods Ltd."
+  },
+  "PAYTM": {
+   "industry": "Financial Services",
+   "isin": "INE982J01020",
+   "name": "One 97 Communications Ltd."
+  },
+  "PCBL": {
+   "industry": "Chemicals",
+   "isin": "INE602A01031",
+   "name": "PCBL Chemical Ltd."
+  },
+  "PERSISTENT": {
+   "industry": "Information Technology",
+   "isin": "INE262H01021",
+   "name": "Persistent Systems Ltd."
+  },
+  "PETRONET": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE347G01014",
+   "name": "Petronet LNG Ltd."
+  },
+  "PFC": {
+   "industry": "Financial Services",
+   "isin": "INE134E01011",
+   "name": "Power Finance Corporation Ltd."
+  },
+  "PFOCUS": {
+   "industry": "Media Entertainment & Publication",
+   "isin": "INE367G01038",
+   "name": "Prime Focus Ltd."
+  },
+  "PGEL": {
+   "industry": "Consumer Durables",
+   "isin": "INE457L01029",
+   "name": "PG Electroplast Ltd."
+  },
+  "PHOENIXLTD": {
+   "industry": "Realty",
+   "isin": "INE211B01039",
+   "name": "Phoenix Mills Ltd."
+  },
+  "PIDILITIND": {
+   "industry": "Chemicals",
+   "isin": "INE318A01026",
+   "name": "Pidilite Industries Ltd."
+  },
+  "PIIND": {
+   "industry": "Chemicals",
+   "isin": "INE603J01030",
+   "name": "PI Industries Ltd."
+  },
+  "PINELABS": {
+   "industry": "Financial Services",
+   "isin": "INE15B701018",
+   "name": "Pine Labs Ltd."
+  },
+  "PIRAMALFIN": {
+   "industry": "Financial Services",
+   "isin": "INE202B01038",
+   "name": "Piramal Finance Ltd."
+  },
+  "PNB": {
+   "industry": "Financial Services",
+   "isin": "INE160A01022",
+   "name": "Punjab National Bank"
+  },
+  "PNBHOUSING": {
+   "industry": "Financial Services",
+   "isin": "INE572E01012",
+   "name": "PNB Housing Finance Ltd."
+  },
+  "POLICYBZR": {
+   "industry": "Financial Services",
+   "isin": "INE417T01026",
+   "name": "PB Fintech Ltd."
+  },
+  "POLYCAB": {
+   "industry": "Capital Goods",
+   "isin": "INE455K01017",
+   "name": "Polycab India Ltd."
+  },
+  "POLYMED": {
+   "industry": "Healthcare",
+   "isin": "INE205C01021",
+   "name": "Poly Medicure Ltd."
+  },
+  "POONAWALLA": {
+   "industry": "Financial Services",
+   "isin": "INE511C01022",
+   "name": "Poonawalla Fincorp Ltd."
+  },
+  "POWERGRID": {
+   "industry": "Power",
+   "isin": "INE752E01010",
+   "name": "Power Grid Corporation of India Ltd."
+  },
+  "POWERINDIA": {
+   "industry": "Capital Goods",
+   "isin": "INE07Y701011",
+   "name": "Hitachi Energy India Ltd."
+  },
+  "PPLPHARMA": {
+   "industry": "Healthcare",
+   "isin": "INE0DK501011",
+   "name": "Piramal Pharma Ltd."
+  },
+  "PREMIERENE": {
+   "industry": "Capital Goods",
+   "isin": "INE0BS701011",
+   "name": "Premier Energies Ltd."
+  },
+  "PRESTIGE": {
+   "industry": "Realty",
+   "isin": "INE811K01011",
+   "name": "Prestige Estates Projects Ltd."
+  },
+  "PRIVISCL": {
+   "industry": "Chemicals",
+   "isin": "INE959A01019",
+   "name": "Privi Speciality Chemicals Ltd."
+  },
+  "PTCIL": {
+   "industry": "Capital Goods",
+   "isin": "INE596F01018",
+   "name": "PTC Industries Ltd."
+  },
+  "PVRINOX": {
+   "industry": "Media Entertainment & Publication",
+   "isin": "INE191H01014",
+   "name": "PVR INOX Ltd."
+  },
+  "PWL": {
+   "industry": "Consumer Services",
+   "isin": "INE0LP301011",
+   "name": "Physicswallah Ltd."
+  },
+  "RADICO": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE944F01028",
+   "name": "Radico Khaitan Ltd"
+  },
+  "RAILTEL": {
+   "industry": "Telecommunication",
+   "isin": "INE0DD101019",
+   "name": "Railtel Corporation Of India Ltd."
+  },
+  "RAINBOW": {
+   "industry": "Healthcare",
+   "isin": "INE961O01016",
+   "name": "Rainbow Childrens Medicare Ltd."
+  },
+  "RAMCOCEM": {
+   "industry": "Construction Materials",
+   "isin": "INE331A01037",
+   "name": "The Ramco Cements Ltd."
+  },
+  "RBLBANK": {
+   "industry": "Financial Services",
+   "isin": "INE976G01028",
+   "name": "RBL Bank Ltd."
+  },
+  "RECLTD": {
+   "industry": "Financial Services",
+   "isin": "INE020B01018",
+   "name": "REC Ltd."
+  },
+  "REDINGTON": {
+   "industry": "Services",
+   "isin": "INE891D01026",
+   "name": "Redington Ltd."
+  },
+  "RELIANCE": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE002A01018",
+   "name": "Reliance Industries Ltd."
+  },
+  "RHIM": {
+   "industry": "Capital Goods",
+   "isin": "INE743M01012",
+   "name": "RHI MAGNESITA INDIA LTD."
+  },
+  "RITES": {
+   "industry": "Construction",
+   "isin": "INE320J01015",
+   "name": "RITES Ltd."
+  },
+  "RKFORGE": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE399G01023",
+   "name": "Ramkrishna Forgings Ltd."
+  },
+  "RPOWER": {
+   "industry": "Power",
+   "isin": "INE614G01033",
+   "name": "Reliance Power Ltd."
+  },
+  "RRKABEL": {
+   "industry": "Capital Goods",
+   "isin": "INE777K01022",
+   "name": "R R Kabel Ltd."
+  },
+  "RUBICON": {
+   "industry": "Healthcare",
+   "isin": "INE506V01022",
+   "name": "Rubicon Research Ltd."
+  },
+  "RVNL": {
+   "industry": "Construction",
+   "isin": "INE415G01027",
+   "name": "Rail Vikas Nigam Ltd."
+  },
+  "SAGILITY": {
+   "industry": "Information Technology",
+   "isin": "INE0W2G01015",
+   "name": "Sagility Ltd."
+  },
+  "SAIL": {
+   "industry": "Metals & Mining",
+   "isin": "INE114A01011",
+   "name": "Steel Authority of India Ltd."
+  },
+  "SAILIFE": {
+   "industry": "Healthcare",
+   "isin": "INE570L01029",
+   "name": "Sai Life Sciences Ltd."
+  },
+  "SAMMAANCAP": {
+   "industry": "Financial Services",
+   "isin": "INE148I01020",
+   "name": "Sammaan Capital Ltd."
+  },
+  "SANSERA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE953O01021",
+   "name": "Sansera Engineering Ltd."
+  },
+  "SARDAEN": {
+   "industry": "Metals & Mining",
+   "isin": "INE385C01021",
+   "name": "Sarda Energy and Minerals Ltd."
+  },
+  "SBICARD": {
+   "industry": "Financial Services",
+   "isin": "INE018E01016",
+   "name": "SBI Cards and Payment Services Ltd."
+  },
+  "SBILIFE": {
+   "industry": "Financial Services",
+   "isin": "INE123W01016",
+   "name": "SBI Life Insurance Company Ltd."
+  },
+  "SBIN": {
+   "industry": "Financial Services",
+   "isin": "INE062A01020",
+   "name": "State Bank of India"
+  },
+  "SCHAEFFLER": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE513A01022",
+   "name": "Schaeffler India Ltd."
+  },
+  "SCHNEIDER": {
+   "industry": "Capital Goods",
+   "isin": "INE839M01018",
+   "name": "Schneider Electric Infrastructure Ltd."
+  },
+  "SCI": {
+   "industry": "Services",
+   "isin": "INE109A01011",
+   "name": "Shipping Corporation of India Ltd."
+  },
+  "SHREECEM": {
+   "industry": "Construction Materials",
+   "isin": "INE070A01015",
+   "name": "Shree Cement Ltd."
+  },
+  "SHRIPISTON": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE526E01018",
+   "name": "SPR Auto Technologies Ltd."
+  },
+  "SHRIRAMFIN": {
+   "industry": "Financial Services",
+   "isin": "INE721A01047",
+   "name": "Shriram Finance Ltd."
+  },
+  "SHYAMMETL": {
+   "industry": "Capital Goods",
+   "isin": "INE810G01011",
+   "name": "Shyam Metalics and Energy Ltd."
+  },
+  "SIEMENS": {
+   "industry": "Capital Goods",
+   "isin": "INE003A01024",
+   "name": "Siemens Ltd."
+  },
+  "SIGNATURE": {
+   "industry": "Realty",
+   "isin": "INE903U01023",
+   "name": "Signatureglobal (India) Ltd."
+  },
+  "SJVN": {
+   "industry": "Power",
+   "isin": "INE002L01015",
+   "name": "SJVN Ltd."
+  },
+  "SOBHA": {
+   "industry": "Realty",
+   "isin": "INE671H01015",
+   "name": "Sobha Ltd."
+  },
+  "SOLARINDS": {
+   "industry": "Chemicals",
+   "isin": "INE343H01029",
+   "name": "Solar Industries India Ltd."
+  },
+  "SONACOMS": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE073K01018",
+   "name": "Sona BLW Precision Forgings Ltd."
+  },
+  "SRF": {
+   "industry": "Chemicals",
+   "isin": "INE647A01010",
+   "name": "SRF Ltd."
+  },
+  "STARHEALTH": {
+   "industry": "Financial Services",
+   "isin": "INE575P01011",
+   "name": "Star Health and Allied Insurance Company Ltd."
+  },
+  "STLTECH": {
+   "industry": "Telecommunication",
+   "isin": "INE089C01029",
+   "name": "Sterlite Technologies Ltd."
+  },
+  "SUMICHEM": {
+   "industry": "Chemicals",
+   "isin": "INE258G01013",
+   "name": "Sumitomo Chemical India Ltd."
+  },
+  "SUNDARMFIN": {
+   "industry": "Financial Services",
+   "isin": "INE660A01013",
+   "name": "Sundaram Finance Ltd."
+  },
+  "SUNPHARMA": {
+   "industry": "Healthcare",
+   "isin": "INE044A01036",
+   "name": "Sun Pharmaceutical Industries Ltd."
+  },
+  "SUNTV": {
+   "industry": "Media Entertainment & Publication",
+   "isin": "INE424H01027",
+   "name": "Sun TV Network Ltd."
+  },
+  "SUPREMEIND": {
+   "industry": "Capital Goods",
+   "isin": "INE195A01028",
+   "name": "Supreme Industries Ltd."
+  },
+  "SUZLON": {
+   "industry": "Capital Goods",
+   "isin": "INE040H01021",
+   "name": "Suzlon Energy Ltd."
+  },
+  "SWANCORP": {
+   "industry": "Chemicals",
+   "isin": "INE665A01038",
+   "name": "Swan Corp Ltd."
+  },
+  "SWIGGY": {
+   "industry": "Consumer Services",
+   "isin": "INE00H001014",
+   "name": "Swiggy Ltd."
+  },
+  "SYNGENE": {
+   "industry": "Healthcare",
+   "isin": "INE398R01022",
+   "name": "Syngene International Ltd."
+  },
+  "SYRMA": {
+   "industry": "Capital Goods",
+   "isin": "INE0DYJ01015",
+   "name": "Syrma SGS Technology Ltd."
+  },
+  "TARIL": {
+   "industry": "Capital Goods",
+   "isin": "INE763I01026",
+   "name": "Transformers And Rectifiers (India) Ltd."
+  },
+  "TATACAP": {
+   "industry": "Financial Services",
+   "isin": "INE976I01016",
+   "name": "Tata Capital Ltd."
+  },
+  "TATACHEM": {
+   "industry": "Chemicals",
+   "isin": "INE092A01019",
+   "name": "Tata Chemicals Ltd."
+  },
+  "TATACOMM": {
+   "industry": "Telecommunication",
+   "isin": "INE151A01013",
+   "name": "Tata Communications Ltd."
+  },
+  "TATACONSUM": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE192A01025",
+   "name": "Tata Consumer Products Ltd."
+  },
+  "TATAELXSI": {
+   "industry": "Information Technology",
+   "isin": "INE670A01012",
+   "name": "Tata Elxsi Ltd."
+  },
+  "TATAINVEST": {
+   "industry": "Financial Services",
+   "isin": "INE672A01026",
+   "name": "Tata Investment Corporation Ltd."
+  },
+  "TATAPOWER": {
+   "industry": "Power",
+   "isin": "INE245A01021",
+   "name": "Tata Power Co. Ltd."
+  },
+  "TATASTEEL": {
+   "industry": "Metals & Mining",
+   "isin": "INE081A01020",
+   "name": "Tata Steel Ltd."
+  },
+  "TATATECH": {
+   "industry": "Information Technology",
+   "isin": "INE142M01025",
+   "name": "Tata Technologies Ltd."
+  },
+  "TBOTEK": {
+   "industry": "Consumer Services",
+   "isin": "INE673O01025",
+   "name": "TBO Tek Ltd."
+  },
+  "TCS": {
+   "industry": "Information Technology",
+   "isin": "INE467B01029",
+   "name": "Tata Consultancy Services Ltd."
+  },
+  "TDPOWERSYS": {
+   "industry": "Capital Goods",
+   "isin": "INE419M01035",
+   "name": "TD Power Systems Ltd."
+  },
+  "TECHM": {
+   "industry": "Information Technology",
+   "isin": "INE669C01036",
+   "name": "Tech Mahindra Ltd."
+  },
+  "TECHNOE": {
+   "industry": "Construction",
+   "isin": "INE285K01026",
+   "name": "Techno Electric & Engineering Company Ltd."
+  },
+  "TEGA": {
+   "industry": "Capital Goods",
+   "isin": "INE011K01018",
+   "name": "Tega Industries Ltd."
+  },
+  "TEJASNET": {
+   "industry": "Telecommunication",
+   "isin": "INE010J01012",
+   "name": "Tejas Networks Ltd."
+  },
+  "TENNIND": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE19RI01016",
+   "name": "Tenneco Clean Air India Ltd."
+  },
+  "THANGAMAYL": {
+   "industry": "Consumer Durables",
+   "isin": "INE085J01014",
+   "name": "Thangamayil Jewellery Ltd."
+  },
+  "THERMAX": {
+   "industry": "Capital Goods",
+   "isin": "INE152A01029",
+   "name": "Thermax Ltd."
+  },
+  "TIINDIA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE974X01010",
+   "name": "Tube Investments of India Ltd."
+  },
+  "TIMKEN": {
+   "industry": "Capital Goods",
+   "isin": "INE325A01013",
+   "name": "Timken India Ltd."
+  },
+  "TITAGARH": {
+   "industry": "Capital Goods",
+   "isin": "INE615H01020",
+   "name": "Titagarh Rail Systems Ltd."
+  },
+  "TITAN": {
+   "industry": "Consumer Durables",
+   "isin": "INE280A01028",
+   "name": "Titan Company Ltd."
+  },
+  "TMCV": {
+   "industry": "Capital Goods",
+   "isin": "INE1TAE01010",
+   "name": "Tata Motors Ltd."
+  },
+  "TMPV": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE155A01022",
+   "name": "Tata Motors Passenger Vehicles Ltd."
+  },
+  "TORNTPHARM": {
+   "industry": "Healthcare",
+   "isin": "INE685A01028",
+   "name": "Torrent Pharmaceuticals Ltd."
+  },
+  "TORNTPOWER": {
+   "industry": "Power",
+   "isin": "INE813H01021",
+   "name": "Torrent Power Ltd."
+  },
+  "TRENT": {
+   "industry": "Consumer Services",
+   "isin": "INE849A01020",
+   "name": "Trent Ltd."
+  },
+  "TRIDENT": {
+   "industry": "Textiles",
+   "isin": "INE064C01022",
+   "name": "Trident Ltd."
+  },
+  "TRITURBINE": {
+   "industry": "Capital Goods",
+   "isin": "INE152M01016",
+   "name": "Triveni Turbine Ltd."
+  },
+  "TTML": {
+   "industry": "Telecommunication",
+   "isin": "INE517B01013",
+   "name": "Tata Teleservices (Maharashtra) Ltd."
+  },
+  "TVSMOTOR": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE494B01023",
+   "name": "TVS Motor Company Ltd."
+  },
+  "UBL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE686F01025",
+   "name": "United Breweries Ltd."
+  },
+  "UCOBANK": {
+   "industry": "Financial Services",
+   "isin": "INE691A01018",
+   "name": "UCO Bank"
+  },
+  "ULTRACEMCO": {
+   "industry": "Construction Materials",
+   "isin": "INE481G01011",
+   "name": "UltraTech Cement Ltd."
+  },
+  "UNIONBANK": {
+   "industry": "Financial Services",
+   "isin": "INE692A01016",
+   "name": "Union Bank of India"
+  },
+  "UNITDSPR": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE854D01024",
+   "name": "United Spirits Ltd."
+  },
+  "UNOMINDA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE405E01023",
+   "name": "UNO Minda Ltd."
+  },
+  "UPL": {
+   "industry": "Chemicals",
+   "isin": "INE628A01036",
+   "name": "UPL Ltd."
+  },
+  "URBANCO": {
+   "industry": "Consumer Services",
+   "isin": "INE0CAZ01013",
+   "name": "Urban Company Ltd."
+  },
+  "USHAMART": {
+   "industry": "Capital Goods",
+   "isin": "INE228A01035",
+   "name": "Usha Martin Ltd."
+  },
+  "UTIAMC": {
+   "industry": "Financial Services",
+   "isin": "INE094J01016",
+   "name": "UTI Asset Management Company Ltd."
+  },
+  "VAML": {
+   "industry": "Metals & Mining",
+   "isin": "INE1CDF01017",
+   "name": "Vedanta Aluminium Metal Ltd."
+  },
+  "VBL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE200M01039",
+   "name": "Varun Beverages Ltd."
+  },
+  "VEDL": {
+   "industry": "Metals & Mining",
+   "isin": "INE205A01025",
+   "name": "Vedanta Ltd."
+  },
+  "VEDPOWER": {
+   "industry": "Power",
+   "isin": "INE694L01019",
+   "name": "Vedanta Power Ltd."
+  },
+  "VIJAYA": {
+   "industry": "Healthcare",
+   "isin": "INE043W01024",
+   "name": "Vijaya Diagnostic Centre Ltd."
+  },
+  "VISL": {
+   "industry": "Metals & Mining",
+   "isin": "INE1CLE01013",
+   "name": "Vedanta Iron and Steel Ltd."
+  },
+  "VMM": {
+   "industry": "Consumer Services",
+   "isin": "INE01EA01019",
+   "name": "Vishal Mega Mart Ltd."
+  },
+  "VOGL": {
+   "industry": "Oil Gas & Consumable Fuels",
+   "isin": "INE704J01044",
+   "name": "Vedanta Oil and Gas Ltd."
+  },
+  "VOLTAS": {
+   "industry": "Consumer Durables",
+   "isin": "INE226A01021",
+   "name": "Voltas Ltd."
+  },
+  "VTL": {
+   "industry": "Textiles",
+   "isin": "INE825A01020",
+   "name": "Vardhman Textiles Ltd."
+  },
+  "WAAREEENER": {
+   "industry": "Capital Goods",
+   "isin": "INE377N01017",
+   "name": "Waaree Energies Ltd."
+  },
+  "WELCORP": {
+   "industry": "Capital Goods",
+   "isin": "INE191B01025",
+   "name": "Welspun Corp Ltd."
+  },
+  "WELSPUNLIV": {
+   "industry": "Textiles",
+   "isin": "INE192B01031",
+   "name": "Welspun Living Ltd."
+  },
+  "WHIRLPOOL": {
+   "industry": "Consumer Durables",
+   "isin": "INE716A01013",
+   "name": "Whirlpool of India Ltd."
+  },
+  "WIPRO": {
+   "industry": "Information Technology",
+   "isin": "INE075A01022",
+   "name": "Wipro Ltd."
+  },
+  "WOCKPHARMA": {
+   "industry": "Healthcare",
+   "isin": "INE049B01025",
+   "name": "Wockhardt Ltd."
+  },
+  "YESBANK": {
+   "industry": "Financial Services",
+   "isin": "INE528G01035",
+   "name": "Yes Bank Ltd."
+  },
+  "ZEEL": {
+   "industry": "Media Entertainment & Publication",
+   "isin": "INE256A01028",
+   "name": "Zee Entertainment Enterprises Ltd."
+  },
+  "ZENSARTECH": {
+   "industry": "Information Technology",
+   "isin": "INE520A01027",
+   "name": "Zensar Technolgies Ltd."
+  },
+  "ZENTEC": {
+   "industry": "Capital Goods",
+   "isin": "INE251B01027",
+   "name": "Zen Technologies Ltd."
+  },
+  "ZFCVINDIA": {
+   "industry": "Automobile and Auto Components",
+   "isin": "INE342J01019",
+   "name": "ZF Commercial Vehicle Control Systems India Ltd."
+  },
+  "ZYDUSLIFE": {
+   "industry": "Healthcare",
+   "isin": "INE010B01027",
+   "name": "Zydus Lifesciences Ltd."
+  },
+  "ZYDUSWELL": {
+   "industry": "Fast Moving Consumer Goods",
+   "isin": "INE768C01028",
+   "name": "Zydus Wellness Ltd."
+  }
+ }
+}
