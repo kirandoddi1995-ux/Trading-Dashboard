@@ -360,7 +360,10 @@ def test_workflow_is_weekday_read_only_with_preflight_before_any_write():
     """Weekdays after NSE posts the file; contents read only; a dry run reads no secret; the real load comes after the storage admission; inputs never go straight into a shell line."""
     import pathlib
     text = (pathlib.Path(__file__).resolve().parents[1] / ".github" / "workflows" / "exchange-daily.yml").read_text(encoding="utf-8")
-    assert "cron: '30 13 * * 1-5'" in text and "permissions:\n  contents: read" in text
+    crons = [ln.split("cron:")[1].strip().strip("'") for ln in text.splitlines() if ln.strip().startswith("- cron:")]
+    assert crons == ["43 13 * * 1-5", "47 15 * * 1-5"] and "permissions:\n  contents: read" in text
+    assert all(c.split()[0] not in ("0", "30") for c in crons)      # busy minutes are the ones GitHub delays or drops
+    assert "permissions:\n  contents: read" in text
     assert "default: true" in text and "type: boolean" in text
     dry = text.split("- name: Dry run")[1].split("- name: Load")[0]
     assert "DATABASE_URL" not in dry and "--dry-run" in dry
