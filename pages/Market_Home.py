@@ -50,10 +50,10 @@ def _repository(url: str) -> ProductionRepository:
     return ProductionRepository(url, schema_mode="validate", enforce_restricted_role=True)
 
 
-@st.cache_data(ttl=300, max_entries=8, show_spinner=False)
-def _strip(_token_value: str, bucket: int) -> dict:
-    """The index strip, one read per `bucket` for every viewer (the token is left out of the cache key)."""
-    return mh.fetch_index_strip(_token_value)
+@st.cache_resource(show_spinner=False)
+def _strip_cache() -> mh.StripCache:
+    """The one index-read holder of this server process (it keeps no token)."""
+    return mh.StripCache()
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -93,8 +93,7 @@ def _live_strip() -> None:
         st.warning("No Upstox token on this server: live prices are unavailable.")
         return
     now = dt.datetime.now(IST)
-    # a read every 4 seconds in the NSE session, every 5 minutes outside it: an open page never polls Upstox all night
-    data = _strip(token, int(now.timestamp() // (4 if fv.in_nse_session(now) else 300)))
+    data = _strip_cache().get(token, in_session=fv.in_nse_session(now))   # at most one Upstox read per 4 s in the NSE session, per 5 min outside it
     if "error" in data:
         msg = {"AUTH_REQUIRED": "Upstox rejected the token: renew it. Prices below are not live."}.get(data["error"], f"Prices could not be read ({data['error']}).")
         st.error(msg)
@@ -126,16 +125,17 @@ with today_tab:
             st.error(f"Stored candidates could not be read ({type(exc).__name__}). See the server log.")
             rows, dropped, scan_date = [], 0, None
         if not rows:
-            st.info("No Stage-2 candidates are stored for the latest scan." if scan_date is None else f"No usable candidates for {scan_date}.")
+            st.info("No Stage-2 candidates are stored for the latest scan." if scan_date is None else f"No passing candidates for {scan_date}."
+                    + (f" {dropped} stored rows had unusable levels and were dropped." if dropped else ""))
         else:
             if dt.date.fromisoformat(scan_date) < dt.datetime.now(IST).date() - dt.timedelta(days=4):
                 st.warning(f"The latest stored scan is from {scan_date}: the scanner has not run since, so these are old.")
             st.caption(f"Scan date {scan_date}: {len(rows)} candidates" + (f"; {dropped} dropped for unusable levels" if dropped else "") + ".")
-            st.dataframe(pd.DataFrame(mh.top_n(rows, 5, by="score")), hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame(mh.rounded(mh.top_n(rows, 5, by="score"))), hide_index=True, use_container_width=True)
             st.caption("'wide stop' means the stop is more than 10% below entry: the position size would have to be small. "
                        "Entry, stop and target are the engine's stored levels.")
             with st.expander("All candidates"):
-                st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+                st.dataframe(pd.DataFrame(mh.rounded(rows)), hide_index=True, use_container_width=True)
 
 with swing_tab:
     st.caption("VCP tightening setups (the market-lab swing setup). " + UNVALIDATED + " Shown nearest its trigger first, not by score.")

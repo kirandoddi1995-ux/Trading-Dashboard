@@ -24,16 +24,24 @@ INDEX_KEYS = {"NIFTY 50": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Ba
 STALE_AFTER_SECONDS = 30.0
 MAX_RISK_PCT = 10.0          # a stop further than this from entry is flagged "wide stop"
 STAGE2_VERSION = "equity-stage2-scheduled-shadow-v1"
-CANDIDATE_SQL = """SELECT trading_symbol, score, entry, stop, target, as_of_date FROM quant_app.scanner_observations
-WHERE strategy_version = %s AND stage2_pass AND as_of_date = (SELECT max(as_of_date) FROM quant_app.scanner_observations WHERE strategy_version = %s)
+LATEST_RUN_SQL = """SELECT as_of_date, feature_json->>'scan_run_id' FROM quant_app.scanner_observations
+WHERE strategy_version = %s ORDER BY observed_at DESC LIMIT 1"""
+CANDIDATE_SQL = """SELECT trading_symbol, score, entry, stop, target FROM quant_app.scanner_observations
+WHERE strategy_version = %s AND as_of_date = %s AND feature_json->>'scan_run_id' IS NOT DISTINCT FROM %s::text AND stage2_pass
 ORDER BY score DESC NULLS LAST, trading_symbol"""
+STRIP_GAP_IN_SESSION = 4.0       # seconds between Upstox reads while the NSE session is open
+STRIP_GAP_OFF_SESSION = 300.0    # and outside it
+# shortcut: the session test knows weekdays and hours but not NSE holidays, so an open page on a weekday holiday still reads every 4 s (4 index keys, one request); upgrade when a verified holiday list is stored.
 
 
 def _finite(value: Any) -> float | None:
     """`value` as a float when it is a real finite number (bool, NaN, inf, strings are not), else None."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if math.isfinite(value) else None
+    try:
+        return float(value) if math.isfinite(value) else None
+    except OverflowError:   # a JSON integer too large for a float
+        return None
 
 
 def parse_ltp(payload: Any, keys: Mapping[str, str] = INDEX_KEYS) -> dict[str, dict[str, Any]]:
@@ -99,23 +107,54 @@ def clean_candidates(rows: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, 
             dropped += 1
             continue
         risk_pct = (entry - stop) / entry * 100
-        score = _finite(row.get("score"))
-        kept.append({"symbol": symbol, "score": None if score is None else round(score, 1), "entry": entry, "stop": stop, "target": target,
+        kept.append({"symbol": symbol, "score": _finite(row.get("score")), "entry": entry, "stop": stop, "target": target,
                      "risk_pct": round(risk_pct, 1), "reward_risk": round((target - entry) / (entry - stop), 2),
                      "note": "wide stop" if risk_pct > MAX_RISK_PCT else ""})
     return kept, dropped
 
 
 def read_candidates(repo: Any) -> tuple[list[dict[str, Any]], int, str | None]:
-    """(rows, dropped, scan date) of the latest stored Stage-2 shadow run, in a READ ONLY transaction. Errors are raised, never hidden."""
+    """(rows, dropped, scan date) of the latest stored Stage-2 shadow RUN (its newest observation names the run), in a READ ONLY transaction. The date is returned even when no row passed.
+    Errors are raised, never hidden."""
     repo.ensure_schema()
     with repo.connect() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
-        cur = conn.execute(CANDIDATE_SQL, (STAGE2_VERSION, STAGE2_VERSION))
+        latest = conn.execute(LATEST_RUN_SQL, (STAGE2_VERSION,)).fetchall()
+        if not latest:
+            return [], 0, None
+        as_of, run_id = latest[0][0], latest[0][1]
+        cur = conn.execute(CANDIDATE_SQL, (STAGE2_VERSION, as_of, run_id))
         names = [d[0] for d in cur.description]
         raw = [dict(zip(names, r)) for r in cur.fetchall()]
     kept, dropped = clean_candidates(raw)
-    return kept, dropped, str(raw[0]["as_of_date"]) if raw else None
+    return kept, dropped, str(as_of)
+
+
+def rounded(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Display copies with the score rounded to one decimal; done AFTER the top rows are chosen, so rounding never changes which rows are chosen."""
+    return [{**r, "score": None if r.get("score") is None else round(r["score"], 1)} for r in rows]
+
+
+class StripCache:
+    """One process-wide index read with a minimum gap between Upstox requests, whatever the number of viewers or reruns.
+    A failed read is kept for the gap too, so an outage is not hammered. A new token (after a renewal) reads at once. The token is kept only as a one-way tag."""
+
+    def __init__(self, clock: Any = time.monotonic) -> None:
+        """Start empty; `clock` is a monotonic seconds source (replaced in tests)."""
+        import threading
+        self._clock, self._lock, self._at, self._tag, self._value = clock, threading.Lock(), None, None, None
+
+    def get(self, token: str, *, in_session: bool) -> dict[str, Any]:
+        """The kept read while it is younger than the gap, else one fresh `fetch_index_strip(token)` (single flight: other callers wait for it)."""
+        import hashlib
+        tag = hashlib.sha256(str(token).encode("utf-8")).hexdigest()[:12]
+        gap = STRIP_GAP_IN_SESSION if in_session else STRIP_GAP_OFF_SESSION
+        with self._lock:
+            now = self._clock()
+            if self._at is not None and tag == self._tag and now - self._at < gap:
+                return self._value
+            self._value, self._tag, self._at = fetch_index_strip(token), tag, self._clock()
+            return self._value
 
 
 def top_n(rows: Sequence[Mapping[str, Any]], n: int = 5, *, by: str = "score") -> list[dict[str, Any]]:

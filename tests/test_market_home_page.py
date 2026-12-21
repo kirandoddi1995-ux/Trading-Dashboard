@@ -22,8 +22,9 @@ class FilingsCur:
 
 
 class FakeRepo:
-    """Fakerepo."""
+    """A repository stand-in that serves invented rows or raises."""
     filings: list = []
+    latest: list = []
     rows: list = []
     fail: Exception | None = None
     made_with: list = []
@@ -43,12 +44,15 @@ class FakeRepo:
             raise FakeRepo.fail
 
         class Cur:
-            """Cur."""
-            description = [("trading_symbol",), ("score",), ("entry",), ("stop",), ("target",), ("as_of_date",)]
+            """A cursor with the given column names and rows."""
+
+            def __init__(self, names, rows):
+                """Keep the names and rows."""
+                self.description, self._rows = [(n,) for n in names], rows
 
             def fetchall(self):
-                """Fetchall."""
-                return FakeRepo.rows
+                """The rows."""
+                return self._rows
 
         class Conn:
             """Conn."""
@@ -56,7 +60,11 @@ class FakeRepo:
                 """Execute."""
                 if "fundamental_filings" in sql:
                     return FilingsCur()
-                return Cur()
+                if sql == mh.LATEST_RUN_SQL:
+                    return Cur(("as_of_date", "run"), [(FakeRepo.rows[0][5], "run-1")] if FakeRepo.rows else FakeRepo.latest)
+                if sql == mh.CANDIDATE_SQL:
+                    return Cur(("trading_symbol", "score", "entry", "stop", "target"), [r[:5] for r in FakeRepo.rows])
+                return Cur((), [])
 
         @contextmanager
         def cm():
@@ -210,17 +218,15 @@ def test_swing_tab_without_token_or_during_scan_window(monkeypatch):
     assert any("live scan is running" in i.value for i in out.info) and not out.button
 
 
-def test_strip_polls_every_four_seconds_in_session_and_every_five_minutes_outside(monkeypatch):
-    """The cache bucket is 4 seconds wide inside the NSE session and 300 seconds wide outside it."""
+def test_strip_reads_with_the_session_flag(monkeypatch):
+    """The page tells the shared holder whether the NSE session is open, so it reads every 4 s in session and every 5 minutes outside."""
     import fundamentals_view
     seen = []
+    monkeypatch.setattr(mh.StripCache, "get", lambda self, token, *, in_session: seen.append(in_session) or {"read_at": 1.0, "error": "NO_TOKEN"})
     for in_session in (True, False):
         monkeypatch.setattr(fundamentals_view, "in_nse_session", lambda now, v=in_session: v)
-        run_page(monkeypatch, token="T", url="", strip=lambda t: seen.append(1) or {"read_at": 1.0, "error": "NO_TOKEN"})
-    import streamlit as st
-    assert len(seen) == 2 and st is not None
-    text = PAGE.read_text(encoding="utf-8")
-    assert "// (4 if fv.in_nse_session(now) else 300)" in text
+        run_page(monkeypatch, token="T", url="")
+    assert seen == [True, False]
 
 
 def test_old_scan_date_is_warned(monkeypatch):
@@ -230,3 +236,11 @@ def test_old_scan_date_is_warned(monkeypatch):
     import datetime as dt
     fresh = [("A", 60.0, 100.0, 95.0, 110.0, dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date().isoformat())]
     assert not any("scanner has not run since" in w.value for w in run_page(monkeypatch, rows=fresh).warning)
+
+
+def test_empty_state_names_the_dropped_rows(monkeypatch):
+    """When every stored row has unusable levels, the empty note says how many were dropped and keeps the scan date."""
+    rows = [("A", 60.0, 100.0, 120.0, 130.0, "2026-12-21"), ("B", 60.0, float("nan"), 95.0, 110.0, "2026-12-21")]
+    out = run_page(monkeypatch, rows=rows)
+    assert not out.exception
+    assert any("No passing candidates for 2026-12-21" in i.value and "2 stored rows had unusable levels" in i.value for i in out.info)

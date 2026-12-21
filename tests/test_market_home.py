@@ -124,7 +124,8 @@ def test_parse_ltp_rejects_bool_price_and_nonpositive_previous_close():
 def test_candidate_sql_takes_only_passing_rows_of_the_latest_date():
     """The SQL keeps stage2_pass rows (not their negation) of the newest as_of_date only."""
     sql = " ".join(mh.CANDIDATE_SQL.split())
-    assert "AND stage2_pass AND as_of_date = (SELECT max(as_of_date)" in sql and "NOT stage2_pass" not in sql and "ORDER BY score DESC" in sql
+    assert "scan_run_id' IS NOT DISTINCT FROM %s::text AND stage2_pass" in sql and "NOT stage2_pass" not in sql and "ORDER BY score DESC" in sql
+    assert "as_of_date = %s" in sql and "ORDER BY observed_at DESC LIMIT 1" in " ".join(mh.LATEST_RUN_SQL.split())
 
 
 def test_clean_candidates_nonfinite_score_becomes_none():
@@ -148,71 +149,77 @@ def test_top_n_orders_and_limits():
 
 
 class _Cur:
-    """Cur."""
-    description = [("trading_symbol",), ("score",), ("entry",), ("stop",), ("target",), ("as_of_date",)]
+    """A cursor serving fixed rows under fixed column names."""
 
-    def __init__(self, rows):
-        """Init."""
+    def __init__(self, names, rows):
+        """Keep the column names and rows."""
+        self.description = [(n,) for n in names]
         self.rows = rows
 
     def fetchall(self):
-        """Fetchall."""
+        """The rows."""
         return self.rows
 
 
 class _Conn:
-    """Conn."""
-    def __init__(self, rows):
-        """Init."""
-        self.rows, self.sql = rows, []
+    """A connection that answers the latest-run query and the candidate query, recording every statement."""
+
+    def __init__(self, latest, rows):
+        """Keep the latest-run row(s) and the candidate rows."""
+        self.latest, self.rows, self.sql = latest, rows, []
 
     def __enter__(self):
-        """Enter."""
+        """Context entry."""
         return self
 
     def __exit__(self, *a):
-        """Exit."""
+        """Context exit."""
         return False
 
     def execute(self, sql, params=None):
-        """Execute."""
+        """Record the statement; serve the right rows for it."""
         self.sql.append((sql, params))
-        return _Cur(self.rows)
+        if sql == mh.LATEST_RUN_SQL:
+            return _Cur(("as_of_date", "run"), self.latest)
+        return _Cur(("trading_symbol", "score", "entry", "stop", "target"), self.rows)
 
 
 class _Repo:
-    """Repo."""
-    def __init__(self, rows):
-        """Init."""
-        self.conn, self.checked = _Conn(rows), False
+    """A repository stand-in."""
+
+    def __init__(self, rows, latest=(("2026-12-21", "run-1"),)):
+        """Keep the rows and the latest-run answer."""
+        self.conn, self.checked = _Conn(list(latest), rows), False
 
     def ensure_schema(self):
-        """Ensure schema."""
+        """Record the schema check."""
         self.checked = True
 
     def connect(self):
-        """Connect."""
+        """The connection."""
         return self.conn
 
 
-def test_read_candidates_read_only_and_latest_date():
-    """Test read candidates read only and latest date."""
-    repo = _Repo([("A", 60.0, 100.0, 95.0, 110.0, "2026-12-21"), ("B", 50.0, 100.0, 120.0, 130.0, "2026-12-21")])
+def test_read_candidates_read_only_latest_run_and_date():
+    """Read-only transaction first; the run named by the newest observation, not the whole date, selects the rows; bad levels are dropped and counted."""
+    repo = _Repo([("A", 60.0, 100.0, 95.0, 110.0), ("B", 50.0, 100.0, 120.0, 130.0)])
     rows, dropped, date = mh.read_candidates(repo)
     assert repo.checked and repo.conn.sql[0][0] == "SET TRANSACTION READ ONLY"
-    assert repo.conn.sql[1][1] == (mh.STAGE2_VERSION, mh.STAGE2_VERSION)
+    assert repo.conn.sql[1] == (mh.LATEST_RUN_SQL, (mh.STAGE2_VERSION,))
+    assert repo.conn.sql[2] == (mh.CANDIDATE_SQL, (mh.STAGE2_VERSION, "2026-12-21", "run-1"))
     assert [r["symbol"] for r in rows] == ["A"] and dropped == 1 and date == "2026-12-21"
 
 
-def test_read_candidates_empty():
-    """Test read candidates empty."""
-    assert mh.read_candidates(_Repo([])) == ([], 0, None)
+def test_read_candidates_keeps_the_date_when_nothing_passed():
+    """A latest run with no passing rows still returns its date; no stored run at all returns None."""
+    assert mh.read_candidates(_Repo([])) == ([], 0, "2026-12-21")
+    assert mh.read_candidates(_Repo([], latest=())) == ([], 0, None)
 
 
 def test_candidate_sql_selects_no_outcome_columns():
     """Test candidate sql selects no outcome columns."""
     for banned in ("outcome", "gross_return", "net_return", "excess_return", "prediction_targets"):
-        assert banned not in mh.CANDIDATE_SQL
+        assert banned not in mh.CANDIDATE_SQL and banned not in mh.LATEST_RUN_SQL
 
 
 def test_quality_filter_requires_every_rule_and_rejects_gaps():
@@ -229,3 +236,73 @@ def test_quality_filter_missing_column_and_empty():
     """Test quality filter missing column and empty."""
     assert len(mh.quality_filter(pd.DataFrame({"roce": [20.0]}))) == 0
     assert len(mh.quality_filter(pd.DataFrame())) == 0 and len(mh.quality_filter(None)) == 0
+
+
+def test_huge_integer_price_is_unavailable_not_a_crash():
+    """A JSON integer too large for a float must not raise: that index shows no price and the others still parse."""
+    out = mh.parse_ltp({"data": {"NSE_INDEX:Nifty 50": {"last_price": 10 ** 400, "cp": 1.0}, "NSE_INDEX:Nifty Bank": {"last_price": 5.0}}})
+    assert out["NIFTY 50"] == {"unavailable": "no usable price"} and out["BANKNIFTY"]["last"] == 5.0
+    assert mh.clean_candidates([_row(entry=10 ** 400)]) == ([], 1)
+
+
+def test_scores_are_rounded_only_after_selection():
+    """Two scores that round to the same value keep their true order for selection; rounding is for display only."""
+    kept, _ = mh.clean_candidates([_row("A", score=70.03), _row("Z", score=70.04)])
+    assert [r["symbol"] for r in mh.top_n(kept, 1)] == ["Z"]
+    shown = mh.rounded(mh.top_n(kept, 2))
+    assert [r["score"] for r in shown] == [70.0, 70.0] and kept[0]["score"] == 70.03
+    assert mh.rounded([{"symbol": "N", "score": None}])[0]["score"] is None
+
+
+class _Clock:
+    """A settable monotonic clock."""
+
+    def __init__(self):
+        """Start at 100 seconds."""
+        self.t = 100.0
+
+    def __call__(self):
+        """The time."""
+        return self.t
+
+
+def test_strip_cache_enforces_a_minimum_gap_and_renews_on_a_new_token(monkeypatch):
+    """Reads inside the gap return the kept value (errors too); the gap is 4 s in session and 300 s outside; a new token reads at once."""
+    calls = []
+    monkeypatch.setattr(mh, "fetch_index_strip", lambda token: calls.append(token) or {"read_at": float(len(calls)), "error": "X"})
+    clock = _Clock()
+    cache = mh.StripCache(clock)
+    assert cache.get("T", in_session=True)["read_at"] == 1.0
+    clock.t = 103.99
+    assert cache.get("T", in_session=True)["read_at"] == 1.0 and len(calls) == 1          # 3.99 s: kept, even though it is an error
+    clock.t = 104.0
+    assert cache.get("T", in_session=True)["read_at"] == 2.0 and len(calls) == 2           # 4.0 s: a fresh read
+    clock.t = 150.0
+    assert cache.get("T", in_session=False)["read_at"] == 2.0 and len(calls) == 2          # outside the session the gap is 300 s
+    clock.t = 404.0
+    assert cache.get("T", in_session=False)["read_at"] == 3.0
+    assert cache.get("T2", in_session=False)["read_at"] == 4.0 and calls[-1] == "T2"       # renewed token: no wait
+    assert "T2" not in repr(vars(cache))                                                    # the token itself is never kept
+
+
+def test_rounding_keeps_one_decimal():
+    """A score of 70.06 displays as 70.1, not 70."""
+    assert mh.rounded([{"symbol": "A", "score": 70.06}])[0]["score"] == 70.1
+
+
+def test_strip_gap_counts_from_the_end_of_the_read(monkeypatch):
+    """A slow read (3 s) does not use up the gap: the next caller 2 s after it ends still gets the kept value."""
+    clock = _Clock()
+    calls = []
+
+    def slow(token):
+        """A read that takes 3 seconds."""
+        clock.t += 3.0
+        calls.append(1)
+        return {"read_at": 1.0, "quotes": {}}
+    monkeypatch.setattr(mh, "fetch_index_strip", slow)
+    cache = mh.StripCache(clock)
+    cache.get("T", in_session=True)
+    clock.t += 2.0
+    cache.get("T", in_session=True)
+    assert len(calls) == 1
