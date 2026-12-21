@@ -86,6 +86,7 @@ def test_is_stale():
     """Test is stale."""
     assert not mh.is_stale(100.0, now=130.0) and mh.is_stale(100.0, now=130.1)
     assert mh.is_stale(None) and mh.is_stale("x")
+    assert mh.is_stale(float("nan"), now=1.0) and mh.is_stale(float("inf"), now=1.0) and mh.is_stale(True, now=1.0)
 
 
 def _row(sym="A", score=50.0, entry=100.0, stop=95.0, target=110.0):
@@ -138,6 +139,8 @@ def test_top_n_orders_and_limits():
             {"symbol": "C", "score": None, "reward_risk": 9.0}, {"symbol": "D", "score": 70, "reward_risk": 2.0}]
     assert [r["symbol"] for r in mh.top_n(rows, 3)] == ["D", "A", "B"]       # ties by symbol, None last
     assert [r["symbol"] for r in mh.top_n(rows, 2, by="reward_risk")] == ["C", "B"]
+    nan_first = [{"symbol": "N", "score": float("nan")}, {"symbol": "I", "score": float("inf")}, {"symbol": "R", "score": 1.0}]
+    assert [r["symbol"] for r in mh.top_n(nan_first, 3)] == ["R", "I", "N"]   # non-finite scores go last, in symbol order
     assert mh.top_n(rows, 0) == [] and mh.top_n(rows, -3) == [] and len(mh.top_n(rows, 99)) == 4
     with pytest.raises(ValueError):
         mh.top_n(rows, 1, by="x")

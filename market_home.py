@@ -85,7 +85,7 @@ def fetch_index_strip(token: str, *, session: Any = None, now: float | None = No
 def is_stale(read_at: float, now: float | None = None) -> bool:
     """True when the strip was read more than STALE_AFTER_SECONDS ago (or the time is unusable)."""
     now = time.time() if now is None else now
-    return not isinstance(read_at, (int, float)) or now - read_at > STALE_AFTER_SECONDS
+    return _finite(read_at) is None or now - read_at > STALE_AFTER_SECONDS
 
 
 def clean_candidates(rows: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
@@ -122,7 +122,11 @@ def top_n(rows: Sequence[Mapping[str, Any]], n: int = 5, *, by: str = "score") -
     """The first `n` rows ordered by `by`: "score" (setup strength, high first) or "reward_risk" (high first); rows lacking the key go last."""
     if by not in ("score", "reward_risk"):
         raise ValueError("by must be 'score' or 'reward_risk'")
-    return sorted((dict(r) for r in rows), key=lambda r: (r.get(by) is None, -(r.get(by) or 0.0), r.get("symbol", "")))[:max(int(n), 0)]
+    def key(r: Mapping[str, Any]) -> tuple:
+        """Missing and non-finite values (NaN, inf) go last, so a NaN can never sit ahead of a real score."""
+        v = _finite(r.get(by))
+        return (v is None, -(v or 0.0), r.get("symbol", ""))
+    return sorted((dict(r) for r in rows), key=key)[:max(int(n), 0)]
 
 
 QUALITY_RULES = (("roce", ">=", 15.0), ("debt_to_equity", "<=", 0.5), ("revenue_growth", ">", 0.0), ("profit_growth", ">", 0.0), ("cash_conversion_cfo_to_profit", ">=", 1.0))
