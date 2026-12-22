@@ -19,6 +19,7 @@ import pandas as pd  # noqa: E402
 
 import corporate_actions_view as cav  # noqa: E402
 import nse_industry  # noqa: E402
+import opening_range as orb  # noqa: E402
 import research_labels as rl  # noqa: E402
 import scan_guard as guard  # noqa: E402
 import swing_setups as setups  # noqa: E402
@@ -78,6 +79,12 @@ def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
     import momentum_paper as paper
     today = dt.date.fromisoformat(today_iso)
     return tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS, attempts=1), key))
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
+    """One stock's minute bars of one day, kept a minute; read only outside the live scans."""
+    return guard.guarded(lambda k: orb.fetch_minutes(None, _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key)
 
 
 st.title("Technical analysis (research)")
@@ -144,7 +151,7 @@ left.metric("Last close", f"{bars['Close'].iloc[-1]:,.2f}", f"{change:+.2f}%")
 mid.metric("Bar date", str(last_day))
 right.metric("Daily bars read", f"{len(bars):,}")
 
-chart, read, level, frames, extras, regime_tab, actions_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Calm or stress", "Corporate actions"])
+chart, read, level, frames, extras, opening_tab, regime_tab, actions_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Opening range", "Calm or stress", "Corporate actions"])
 with chart:
     top = min(len(wide), 750)
     shown = st.slider("Bars shown", 60, top, min(250, top)) if top > 60 else top     # a slider needs min < max
@@ -183,6 +190,43 @@ with extras:
         st.write(f"Too little history for a setup read: {len(bars)} daily bars, at least {tv.SETUP_MIN_BARS} are needed.")
     else:
         st.write("No setup forming or fired at the last close.")
+with opening_tab:
+    st.write("One day replayed: in when a minute closes outside the opening range, stop at its other side, out at 15:10.")
+    if choice == INDEX_LABEL:
+        st.info("Stocks only: NIFTY's minute history is kept unread for a later study.")
+    else:
+        o1, o2 = st.columns(2)
+        orb_day = o1.date_input("Day", value=bars.index[-1].date(), min_value=orb.FIRST_DAY, max_value=now.date(), key="orb_day")
+        orb_minutes = o2.selectbox("Opening range (minutes)", orb.RANGES, index=1, key="orb_minutes")
+        asked = (key, orb_day, orb_minutes)
+        if st.button("Replay the day", key="orb_run"):
+            st.session_state.pop("orb_kept", None)
+            try:
+                st.session_state["orb_kept"] = (asked, orb.replay(_minutes(key, orb_day.isoformat(), token), orb_minutes, over=orb_day < now.date() or now.time() >= orb.CLOSE))
+            except ValueError as exc:
+                st.info(f"Not shown: {exc}.")
+            except PermissionError:
+                st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
+            except guard.ScanWindowOpen:
+                st.info("The live scan is about to start or running: try again after it ends.")
+            except Exception as exc:
+                LOGGER.exception("minute bars failed")
+                st.error(f"Minute prices could not be read ({type(exc).__name__}).")
+        kept = st.session_state.get("orb_kept")
+        if kept and kept[0] == asked:          # stays while other tabs are used; gone when the stock, day or range changes
+            result = kept[1]
+            st.write(f"Opening range {result['low']:,.2f} to {result['high']:,.2f}.")
+            if "exit" not in result:
+                st.info({"WAITING": "No minute has closed outside it so far today.", "NO_BREAKOUT": "No minute closed outside it by 14:30: no trade.", "NO_ENTRY": "It broke out, but the next minute opened back beyond the stop: no trade."}.get(result["status"], "It has just broken out: the entry minute is not finished yet."))
+            else:
+                w1, w2, w3, w4 = st.columns(4)
+                w1.metric("Side", result["side"], f"broke out {result['trigger_at']:%H:%M}", delta_color="off")
+                w2.metric("In", f"{result['entry']:,.2f}", f"{result['entry_at']:%H:%M}, stop {result['stop']:,.2f}", delta_color="off")
+                w3.metric("Last price" if result["status"] == "OPEN" else "Out", f"{result['exit']:,.2f}", f"{result['exit_at']:%H:%M}, {result['reason']}", delta_color="off")
+                w4.metric("Result before costs", f"{result['result_pct']:+.2f}%", f"{result['result_R']:+.2f} R", delta_color="off")
+                if result["missing"]:
+                    st.warning(f"{result['missing']} minute(s) are missing while the trade was on: the real path may differ.")
+        st.caption("One day says nothing about the rule. Costs and slippage are left out, and on many days they are larger than the move.")
 with regime_tab:
     mood = _regime(bars["Close"])
     if mood["status"] != "OK":

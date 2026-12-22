@@ -1,5 +1,6 @@
 """Risk management page: position size from a stop, open-risk heat, portfolio volatility / VaR / drawdown with market stress and alternative weights, an exit-rule replay, an option strategy calculator and a backtest luck check.
-Calculators only: nothing here places an order, reads an account or scores a stock. Every number comes from what is typed or from daily closes read from Upstox on request.
+Calculators only: nothing here places an order, reads an account or scores a stock. Every number comes from what is typed, from daily closes read from Upstox on request, or, for the margin estimate,
+from the exchange's stored daily parameters, read through the app's restricted role in a READ ONLY transaction.
 
 Security: Streamlit runs each page as its own script, so this page signs the user in itself, with the app's own gate, before reading anything (a page without it would be open to anyone with the link)."""
 import streamlit as st
@@ -11,6 +12,7 @@ from deployment_security import require_streamlit_auth  # noqa: E402
 require_streamlit_auth(st)
 
 import datetime as dt  # noqa: E402
+import hashlib  # noqa: E402
 import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
@@ -20,7 +22,9 @@ import option_strategy as strategy  # noqa: E402
 import risk_lab as lab  # noqa: E402
 import risk_view as rv  # noqa: E402
 import scan_guard as guard  # noqa: E402
+import span_margin as margin  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
+from production_repository import ProductionRepository  # noqa: E402
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 HISTORY_DAYS = 900                      # about 3.5 years of sessions for the volatility, VaR and drawdown
@@ -29,9 +33,9 @@ STALE_DAYS = 10
 MAX_BYTES = 5_000_000
 
 
-def _token() -> str:
-    """The app's server-side Upstox token (same order as app.py); never shown or put in a widget."""
-    for name in ("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
+def _secret(*names: str) -> str:
+    """The first configured server-side value (same order as app.py); never shown or put in a widget."""
+    for name in names:
         value = os.environ.get(name)
         if not value:
             try:
@@ -48,6 +52,51 @@ def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
     """One instrument's daily bars (High / Low / Close), kept for 15 minutes (the token is left out of the cache key)."""
     import momentum_paper as paper
     return guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1), key)
+
+
+@st.cache_resource(show_spinner=False)
+def _repository(url: str) -> ProductionRepository:
+    return ProductionRepository(url, schema_mode="validate", enforce_restricted_role=True)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _parameters(_url: str, identity: str, today_iso: str) -> dict:
+    """The exchange's stored margin parameters, kept 15 minutes."""
+    return margin.read(_repository(_url), dt.date.fromisoformat(today_iso))
+
+
+def _margin(legs: list, spot: float, days: float, volatility: float) -> None:
+    """The margin estimate under the position, or why there is none."""
+    url = _secret("DATABASE_URL")
+    if not url.startswith(("postgresql://", "postgres://")):
+        st.info("No margin estimate: the research database is not configured on the server.")
+        return
+    try:
+        stored = _parameters(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], today)
+    except Exception as exc:
+        st.warning(f"No margin estimate: the exchange's parameters could not be read ({type(exc).__name__}).")
+        return
+    if not stored:
+        st.info("No margin estimate: the exchange's parameters of the last week are not stored yet (they load each weekday evening).")
+        return
+    symbols = sorted(stored["scan"], key=lambda s: (s not in margin.INDICES, s))
+    symbol = st.selectbox("Underlying", symbols, key="opt_margin_symbol")
+    scan = stored["scan"][symbol]
+    expires_today = symbol in margin.INDICES and st.checkbox("It expires today", key="opt_margin_expiry", help="The exchange adds 2% on sold index options on their expiry day.")
+    if abs(spot / scan[2] - 1.0) > 0.2:
+        st.warning(f"{symbol} closed at {scan[2]:,.2f} on {stored['scan_day']}, far from the price of {spot:,.2f} typed above: check both.")
+    try:
+        need = margin.estimate(legs, symbol=symbol, spot=spot, days=days, volatility_pct=volatility, scan=scan, elm=stored["elm"].get(symbol), expires_today=expires_today)
+    except ValueError as exc:
+        st.info(f"No margin estimate: {exc}.")
+        return
+    m1, m2, m3 = st.columns(3)
+    m1.metric("SPAN margin", f"{need['span']:,.0f}")
+    m2.metric("Extreme loss margin", f"{need['extreme']:,.0f}")
+    m3.metric("Margin to keep (estimate)", f"{need['total']:,.0f}")
+    days_read = f"{stored['scan_day']}" + ("" if stored["elm_day"] == stored["scan_day"] else f" (extreme loss rates of {stored['elm_day']})")
+    st.caption(f"From the exchange's files of {days_read}: {symbol}'s own range is a {scan[0]:.1f}% move each way. The premium of bought options is paid on top. For sold options the figure includes the cost of buying them back; the premium you receive is credited to you. An estimate only: your broker's figure decides. "
+               "It uses one volatility for all legs, and leaves out extra margins on very volatile or concentrated stocks, the higher margin near a stock contract's expiry, and the broker's own add-ons.")
 
 
 @st.cache_data(ttl=900, show_spinner=False, max_entries=5)
@@ -112,7 +161,7 @@ def _extras(closes: dict, rets: pd.DataFrame, held: dict, horizon: int, max_loss
 
 
 members = nse_industry.members()
-token = _token()
+token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 now = dt.datetime.now(IST)
 today = now.date().isoformat()
 names = {s: f"{s}: {row['name']}" for s, row in sorted(members.items())}
@@ -319,8 +368,10 @@ with options:
         st.line_chart(pd.DataFrame(strategy.curve(legs, spot), columns=["price at expiry", "profit"]).set_index("price at expiry"))
         st.dataframe(pd.DataFrame([{"moves like this many units": sensitivity["delta"], "change in that per rupee": sensitivity["gamma"], "rupees per volatility point": sensitivity["vega"], "rupees per day of waiting": sensitivity["theta"]}]).round(2),
                      hide_index=True, width="stretch")
-        st.caption("One volatility is used for every leg, though real strikes trade at different ones. Margin is not worked out: the exchange's margin changes daily and your broker shows it. "
+        st.caption("One volatility is used for every leg, though real strikes trade at different ones. "
                    "Stock options and futures held to expiry are settled in shares, so an in-the-money leg can need the full value of the shares, or the shares themselves.")
+        if st.checkbox("Estimate the margin", key="opt_margin"):
+            _margin(legs, spot, days_left, vol)
 
 with luck:
     st.write("Upload the daily returns of every rule you tried (one column per rule, one row per day). This asks whether the best one is better than luck.")
