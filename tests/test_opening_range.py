@@ -126,10 +126,12 @@ def test_only_finished_minutes_of_the_session_are_kept():
     bars = orb.fetch_minutes(client, "T", "NSE_EQ|A", NOW.date(), now=NOW)
     assert [f"{t:%H:%M}" for t in bars.index] == ["09:15", "11:59"] and client.url.endswith("/intraday/NSE_EQ%7CA/minutes/1")
     assert len(orb.fetch_minutes(client, "T", "NSE_EQ|A", DAY, now=NOW)) == 1 and client.url.endswith("/NSE_EQ%7CA/minutes/1/2026-12-21/2026-12-21")
+    past = Client(body={"data": {"candles": [candle(f"2026-12-21T{t}:00+05:30") for t in ("15:29", "15:30")]}})
+    assert [f"{t:%H:%M}" for t in orb.fetch_minutes(past, "T", "K", DAY, now=NOW).index] == ["15:29"]
     assert orb.fetch_minutes(Client(body={"data": {"candles": []}}), "T", "K", DAY, now=NOW).empty
 
 
-@pytest.mark.parametrize("client, error", [(Client(401), PermissionError), (Client(500), HistoryUnavailable), (Client(), HistoryUnavailable), (Client(body={"data": None}), HistoryUnavailable), (Client(body=[]), HistoryUnavailable)])
+@pytest.mark.parametrize("client, error", [(Client(401), PermissionError), (Client(500, {"data": {"candles": []}}), HistoryUnavailable), (Client(), HistoryUnavailable), (Client(body={"data": None}), HistoryUnavailable), (Client(body=[]), HistoryUnavailable)])
 def test_a_bad_answer_is_an_error_never_an_empty_day(client, error):
     """Rejected token, server error, no JSON, no list."""
     with pytest.raises(error):
