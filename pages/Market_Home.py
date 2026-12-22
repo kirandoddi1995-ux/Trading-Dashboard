@@ -23,6 +23,7 @@ import fundamentals_view as fv  # noqa: E402
 import market_home as mh  # noqa: E402
 import momentum_paper as paper  # noqa: E402
 import nse_industry  # noqa: E402
+import ranked_lists as ranked  # noqa: E402
 import safety_filter as safety  # noqa: E402
 import swing_setups as setups  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
@@ -79,6 +80,12 @@ def _positions(_repo: ProductionRepository, identity: str, today_iso: str) -> li
 def _chain(_repo: ProductionRepository, identity: str, today_iso: str) -> dict:
     """The stored F&O figures and cash flows, kept 15 minutes."""
     return fop.read_chain(_repo, dt.date.fromisoformat(today_iso))
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _lists(_repo: ProductionRepository, identity: str) -> dict:
+    """The newest stored ranked list of every segment, kept 15 minutes."""
+    return ranked.read_page(_repo)
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -161,7 +168,7 @@ expiry = safety.expiry_note(dt.datetime.now(IST).date())
 if expiry:
     st.info(expiry)
 
-today_tab, swing_tab, long_tab, chain_tab, positions_tab, other_tab = st.tabs(["Today", "Swing (days)", "Long term", "F&O figures", "Who holds what (F&O)", "Options / Futures / Funds / Indices"])
+today_tab, ranked_tab, swing_tab, long_tab, chain_tab, positions_tab, other_tab = st.tabs(["Today", "Ranked lists", "Swing (days)", "Long term", "F&O figures", "Who holds what (F&O)", "Options / Futures / Funds / Indices"])
 
 with today_tab:
     st.caption("Top 5 from the scanner's latest stored Stage-2 run, ordered by the engine's own score (setup strength). " + UNVALIDATED)
@@ -192,6 +199,31 @@ with today_tab:
                        "Entry, stop and target are the engine's stored levels.")
             with st.expander("All candidates"):
                 st.dataframe(shown, hide_index=True, use_container_width=True)
+
+with ranked_tab:
+    st.caption("One fixed rule per segment, stored each evening before the next session opens and never changed afterwards. UNPROVEN: these lists are under a forward test. "
+               f"The first verdict comes after {ranked.LOOKS[0]} list days with a finished holding period; until then no average result is worked out, here or anywhere.")
+    if not db_ok:
+        st.info("The database is not configured on this server.")
+    else:
+        try:
+            stored_lists = _lists(_repository(url), identity)
+        except Exception as exc:
+            LOGGER.exception("ranked lists read failed")
+            st.error(f"Stored ranked lists could not be read ({type(exc).__name__}). See the server log.")
+        else:
+            for lane, (title, rule) in ranked.TITLES.items():
+                st.subheader(title)
+                st.caption(rule)
+                newest = stored_lists.get(lane)
+                if newest is None:
+                    st.info("No list is stored yet.")
+                    continue
+                if lane != "quality" and newest["list_date"] < dt.datetime.now(IST).date() - dt.timedelta(days=4):
+                    st.warning(f"The newest list is from {newest['list_date']}: it is old.")
+                st.write(f"List of {newest['list_date']}, from {newest['ranked']} ranked. List days stored: {newest['days']}.")
+                st.dataframe(ranked.table(newest["members"]), hide_index=True, use_container_width=True)
+            st.caption("Funds have no list: too few funds have a matched expense ratio to rank them fairly.")
 
 with swing_tab:
     st.caption("VCP tightening setups (the market-lab swing setup). " + UNVALIDATED + " Shown nearest its trigger first, not by score.")

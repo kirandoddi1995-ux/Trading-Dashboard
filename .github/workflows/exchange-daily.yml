@@ -34,6 +34,7 @@ on:
       - exchange_extras.py
       - fo_chain.py
       - span_margin.py
+      - ranked_lists.py
       - macro_series.py
       - .github/workflows/exchange-daily.yml
 
@@ -77,6 +78,9 @@ jobs:
         env:
           DAYS_BACK: ${{ inputs.days_back || '3' }}
         run: python exchange_extras.py --dry-run --days-back "$DAYS_BACK"
+      - name: Ranked lists dry run (the 13 sector indices are still in NSE's index file)
+        if: ${{ !cancelled() && env.REAL_RUN != 'true' }}
+        run: python ranked_lists.py --dry-run
       - name: Macro dry run (fetch and parse, no write, no secret)
         if: ${{ !cancelled() && env.REAL_RUN != 'true' }}
         env:
@@ -96,6 +100,12 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DAYS_BACK: ${{ inputs.days_back || '3' }}
         run: python exchange_extras.py --days-back "$DAYS_BACK"
+      - name: Ranked lists (PREREG5; after the F&O figures, insert-only, refused once the next session may have begun)
+        if: ${{ !cancelled() && env.REAL_RUN == 'true' && steps.admission.outcome == 'success' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python ranked_lists.py
       - name: Macro load (runs even if the exchange load failed, never without storage admission)
         if: ${{ !cancelled() && env.REAL_RUN == 'true' && steps.admission.outcome == 'success' }}
         env:
