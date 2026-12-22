@@ -10,6 +10,8 @@ Rules that keep this source from corrupting the Moneycontrol rows already stored
   * `available_at` = period end + 90 days. The compact result carries no filing date, and 90 days is a conservative bound on the 60-day results deadline: never earlier than the real
     filing, so a back-test cannot look ahead (the exact filing date can be added later);
   * EPS (basic, rupees per share, as filed, unrounded) goes into the `ratios` statement undivided, only beside profit-and-loss lines: the page implies shares = net profit / EPS, so without it P/E, P/B, EV and the yields stay blank;
+  * "Other equity" (all reserves, securities premium included) goes into the `ratios` statement as `retained_earnings`, the only filed stand-in for Altman's retained earnings and the same
+    definition the Moneycontrol rows use (TotalReservesAndSurplus). It sits beside EPS, not in the balance sheet, so the backfill never has to rewrite a stored balance-sheet row;
   * `source` carries the filing's document id, so every stored figure traces back to its filing;
   * missing or non-finite numbers are dropped, never zero-filled (a filed zero, such as no borrowings, is kept; only a zero owners' profit beside a non-zero profit for the period is treated as unfilled).
 The provider's figures are licensed: they live in the database, never in the repo (tests use invented numbers).
@@ -41,7 +43,8 @@ BORROWINGS = ("Borrowings current", "Borrowings noncurrent")
 CAPEX = "Purchase of property plant and equipment classified as investing activities"
 DIVIDENDS = "Dividends paid classified as financing activities"
 EPS = "Basic earnings loss per share from continuing and discontinued operations"   # rupees per share, as filed (not crore)
-LINE_NAMES = tuple(dict.fromkeys([n for m in DIRECT.values() for n in m] + list(NET_PROFIT) + list(BORROWINGS) + [CAPEX, DIVIDENDS, EPS]))
+OTHER_EQUITY = "Other equity"   # rupees as filed; reserves incl. securities premium, so it overstates true retained earnings
+LINE_NAMES = tuple(dict.fromkeys([n for m in DIRECT.values() for n in m] + list(NET_PROFIT) + list(BORROWINGS) + [CAPEX, DIVIDENDS, EPS, OTHER_EQUITY]))
 STATEMENTS = ("profit-loss", "balance-sheet", "cash-flow", "ratios")
 META = ("company", "fiscal_year", "period_start", "period_end", "basis", "document_id")
 
@@ -99,14 +102,16 @@ def lines_by_statement(get: Mapping[str, Any]) -> dict[str, dict[str, float]]:
     eps = get.get(EPS)
     if isinstance(eps, (int, float)) and not isinstance(eps, bool) and math.isfinite(eps):
         out["ratios"]["eps"] = float(eps) + 0.0   # the page implies shares = net profit / eps (same sign), so the price ratios need it; unrounded as filed; + 0.0 drops a negative zero
+    if (v := crore(get.get(OTHER_EQUITY))) is not None:
+        out["ratios"]["retained_earnings"] = v
     return out
 
 
 def rows_from_screen(results: Mapping[str, Any], *, observed_at: datetime, eps_only: bool = False) -> list[dict[str, Any]]:
     """Filing rows from the `results` table of a compact `screen_companies` answer ({"columns": [{"name": ...}], "rows": [[...]]}), one per symbol, period and statement.
     A missing column, bad symbol, unknown basis or bad date raises ValueError, as does one period filed twice with different figures; periods with no usable line are dropped.
-    A period without profit-and-loss lines is dropped whole (EPS alone must never create a newest "year" with no income figures). `eps_only=True` is the backfill for companies stored before EPS was
-    read: it keeps only the `ratios` rows, to be inserted for periods already stored (`compact_sql(..., only_existing=True)`)."""
+    A period without profit-and-loss lines is dropped whole (EPS alone must never create a newest "year" with no income figures). `eps_only=True` is the backfill for companies stored before EPS and
+    other equity were read: it keeps only the `ratios` rows, to be inserted for periods already stored (`compact_sql(..., only_existing=True)`)."""
     names = [c["name"] for c in results.get("columns") or []]
     missing = [m for m in META if m not in names]
     if missing:

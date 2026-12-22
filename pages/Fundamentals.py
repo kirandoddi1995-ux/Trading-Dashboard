@@ -53,6 +53,12 @@ def _filings(_repo: ProductionRepository, identity: str) -> list:
     return fv.read_filings(_repo)
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _pledges(_repo: ProductionRepository, identity: str) -> list:
+    """All stored shareholding snapshots, cached like `_filings`."""
+    return fv.read_pledges(_repo)
+
+
 class ScanWindowOpen(Exception):
     """The live collector's session (or scan window) is open: nothing is requested and nothing is kept for that read."""
 
@@ -134,6 +140,13 @@ if not rows:
     st.info("No annual filings are stored yet.")
     st.stop()
 
+pledges, pledge_note = pd.DataFrame(), "No pledge figures are stored yet."
+try:
+    pledges = fv.pledge_history(_pledges(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]), dt.datetime.now(dt.timezone.utc))
+except Exception as exc:     # an extra table: its failure must not take the statements down with it
+    LOGGER.exception("pledge read failed")
+    pledge_note = f"The pledge figures could not be read ({type(exc).__name__}). See the server log."
+
 basis = st.radio("Statements", ["consolidated", "standalone"], horizontal=True)
 members = nse_industry.members()
 symbols = sorted({str(r["symbol"]) for r in rows})
@@ -165,12 +178,13 @@ table, skipped = fv.ratio_table(rows, basis, {s: v["price"] for s, v in closes["
 if table.empty:
     st.info(f"No {basis} annual statements are stored.")
     st.stop()
+table = fv.altman_manufacturers_only(table, members)
 peer = fv.peers(table, members)
 st.caption(f"{len(table)} companies with {basis} statements" + (f"; none stored for {', '.join(skipped)}" if skipped else "")
            + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
            + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}." if closes["prices"] else ""))
 
-screen, company = st.tabs(["Screen", "One company"])
+screen, company, pledge = st.tabs(["Screen", "One company", "Promoter pledge"])
 with screen:
     group = st.selectbox("Ratios", list(fv.GROUPS))
     cols = [c for c in fv.GROUPS[group] if c in table.columns]
@@ -183,6 +197,9 @@ with screen:
     if group.startswith("Valuation"):
         st.caption("Valuation pairs the last close with the last FILED annual year, so it is trailing and can be months stale after a quarter's results. "
                    "Blank where no price was read or the ratio is undefined (for example P/E on a loss).")
+    if "altman_z" in cols:
+        st.caption("Altman Z is the original manufacturing formula: it needs a price, is blank for non-manufacturing industries, and uses all reserves (securities premium included) "
+                   "because retained earnings are not filed separately, so it can look safer than it is.")
     st.subheader("Percentile inside the same NSE industry")
     st.caption(f"0-100, 100 = best of its industry (lower-is-better ratios are flipped). Needs at least {fv.fr.MIN_PEERS} companies of the industry in the stored set, "
                "and the same latest fiscal year (a company on another year is left blank), so most cells are blank until more companies are loaded. Financial Services are never ranked (banks, NBFCs and insurers are not comparable). "
@@ -202,6 +219,8 @@ with company:
                                                 ("piotroski_f", "Piotroski F (0-9)", ""))):
         value = latest.get(name)
         slot.metric(label, "n/a" if pd.isna(value) else f"{value:.2f}{unit}")
+    if symbol in pledges.index:
+        st.caption("Promoter shares pledged (% of promoter holding): " + ", ".join(f"{q}: {v:.2f}" for q, v in pledges.loc[symbol].dropna().items()) + ".")
     hist = fv.history(rows, symbol, basis)
     st.subheader("Key lines by year (INR crore)")
     trend = [c for c in fv.TREND_LINES if c in hist.columns]
@@ -211,5 +230,13 @@ with company:
     st.dataframe(hist.drop(columns=trend).T.round(2), width="stretch")
     st.caption("Yearly ratios use that year and the two before it and carry no price, so price-based rows (P/E, P/B, EV/EBITDA, yields) stay blank here. A ratio that cannot be defined "
                "(missing line, zero or negative denominator) is blank, never guessed. Share count is implied (net profit / EPS), not filed.")
-st.caption("Source: the provider's published annual statements, stored insert-only (a restatement is a new row, never an overwrite). Not loaded yet: quarterly "
-           "results and shareholding patterns.")
+with pledge:
+    if pledges.empty:
+        st.info(pledge_note)
+    else:
+        changes = fv.pledge_changes(pledges)
+        st.caption(f"Promoter shares pledged as % of the promoters' own holding, by quarter end, from the filed shareholding patterns: {len(changes)} of {len(pledges)} companies had a pledge in "
+                   "at least one stored quarter. Changes are in percentage points. Blank = no filing for that quarter. A description, not a signal.")
+        st.dataframe(changes.round(2), width="stretch")
+st.caption("Source: the provider's published annual statements and shareholding patterns, stored insert-only (a restatement is a new row, never an overwrite). Not loaded yet: quarterly "
+           "results and the promoter, FII and DII holding split.")
