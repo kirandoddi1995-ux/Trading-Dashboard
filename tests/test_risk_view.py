@@ -552,10 +552,10 @@ def margin_page(monkeypatch, stored, url="postgresql://x"):
 
 
 def test_the_margin_estimate_is_shown_for_the_typed_legs(monkeypatch):
-    """The default call spread on an index listed first; a price far from the stored close is pointed out with the day of that close. The expiry-day charge is asked for on an index only."""
+    """The default call spread on an index listed first; a price far from the stored close gives the day of that close and no figure; a stock without a rate gives the reason. The expiry-day charge is asked for on an index only."""
     import datetime as dt
     day = dt.date.today()
-    out = margin_page(monkeypatch, {"scan_day": day, "elm_day": day - dt.timedelta(days=1), "scan": {"AAA": [30.0, 10.0, 100.0], "NIFTY": [9.0, 4.0, 100.0], "ZZZ": [30.0, 10.0, 500.0]}, "elm": {"AAA": [3.5, 5.25]}})
+    out = margin_page(monkeypatch, {"scan_day": day, "elm_day": day - dt.timedelta(days=1), "scan": {"AAA": [30.0, 10.0, 100.0], "NIFTY": [9.0, 4.0, 100.0], "ZZZ": [30.0, 10.0, 500.0], "YYY": [30.0, 10.0, 100.0]}, "elm": {"AAA": [3.5, 5.25], "ZZZ": [3.5, 5.25]}})
     values = {m.label: m.value for m in out.metric}
     pick = next(s for s in out.selectbox if s.key == "opt_margin_symbol")
     assert not out.exception and pick.options[0] == "NIFTY" and values["Extreme loss margin"] == "200" and values["Margin to keep (estimate)"] and not any("closed at" in w.value for w in out.warning)
@@ -564,7 +564,9 @@ def test_the_margin_estimate_is_shown_for_the_typed_legs(monkeypatch):
     assert {m.label: m.value for m in out.metric}["Extreme loss margin"] == "400"
     out = next(s for s in out.selectbox if s.key == "opt_margin_symbol").set_value("ZZZ").run()
     assert not any(c.key == "opt_margin_expiry" for c in out.checkbox)
-    assert not out.exception and any(f"closed at 500.00 on {day}" in w.value for w in out.warning) and any("no extreme loss margin rate is stored for ZZZ" in i.value for i in out.info)
+    assert not out.exception and any(f"closed at 500.00 on {day}" in w.value for w in out.warning) and not any(m.label == "SPAN margin" for m in out.metric)
+    out = next(s for s in out.selectbox if s.key == "opt_margin_symbol").set_value("YYY").run()
+    assert any("no extreme loss margin rate is stored for YYY" in i.value for i in out.info)
 
 
 @pytest.mark.parametrize("stored, url, said", [({}, "postgresql://x", "not stored yet"), (OSError("x"), "postgresql://x", "could not be read (OSError)"), ({}, "", "not configured")])
