@@ -55,16 +55,16 @@ def test_the_reader_is_checked_and_read_only():
 
 def stored(n_iv=20, **figures):
     """Newest-day figures for AAA, NIFTY and an underlying with nothing worked out, plus `n_iv` earlier AAA volatilities of 1, 2, 3..."""
-    return {"chain": [{"symbol": "AAA", "trade_date": D3, "detail": {"pcr": 0.5, "atm_iv": 10.5, **figures}}, {"symbol": "NIFTY", "trade_date": D3, "detail": {"max_pain": 26000.0}}, {"symbol": "ZZZ", "trade_date": D3, "detail": None}],
+    return {"chain": [{"symbol": "AAA", "trade_date": D3, "detail": {"pcr": 0.5, "atm_iv": 5.5, **figures}}, {"symbol": "NIFTY", "trade_date": D3, "detail": {"max_pain": 26000.0}}, {"symbol": "ZZZ", "trade_date": D3, "detail": None}],
             "iv": [{"symbol": "AAA", "trade_date": D3 - dt.timedelta(days=i + 1), "iv": float(i + 1)} for i in range(n_iv)] + [{"symbol": "AAA", "trade_date": D3, "iv": 0.1}],
             "cash": [{"symbol": w, "trade_date": D3, "value": v} for w, v in (("DII", 5), ("FII", -7))]}
 
 
 def test_the_chain_table_puts_indices_first_and_ranks_volatility_on_earlier_days_only():
-    """10.5 is above 10 of the 20 earlier days: rank 50; today's own reading is not counted. With 19 days the rank is blank. Missing figures are blank."""
+    """5.5 is above 5 of the 20 earlier days: rank 25; today's own reading is not counted. With 19 days the rank is blank. Missing figures are blank."""
     table, day = fop.chain_table(stored())
     t = table.set_index("underlying")
-    assert day == D3 and list(t.index) == ["NIFTY", "AAA", "ZZZ"] and t.loc["AAA", "volatility rank"] == 50.0 and t.loc["AAA", "put/call"] == 0.5
+    assert day == D3 and list(t.index) == ["NIFTY", "AAA", "ZZZ"] and t.loc["AAA", "volatility rank"] == 25.0 and t.loc["AAA", "put/call"] == 0.5
     assert pd.isna(t.loc["NIFTY", "volatility %"]) and pd.isna(t.loc["NIFTY", "volatility rank"]) and t.loc["ZZZ"].isna().all()
     assert fop.chain_table(stored(19))[0]["volatility rank"].isna().all() and fop.chain_table({"chain": [], "iv": [], "cash": []})[1] is None
 
