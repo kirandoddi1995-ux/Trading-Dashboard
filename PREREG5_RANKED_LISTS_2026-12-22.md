@@ -17,7 +17,7 @@ Day D is the newest stored F&O file. The universe of the first three is every st
 Ties: symbol order. Funds: no list. Only 15 direct growth plans have a matched expense ratio, too few to rank.
 
 ## Data checks (a stock that fails is left out and counted, never guessed)
-- 252 closes up to the session before D, and that last close within 1% of the F&O file's own price for that day (another basis means an unhandled bonus or split).
+- 252 closes: the 251 sessions before D and D itself (wording corrected 23 Dec 2026, before any result; the code always did this). The close of the session before D within 1% of the F&O file's own price for that day (another basis means an unhandled bonus or split).
 - No one-day move beyond +35% / -26% in those closes.
 - futures: the F&O file of D minus 5 sessions exists and names the same nearest futures expiry (no list when a monthly expiry falls inside the window, because open interest then moves for calendar reasons). options: 7 or more calendar days to the option expiry.
 - quality: not a financial company (NSE industry Financial Services), financial year end at most 18 months before D and all three ratios present.
