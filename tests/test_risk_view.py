@@ -552,15 +552,19 @@ def margin_page(monkeypatch, stored, url="postgresql://x"):
 
 
 def test_the_margin_estimate_is_shown_for_the_typed_legs(monkeypatch):
-    """The default call spread on an index listed first; a price far from the stored close is pointed out."""
+    """The default call spread on an index listed first; a price far from the stored close is pointed out with the day of that close. The expiry-day charge is asked for on an index only."""
     import datetime as dt
     day = dt.date.today()
-    out = margin_page(monkeypatch, {"day": day, "scan": {"AAA": [30.0, 10.0, 100.0], "NIFTY": [9.0, 4.0, 100.0], "ZZZ": [30.0, 10.0, 500.0]}, "elm": {"AAA": [3.5, 5.25]}})
+    out = margin_page(monkeypatch, {"scan_day": day, "elm_day": day - dt.timedelta(days=1), "scan": {"AAA": [30.0, 10.0, 100.0], "NIFTY": [9.0, 4.0, 100.0], "ZZZ": [30.0, 10.0, 500.0]}, "elm": {"AAA": [3.5, 5.25]}})
     values = {m.label: m.value for m in out.metric}
     pick = next(s for s in out.selectbox if s.key == "opt_margin_symbol")
     assert not out.exception and pick.options[0] == "NIFTY" and values["Extreme loss margin"] == "200" and values["Margin to keep (estimate)"] and not any("closed at" in w.value for w in out.warning)
-    out = pick.set_value("ZZZ").run()
-    assert not out.exception and any("closed at 500.00" in w.value for w in out.warning) and any("no extreme loss margin rate is stored for ZZZ" in i.value for i in out.info)
+    assert any(f"files of {day} (extreme loss rates of {day - dt.timedelta(days=1)})" in c.value for c in out.caption)
+    out = next(c for c in out.checkbox if c.key == "opt_margin_expiry").check().run()
+    assert {m.label: m.value for m in out.metric}["Extreme loss margin"] == "400"
+    out = next(s for s in out.selectbox if s.key == "opt_margin_symbol").set_value("ZZZ").run()
+    assert not any(c.key == "opt_margin_expiry" for c in out.checkbox)
+    assert not out.exception and any(f"closed at 500.00 on {day}" in w.value for w in out.warning) and any("no extreme loss margin rate is stored for ZZZ" in i.value for i in out.info)
 
 
 @pytest.mark.parametrize("stored, url, said", [({}, "postgresql://x", "not stored yet"), (OSError("x"), "postgresql://x", "could not be read (OSError)"), ({}, "", "not configured")])

@@ -8,6 +8,7 @@ Failure model (written before the code):
 - A minute that opens past the stop exits at that open, never at the better stop price.
 - No breakout by the last entry time, or an entry that opens back beyond the stop: said, no trade.
 - A day that has not reached the last entry time without a breakout is WAITING, not a day without a trade.
+- A day that is over but whose prices stop early is refused, never shown as still running; so is an entry that could only happen after 15:10.
 - Today: only finished minutes are used; an open trade is shown as open.
 - NIFTY is refused by the page: its minute bars from 2025 on are sealed for a later study.
 """
@@ -54,7 +55,15 @@ def fetch_minutes(client: Any | None, token: str, key: str, day: dt.date, *, now
     return bars[(stamps.date == day) & (stamps.time >= OPEN) & (stamps.time < CLOSE) & (stamps + minute <= pd.Timestamp(now.replace(tzinfo=None)))]
 
 
-def replay(bars: pd.DataFrame, minutes: int = 15) -> dict[str, Any]:
+def replay(bars: pd.DataFrame, minutes: int = 15, *, over: bool = False) -> dict[str, Any]:
+    """`_replay`, refusing a day that is `over` when its prices stop before the trade, or the time for one, does."""
+    out = _replay(bars, minutes)
+    if over and out["status"] in ("OPEN", "WAITING"):
+        raise ValueError(f"the day is over, but its prices stop at {bars.index[-1]:%H:%M}")
+    return out
+
+
+def _replay(bars: pd.DataFrame, minutes: int) -> dict[str, Any]:
     """One day under the rules above. {"status", "high", "low", "missing"} and, once a trade was entered, side, trigger_at, entry_at, entry, stop, exit_at, exit, reason, result_pct, result_R.
     status: TRADE, OPEN (not finished yet), WAITING (no breakout so far, still time for one), NO_BREAKOUT, NO_ENTRY. ValueError when the opening range cannot be trusted."""
     if minutes not in RANGES:
@@ -77,6 +86,8 @@ def replay(bars: pd.DataFrame, minutes: int = 15) -> dict[str, Any]:
     held = later[later.index > trigger]
     if held.empty:
         return out | {"status": "OPEN", "side": "long" if side > 0 else "short", "trigger_at": trigger}
+    if held.index[0].time() >= OUT:
+        raise ValueError(f"no price between the breakout at {trigger:%H:%M} and 15:10")
     entry, stop = float(held["Open"].iloc[0]), low if side > 0 else high
     out |= {"side": "long" if side > 0 else "short", "trigger_at": trigger, "entry_at": held.index[0], "entry": entry, "stop": stop}
     if (entry - stop) * side <= 0:

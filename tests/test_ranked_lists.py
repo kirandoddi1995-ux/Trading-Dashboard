@@ -370,6 +370,20 @@ def test_a_short_index_history_makes_no_list_and_no_crash(earlier, enough):
         assert repo.lists == {}
 
 
+@pytest.mark.parametrize("took, kept", [(59, True), (60, False)])
+def test_a_run_that_crosses_the_cutoff_stores_nothing(monkeypatch, took, kept):
+    """Begun at 08:59 IST: done within the minute it stores, at 09:00 it does not."""
+    ticks = iter([1000.0, 1000.0 + took])
+    monkeypatch.setattr(rl.time, "monotonic", lambda: next(ticks))
+    repo, kw = world(now=dt.datetime(2026, 12, 23, 3, 29, tzinfo=dt.timezone.utc))
+    if kept:
+        assert rl.build(repo, **kw)["stored"] and repo.lists
+    else:
+        with pytest.raises(rl.NoList, match="took until 09:00"):
+            rl.build(repo, **kw)
+        assert repo.lists == {}
+
+
 def test_a_late_run_and_an_empty_store_are_refused():
     """The next morning at 09:00 IST, and with nothing stored: no list."""
     repo, kw = world(now=dt.datetime(2026, 12, 23, 3, 30, tzinfo=dt.timezone.utc))

@@ -132,7 +132,7 @@ def make_get(opener: ep.Opener, *, sleep: Callable[[float], None] = time.sleep, 
                 break
             if status in (401, 403):
                 prime()
-            elif RETRYABLE(status):
+            elif RETRYABLE(status) or got.get("error") not in (None, "TooLarge"):          # a body that stalls after a 200 is a network error too
                 sleep(3 * (attempt + 1))
             else:
                 break   # 404 and the like: retrying cannot help
