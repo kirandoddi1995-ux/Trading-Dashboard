@@ -59,7 +59,7 @@ def _verdict(factors: list[float | None], parsed: list[dict | None], move: float
 def _dividend(amount: float, traded: float | None) -> str:
     """The dividend as a share of the close before the ex-date AS TRADED that day (None: an action the same day or later that could not be checked makes that price unknown), and what the 2% rule does with it."""
     if traded is None:
-        return "not judged: a bonus or split that day or later could not be checked"
+        return "not judged: another action that day or later could not be checked"
     rule = "F&O strikes are adjusted (2% rule)" if ex.extraordinary_dividend(amount, traded) else "below 2%, F&O strikes are not adjusted"
     return f"{amount / traded * 100.0:.2f}% of the close before: {rule}"
 

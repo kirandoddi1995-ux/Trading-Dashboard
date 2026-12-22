@@ -182,7 +182,7 @@ def parse_holder_filings(raw: bytes, *, observed_at: datetime) -> list[dict[str,
 
 
 def parse_results_dates(raw: bytes, day: date, *, observed_at: datetime) -> list[dict[str, Any]]:
-    """The whole calendar as seen on `day`: symbol -> dates of the board meetings that will approve results. One row a day, so a meeting that moved or was cancelled is gone from the next one.
+    """The whole calendar as seen on `day`: symbol -> dates of the board meetings that will approve results. One row per reading (key = its UTC time; the newest one speaks), so a meeting that moved or was cancelled is gone from the next one.
     No meeting of any sort in a month is a broken answer, not a quiet month: refused."""
     records = _records(raw, "event calendar answer")
     if not records:
@@ -191,7 +191,7 @@ def parse_results_dates(raw: bytes, day: date, *, observed_at: datetime) -> list
     for r in records:
         if "financial result" in str(r.get("purpose") or "").casefold() and ed.SYMBOL.fullmatch(str(r.get("symbol") or "")):
             dates.setdefault(r["symbol"], set()).add(ed._day(str(r.get("date")), "event calendar answer").isoformat())
-    return [_map_row("results_date", day, "", {s: sorted(d) for s, d in dates.items()}, source="nse-api/event-calendar", observed_at=observed_at)]
+    return [_map_row("results_date", day, f"{observed_at:%H%M}", {s: sorted(d) for s, d in dates.items()}, source="nse-api/event-calendar", observed_at=observed_at)]
 
 
 def parse_pre_open(raw: bytes, *, observed_at: datetime) -> list[dict[str, Any]]:

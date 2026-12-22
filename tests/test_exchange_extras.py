@@ -140,7 +140,8 @@ def test_only_results_meetings_are_kept_once_each():
     raw = json.dumps([{"symbol": "AAA", "purpose": "Financial Results/Dividend", "date": "25-Jan-2027"}] * 2 + [{"symbol": "AAA", "purpose": "Financial Results", "date": "23-Jan-2027"}, {"symbol": "BBB", "purpose": "Fund Raising", "date": "23-Dec-2026"}]).encode()
     row, = ex.parse_results_dates(raw, DAY, observed_at=NOW)
     assert (row["kind"], row["symbol"], row["trade_date"], row["value"]) == ("results_date", "*", DAY, 1.0) and detail(row) == {"AAA": ["2027-01-23", "2027-01-25"]}
-    assert ex.parse_results_dates(FUND_RAISING, DAY, observed_at=NOW)[0]["value"] == 0.0
+    later = ex.parse_results_dates(FUND_RAISING, DAY, observed_at=NOW + dt.timedelta(hours=2))[0]
+    assert later["value"] == 0.0 and later["key"] != row["key"] and later["trade_date"] == DAY          # the evening's second reading is stored beside the first, not lost to it
     with pytest.raises(ed.FactError, match="no meetings at all"):
         ex.parse_results_dates(b"[]", DAY, observed_at=NOW)
 
