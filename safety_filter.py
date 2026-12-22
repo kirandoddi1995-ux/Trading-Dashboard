@@ -5,7 +5,7 @@ Failure model (written before the code):
 - A stock outside NIFTY 500 has no delivery row: it is reported as NOT CHECKED, never as clean. The same holds for a stale or missing ban file and for too short a history.
 - A fact row with a missing or non-finite number is skipped and never read as zero.
 - A failed read raises to the caller, which shows the candidates without notes and says so.
-- Results dates are not stored anywhere, so results days are NOT covered; the page says that.
+- The market-wide lists (surveillance, series, circuit bands, F&O limits, results dates) cover every NSE share; a list that is missing or old is named under 'not checked'.
 Pure except `read_facts`, which uses one READ ONLY transaction. No network, no orders.
 """
 from __future__ import annotations
@@ -33,9 +33,16 @@ BULK_DAYS = 5
 MOVED_PCT = 4.5                 # live price this far from the stored entry
 COST_ORDER_VALUE = 100_000.0
 LOOKBACK_DAYS = 45
+RESULTS_AHEAD = 7               # calendar days
+NARROW_BAND = 5                 # a circuit band this narrow or narrower can lock a stop out
+LIMIT_WARNING = 85.0            # % of the market-wide position limit; the ban starts at 95
+WATCHLISTS = {"GSM": "GSM", "LTASM": "long-term ASM", "STASM": "short-term ASM", "ESM": "ESM", "INSOLVENCY": "insolvency"}
 
 FACTS_SQL = """SELECT kind, symbol, trade_date, key, value, qty, detail FROM quant_app.exchange_daily_facts
 WHERE trade_date >= %s AND ((kind IN ('delivery', 'bulk_deal') AND symbol = ANY(%s)) OR kind IN ('fo_ban', 'fo_ban_file')) ORDER BY trade_date"""
+LISTS_SQL = """SELECT DISTINCT ON (kind, key) kind, key, detail FROM quant_app.exchange_daily_facts
+WHERE kind IN ('surveillance', 'price_band', 'mwpl') AND symbol = '*' AND trade_date >= %s ORDER BY kind, key, trade_date DESC"""
+RESULTS_SQL = "SELECT symbol, trade_date FROM quant_app.exchange_daily_facts WHERE kind = 'results_date' AND trade_date BETWEEN %s AND %s ORDER BY trade_date"
 VOLUME_SQL = "SELECT instrument_key, trade_date, max_captured_volume FROM quant_app.market_daily_volumes WHERE instrument_key = ANY(%s) AND trade_date >= %s ORDER BY trade_date"
 ACTIONS_SQL = "SELECT isin, action_type, ex_date FROM quant_app.corporate_actions WHERE isin = ANY(%s) AND ex_date BETWEEN %s AND %s ORDER BY ex_date"
 
@@ -52,11 +59,12 @@ def _num(value: Any) -> float | None:
 
 
 def read_facts(repo: Any, symbols: Sequence[str], keys: Sequence[str], today: dt.date) -> dict[str, list[dict[str, Any]]]:
-    """{"facts", "volumes", "actions"}: the stored rows the checks need for these stocks, in one READ ONLY transaction after the repository's role and schema checks."""
+    """{"facts", "volumes", "actions", "lists", "results"}: the stored rows the checks need for these stocks, in one READ ONLY transaction after the repository's role and schema checks."""
     since = today - dt.timedelta(days=LOOKBACK_DAYS)
     isins = [k.split("|", 1)[1] for k in keys if "|" in k]
     queries = {"facts": (FACTS_SQL, (since, list(symbols))), "volumes": (VOLUME_SQL, (list(keys), since)),
-               "actions": (ACTIONS_SQL, (isins, today - dt.timedelta(days=EX_AFTER), today + dt.timedelta(days=EX_BEFORE)))}
+               "actions": (ACTIONS_SQL, (isins, today - dt.timedelta(days=EX_AFTER), today + dt.timedelta(days=EX_BEFORE))),
+               "lists": (LISTS_SQL, (today - dt.timedelta(days=FRESH_DAYS),)), "results": (RESULTS_SQL, (today - dt.timedelta(days=1), today + dt.timedelta(days=RESULTS_AHEAD)))}
     repo.ensure_schema()
     out = {}
     with repo.connect() as conn:
@@ -120,36 +128,59 @@ def _turnover_crore(days: Sequence[Mapping[str, Any]], volumes: Sequence[Mapping
     return statistics.fmean(rupees) / CRORE if len(rupees) >= 5 else None
 
 
+def listed(symbol: str, stored: Mapping[str, Sequence[Mapping[str, Any]]]) -> tuple[list[str], list[str]]:
+    """(notes, gaps) from the lists that cover every NSE share: surveillance, series, circuit band, F&O position limit and results dates."""
+    lists = {(r["kind"], r["key"]): r.get("detail") or {} for r in stored["lists"]}
+    notes, gaps = [], []
+    if not all(("surveillance", k) in lists for k in (*WATCHLISTS, "SERIES")):
+        gaps.append("surveillance")
+    notes += [f"on the {name} list (stage {lists['surveillance', k][symbol]})" for k, name in WATCHLISTS.items() if symbol in lists.get(("surveillance", k), {})]
+    series = lists.get(("surveillance", "SERIES"), {}).get(symbol)
+    if series:
+        notes.append(f"series {series}: " + ("small-company board, few buyers" if series in ("SM", "ST", "SZ") else "delivery only, no same-day exit"))
+    if ("price_band", "") not in lists:
+        gaps.append("circuit band")
+    band = lists.get(("price_band", ""), {}).get(symbol, 20)
+    if 0 < band <= NARROW_BAND:
+        notes.append(f"{band}% circuit: a stop may not fill")
+    used = lists.get(("mwpl", ""), {}).get(symbol, 0)
+    if used >= LIMIT_WARNING:
+        notes.append(f"{used:.0f}% of the F&O limit used: ban risk")
+    if not stored["results"]:
+        gaps.append("results date")
+    notes += [f"results {r['trade_date']:%d %b}" for r in stored["results"] if r["symbol"] == symbol]
+    return notes, gaps
+
+
+def _banned(symbol: str, facts: Sequence[Mapping[str, Any]], fresh: dt.date) -> bool | None:
+    """Whether the newest ban file names the stock; None when there is no recent file."""
+    files = [r["trade_date"] for r in facts if r["kind"] == "fo_ban_file"]
+    if not files or max(files) < fresh:
+        return None
+    return any(r["kind"] == "fo_ban" and r["symbol"] == symbol and r["trade_date"] == max(files) for r in facts)
+
+
 def check(row: Mapping[str, Any], stored: Mapping[str, Sequence[Mapping[str, Any]]], today: dt.date) -> dict[str, str]:
     """{"look twice": reasons, "not checked": what could not be judged} for one candidate (keys symbol, key, entry). Both are plain text, empty when there is nothing to say."""
     symbol, key, entry = row["symbol"], str(row.get("key") or ""), float(row["entry"])
-    facts = stored["facts"]
-    notes, gaps = [], []
+    facts, fresh = stored["facts"], today - dt.timedelta(days=FRESH_DAYS)
+    notes, gaps = listed(symbol, stored)
     days = delivery_days(r for r in facts if r["kind"] == "delivery" and r["symbol"] == symbol)
-    fresh = today - dt.timedelta(days=FRESH_DAYS)
     crore = _turnover_crore(days, [r for r in stored["volumes"] if r["instrument_key"] == key], entry)
-    if crore is None:
-        gaps.append("turnover")
-    elif crore < TURNOVER_FLOOR_CR:
+    banned = _banned(symbol, facts, fresh)
+    seen = footprint(days) if days and days[-1]["day"] >= fresh else None
+    gaps += [name for name, missing in (("turnover", crore is None), ("F&O ban", banned is None), ("delivery", seen is None), ("ex-dates", "|" not in key)) if missing]
+    if crore is not None and crore < TURNOVER_FLOOR_CR:
         notes.append(f"thin: about {crore:.1f} crore a day")
     if entry < PRICE_FLOOR:
         notes.append(f"price under {PRICE_FLOOR:.0f}")
-    files = [r["trade_date"] for r in facts if r["kind"] == "fo_ban_file"]
-    if not files or max(files) < fresh:
-        gaps.append("F&O ban")
-    elif any(r["kind"] == "fo_ban" and r["symbol"] == symbol and r["trade_date"] == max(files) for r in facts):
+    if banned:
         notes.append("F&O ban: no new futures or options")
-    seen = footprint(days) if days and days[-1]["day"] >= fresh else None
-    if seen is None:
-        gaps.append("delivery")
-    else:
-        notes += seen
+    notes += seen or []
     if round_trips(r for r in facts if r["kind"] == "bulk_deal" and r["symbol"] == symbol and r["trade_date"] >= today - dt.timedelta(days=BULK_DAYS)):
         notes.append("one client bought and sold in bulk")
     if "|" in key:
         notes += [f"{r['action_type'].lower()} ex-date {r['ex_date']:%d %b}" for r in stored["actions"] if r["isin"] == key.split("|", 1)[1]]
-    else:
-        gaps.append("ex-dates")
     return {"look twice": "; ".join(notes), "not checked": ", ".join(gaps)}
 
 

@@ -274,7 +274,7 @@ def test_the_notes_label_the_candidates_and_never_drop_or_reorder_one(monkeypatc
     facts = [tuple(r[c] for c in FACT_COLS) for r in ban_file(today, "AAA")]
     t = top_table(run_page(monkeypatch, rows=TWO, extra={sf.FACTS_SQL: (FACT_COLS, facts)}))
     assert list(t.index) == ["AAA", "BBB"] and t.loc["AAA", "look twice"].startswith("F&O ban") and t.loc["BBB", "look twice"] == "price under 50"
-    assert t.loc["AAA", "not checked"] == "turnover, delivery" and "key" not in t.columns and 0 < t.loc["AAA", "after_costs"] < t.loc["AAA", "reward_risk"]
+    assert t.loc["AAA", "not checked"] == "surveillance, circuit band, results date, turnover, delivery" and "key" not in t.columns and 0 < t.loc["AAA", "after_costs"] < t.loc["AAA", "reward_risk"]
 
 
 def test_failed_notes_leave_the_candidates_and_say_nothing_was_checked(monkeypatch):
@@ -317,3 +317,15 @@ def test_the_expiry_line_is_shown_when_there_is_one(monkeypatch):
     assert any("expiry is tomorrow" in i.value for i in run_page(monkeypatch).info)
     monkeypatch.setattr(sf, "expiry_note", lambda today: "")
     assert not any("expiry" in i.value for i in run_page(monkeypatch).info)
+
+
+def test_the_figures_tab_shows_the_newest_day_with_cash_flows_and_survives_a_failure(monkeypatch):
+    """An old day: the table, the old-file warning, the flows. Nothing stored: a note. A failed read: the class name only."""
+    day = dt.date(2025, 12, 2)
+    extra = {fop.CHAIN_SQL: (("symbol", "trade_date", "detail"), [("NIFTY", day, {"pcr": 1.2, "max_pain": 26000.0})]), fop.CASH_SQL: (("symbol", "trade_date", "value"), [("FII", day, -7), ("DII", day, 5)])}
+    out = run_page(monkeypatch, rows=TWO, extra=extra)
+    table = next(d.value for d in out.dataframe if "max pain" in d.value.columns)
+    assert not out.exception and table["put/call"].tolist() == [1.2] and any("these figures are old" in w.value for w in out.warning) and any("FII" in d.value.columns for d in out.dataframe)
+    assert any("No F&O figures are stored" in i.value for i in run_page(monkeypatch, rows=TWO).info)
+    out = run_page(monkeypatch, rows=TWO, extra={fop.CHAIN_SQL: RuntimeError("secret detail")})
+    assert not out.exception and any("figures could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2

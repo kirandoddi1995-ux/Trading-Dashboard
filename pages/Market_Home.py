@@ -75,6 +75,12 @@ def _positions(_repo: ProductionRepository, identity: str, today_iso: str) -> li
     return fop.read_rows(_repo, dt.date.fromisoformat(today_iso))
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _chain(_repo: ProductionRepository, identity: str, today_iso: str) -> dict:
+    """The stored F&O figures and cash flows, kept 15 minutes."""
+    return fop.read_chain(_repo, dt.date.fromisoformat(today_iso))
+
+
 @st.cache_data(ttl=60, show_spinner=False)
 def _live(keys: tuple, _token_value: str) -> dict:
     """One live read of the shown candidates, kept a minute (failures too, so an outage is not hammered)."""
@@ -155,7 +161,7 @@ expiry = safety.expiry_note(dt.datetime.now(IST).date())
 if expiry:
     st.info(expiry)
 
-today_tab, swing_tab, long_tab, positions_tab, other_tab = st.tabs(["Today", "Swing (days)", "Long term", "Who holds what (F&O)", "Options / Futures / Funds / Indices"])
+today_tab, swing_tab, long_tab, chain_tab, positions_tab, other_tab = st.tabs(["Today", "Swing (days)", "Long term", "F&O figures", "Who holds what (F&O)", "Options / Futures / Funds / Indices"])
 
 with today_tab:
     st.caption("Top 5 from the scanner's latest stored Stage-2 run, ordered by the engine's own score (setup strength). " + UNVALIDATED)
@@ -179,7 +185,7 @@ with today_tab:
             shown = pd.DataFrame(mh.rounded(rows)).drop(columns=["key"])
             st.dataframe(shown.head(5), hide_index=True, use_container_width=True)
             st.caption("'look twice' lists reasons to be careful; it never removes or reorders a stock. An empty box with something under 'not checked' does not mean safe: delivery is stored for NIFTY 500 stocks only. "
-                       "Results dates are not checked at all: look them up. 'after_costs' is reward to risk once charges, tax and slippage on an order of about 1 lakh are taken off.")
+                       "Results dates are the ones companies have announced so far. 'after_costs' is reward to risk once charges, tax and slippage on an order of about 1 lakh are taken off.")
             st.caption("'wide stop' means the stop is more than 10% below entry: the position size would have to be small. "
                        "Entry, stop and target are the engine's stored levels.")
             with st.expander("All candidates"):
@@ -237,6 +243,32 @@ with long_tab:
             cols = [c for c in ("industry", "fy_end", "roce", "debt_to_equity", "revenue_growth", "profit_growth", "cash_conversion_cfo_to_profit") if c in passed.columns]
             st.caption(f"{len(passed)} of {len(table)} stocks pass.")
             st.dataframe(passed[cols].sort_values(["industry"], kind="stable", na_position="last").round(2), use_container_width=True)
+
+with chain_tab:
+    st.caption("One row per F&O underlying from the exchange's end-of-day file, nearest live expiry for options. A description, not a signal or a ranking.")
+    if not db_ok:
+        st.info("The database is not configured on this server.")
+    else:
+        try:
+            stored_chain = _chain(_repository(url), identity, dt.datetime.now(IST).date().isoformat())
+            figures, chain_day = fop.chain_table(stored_chain)
+            cash = fop.cash_table(stored_chain)
+        except Exception as exc:
+            LOGGER.exception("F&O figures read failed")
+            st.error(f"Stored F&O figures could not be read ({type(exc).__name__}). See the server log.")
+        else:
+            if chain_day is None:
+                st.info("No F&O figures are stored yet.")
+            else:
+                if chain_day < dt.datetime.now(IST).date() - dt.timedelta(days=4):
+                    st.warning(f"The newest stored file is from {chain_day}: these figures are old.")
+                st.write(f"{len(figures)} underlyings at the close of {chain_day}.")
+                st.dataframe(figures.round(2), hide_index=True, use_container_width=True)
+                st.caption("Max pain is the price at which all open options would be worth least at expiry. Dealer gamma assumes dealers hold the calls and are short the puts: nobody publishes who holds what, so its sign can be wrong. "
+                           f"Volatility rank is the share of stored earlier days with a lower reading; it stays blank until {fop.MIN_IV_DAYS} days are stored.")
+            if not cash.empty:
+                st.write("FII and DII net buying in the cash market (crore)")
+                st.dataframe(cash.sort_index(ascending=False), use_container_width=True)
 
 with positions_tab:
     st.caption("Open futures and options contracts by group, from the exchange's daily file. A description, not a signal: every long has a short on the other side. Counts of contracts, not rupees.")

@@ -51,3 +51,33 @@ def test_the_reader_is_checked_and_read_only():
     repo = Repo()
     fop.read_rows(repo, D3)
     assert repo.log == ["checked", ("SET TRANSACTION READ ONLY", None), (fop.SQL, (dt.date(2026, 10, 13),))] and fop.SQL.startswith("SELECT")
+
+
+def stored(n_iv=20, **figures):
+    """Newest-day figures for AAA, NIFTY and an underlying with nothing worked out, plus `n_iv` earlier AAA volatilities of 1, 2, 3..."""
+    return {"chain": [{"symbol": "AAA", "trade_date": D3, "detail": {"pcr": 0.5, "atm_iv": 10.5, **figures}}, {"symbol": "NIFTY", "trade_date": D3, "detail": {"max_pain": 26000.0}}, {"symbol": "ZZZ", "trade_date": D3, "detail": None}],
+            "iv": [{"symbol": "AAA", "trade_date": D3 - dt.timedelta(days=i + 1), "iv": float(i + 1)} for i in range(n_iv)] + [{"symbol": "AAA", "trade_date": D3, "iv": 0.1}],
+            "cash": [{"symbol": w, "trade_date": D3, "value": v} for w, v in (("DII", 5), ("FII", -7))]}
+
+
+def test_the_chain_table_puts_indices_first_and_ranks_volatility_on_earlier_days_only():
+    """10.5 is above 10 of the 20 earlier days: rank 50; today's own reading is not counted. With 19 days the rank is blank. Missing figures are blank."""
+    table, day = fop.chain_table(stored())
+    t = table.set_index("underlying")
+    assert day == D3 and list(t.index) == ["NIFTY", "AAA", "ZZZ"] and t.loc["AAA", "volatility rank"] == 50.0 and t.loc["AAA", "put/call"] == 0.5
+    assert pd.isna(t.loc["NIFTY", "volatility %"]) and pd.isna(t.loc["NIFTY", "volatility rank"]) and t.loc["ZZZ"].isna().all()
+    assert fop.chain_table(stored(19))[0]["volatility rank"].isna().all() and fop.chain_table({"chain": [], "iv": [], "cash": []})[1] is None
+
+
+def test_cash_flows_side_by_side():
+    """FII -7, DII +5; with one group missing there is no table."""
+    t = fop.cash_table(stored())
+    assert list(t.columns) == ["FII", "DII"] and t.loc[D3].tolist() == [-7.0, 5.0] and fop.cash_table({"cash": stored()["cash"][:1]}).empty and fop.cash_table({"cash": []}).empty
+
+
+def test_the_chain_reader_is_checked_and_read_only():
+    """Role check, READ ONLY, three SELECTs: the newest day, a year of volatility, ten weeks of flows."""
+    repo = Repo()
+    fop.read_chain(repo, D3)
+    assert repo.log == ["checked", ("SET TRANSACTION READ ONLY", None), (fop.CHAIN_SQL, ()), (fop.IV_SQL, (dt.date(2025, 12, 22),)), (fop.CASH_SQL, (dt.date(2026, 10, 13),))]
+    assert all(q.startswith("SELECT") for q in (fop.CHAIN_SQL, fop.IV_SQL, fop.CASH_SQL))

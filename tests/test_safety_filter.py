@@ -33,9 +33,18 @@ def bulk(client, side, day=TODAY, symbol="AAA"):
     return {"kind": "bulk_deal", "symbol": symbol, "trade_date": day, "key": client + side, "value": 100.0, "qty": 1, "detail": {"client": client, "side": side}}
 
 
-def run(facts=(), volumes=(), actions=(), entry=100.0, symbol="AAA", key="NSE_EQ|INE1", today=TODAY):
+def lists(**named):
+    """Every market-wide list, empty unless named (GSM, LTASM, STASM, ESM, INSOLVENCY, SERIES, band, limit)."""
+    return ([{"kind": "surveillance", "key": k, "detail": named.get(k)} for k in (*sf.WATCHLISTS, "SERIES")]
+            + [{"kind": "price_band", "key": "", "detail": named.get("band")}, {"kind": "mwpl", "key": "", "detail": named.get("limit")}])
+
+
+ELSEWHERE = [{"symbol": "ZZZ", "trade_date": TODAY}]          # some other company's results day: the calendar is there
+
+
+def run(facts=(), volumes=(), actions=(), entry=100.0, symbol="AAA", key="NSE_EQ|INE1", today=TODAY, listed=None, results=ELSEWHERE):
     """The two text cells for one candidate."""
-    out = sf.check({"symbol": symbol, "key": key, "entry": entry}, {"facts": list(facts), "volumes": list(volumes), "actions": list(actions)}, today)
+    out = sf.check({"symbol": symbol, "key": key, "entry": entry}, {"facts": list(facts), "volumes": list(volumes), "actions": list(actions), "lists": lists() if listed is None else listed, "results": results}, today)
     return out["look twice"], out["not checked"]
 
 
@@ -134,6 +143,27 @@ def test_one_client_on_both_sides_the_same_day_is_named():
         assert run(base + deals)[0] == ""
 
 
+def test_every_market_wide_list_speaks_for_its_own_stock():
+    """Surveillance names and stages, trade-for-trade and small-company series, narrow bands (5 yes, 10 no, 0 = none fixed), limits from 85%, results days. Another stock on the lists changes nothing."""
+    base = delivery(**BIG) + ban_file()
+    def note(results=ELSEWHERE, **named):
+        """The notes with these lists."""
+        return run(base, listed=lists(**named), results=results)
+    assert note(GSM={"AAA": "2"}, STASM={"AAA": "1"}) == ("on the GSM list (stage 2); on the short-term ASM list (stage 1)", "")
+    assert note(SERIES={"AAA": "BE"})[0] == "series BE: delivery only, no same-day exit" and note(SERIES={"AAA": "SM"})[0].startswith("series SM: small-company")
+    assert note(band={"AAA": 5})[0] == "5% circuit: a stop may not fill" and note(band={"AAA": 10})[0] == note(band={"AAA": 0})[0] == ""
+    assert note(limit={"AAA": 85.0})[0] == "85% of the F&O limit used: ban risk" and note(limit={"AAA": 84.9})[0] == ""
+    assert note(results=[{"symbol": "AAA", "trade_date": dt.date(2026, 12, 24)}])[0] == "results 24 Dec"
+    assert note(GSM={"BBB": "2"}, SERIES={"BBB": "BE"}, band={"BBB": 2}, limit={"BBB": 99.0}) == ("", "")
+
+
+def test_a_missing_list_is_a_gap_not_a_pass():
+    """No lists and no results calendar: all three are named as not checked; one missing surveillance list is enough."""
+    base = delivery(**BIG) + ban_file()
+    assert run(base, listed=[], results=[]) == ("", "surveillance, circuit band, results date")
+    assert run(base, listed=[r for r in lists() if r["key"] != "ESM"])[1] == "surveillance"
+
+
 def test_an_ex_date_is_named_for_its_own_stock_only():
     """The stock's bonus ex-date is written out; another ISIN's is not."""
     acts = [{"isin": "INE1", "action_type": "Bonus", "ex_date": dt.date(2026, 12, 24)}, {"isin": "INE2", "action_type": "Split", "ex_date": dt.date(2026, 12, 23)}]
@@ -202,11 +232,12 @@ class Repo:
 
 
 def test_the_reader_checks_the_role_then_reads_only_with_bound_values():
-    """Role check first, READ ONLY next, then three SELECTs whose stock names travel as parameters; 45 days back; ex-dates from yesterday to 4 days ahead."""
+    """Role check first, READ ONLY next, then five SELECTs whose stock names travel as parameters; 45 days back; ex-dates from yesterday to 4 days ahead."""
     repo = Repo()
     out = sf.read_facts(repo, ["AAA"], ["NSE_EQ|INE1", "bad"], TODAY)
-    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and out == {k: [{"a": 1, "b": 2}] for k in ("facts", "volumes", "actions")}
+    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and out == {k: [{"a": 1, "b": 2}] for k in ("facts", "volumes", "actions", "lists", "results")}
     since = dt.date(2026, 11, 7)
     assert repo.log[2:] == [(sf.FACTS_SQL, (since, ["AAA"])), (sf.VOLUME_SQL, (["NSE_EQ|INE1", "bad"], since)),
-                            (sf.ACTIONS_SQL, (["INE1"], dt.date(2026, 12, 21), dt.date(2026, 12, 26)))]
-    assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL))
+                            (sf.ACTIONS_SQL, (["INE1"], dt.date(2026, 12, 21), dt.date(2026, 12, 26))),
+                            (sf.LISTS_SQL, (dt.date(2026, 12, 17),)), (sf.RESULTS_SQL, (dt.date(2026, 12, 21), dt.date(2026, 12, 29)))]
+    assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL, sf.LISTS_SQL, sf.RESULTS_SQL))
