@@ -28,12 +28,22 @@ OPEN, LAST_ENTRY, OUT, CLOSE = dt.time(9, 15), dt.time(14, 30), dt.time(15, 10),
 FIRST_DAY = dt.date(2022, 1, 3)          # the provider's minute history starts in January 2022
 RANGES = (5, 15, 30, 60)
 MAX_MISSING = 0.2
+RECENT_DAYS = 5                          # a long weekend: older sessions are always in the history
 
 
 def fetch_minutes(client: Any | None, token: str, key: str, day: dt.date, *, now: dt.datetime) -> pd.DataFrame:
-    """The finished one-minute bars of `day`'s session on naive IST times; `now` is IST time, `client` a requests-like object (None: requests itself). PermissionError for a rejected token, HistoryUnavailable for any other failure."""
+    """The finished one-minute bars of `day`'s session on naive IST times; `now` is IST time, `client` a requests-like object (None: requests itself). PermissionError for a rejected token, HistoryUnavailable for any other failure.
+    The provider's history gets a session only some hours after it: when it has none, the last session's own address is asked (bars of another day are never kept)."""
     name = urllib.parse.quote(key, safe="")
-    path = f"intraday/{name}/minutes/1" if day == now.date() else f"{name}/minutes/1/{day.isoformat()}/{day.isoformat()}"
+    if day != now.date():
+        bars = _session(client, token, f"{name}/minutes/1/{day.isoformat()}/{day.isoformat()}", day, now)
+        if not bars.empty or (now.date() - day).days > RECENT_DAYS:
+            return bars
+    return _session(client, token, f"intraday/{name}/minutes/1", day, now)
+
+
+def _session(client: Any | None, token: str, path: str, day: dt.date, now: dt.datetime) -> pd.DataFrame:
+    """One request: the finished minutes of `day` in the answer."""
     response = (client or requests).get(f"{UPSTOX_API}/v3/historical-candle/{path}", headers={"Accept": "application/json", "Authorization": f"Bearer {token}"}, timeout=(5, 25))
     if response.status_code in (401, 403):
         raise PermissionError("Upstox rejected the Analytics Token")
@@ -69,7 +79,7 @@ def _replay(bars: pd.DataFrame, minutes: int) -> dict[str, Any]:
     if minutes not in RANGES:
         raise ValueError(f"the opening range must be one of {RANGES} minutes")
     if bars.empty:
-        raise ValueError("no minute bars for that day (a holiday, or before the session)")
+        raise ValueError("no minute bars for that day (a holiday, before the session, or not published by the provider yet)")
     start = bars.index[0].normalize() + pd.Timedelta(hours=OPEN.hour, minutes=OPEN.minute)
     ends = start + pd.Timedelta(minutes=minutes)
     first = bars[bars.index < ends]

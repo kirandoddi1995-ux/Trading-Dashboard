@@ -158,6 +158,24 @@ def test_only_finished_minutes_of_the_session_are_kept():
     assert orb.fetch_minutes(Client(body={"data": {"candles": []}}), "T", "K", DAY, now=NOW).empty
 
 
+@pytest.mark.parametrize("ago, asked", [(1, 2), (5, 2), (6, 1)])
+def test_a_session_not_yet_in_the_history_is_read_from_the_last_session(ago, asked):
+    """The night after: history is empty, the intraday address still has the day. It is asked for a recent day only, and another day's bars are dropped."""
+    when = NOW.date() - dt.timedelta(days=ago)
+    urls = []
+
+    class Night(Client):
+        """History has nothing; the last session's address has the day and a bar of another one."""
+
+        def get(self, url, headers, timeout):
+            """Answer by address."""
+            urls.append(url)
+            candles = [candle(f"{when}T10:00:00+05:30"), candle(f"{when - dt.timedelta(days=1)}T10:01:00+05:30")] if "/intraday/" in url else []
+            return Client(body={"data": {"candles": candles}})
+    bars = orb.fetch_minutes(Night(), "T", "K", when, now=NOW)
+    assert len(urls) == asked and [str(t) for t in bars.index] == ([f"{when} 10:00:00"] if asked == 2 else [])
+
+
 @pytest.mark.parametrize("client, error", [(Client(401), PermissionError), (Client(500, {"data": {"candles": []}}), HistoryUnavailable), (Client(), HistoryUnavailable), (Client(body={"data": None}), HistoryUnavailable), (Client(body=[]), HistoryUnavailable)])
 def test_a_bad_answer_is_an_error_never_an_empty_day(client, error):
     """Rejected token, server error, no JSON, no list."""
