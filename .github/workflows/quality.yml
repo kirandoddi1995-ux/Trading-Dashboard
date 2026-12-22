@@ -54,11 +54,12 @@ jobs:
       - name: Import offline research foundation (mandatory)
         run: python -c "import research_integrity, automated_development_checks, automated_directional_replay, research_replay_comparison, automation_health, research_input_archive, archived_directional_replay, research_replay_check, export_development_inputs, forward_nifty_producer, forward_nifty_archive, forward_nifty_job, nifty_previous_close, forward_windows_credentials, forward_nifty_schedule"
       # requirements.txt already loads constraints.txt via its first `-c` line.
-      - run: python -m pip_audit -r requirements.txt
+      # GHSA-rr9w-vmjp-9cg9 (Pillow 13.0.0, ImageMath INT32_MIN / -1 crash): no fixed version exists yet and 13.0.0 is the newest release; nothing here calls ImageMath. Remove this ignore as soon as Pillow publishes a fix.
+      - run: python -m pip_audit -r requirements.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: Audit installed application and CI tools (mandatory)
-        run: python -m pip_audit
+        run: python -m pip_audit --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: Audit equity study tooling (mandatory)
-        run: python -m pip_audit -r requirements-equity-study-tools.txt
+        run: python -m pip_audit -r requirements-equity-study-tools.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: Real Streamlit boot smoke (offline, synthetic configuration)
         run: python -m pytest -q tests/test_streamlit_boot.py
       - run: python -m pytest -q

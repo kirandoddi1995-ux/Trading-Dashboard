@@ -6,18 +6,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_new_type_checks_and_tool_audit_do_not_replace_existing_gates():
+    """Audit and type gates stay mandatory; only one reviewed advisory ID may be ignored."""
     text = (ROOT / ".github/workflows/quality.yml").read_text(encoding="utf-8")
     for value in ("python -m pip_audit -r requirements.txt",
                   "python -m pip_audit -r requirements-equity-study-tools.txt",
                   "--config-file mypy-automation.ini", "--config-file mypy-equity-study.ini",
                   "python -m pip install -r requirements-equity-study-tools.txt"):
         assert value in text
-    assert "--ignore-vuln" not in text
+    # Only one reviewed advisory may be ignored (Pillow ImageMath, no fix published); remove when fixed.
+    import re
+    assert set(re.findall(r"--ignore-vuln (\S+)", text)) == {"GHSA-rr9w-vmjp-9cg9"}
     assert "python -m venv /tmp/equity-study-typecheck" in text
     assert "/tmp/equity-study-typecheck/bin/python -m pip install -r requirements-equity-study-tools.txt" in text
     assert "/tmp/equity-study-typecheck/bin/python -m mypy --config-file mypy-equity-study.ini" in text
     assert "python -m pip install 'pip==26.2.2'" in text
-    assert "run: python -m pip_audit\n" in text
+    assert "run: python -m pip_audit --ignore-vuln GHSA-rr9w-vmjp-9cg9\n" in text
 
 
 def test_equity_type_scope_remains_strict_and_tools_are_not_runtime_dependencies():
