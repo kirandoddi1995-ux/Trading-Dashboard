@@ -11,6 +11,7 @@ import pytest
 import exchange_daily as ed
 import exchange_extras as ex
 from tests.test_fo_chain import future, option, pack
+from tests.test_span_margin import elm_csv, span_zip
 
 DAY = dt.date(2026, 12, 22)
 NOW = dt.datetime(2026, 12, 22, 14, 0, tzinfo=dt.timezone.utc)
@@ -193,16 +194,16 @@ def answers(day=DAY, **over):
     """Every address answered well, unless overridden by plan name."""
     good = {"surveillance": surveillance(), "bands": bands(), "short_sales": b'"Security Name","Symbol Name","Trade Date","Quantity"\n"A","AAA","21-Dec-2026","1"\n',
             "lending": b"Sr no,Security,Series,Exp Dt,Outstanding Quantity at the end of the day\n1,AAA,X1,05-JAN-2027,100\n", "limits": limits("22-DEC-2026,INE1,A,AAA,1000,1,500,x\n"),
-            "fo_chain": pack([future()]), "cash_flows": flows(), "holder_filings": json.dumps({"data": [filing()]}).encode(), "results_dates": FUND_RAISING, "pre_open": auction()}
+            "fo_chain": pack([future()]), "margin_scan": span_zip(day), "margin_elm": elm_csv(day), "cash_flows": flows(), "holder_filings": json.dumps({"data": [filing()]}).encode(), "results_dates": FUND_RAISING, "pre_open": auction()}
     table = {url: over.get(name, (200, good[name])) for name, url, _ in ex.day_plan(day, observed_at=NOW) + ex.latest_plan(DAY, observed_at=NOW)}
     return lambda url: table.get(url, (404, b""))
 
 
 def test_a_run_stores_each_day_and_then_the_present():
-    """Monday is a holiday here (all 404): nothing stored for it. Tuesday's six files make 11 rows, the present answers 5 more: two inserts, dates as text, details as objects."""
+    """Monday is a holiday here (all 404): nothing stored for it. Tuesday's eight files make 13 rows, the present answers 5 more: two inserts, dates as text, details as objects."""
     repo = Repo()
     out = ex.run([dt.date(2026, 12, 21), DAY], get=answers(), repo=repo, now=NOW, today=DAY)
-    assert out["errors"] == [] and out["unavailable"] == 0 and out["rows_new"] == out["rows_offered"] == 16 and [len(s) for s in repo.stored] == [11, 5] and repo.commits == 2
+    assert out["errors"] == [] and out["unavailable"] == 0 and out["rows_new"] == out["rows_offered"] == 18 and [len(s) for s in repo.stored] == [13, 5] and repo.commits == 2
     assert out["files"]["bands"] == {"missing": 1, "ok": 1} and out["per_kind"]["surveillance"] == 6
     first = next(r for r in repo.stored[0] if r["kind"] == "mwpl")
     assert first["detail"] == {"AAA": 50.0} and first["trade_date"] == "2026-12-22" and first["observed_at"] == NOW.isoformat()
@@ -213,9 +214,9 @@ def test_one_bad_and_one_silent_file_cost_only_themselves():
     repo = Repo()
     out = ex.run([DAY], get=answers(fo_chain=(200, b"x"), bands=(503, b""), cash_flows=(200, b"x")), repo=repo, now=NOW, today=DAY)
     assert len(out["errors"]) == 2 and "2026-12-22 fo_chain" in out["errors"][0] and "latest cash_flows" in out["errors"][1] and out["unavailable"] == 1 and out["files"]["fo_chain"] == {"bad": 1} and out["files"]["bands"] == {"unavailable": 1}
-    assert {r["kind"] for s in repo.stored for r in s} == {"surveillance", "short_sale", "lending", "mwpl", "holder_filing", "pre_open", "results_date"}
+    assert {r["kind"] for s in repo.stored for r in s} == {"surveillance", "short_sale", "lending", "mwpl", "margin", "holder_filing", "pre_open", "results_date"}
     dry = ex.run([DAY], get=answers(), repo=None, now=NOW, today=DAY)
-    assert dry["dry_run"] and dry["rows_new"] == 0 and dry["rows_offered"] == 16
+    assert dry["dry_run"] and dry["rows_new"] == 0 and dry["rows_offered"] == 18
 
 
 def test_an_answer_of_another_shape_is_refused_and_costs_only_itself(monkeypatch):
@@ -229,7 +230,7 @@ def test_an_answer_of_another_shape_is_refused_and_costs_only_itself(monkeypatch
     monkeypatch.setattr(ex, "parse_bands", lambda *a, **k: 1 / 0)
     repo = Repo()
     out = ex.run([DAY], get=answers(), repo=repo, now=NOW, today=DAY)
-    assert out["errors"] == ["2026-12-22 bands: ZeroDivisionError"] and out["rows_new"] == 15
+    assert out["errors"] == ["2026-12-22 bands: ZeroDivisionError"] and out["rows_new"] == 17
 
 
 def test_nothing_to_store_makes_no_request():
@@ -262,5 +263,5 @@ def test_the_command_checks_its_input_and_its_exit_code(monkeypatch, capsys):
 def test_the_database_list_and_the_code_allow_the_same_kinds():
     """The applied SQL names exactly the kinds the code may write."""
     import re
-    sql = (Path(__file__).resolve().parents[1] / "sql" / "exchange_daily_facts_more_kinds_applied_2026-12-22.sql").read_text(encoding="utf-8")
+    sql = (Path(__file__).resolve().parents[1] / "sql" / "exchange_daily_facts_margin_kind_applied_2026-12-23.sql").read_text(encoding="utf-8")
     assert set(re.findall(r"'([a-z_]+)'", sql)) == set(ed.KINDS)

@@ -279,3 +279,12 @@ def test_eps_keeps_the_precision_it_was_filed_with():
     """A tiny filed EPS is stored unrounded (rounding 0.00004 to 0.0 would make the page reject it)."""
     got = _by(di.rows_from_screen(_screen(_row(**{di.EPS: 0.00014})), observed_at=T0))
     assert got[(date(2025, 3, 31), "ratios")] == {"eps": 0.00014}
+
+
+def test_figures_for_fifteen_months_under_a_twelve_month_label_are_not_stored():
+    """The provider's `covers_period` says the figures span another length than the dates: dropped. Empty: stored as usual."""
+    table = _screen(_row(), _row(company="BBB"))
+    table["columns"].append({"name": "covers_period"})
+    table["rows"] = [table["rows"][0] + [None], table["rows"][1] + [{"start": "2025-01-01", "end": "2026-03-31", "months": 15}]]
+    kept = {r["symbol"] for r in di.rows_from_screen(table, observed_at=T0)}
+    assert kept == {_row()["company"]}

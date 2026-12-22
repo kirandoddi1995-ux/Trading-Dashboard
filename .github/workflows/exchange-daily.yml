@@ -33,6 +33,7 @@ on:
       - exchange_daily.py
       - exchange_extras.py
       - fo_chain.py
+      - span_margin.py
       - macro_series.py
       - .github/workflows/exchange-daily.yml
 
@@ -71,7 +72,7 @@ jobs:
         env:
           DAYS_BACK: ${{ inputs.days_back || '3' }}
         run: python exchange_daily.py --dry-run --days-back "$DAYS_BACK"
-      - name: Extras dry run (surveillance, bands, short sales, lending, limits, F&O figures, cash flows, filings, results dates, pre-open)
+      - name: Extras dry run (surveillance, bands, short sales, lending, limits, F&O figures, margin parameters, cash flows, filings, results dates, pre-open)
         if: ${{ !cancelled() && env.REAL_RUN != 'true' }}
         env:
           DAYS_BACK: ${{ inputs.days_back || '3' }}
