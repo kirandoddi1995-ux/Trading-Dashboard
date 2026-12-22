@@ -56,7 +56,7 @@ def test_weight_ideas_lean_to_the_calm_stock_and_keep_the_cap():
     rng = np.random.default_rng(5)
     r = pd.DataFrame({"CALM": rng.normal(0, 0.01, 500), "WILD": rng.normal(0, 0.03, 500)})
     w, vol, notes = lab.weight_ideas(r, {"CALM": 100.0, "WILD": 100.0})
-    assert notes == [] and list(w["Your book"]) == [50.0, 50.0] and w.sum().round(6).tolist() == [100.0] * 3
+    assert notes == [] and list(w["Your book"]) == [50.0, 50.0] and w.sum().round(6).tolist() == [100.0] * 4
     assert w.loc["CALM", "Lowest volatility"] > w.loc["CALM", "Equal risk from each"] > 70 and vol["Lowest volatility"] < vol["Equal risk from each"] < vol["Your book"]
     assert vol["Your book"] == pytest.approx(math.sqrt(0.01 ** 2 + 0.03 ** 2) / 2 * math.sqrt(252) * 100, rel=0.08)
     assert [lab.weight_cap(n) for n in (2, 4, 8, 15)] == [1.0, 0.5, 0.25, 0.25]
@@ -65,10 +65,10 @@ def test_weight_ideas_lean_to_the_calm_stock_and_keep_the_cap():
 def test_a_method_with_no_answer_is_named_and_the_others_stay(monkeypatch):
     """The solver fails for one method: a note names it, the other mix is still in the table."""
     real = lab.portfolio_opt.optimise
-    monkeypatch.setattr(lab.portfolio_opt, "optimise", lambda r, m, cap: {"status": "SOLVER_FAILED"} if m == "min_variance" else real(r, m, cap=cap))
+    monkeypatch.setattr(lab.portfolio_opt, "optimise", lambda r, m, cap, **k: {"status": "SOLVER_FAILED"} if m == "min_variance" else real(r, m, cap=cap, **k))
     r = pd.DataFrame(np.random.default_rng(2).normal(0, 0.01, (200, 2)), columns=["A", "B"])
     w, _, notes = lab.weight_ideas(r, {"A": 1.0, "B": 1.0})
-    assert list(w.columns) == ["Your book", "Equal risk from each"] and notes == ["Lowest volatility: no answer (SOLVER_FAILED)"]
+    assert list(w.columns) == ["Your book", "Equal risk from each", "Split by similar groups"] and notes == ["Lowest volatility: no answer (SOLVER_FAILED)"]
 
 
 def trade_bars(after):
@@ -83,7 +83,9 @@ def test_exit_replay_buys_at_the_close_and_starts_the_next_session():
     out = lab.exit_replay(b, b.index[29], 2.0, cost_pct=0.4)
     assert out["entry"] == 100.0 and out["stop"] == pytest.approx(96.0) and out["entry_fill"] == "OK" and out["entry_date"] == b.index[29].date().isoformat()
     t = out["table"]
-    assert len(t) == 4 and t["result_R"].tolist() == pytest.approx([-1.1] * 4) and set(t["ended"]) == {"stop"} and set(t["sessions"]) == {1}
+    late = t["rules"].str.startswith("Stop counts at the close")
+    assert len(t) == 7 and t.loc[~late, "result_R"].tolist() == pytest.approx([-1.1] * 6) and set(t.loc[~late, "ended"]) == {"stop"} and set(t["sessions"]) == {1}
+    assert t.loc[late, "result_R"].tolist() == pytest.approx([(95.5 - 100) / 4 - 0.1]) and t.loc[late, "ended"].tolist() == ["closed below stop"]      # its hard stop is at 94: the close, 95.5, is the sale
     assert set(t["last_day"]) == {b.index[30].date().isoformat()} and set(t["sale_possible"]) == {"OK"}
 
 
@@ -129,10 +131,11 @@ def test_a_half_sold_on_a_day_without_trades_is_named_even_when_the_last_sale_is
     b = trade_bars([(101.0, 110.0, 100.5, 109.0), (108.0, 108.0, 95.0, 95.0)])
     b.iloc[30, b.columns.get_loc("Volume")] = 0.0
     t = lab.exit_replay(b, b.index[29], 2.0)["table"].set_index("rules")["sale_possible"]
-    ladders = t.index.str.startswith("Full ladder")
-    assert set(t[ladders]) == {"NO_VOLUME"} and set(t[~ladders]) == {"OK"}
+    halves = t.index.str.contains("ladder|close only")
+    quick = t.index.str.startswith("Sell all")
+    assert set(t[halves]) == {"NO_VOLUME"} and set(t[~halves]) == {"OK"} and quick.sum() == 1 and halves[quick].all()       # selling everything at 2R falls on the same day without trades
     still = lab.exit_replay(b.iloc[:31], b.index[29], 2.0)["table"].set_index("rules")
-    assert set(still["ended"]) == {"still open at the last bar"} and still["sale_possible"].tolist() == ["n/a", "n/a", "NO_VOLUME", "NO_VOLUME"]
+    assert still["ended"].value_counts().to_dict() == {"still open at the last bar": 6, "quick profit": 1} and still["sale_possible"].value_counts().to_dict() == {"NO_VOLUME": 4, "n/a": 3}
 
 
 def test_a_trade_older_than_a_year_is_followed_to_its_real_end():
@@ -156,6 +159,28 @@ def test_only_a_real_date_column_is_dropped_and_repeated_names_are_refused():
         lab.parse_variants(csv(compact.assign(Date="soon")))
     with pytest.raises(ValueError, match="used twice: v0"):
         lab.parse_variants(csv(good).replace("v0,v1", "v0,v0", 1))
+
+
+def test_the_low_stop_sits_under_the_recent_low_with_a_buffer():
+    """The lowest low of the last 20 sessions is 99 and the ATR 2: stop 99 - 0.4 = 98.6. A deeper low 21 sessions back is not used."""
+    b = trade_bars([(100.0, 100.5, 99.5, 100.0)])
+    b.iloc[9, b.columns.get_loc("Low")] = 90.0
+    out = lab.exit_replay(b, b.index[29], None)
+    assert out["stop"] == pytest.approx(99.0 - 0.2 * _atr(b), abs=1e-9)
+
+
+def _atr(b):
+    """The 14-day ATR on the entry day."""
+    import indicator_library as il
+    return float(il.atr(b["High"], b["Low"], b["Close"], 14).iloc[29])
+
+
+def test_a_view_moves_money_towards_its_stock_and_only_when_given():
+    """Two alike, unrelated stocks held equally. A strong good view on A puts more in A; a bad one less. Without a view the mix is not there."""
+    r = pd.DataFrame(np.random.default_rng(4).normal(0, 0.01, (400, 2)), columns=["A", "B"])
+    held = {"A": 1.0, "B": 1.0}
+    good, bad = (lab.weight_ideas(r, held, ("A", v, 80.0))[0].loc["A", "With your view"] for v in (40.0, -10.0))
+    assert good > 60 > 40 > bad and "With your view" not in lab.weight_ideas(r, held)[0]
 
 
 def csv(frame, **kw):
@@ -248,7 +273,7 @@ def test_the_exit_tab_replays_a_trade_and_explains_a_bad_one(monkeypatch):
     """A click gives the four-row table; a stop 10 ATRs wide on a 20% daily range is refused in words, not a traceback."""
     out = run_page(monkeypatch, loader=lambda k: with_open(stock_bars()))
     press(out, "Replay the trade")
-    assert not out.exception and not out.error and len(next(d.value for d in out.dataframe if "result_R" in d.value.columns)) == 4
+    assert not out.exception and not out.error and len(next(d.value for d in out.dataframe if "result_R" in d.value.columns)) == 7
     out = run_page(monkeypatch, loader=lambda k: with_open(stock_bars(spread=10.0)))
     out.number_input(key="exit_atr").set_value(10.0).run()
     press(out, "Replay the trade")
@@ -276,3 +301,35 @@ def test_the_backtest_tab_checks_a_file_and_refuses_a_bad_one(monkeypatch):
     assert not out.exception and any("not clearly better than luck" in w.value for w in out.warning) and any(m.label.startswith("Best rule: v") for m in out.metric)
     out.file_uploader(key="luck_file").upload("one.csv", csv(noise(1)).encode(), "text/csv").run()
     assert not out.exception and any("found 1" in e.value for e in out.error) and out.calls == []
+
+
+def test_the_low_stop_choice_reaches_the_replay(monkeypatch):
+    """Choosing the low disables the ATR box and the replay names a stop under the 20-day low."""
+    out = run_page(monkeypatch, loader=lambda k: with_open(stock_bars()))
+    out.radio(key="exit_stop_kind").set_value("Just under the 20-day low").run()
+    assert out.number_input(key="exit_atr").disabled
+    press(out, "Replay the trade")
+    assert not out.exception and not out.error and any("first stop" in m.value for m in out.markdown)
+
+
+def test_a_view_on_the_page_adds_its_column(monkeypatch):
+    """Ticking the box and computing shows the extra mix."""
+    out = run_page(monkeypatch, loader=lambda k: stock_bars(list(np.random.default_rng(len(k) + ord(k[-1])).normal(0, 0.01, 200))))
+    a, b = lab_symbols()
+    out.multiselect[0].select(a).select(b).run()
+    out.checkbox(key="view_on").check().run()
+    out.button[0].click().run()
+    assert not out.exception and any("With your view" in d.value.columns for d in out.dataframe)
+
+
+def lab_symbols():
+    """Two real symbols."""
+    from tests.test_risk_view import two_symbols
+    return two_symbols()
+
+
+def test_the_option_tab_works_out_the_default_spread(monkeypatch):
+    """Buy the 100 call at 3, sell the 105 call at 1, 100 units: pays 200, can make 300, can lose 200, breaks even at 102. No price is read."""
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    values = {m.label: m.value for m in out.metric}
+    assert (values["Premium paid"], values["Most it can make"], values["Most it can lose"], values["Breaks even at"]) == ("200", "300", "200", "102.00") and out.calls == []

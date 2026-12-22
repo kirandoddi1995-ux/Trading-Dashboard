@@ -338,3 +338,53 @@ def test_review_fixes_numpy_integers_overflow_and_non_converged_filter():
     stationary = np.array([[0.99, 0.01], [0.01, 0.99]])
     model = {"status": "OK", "transition": stationary.tolist(), "mean": [0.0, 0.0], "variance": [0.000049, 0.0004]}
     assert not np.isclose(hmm.filter_probabilities([0.06, 0.0], model)[-1][1], hmm.filter_probabilities([0.0], model)[-1][1])
+
+
+# ---------------------------------------------------------------- hierarchical weights and an own view
+def _exact(cov, n=400):
+    """Returns whose sample covariance is exactly `cov`."""
+    x = np.random.default_rng(7).normal(size=(n, len(cov)))
+    x -= x.mean(axis=0)
+    x = x @ np.linalg.inv(np.linalg.cholesky(x.T @ x / n)).T
+    return x @ np.linalg.cholesky(np.asarray(cov, dtype=float)).T
+
+
+def test_hierarchical_weights_on_unrelated_stocks_are_inverse_variance():
+    """Variances 1 and 4, unrelated: 80 / 20. Four alike and unrelated: a quarter each."""
+    assert po.hierarchical_weights(np.diag([1.0, 4.0])) == pytest.approx([0.8, 0.2])
+    assert po.hierarchical_weights(np.eye(4)) == pytest.approx([0.25] * 4)
+
+
+def test_hierarchical_weights_treat_twins_as_one_bet():
+    """Two near-identical stocks and one unrelated, equal risk: the twins sit side by side in the order and get about a quarter each, the other one half."""
+    cov = np.array([[1, 0, .99], [0, 1, 0], [.99, 0, 1]])
+    assert po.hierarchical_weights(cov) == pytest.approx([.25, .5, .25], abs=0.002)
+
+
+def test_the_cap_moves_the_excess_to_the_others_in_proportion():
+    """70 / 20 / 10 with a cap of 50: the extra 20 goes two to one, 50 / 33.3 / 16.7. A cap that then bites the second one too: 40 / 40 / 20."""
+    assert po._cap(np.array([.7, .2, .1]), .5) == pytest.approx([.5, 1 / 3, 1 / 6])
+    assert po._cap(np.array([.7, .25, .05]), .4) == pytest.approx([.4, .4, .2])
+    assert po._cap(np.array([.4, .3, .3]), .5) == pytest.approx([.4, .3, .3]) and po._cap(np.array([.9, .1]), .5) == pytest.approx([.5, .5])
+
+
+def test_hrp_through_optimise_reports_like_the_others_and_refuses_a_dead_stock():
+    """Status OK, weights add to 1, none over the cap; a stock that never moves is covered by the shrinkage, not a crash."""
+    r = pd.DataFrame(np.random.default_rng(1).normal(0, 0.01, (200, 5)), columns=list("ABCDE"))
+    out = po.optimise(r, "hrp", cap=0.3)
+    assert out["status"] == "OK" and sum(out["weights"].values()) == pytest.approx(1) and max(out["weights"].values()) <= 0.3 + 1e-9
+    r["A"] = 0.0
+    assert po.optimise(r, "hrp", cap=0.3)["status"] == "OK"
+
+
+def test_a_view_moves_the_stock_by_its_confidence_and_its_relatives_with_it():
+    """Book half / half on two stocks with correlation 0.5. The view lifts A's expected return by confidence x (view - implied) and B's by half of that; no confidence at either end is accepted."""
+    r = pd.DataFrame(_exact([[1e-4, .5e-4], [.5e-4, 1e-4]]), columns=["A", "B"])
+    cov, _ = po.shrunk_covariance(r)
+    implied = 2.5 * cov @ [0.5, 0.5]
+    got = po.with_view(r, {"A": 5, "B": 5}, "A", 0.252, confidence=0.4)
+    step = 0.4 * (0.001 - implied[0])
+    assert got[0] == pytest.approx(implied[0] + step) and got[1] == pytest.approx(implied[1] + step * cov[0, 1] / cov[0, 0]) and cov[0, 1] / cov[0, 0] == pytest.approx(0.5, abs=0.02)
+    for bad in (dict(stock="Z"), dict(confidence=0), dict(confidence=1), dict(yearly_return=float("nan"))):
+        with pytest.raises(ValueError):
+            po.with_view(r, {"A": 5, "B": 5}, **{"stock": "A", "yearly_return": 0.1, "confidence": 0.5, **bad})

@@ -192,3 +192,48 @@ def test_mixed_date_formats_in_one_file_and_hostile_inputs():
     assert point is None or np.isfinite(point)
     roll = m.rolling_summary(wild, 1)
     assert roll is None or np.isfinite(roll["max"])
+
+
+def test_sortino_counts_only_the_shortfall_and_information_ratio_the_steady_lead():
+    """Returns alternate +2% and -1%: mean 0.5%, shortfall root-mean-square 1% / root 2, so Sortino = 0.5 x root 2 x root(periods a year). A fund that never falls short has none.
+    A fund beating its benchmark by +0.2% and 0% in turn: mean 0.1%, spread 0.1%, so the ratio is about root(periods a year)."""
+    idx = pd.bdate_range("2024-01-01", periods=401)
+    s = pd.Series(100 * np.cumprod(np.concatenate([[1.0], np.tile([1.02, 0.99], 200)])), index=idx)
+    out, year = m.risk(s), m.obs_per_year(s)
+    assert out["sortino"] == pytest.approx(0.5 * 2 ** 0.5 * year ** 0.5, abs=0.02) and out["sortino"] > out["sharpe"]
+    assert m.risk(pd.Series(100 * 1.001 ** np.arange(401), index=idx))["sortino"] is None
+    b = np.tile([0.01, -0.008], 200)
+    bench = pd.Series(100 * np.cumprod(np.concatenate([[1.0], 1 + b])), index=idx)
+    fund = pd.Series(100 * np.cumprod(np.concatenate([[1.0], 1 + b + np.tile([0.002, 0.0], 200)])), index=idx)
+    assert m.vs_benchmark(fund, bench)["information_ratio"] == pytest.approx(year ** 0.5, rel=0.01) and m.vs_benchmark(bench, bench)["information_ratio"] is None
+
+
+# ---- the page ----
+def fund_page(monkeypatch):
+    """The page, signed in, no files yet."""
+    from streamlit.testing.v1 import AppTest
+    monkeypatch.setenv("QUANT_ALLOW_INSECURE_LOCAL", "1")
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "pages" / "Mutual_Fund_Analytics.py"), default_timeout=60)
+    app.secrets["APP_ENV"], app.secrets["APP_AUTH_MODE"] = "development", "disabled"
+    return app.run()
+
+
+def test_the_page_compares_two_holdings_files_without_any_nav_file(monkeypatch):
+    """Overlap works on its own; a bad file is named and nothing is compared."""
+    out = fund_page(monkeypatch)
+    out.file_uploader(key="hold_a").upload("a.csv", b"ISIN,Weight\nINE1,60\nINE2,40\n", "text/csv").run()
+    out.file_uploader(key="hold_b").upload("b.csv", b"ISIN,Weight\nINE1,30\nINE3,70\n", "text/csv").run()
+    assert not out.exception and [x.value for x in out.metric] == ["30%"]
+    out.file_uploader(key="hold_b").upload("bad.csv", b"x\n1\n", "text/csv").run()
+    assert not out.exception and any("bad.csv" in e.value for e in out.error) and not out.metric
+
+
+def test_the_page_shows_a_sip_after_tax_and_the_expense_drag(monkeypatch):
+    """Three years of a rising fund: 36 instalments, less kept than it is worth, the drag sentence, the two new columns."""
+    idx = pd.date_range("2023-01-02", "2026-01-01", freq="D")
+    text = "Date,NAV\n" + "".join(f"{d:%d-%m-%Y},{100 * 1.0004 ** i:.4f}\n" for i, d in enumerate(idx))
+    out = fund_page(monkeypatch)
+    out.file_uploader[0].upload("fund.csv", text.encode(), "text/csv").run()
+    values = {x.label: x.value for x in out.metric}
+    assert not out.exception and values["Put in"] == "360,000" and values["Kept if all sold"] != values["Worth at the last NAV"]
+    assert any("the expense ratio takes" in x.value for x in out.markdown) and any({"Sortino", "Information ratio"} <= set(d.value.columns) for d in out.dataframe)
