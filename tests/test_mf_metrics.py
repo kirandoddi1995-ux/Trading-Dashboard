@@ -237,3 +237,18 @@ def test_the_page_shows_a_sip_after_tax_and_the_expense_drag(monkeypatch):
     values = {x.label: x.value for x in out.metric}
     assert not out.exception and values["Put in"] == "360,000" and values["Kept if all sold"] != values["Worth at the last NAV"]
     assert any("the expense ratio takes" in x.value for x in out.markdown) and any({"Sortino", "Information ratio"} <= set(d.value.columns) for d in out.dataframe)
+
+
+def test_two_files_of_one_name_stay_two_funds_and_old_histories_carry_a_warning(monkeypatch):
+    """Both appear in the summary and in the SIP list; the February 2018 warning shows only for the fund whose history starts before it."""
+    def nav(start, step):
+        """Two years of daily NAVs."""
+        return ("Date,NAV\n" + "".join(f"{d:%d-%m-%Y},{100 * step ** i:.4f}\n" for i, d in enumerate(pd.date_range(start, periods=730)))).encode()
+    out = fund_page(monkeypatch)
+    out.file_uploader[0].set_value([("nav.csv", nav("2018-01-31", 1.0004), "text/csv"), ("nav.csv", nav("2018-02-01", 1.0008), "text/csv")]).run()
+    box = out.selectbox(key="sip_fund")
+    assert not out.exception and box.options == ["nav.csv", "nav.csv (2)"] and list(out.dataframe[0].value["Fund file"]) == box.options
+    first = {x.label: x.value for x in out.metric}["Worth at the last NAV"]
+    assert any("February 2018" in w.value for w in out.warning)
+    box.set_value("nav.csv (2)").run()
+    assert {x.label: x.value for x in out.metric}["Worth at the last NAV"] != first and not any("February 2018" in w.value for w in out.warning)

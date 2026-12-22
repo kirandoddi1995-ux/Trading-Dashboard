@@ -54,7 +54,7 @@ def summary(legs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     for (p1, v1), (p2, v2) in zip(zip(corners, values), zip(corners[1:], values[1:])):
         if v1 * v2 < 0:
             breakevens.append(p1 + (p2 - p1) * v1 / (v1 - v2))
-    breakevens += [p for p, v in zip(corners, values) if v == 0 and p > 0]
+    breakevens += [p for p, v in zip(corners, values) if v == 0]
     if slope != 0 and values[-1] / slope < 0:
         breakevens.append(corners[-1] - values[-1] / slope)
     return {"net_premium": sum(leg["sign"] * leg["units"] * leg["premium"] for leg in legs), "max_profit": None if slope > 0 else max(values), "max_loss": None if slope < 0 else max(-min(values), 0.0),

@@ -377,6 +377,15 @@ def test_hrp_through_optimise_reports_like_the_others_and_refuses_a_dead_stock()
     assert po.optimise(r, "hrp", cap=0.3)["status"] == "OK"
 
 
+@pytest.mark.filterwarnings("ignore:invalid value")
+def test_hrp_without_an_answer_says_so_instead_of_returning_blanks(monkeypatch):
+    """When a group's risk cancels to exactly zero the weights are 0, 0, 0.5, 0.5: the cap has nobody to give the excess to. No blank weight is ever called OK."""
+    monkeypatch.setattr(po, "hierarchical_weights", lambda cov: np.array([0.0, 0.0, 0.5, 0.5]))
+    r = pd.DataFrame(np.random.default_rng(1).normal(0, 0.01, (200, 4)), columns=list("ABCD"))
+    out = po.optimise(r, "hrp", cap=0.25 + 1e-6)
+    assert out["status"] == "SOLVER_FAILED" and "weights" not in out
+
+
 def test_a_view_moves_the_stock_by_its_confidence_and_its_relatives_with_it():
     """Book half / half on two stocks with correlation 0.5. The view lifts A's expected return by confidence x (view - implied) and B's by half of that; no confidence at either end is accepted."""
     r = pd.DataFrame(_exact([[1e-4, .5e-4], [.5e-4, 1e-4]]), columns=["A", "B"])

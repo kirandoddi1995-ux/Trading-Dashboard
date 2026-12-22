@@ -148,6 +148,15 @@ def test_a_wrong_file_is_refused():
                      (pack([option(100, "XX", 1)]), "option type"), (pack([future()], names=("a.csv", "b.csv")), "exactly one"), (b"nope", "unreadable zip"), (pack([future(expiry=DAY)]), "no live")):
         with pytest.raises(fc.ChainError, match=why):
             fc.facts(raw, DAY)
+    order = [c for c in line("STF") if c != "OpnIntrst"] + ["OpnIntrst"]
+    whole, blank = pack([future()], columns=order), pack([future(oi="", change="")])
+    text = zipfile.ZipFile(io.BytesIO(whole)).read("f.csv").decode()
+    cut = io.BytesIO()
+    with zipfile.ZipFile(cut, "w") as z:
+        z.writestr("f.csv", text.rstrip("\n").rsplit(",", 1)[0])
+    with pytest.raises(fc.ChainError, match="line 2: the record is cut short"):
+        fc.facts(cut.getvalue(), DAY)
+    assert fc.facts(blank, DAY)["AAA"]["future_oi"] == 0          # a blank cell is NSE's way of writing nothing
     assert fc.facts(pack([future(change=-5)]), DAY)["AAA"]["future_oi_change"] == -5.0
 
 

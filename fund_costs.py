@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 import pandas as pd
 from scipy.optimize import brentq
 
+OLD_UNITS_BEFORE = pd.Timestamp("2018-02-01")          # units bought earlier may use the 31 Jan 2018 NAV as their cost, which `sip` does not do
 SHORT_RATE, LONG_RATE, CESS, LONG_FREE = 0.20, 0.125, 0.04, 125_000.0
 
 
@@ -81,7 +82,10 @@ def expense_drag(amount: float, years: float, gross_pct: float, expense_pct: flo
 
 def parse_holdings(text: str) -> dict[str, float]:
     """{holding: weight %} from a CSV with a name or ISIN column (ISIN preferred) and a weight / % column. A repeated holding is added up; an unreadable weight is a ValueError naming its line."""
-    rows = list(csv.reader(io.StringIO(text)))
+    try:
+        rows = list(csv.reader(io.StringIO(text)))
+    except csv.Error as exc:
+        raise ValueError(f"not a readable CSV ({exc})") from None
     if not rows:
         raise ValueError("the file is empty")
     header = [h.strip().casefold() for h in rows[0]]
@@ -91,8 +95,10 @@ def parse_holdings(text: str) -> dict[str, float]:
         raise ValueError("a holding (ISIN or name) column and a weight column are needed")
     out: dict[str, float] = {}
     for n, cells in enumerate(rows[1:], start=2):
-        if len(cells) <= max(name, weight) or not cells[name].strip():
+        if len(cells) <= name or not cells[name].strip():
             continue
+        if len(cells) <= weight:
+            raise ValueError(f"line {n}: no weight for {cells[name].strip()!r}")
         try:
             value = float(cells[weight].replace("%", "").replace(",", ""))
         except ValueError:

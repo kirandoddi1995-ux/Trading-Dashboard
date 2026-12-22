@@ -38,6 +38,11 @@ def test_a_position_that_never_loses_or_never_breaks_even():
     assert s["max_profit"] == -1.0 and s["max_loss"] == 1.0 and s["breakevens"] == []
 
 
+def test_a_breakeven_at_a_price_of_zero_is_shown():
+    """Bought 100 straddle for 100 in all: nothing made at 0 or at 200."""
+    assert st.summary(legs(("CE", "BUY", 100, 50, 1), ("PE", "BUY", 100, 50, 1)))["breakevens"] == [0.0, 200.0]
+
+
 def test_the_curve_holds_the_true_corners():
     """Both strikes are on the curve with their exact values, in price order; a strike far outside the window is not."""
     position = legs(("CE", "BUY", 100, 3, 1), ("CE", "SELL", 105, 1, 1), ("CE", "BUY", 500, 0, 1))

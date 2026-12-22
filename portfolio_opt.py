@@ -155,7 +155,7 @@ def optimise(returns, method: str = "min_variance", *, cap: float = DEFAULT_CAP,
         w = _solve(lambda v: -(v @ mu - risk_free) / np.sqrt(max(v @ cov @ v, 1e-18)), n, cap)
         if w is not None and w @ mu <= risk_free:
             return {**out, "status": "NO_POSITIVE_EXCESS_RETURN"}   # no capped mix beats the risk-free rate
-    if w is None:
+    if w is None or not np.isfinite(w).all():          # hrp divides by group variances: a group whose risk cancels to zero has no answer
         return {**out, "status": "SOLVER_FAILED"}
     variance = float(w @ cov @ w)
     share = w * (cov @ w) / variance if variance > 0 else np.full(n, 1.0 / n)

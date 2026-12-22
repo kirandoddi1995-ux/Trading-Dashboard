@@ -16,7 +16,7 @@ import pandas as pd
 def triple_barrier(bars: pd.DataFrame, signals: Sequence, volatility: pd.Series, *, up: float, down: float, max_bars: int) -> pd.DataFrame:
     """For each signal day (bought at that close): which comes first, a gain of `up` x volatility, a loss of `down` x volatility, or `max_bars` sessions?
     `volatility` is a fraction of price known at the signal's close (0.02 = 2%). Columns entry_day, end_day, bars, label (1 gain, -1 loss, 0 time), result (return at the exit).
-    A bar touching both barriers counts as the loss. A bar opening past a barrier exits at its open. A signal whose window runs past the data without touching a barrier is left out: its label is not known yet."""
+    A bar opening past a barrier exits at its open. A bar that opens between them and touches both counts as the loss. A signal whose window runs past the data without touching a barrier is left out: its label is not known yet."""
     if not (up > 0 and down > 0 and max_bars >= 1):
         raise ValueError("up and down must be positive and max_bars at least 1")
     if not bars.index.is_monotonic_increasing or bars.index.has_duplicates:
@@ -34,7 +34,7 @@ def triple_barrier(bars: pd.DataFrame, signals: Sequence, volatility: pd.Series,
         top, floor = entry * (1 + up * width), entry * (1 - down * width)
         for i in range(at + 1, min(at + max_bars, len(prices) - 1) + 1):
             o, h, low, c = prices[i]
-            hit = (-1, min(o, floor)) if low <= floor else (1, max(o, top)) if h >= top else (0, c) if i == at + max_bars else None
+            hit = (-1, o) if o <= floor else (1, o) if o >= top else (-1, floor) if low <= floor else (1, top) if h >= top else (0, c) if i == at + max_bars else None
             if hit:
                 out.append({"entry_day": day, "end_day": bars.index[i], "bars": i - at, "label": hit[0], "result": hit[1] / entry - 1.0})
                 break
@@ -70,6 +70,8 @@ def residual_returns(stock: pd.Series, market: pd.Series, *, window: int = 120) 
     """The stock's daily return with the market's part taken out: return minus beta x market return, beta from the `window` shared sessions BEFORE that day."""
     if window < 20:
         raise ValueError("window must be at least 20")
+    if any(not s.index.is_monotonic_increasing or s.index.has_duplicates for s in (stock, market)):
+        raise ValueError("returns must be in date order without repeats")
     both = pd.concat({"s": stock, "m": market}, axis=1).dropna()
     beta = (both["s"].rolling(window).cov(both["m"]) / both["m"].rolling(window).var()).shift(1)
     return (both["s"] - beta * both["m"]).dropna()

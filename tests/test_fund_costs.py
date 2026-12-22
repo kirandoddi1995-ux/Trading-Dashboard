@@ -74,7 +74,7 @@ def test_holdings_prefer_isin_and_refuse_bad_files():
     got = fc.parse_holdings("Name,ISIN,Weight %\nA Ltd,INE1,60%\nB,INE2,30\nB,INE2,9.5\n,,\n")
     assert got == {"INE1": 60.0, "INE2": 39.5}
     assert fc.parse_holdings("Company,% to NAV\n a  ltd ,99\n") == {"A LTD": 99.0}
-    for text, why in (("", "empty"), ("Name,Sector\nA,IT\n", "weight column"), ("Name,Weight\nA,x\n", "line 2: unreadable"), ("Name,Weight\nA,-5\n", "impossible"), ("Name,Weight\nA,0.6\nB,0.4\n", "add up"), ("Name,Weight\nA,80\nB,40\n", "add up")):
+    for text, why in (("ISIN,Weight\nINE1,60\nINE2\n", "line 3: no weight for 'INE2'"), ("ISIN,Weight\nINE1," + "9" * 140_000 + "\n", "not a readable CSV"), ("", "empty"), ("Name,Sector\nA,IT\n", "weight column"), ("Name,Weight\nA,x\n", "line 2: unreadable"), ("Name,Weight\nA,-5\n", "impossible"), ("Name,Weight\nA,0.6\nB,0.4\n", "add up"), ("Name,Weight\nA,80\nB,40\n", "add up")):
         with pytest.raises(ValueError, match=why):
             fc.parse_holdings(text)
 

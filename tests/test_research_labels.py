@@ -31,6 +31,8 @@ def test_which_barrier_comes_first():
 def test_a_gap_past_a_barrier_exits_at_the_open():
     """Opening at 95 loses 5%, not 2%; opening at 107 gains 7%."""
     assert label((95, 96, 94, 95))[2] == pytest.approx(-0.05) and label((107, 108, 106, 107))[2] == pytest.approx(0.07)
+    assert label((107, 108, 97, 100)) == (1, 1, pytest.approx(0.07))          # out at the open, so the later fall to 97 is nobody's loss
+    assert label((95, 105, 94, 104)) == (-1, 1, pytest.approx(-0.05))
 
 
 def test_an_unfinished_window_has_no_label_yet():
@@ -86,6 +88,9 @@ def test_residuals_remove_the_market_with_yesterdays_beta():
     assert len(r) == 140 and abs(r.iloc[:-1]).max() < 1e-12 and r.iloc[-1] == pytest.approx(0.10)
     with pytest.raises(ValueError):
         rl.residual_returns(s, m, window=5)
+    for a, b in ((s[::-1], m[::-1]), (s, m[::-1]), (pd.concat([s, s[-1:]]), m)):
+        with pytest.raises(ValueError, match="date order"):
+            rl.residual_returns(a, b, window=60)
 
 
 def test_daily_rank_correlation_and_its_summary():

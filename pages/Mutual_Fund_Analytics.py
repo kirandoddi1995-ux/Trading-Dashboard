@@ -74,10 +74,11 @@ for up in funds:
     if len(series) < 2:
         skipped.append(up.name)
         continue
-    navs[up.name] = series
+    label = next(n for n in (up.name, *(f"{up.name} ({i})" for i in range(2, MAX_FILES + 2))) if n not in navs)          # two files may share a name
+    navs[label] = series
     out = mf.analyse(series, bench, rf)
     b = out["benchmark"] or {}
-    rows.append({"Fund file": up.name, "From": out["from"], "To": out["to"], "Points": out["points"],
+    rows.append({"Fund file": label, "From": out["from"], "To": out["to"], "Points": out["points"],
                  **{f"{k} %/yr": v for k, v in out["returns"].items()},
                  "Volatility %": out["risk"]["volatility_pct"], "Sharpe": out["risk"]["sharpe"], "Sortino": out["risk"]["sortino"], "Max drawdown %": out["risk"]["max_drawdown_pct"],
                  "Beta": b.get("beta"), "Alpha %": b.get("alpha_pct"), "Tracking error %": b.get("tracking_error_pct"), "Information ratio": b.get("information_ratio"), "Up capture": b.get("up_capture"), "Down capture": b.get("down_capture"),
@@ -121,6 +122,8 @@ else:
     p4.metric("Kept if all sold", f"{plan['kept']:,.0f}", "n/a" if plan["xirr_after"] is None else f"{plan['xirr_after']:.1f}% a year (XIRR)", delta_color="off")
     st.caption("Tax as for a resident selling an equity fund in FY 2026-27: 20% on units held up to 12 months, 12.5% on longer gains above Rs 1.25 lakh in the year, plus 4% cess. Not for debt, gold or international funds; "
                "surcharge and your other gains this year are not counted. A calculation, not tax advice.")
+    if navs[chosen].index[0] < fc.OLD_UNITS_BEFORE:
+        st.warning("This history starts before February 2018. Units bought then may use the NAV of 31 January 2018 as their cost, which is not done here: the tax shown can be too high.")
 
 st.subheader("What the expense ratio costs")
 e1, e2, e3, e4 = st.columns(4)
