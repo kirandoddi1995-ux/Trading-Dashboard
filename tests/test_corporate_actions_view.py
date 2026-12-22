@@ -91,6 +91,13 @@ def test_future_old_and_unreadable_actions_are_named_and_never_applied():
     assert len(checks([action("Bonus", ratio="1:1")], history(100, 50), as_of=EX)[1]) == 1      # on the ex-date itself it is judged
 
 
+def test_a_past_ex_date_with_no_price_after_it_is_unjudged_not_still_to_come():
+    """A suspended stock whose last bar is 13 Nov and a bonus on 16 Nov: judged on 27 Nov it has no price to judge by; judged on 13 Nov it is still to come."""
+    bars = history(100, 50).iloc[:10]
+    assert checks([action("Bonus", ratio="1:1")], bars) == (["no price since the ex-date, so it cannot be judged"], [])
+    assert checks([action("Bonus", ratio="1:1")], bars, as_of=DAYS[9]) == (["still to come"], [])
+
+
 def test_no_rows_give_an_empty_table_with_its_columns():
     """Nothing stored: an empty table, nothing missed."""
     table, missed = cav.review([], history(100, 100), "2026-11-27")
@@ -102,3 +109,36 @@ def test_an_index_with_a_time_zone_is_read_by_its_own_day():
     bars = history(100, 50)
     bars.index = bars.index.tz_localize("Asia/Kolkata")
     assert len(cav.review([action("Bonus", ratio="1:1")], bars, "2026-11-27")[1]) == 1
+
+
+def test_an_unreadable_action_on_the_same_day_leaves_the_day_unjudged():
+    """Bonus 1:1 beside a split with no face values, 100 to 50: the split's effect is unknown, so nothing is called missed or corrected."""
+    text, missed = checks([action("Bonus", ratio="1:1"), action("Split", ratio="2:10")], history(100, 50))
+    assert text == ["not judged: another action that day could not be read", "not checked by this page"] and missed == []
+
+
+def test_a_dividend_still_to_come_or_without_a_later_price_gets_no_percentage():
+    """The close just before the ex-date is not known yet, so no share and no strike decision is stated."""
+    assert checks([action("Dividend", dt.date(2026, 12, 7), amount=5)], history(100, 100))[0] == ["still to come"]
+    assert checks([action("Dividend", amount=5)], history(100, 100).iloc[:10])[0] == ["no price since the ex-date, so it cannot be judged"]
+
+
+def test_a_dividend_before_a_later_bonus_is_compared_with_the_price_of_its_own_day():
+    """Traded at 100 when 1.50 went ex; a later 1:1 bonus already in the history shows that close as 50. The share is 1.5% (below 2%), not 3%. If the history MISSED the bonus the close is still 100: 1.5% again.
+    A later split that could not be read leaves the dividend unjudged; a later one still to come changes nothing."""
+    early = DAYS[5].date()
+    dividend = action("Dividend", early, amount=1.5)
+    for bars in (history(50, 50), history(100, 50)):
+        table, _ = cav.review([dividend, action("Bonus", ratio="1:1")], bars, "2026-11-27")
+        assert table.set_index("ex_date").loc[early.isoformat(), "check"].startswith("1.50% of the close before: below 2%")
+    assert checks([dividend, action("Split", ratio="2:10")], history(50, 50))[0][1].startswith("not judged: a later action")
+    assert checks([dividend, action("Bonus", dt.date(2026, 12, 7), ratio="1:1")], history(100, 100))[0][1].startswith("1.50%")
+    two = [dividend, action("Bonus", DAYS[8].date(), ratio="1:1"), action("Bonus", ratio="1:1")]
+    assert checks(two, history(25, 25))[0][2].startswith("1.50%")
+
+
+def test_a_broken_detail_entry_is_skipped():
+    """The archive may hold a null inside the detail list: the split still reads its face values."""
+    row = split(10.0, 2.0)
+    row["details"] = [None, *row["details"], "x"]
+    assert cav.purpose(row) == "Face Value Split From Rs 10.0 To Rs 2.0"

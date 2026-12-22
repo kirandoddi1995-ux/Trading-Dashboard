@@ -23,7 +23,7 @@ COLUMNS = ["ex_date", "action", "price_factor", "close_before", "check"]
 
 def purpose(row: Mapping[str, Any]) -> str:
     """The stored action as the exchange-style text `ex_date_adjuster.parse_purpose` reads; anything else keeps its own name and stays unparsed."""
-    kind, details = str(row["action_type"]), {str(d.get("name")): d.get("value") for d in (row.get("details") or [])}
+    kind, details = str(row["action_type"]), {str(d.get("name")): d.get("value") for d in (row.get("details") or []) if isinstance(d, Mapping)}
     if kind == "Bonus":
         return f"Bonus {row['ratio']}"
     if kind == "Split":
@@ -45,45 +45,61 @@ def _factor(parsed: Mapping[str, Any] | None) -> float | None:
     return price_guard.adjustment_factor(parsed["kind"], **{k: v for k, v in parsed.items() if k != "kind"})
 
 
-def _verdict(combined: float, move: float | None) -> str:
-    """What one ex-date's combined bonus / split factor says against the price move seen that day (`move` None: the day has not come)."""
-    if move is None:
-        return "still to come"
+def _verdict(factors: list[float | None], parsed: list[dict | None], move: float | None) -> str:
+    """What one ex-date's bonus / split factors say together against the price move seen that day. One unreadable action that day leaves the whole day unjudged: its effect is not known to be nil."""
+    if any(p is None for p in parsed):
+        return "not judged: another action that day could not be read"
+    combined = math.prod(f for f in factors if f is not None)
     if SMALL[0] < combined < SMALL[1]:
         return "too small to tell from a normal day"
     return MISSED if abs(move / combined - 1.0) <= TOLERANCE + 1e-9 else "already in the price history"
 
 
-def _dividend(amount: float, previous: float) -> str:
-    """The dividend as a share of the close before the ex-date, and what the 2% rule does with it."""
-    rule = "F&O strikes are adjusted (2% rule)" if ex.extraordinary_dividend(amount, previous) else "below 2%, F&O strikes are not adjusted"
-    return f"{amount / previous * 100.0:.2f}% of the close before: {rule}"
+def _dividend(amount: float, traded: float | None) -> str:
+    """The dividend as a share of the close before the ex-date AS TRADED that day (None: a later action makes that price unknown), and what the 2% rule does with it."""
+    if traded is None:
+        return "not judged: a later action that could not be read changed the old prices"
+    rule = "F&O strikes are adjusted (2% rule)" if ex.extraordinary_dividend(amount, traded) else "below 2%, F&O strikes are not adjusted"
+    return f"{amount / traded * 100.0:.2f}% of the close before: {rule}"
+
+
+def _by_day(rows: Iterable[Mapping[str, Any]]) -> list[tuple[pd.Timestamp, list[dict]]]:
+    """The actions grouped by ex-date, newest day first."""
+    days: dict[pd.Timestamp, list[dict]] = {}
+    for row in rows:
+        days.setdefault(pd.Timestamp(row["ex_date"]).normalize(), []).append({"ex_date": row["ex_date"], "purpose": purpose(row)})
+    return sorted(days.items(), key=lambda item: item[0], reverse=True)
 
 
 def review(rows: Iterable[Mapping[str, Any]], bars: pd.DataFrame, as_of) -> tuple[pd.DataFrame, list[dict]]:
-    """(table of the actions inside the price history plus any still to come, newest first; the bonus / split actions the history missed, ready for `correct`)."""
+    """(table of the actions inside the price history plus any still to come, newest first; the bonus / split actions the history missed, ready for `correct`).
+    Days are read newest first because a later bonus or split already in the history has scaled every older close: `scale` undoes that before a dividend is compared with the price of its day."""
     days = pd.DatetimeIndex(bars.index)
     days = (days.tz_localize(None) if days.tz is not None else days).normalize()
     close = pd.Series(bars["Close"].to_numpy(dtype=float), index=days)
-    out, missed = [], []
-    by_day: dict[pd.Timestamp, list[dict]] = {}
-    for row in rows:
-        by_day.setdefault(pd.Timestamp(row["ex_date"]).normalize(), []).append({"ex_date": row["ex_date"], "purpose": purpose(row)})
-    for day, actions in by_day.items():
+    out, missed, scale = [], [], 1.0
+    for day, actions in _by_day(rows):
         before, after = close[close.index < day], close[close.index >= day]
         if before.empty:
             continue
         previous = float(before.iloc[-1])
         parsed = [ex.parse_purpose(a["purpose"]) for a in actions]
         factors = [_factor(p) for p in parsed]
-        future = day > pd.Timestamp(as_of).normalize()
-        verdict = _verdict(math.prod(f or 1.0 for f in factors), None if future or after.empty else float(after.iloc[0]) / previous)
+        waiting = "still to come" if day > pd.Timestamp(as_of).normalize() else "no price since the ex-date, so it cannot be judged" if after.empty else None
+        verdict = waiting or _verdict(factors, parsed, float(after.iloc[0]) / previous)
         for action, p, f in zip(actions, parsed, factors):
-            check = "not checked by this page" if p is None else verdict if f is not None else _dividend(p["amount"], previous)
+            if p is None:
+                check = "not checked by this page"
+            elif f is not None:
+                check = verdict
+            else:
+                check = waiting or _dividend(p["amount"], None if scale is None else previous / scale)
             if check == MISSED:
                 missed.append(action)
             out.append({"ex_date": day.date().isoformat(), "action": action["purpose"], "price_factor": f, "close_before": previous, "check": check})
-    return pd.DataFrame(sorted(out, key=lambda r: r["ex_date"], reverse=True), columns=COLUMNS), missed
+        if waiting is None and verdict != MISSED:          # a missed action never touched the older closes, so it needs no undoing
+            scale = None if scale is None or any(p is None for p in parsed) else scale * math.prod(f for f in factors if f is not None)
+    return pd.DataFrame(out, columns=COLUMNS), missed
 
 
 def correct(bars: pd.DataFrame, missed: list[dict], as_of) -> pd.DataFrame:

@@ -179,7 +179,7 @@ with extras:
 with regime_tab:
     mood = _regime(bars["Close"])
     if mood["status"] != "OK":
-        st.info(f"No reading: the calm / stress model gave no usable answer on this history ({mood['status'].replace('_', ' ').lower()}). It needs at least 251 daily bars.")
+        st.info(f"No reading: the calm / stress model gave no usable answer on this history ({mood['status'].replace('_', ' ').lower()})." + (" It needs at least 251 daily bars." if mood["status"] == "INSUFFICIENT_HISTORY" else ""))
     else:
         r1, r2, r3 = st.columns(3)
         r1.metric("Now", mood["regime"].title(), f"{mood['probability']:.0%} probability", delta_color="off")

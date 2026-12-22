@@ -124,6 +124,40 @@ def test_exit_replay_uses_the_last_session_before_a_holiday_and_refuses_impossib
             lab.exit_replay(b, day, mult)
 
 
+def test_a_half_sold_on_a_day_without_trades_is_named_even_when_the_last_sale_is_fine():
+    """The ladder books half on a bar with zero volume, then closes on a normal one: NO_VOLUME for both ladders, OK for the others. A trade still open after such a half sale is flagged too."""
+    b = trade_bars([(101.0, 110.0, 100.5, 109.0), (108.0, 108.0, 95.0, 95.0)])
+    b.iloc[30, b.columns.get_loc("Volume")] = 0.0
+    t = lab.exit_replay(b, b.index[29], 2.0)["table"].set_index("rules")["sale_possible"]
+    ladders = t.index.str.startswith("Full ladder")
+    assert set(t[ladders]) == {"NO_VOLUME"} and set(t[~ladders]) == {"OK"}
+    still = lab.exit_replay(b.iloc[:31], b.index[29], 2.0)["table"].set_index("rules")
+    assert set(still["ended"]) == {"still open at the last bar"} and still["sale_possible"].tolist() == ["n/a", "n/a", "NO_VOLUME", "NO_VOLUME"]
+
+
+def test_a_trade_older_than_a_year_is_followed_to_its_real_end():
+    """260 quiet sessions, then a fall through the stop: the first-stop trade ends on session 261, not 'still open' at an earlier cut."""
+    b = trade_bars([(100.0, 100.5, 99.5, 100.0)] * 260 + [(97.0, 97.0, 90.0, 91.0)])
+    row = lab.exit_replay(b, b.index[29], 2.0)["table"].set_index("rules").loc["First stop only"]
+    assert row["ended"] == "stop" and row["sessions"] == 261 and row["result_R"] == pytest.approx(-1.0)
+
+
+def test_only_a_real_date_column_is_dropped_and_repeated_names_are_refused():
+    """Text in front is refused by name, not dropped. A 'Date' column of compact dates (all digits) is dropped; one holding anything else is refused. The same name twice is refused."""
+    good = noise(2)
+    text = good.copy()
+    text.insert(0, "bad", "hello")
+    with pytest.raises(ValueError, match="infinite values in: bad"):
+        lab.parse_variants(csv(text))
+    compact = good.copy()
+    compact.insert(0, "Date", pd.bdate_range("2025-01-01", periods=300).strftime("%Y%m%d").astype(int))
+    assert list(lab.parse_variants(csv(compact)).columns) == ["v0", "v1"]
+    with pytest.raises(ValueError, match="'Date' column holds something"):
+        lab.parse_variants(csv(compact.assign(Date="soon")))
+    with pytest.raises(ValueError, match="used twice: v0"):
+        lab.parse_variants(csv(good).replace("v0,v1", "v0,v0", 1))
+
+
 def csv(frame, **kw):
     """The frame as CSV text."""
     return frame.to_csv(index=False, **kw)

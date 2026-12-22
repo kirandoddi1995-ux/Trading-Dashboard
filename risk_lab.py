@@ -5,6 +5,7 @@ Pure (no Streamlit, network or database). It only joins the numbers a person cho
 """
 from __future__ import annotations
 
+import csv
 import io
 import math
 from collections.abc import Mapping, Sequence
@@ -25,7 +26,6 @@ BENCHMARK = "__benchmark__"
 SCENARIO_NAMES = {"market_down_5": "Market falls 5%", "market_down_10": "Market falls 10%", "market_down_20": "Market falls 20%",
                   "sector_crash_15": "Market falls 3% and every sector 15% more", "stock_gap_down_10": "Every stock gaps down 10%"}
 PATHS = 5_000
-MAX_HELD = 250
 OFF = 1e6                       # a trigger this many R (or ATRs) away is never reached: switches that rule off
 MIN_ROWS, MAX_VARIANTS, MAX_BLOCKS = 60, 50, 10
 LUCK_LINE = 0.95
@@ -97,7 +97,8 @@ def exit_variants(cost_pct: float, time_stop_bars: int) -> dict[str, exit_engine
 
 def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float, *, band_pct: float | None = None, cost_pct: float = 0.0, time_stop_bars: int = 10) -> dict:
     """One long trade bought at the close of the last session on or before `entry_day`, replayed under every rule set.
-    Returns {"entry_date", "entry", "stop", "entry_fill", "table"}; `entry_fill` is OK or the reason that buy could not have been filled."""
+    Returns {"entry_date", "entry", "stop", "entry_fill", "table"}; `entry_fill` is OK or the reason that buy could not have been filled. `sale_possible` covers every sale of the
+    trade, the half booked early included."""
     if not math.isfinite(atr_multiple) or atr_multiple <= 0:
         raise ValueError("the ATR multiple must be above zero")
     frame = bars[["Open", "High", "Low", "Close"] + (["Volume"] if "Volume" in bars else [])].copy()
@@ -105,7 +106,7 @@ def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float, *, band_pct:
     at = int(frame.index.searchsorted(pd.Timestamp(entry_day).normalize(), side="right")) - 1
     if at < 1 or not (math.isfinite(frame["ATR"].iloc[at]) and frame["ATR"].iloc[at] > 0):
         raise ValueError("there are too few bars before that day for a 14-day ATR")
-    held = frame.iloc[at + 1:at + 1 + MAX_HELD]
+    held = frame.iloc[at + 1:]
     if held.empty:
         raise ValueError("no session after the entry day is in the price history yet")
     entry = float(frame["Close"].iloc[at])
@@ -121,20 +122,40 @@ def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float, *, band_pct:
     for name, out in exit_engine.compare(held, entry, stop, exit_variants(cost_pct, time_stop_bars)).items():
         open_trade = out["reason"] == "OPEN"
         last = at + out["bars_held"]
+        sales = ([at + out["partial_bar"]] if out["partial_booked"] else []) + ([] if open_trade else [last])
+        blocked = [reason for reason in (fill("SELL", position) for position in sales) if reason != "OK"]
         rows.append({"rules": name, "result_R": out["r_multiple"] - cost_pct / 100.0 * entry / (entry - stop), "average_exit": out["exit_price"],
                      "ended": "still open at the last bar" if open_trade else out["reason"].replace("_", " ").lower(), "sessions": out["bars_held"],
-                     "last_day": frame.index[last].date().isoformat(), "sale_possible": "n/a" if open_trade else fill("SELL", last)})
+                     "last_day": frame.index[last].date().isoformat(), "sale_possible": blocked[0] if blocked else "OK" if sales else "n/a"})
     return {"entry_date": frame.index[at].date().isoformat(), "entry": entry, "stop": stop, "entry_fill": fill("BUY", at), "table": pd.DataFrame(rows)}
 
 
+def _drop_dates(frame: pd.DataFrame) -> pd.DataFrame:
+    """The frame without its first column when that column is dates; any other text column is kept, so the number check refuses it by name.
+    A column headed date or day must hold dates: compact dates such as 20260102 would otherwise pass for returns."""
+    first, name = frame.iloc[:, 0], str(frame.columns[0]).strip().casefold()
+    headed = name in ("date", "day", "trade_date")
+    if not headed and pd.to_numeric(first, errors="coerce").notna().any():
+        return frame
+    if pd.to_datetime(first.astype(str), errors="coerce", format="mixed").notna().all():
+        return frame.iloc[:, 1:]
+    if headed:
+        raise ValueError(f"the {frame.columns[0]!r} column holds something that is not a date")
+    return frame
+
+
 def parse_variants(text: str) -> pd.DataFrame:
-    """A CSV of daily returns, one column per variant tried (a first column of dates is dropped). Any blank, text or infinite cell is refused, never filled."""
+    """A CSV of daily returns, one column per variant tried (a first column of dates is dropped). Any blank, text or infinite cell and any repeated name is refused, never filled or renamed."""
+    header = [h.strip() for h in next(csv.reader(io.StringIO(text)), [])]
+    twice = sorted({h for h in header if header.count(h) > 1})
+    if twice:
+        raise ValueError("the same column name is used twice: " + ", ".join(twice))
     try:
         frame = pd.read_csv(io.StringIO(text))
     except (pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
         raise ValueError(f"the file is not a readable CSV ({type(exc).__name__})") from None
-    if frame.shape[1] and pd.to_numeric(frame.iloc[:, 0], errors="coerce").isna().all():
-        frame = frame.iloc[:, 1:]
+    if frame.shape[1] > 1:
+        frame = _drop_dates(frame)
     if not 2 <= frame.shape[1] <= MAX_VARIANTS:
         raise ValueError(f"the file needs 2 to {MAX_VARIANTS} variant columns, found {frame.shape[1]}")
     numbers = frame.apply(pd.to_numeric, errors="coerce")

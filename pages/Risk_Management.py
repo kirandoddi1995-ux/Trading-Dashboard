@@ -49,6 +49,12 @@ def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
     return guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1), key)
 
 
+@st.cache_data(ttl=900, show_spinner=False, max_entries=5)
+def _verdict(content: bytes, tried: int) -> dict:
+    """The backtest check of one uploaded file, kept 15 minutes so another widget on the page does not repeat it; a refused file raises and is never kept."""
+    return lab.check_backtest(lab.parse_variants(content.decode("utf-8-sig", errors="replace")), tried)
+
+
 def _ready(token: str, now: dt.datetime) -> bool:
     """True when prices may be read now; otherwise says why on the page (no token, or the live scan holds the shared Upstox quota)."""
     if not token:
@@ -288,7 +294,7 @@ with luck:
         try:
             if sheet.size > MAX_BYTES:
                 raise ValueError("the file is over 5 MB")
-            verdict = lab.check_backtest(lab.parse_variants(sheet.getvalue().decode("utf-8-sig", errors="replace")), tried)
+            verdict = _verdict(sheet.getvalue(), tried)
         except ValueError as exc:
             st.error(f"The file could not be checked: {exc}.")
         else:

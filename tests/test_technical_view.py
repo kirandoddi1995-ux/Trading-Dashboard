@@ -526,3 +526,13 @@ def test_the_corporate_action_tab_says_when_nothing_is_stored(monkeypatch):
     """No rows for the stock: a plain note, no table."""
     out = stock_page(monkeypatch, [], lambda k: fresh_bars())
     assert any("No corporate action is stored" in i.value for i in out.info) and not any("price_factor" in d.value.columns for d in out.dataframe)
+
+
+def test_only_a_short_history_is_told_to_bring_more_bars(monkeypatch):
+    """100 bars: the regime tab names the minimum. A fit that did not converge on 400 bars does not blame the length."""
+    out = run_page(monkeypatch, loader=lambda k: fresh_bars(100))
+    assert any("insufficient history). It needs at least 251" in i.value for i in out.info)
+    monkeypatch.setattr(tv, "regime", lambda close: {"status": "NOT_CONVERGED"})
+    out = run_page(monkeypatch, loader=lambda k: fresh_bars())
+    note = next(i.value for i in out.info if "not converged" in i.value)
+    assert "251" not in note and not out.exception
