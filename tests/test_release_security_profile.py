@@ -255,8 +255,8 @@ def test_patched_installer_and_both_audits_are_mandatory_workflow_gates():
     steps = re.split(r'(?m)^      - ', workflow)[1:]
     required = (
         "python -m pip install 'pip==26.2.2'",
-        'python -m pip_audit -r requirements.txt',
-        'python -m pip_audit',
+        'python -m pip_audit -r requirements.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9',
+        'python -m pip_audit --ignore-vuln GHSA-rr9w-vmjp-9cg9',
     )
     positions = []
     for command in required:
@@ -268,7 +268,9 @@ def test_patched_installer_and_both_audits_are_mandatory_workflow_gates():
         assert not re.search(r'(?m)^\s*(?:if|continue-on-error):', step)
     app_install = next(index for index, step in enumerate(steps) if 'pip install -r requirements.txt' in step)
     assert positions[0] < app_install < positions[1] < positions[2]
-    for forbidden in ('--ignore-vuln', '--no-deps', '|| true', 'continue-on-error'):
+    # Exactly one reviewed advisory may be ignored (Pillow ImageMath, no fix published), once per audit; remove when fixed.
+    assert re.findall(r'--ignore-vuln[ =]*(\S*)', workflow) == ['GHSA-rr9w-vmjp-9cg9'] * 2
+    for forbidden in ('--no-deps', '|| true', 'continue-on-error'):
         assert forbidden not in workflow
     for retained in ('python environment_preflight.py --strict', '--config-file mypy-automation.ini',
                      'python -m pytest -q tests/test_streamlit_boot.py',
