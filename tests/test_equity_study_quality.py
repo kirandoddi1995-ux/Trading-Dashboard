@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_new_type_checks_and_tool_audit_do_not_replace_existing_gates():
+    """Audit and type gates stay mandatory; only one reviewed advisory ID may be ignored."""
     text = (ROOT / ".github/workflows/quality.yml").read_text(encoding="utf-8")
     for value in ("python -m pip_audit -r requirements.txt",
                   "python -m pip_audit -r requirements-equity-study-tools.txt",
