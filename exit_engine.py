@@ -74,19 +74,19 @@ def _check(bars: pd.DataFrame, entry: float, stop: float) -> None:
 
 def simulate_long(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules | None = None) -> dict:
     """Replay one long position through `bars` (the first bar is the first one held). Returns the average exit price, `r_multiple` (average
-    exit minus entry, in units of the initial risk, before costs), the reason, bars held and whether the partial was booked."""
+    exit minus entry, in units of the initial risk, before costs), the reason, bars held, whether the partial was booked and on which bar (1 = the first held, None when not)."""
     rules = rules or ExitRules()
     _check(bars, entry, stop)
     risk = entry - stop
-    current, highest, remaining, booked, partial = float(stop), float(entry), 1.0, 0.0, False
+    current, highest, remaining, booked, partial = float(stop), float(entry), 1.0, 0.0, None
     target = entry + rules.partial_r * risk
     held = 0
     for held, (o, h, l, c, a) in enumerate(bars[list(NEEDED)].astype(float).itertuples(index=False, name=None), start=1):
         if l <= current:
             fill = min(o, current)
             return _done(entry, risk, booked + remaining * fill, "GAP_STOP" if o < current else "STOP", held, partial)
-        if not partial and h >= target:
-            booked, remaining, partial = booked + rules.partial_frac * max(o, target), remaining - rules.partial_frac, True
+        if partial is None and h >= target:
+            booked, remaining, partial = booked + rules.partial_frac * max(o, target), remaining - rules.partial_frac, held
         highest = max(highest, h)
         gain = (highest - entry) / risk
         current = _next_stop(current, highest, gain, entry, risk, a, rules)
@@ -107,8 +107,9 @@ def _next_stop(current: float, highest: float, gain: float, entry: float, risk: 
     return max(candidates)
 
 
-def _done(entry: float, risk: float, average_exit: float, reason: str, held: int, partial: bool) -> dict:
-    return {"exit_price": average_exit, "r_multiple": (average_exit - entry) / risk, "reason": reason, "bars_held": held, "partial_booked": partial}
+def _done(entry: float, risk: float, average_exit: float, reason: str, held: int, partial: int | None) -> dict:
+    """The result row of `simulate_long`."""
+    return {"exit_price": average_exit, "r_multiple": (average_exit - entry) / risk, "reason": reason, "bars_held": held, "partial_booked": partial is not None, "partial_bar": partial}
 
 
 def compare(bars: pd.DataFrame, entry: float, stop: float, variants: dict[str, ExitRules]) -> dict[str, dict]:

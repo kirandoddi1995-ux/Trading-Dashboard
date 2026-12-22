@@ -281,9 +281,9 @@ def test_signed_out_shows_the_sign_in_error_and_nothing_else(monkeypatch):
 
 
 def test_the_default_trade_is_sized_at_two_thousand_shares(monkeypatch):
-    """Defaults 1,000,000 / 1% / 20% / entry 100 / stop 95 / 2R: 2000 shares, 10,000 at risk, 200,000 in the position, target 110; four tabs and no price read."""
+    """Defaults 1,000,000 / 1% / 20% / entry 100 / stop 95 / 2R: 2000 shares, 10,000 at risk, 200,000 in the position, target 110; five tabs and no price read."""
     out = run_page(monkeypatch, loader=lambda k: stock_bars())
-    assert not out.exception and not out.error and len(out.tabs) == 3 and out.calls == []
+    assert not out.exception and not out.error and len(out.tabs) == 5 and out.calls == []
     values = {m.label: m.value for m in out.metric}
     assert values["Quantity (lots)"] == "2,000" and values["Rupees at risk"] == "10,000" and values["Position value"] == "200,000" and values["Target"] == "110.00"
     assert any("Size the trade at 2,000" in s.value for s in out.success)
@@ -368,7 +368,7 @@ def test_two_stocks_give_volatility_var_drawdown_and_a_correlation_warning(monke
     assert any("common sessions to" in c.value for c in out.caption) and any("Highly correlated pairs" in w.value and f"{a}-{b}" in w.value for w in out.warning)
     weights = next(d.value for d in out.dataframe if "weight_pct" in d.value.columns)
     assert weights["weight_pct"].sum() == pytest.approx(100.0, abs=0.2) and set(weights.index) == {a, b}
-    assert set(out.calls) == {"NSE_EQ|" + nse_industry.members()[s]["isin"] for s in (a, b)}
+    assert set(out.calls) == {"NSE_EQ|" + nse_industry.members()[s]["isin"] for s in (a, b)} | {"NSE_INDEX|Nifty 50"}     # NIFTY is read for the betas of the stress table
 
 
 def test_one_unreadable_stock_is_named_and_the_rest_still_compute(monkeypatch):

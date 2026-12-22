@@ -19,6 +19,7 @@ import fundamental_ratios as fr
 FILINGS_SQL = ("SELECT symbol, period_end, period_type, basis, statement, available_at, lines FROM quant_app.fundamental_filings "
                "WHERE period_type = 'annual' ORDER BY symbol, period_end")
 PLEDGE_SQL = ("SELECT symbol, quarter_end, available_at, observed_at, holding_pct FROM quant_app.shareholding_snapshots ORDER BY symbol, quarter_end, observed_at")
+ACTIONS_SQL = ("SELECT isin, action_type, ex_date, amount, ratio, raw->'event_details' AS details FROM quant_app.corporate_actions ORDER BY ex_date")
 # NSE industries that make or process goods. The original Altman Z was fitted on listed manufacturers, so it stays blank everywhere else (services, utilities, realty, construction, telecom, and
 # oil and gas, which mixes refiners with pipelines and city-gas sellers).
 ALTMAN_INDUSTRIES = frozenset({"Capital Goods", "Healthcare", "Automobile and Auto Components", "Fast Moving Consumer Goods", "Chemicals", "Metals & Mining",
@@ -65,6 +66,11 @@ def read_filings(repo: Any) -> list[dict[str, Any]]:
 def read_pledges(repo: Any) -> list[dict[str, Any]]:
     """All stored shareholding snapshots, read exactly like `read_filings` (validated role, READ ONLY transaction)."""
     return _read(repo, PLEDGE_SQL)
+
+
+def read_actions(repo: Any) -> list[dict[str, Any]]:
+    """Every stored corporate action, read exactly like `read_filings` (validated role, READ ONLY transaction)."""
+    return _read(repo, ACTIONS_SQL)
 
 
 def _read(repo: Any, sql: str) -> list[dict[str, Any]]:

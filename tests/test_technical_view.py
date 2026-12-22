@@ -209,7 +209,7 @@ def run_page(monkeypatch, auth=True, token="TOK", loader=None, in_window=False):
     import swing_setups
     from streamlit.testing.v1 import AppTest
     st.cache_data.clear()
-    for name in ("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
+    for name in ("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN", "DATABASE_URL"):
         monkeypatch.delenv(name, raising=False)
     if token:
         monkeypatch.setenv("UPSTOX_TOKEN", token)
@@ -228,13 +228,13 @@ def run_page(monkeypatch, auth=True, token="TOK", loader=None, in_window=False):
     return out
 
 
-def test_the_page_signs_in_first_and_has_no_order_or_database_code():
-    """Gate order as on every page; no app import, orders, database or HTTP client in the page."""
+def test_the_page_signs_in_first_and_has_no_order_or_database_write_code():
+    """Gate order as on every page; no app import, orders, HTTP client, direct driver or SQL in the page (corporate actions come through the read-only reader)."""
     text = PAGE.read_text(encoding="utf-8")
     body = [n for n in ast.parse(text).body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
     assert ast.unparse(body[0]) == "import streamlit as st" and ast.unparse(body[1]).startswith("st.set_page_config(")
     assert ast.unparse(body[2]) == "from deployment_security import require_streamlit_auth" and ast.unparse(body[3]) == "require_streamlit_auth(st)"
-    assert all(bad not in text for bad in ("import app\n", "place_order", "order/place", "psycopg", "DATABASE_URL", "import requests"))
+    assert all(bad not in text for bad in ("import app\n", "place_order", "order/place", "psycopg", "SELECT ", "INSERT", "UPDATE ", "DELETE", "import requests"))
 
 
 def test_signed_out_no_token_and_a_running_scan_each_stop_before_any_price_is_read(monkeypatch):
@@ -247,12 +247,12 @@ def test_signed_out_no_token_and_a_running_scan_each_stop_before_any_price_is_re
     assert any("shares the Upstox quota" in i.value for i in out.info) and out.calls == []
 
 
-def test_a_stock_shows_five_tabs_the_chart_and_the_readings(monkeypatch):
-    """The first NIFTY 500 stock: five tabs, one chart, the readings table with RSI 14, the benchmark was read too."""
+def test_a_stock_shows_seven_tabs_the_chart_and_the_readings(monkeypatch):
+    """The first NIFTY 500 stock: seven tabs, one chart, the readings table with RSI 14, the benchmark was read too."""
     first = sorted(nse_industry.members())[0]
     out = run_page(monkeypatch, loader=lambda k: fresh_bars())
     out.selectbox[0].select(first).run()
-    assert not out.exception and not out.error and len(out.tabs) == 5 and len(out.get("plotly_chart")) == 1
+    assert not out.exception and not out.error and len(out.tabs) == 7 and len(out.get("plotly_chart")) == 1
     assert any("RSI 14" in set(d.value.get("indicator", [])) for d in out.dataframe) and out.metric[0].label == "Last close"
     assert any(k.startswith("NSE_EQ|") for k in out.calls) and "NSE_INDEX|Nifty 50" in out.calls
 
@@ -296,7 +296,7 @@ def test_a_rejected_token_a_read_failure_and_a_short_history_each_end_the_page_p
 def test_stale_bars_raise_a_warning_but_still_show(monkeypatch):
     """Bars that end a month ago: a stale warning naming the date, and the tabs still render."""
     out = run_page(monkeypatch, loader=lambda k: bars(400, end=(pd.Timestamp.now().normalize() - pd.Timedelta(days=30)).date()))
-    assert not out.exception and any("may be suspended" in w.value for w in out.warning) and len(out.tabs) == 5
+    assert not out.exception and any("may be suspended" in w.value for w in out.warning) and len(out.tabs) == 7
 
 
 def test_a_scan_window_that_opens_before_the_benchmark_read_skips_only_the_benchmark(monkeypatch):
@@ -462,3 +462,77 @@ def test_the_setup_minimum_matches_the_detector_and_a_sixty_bar_stock_page_does_
     out.selectbox[0].select(first).run()
     assert not out.exception and not out.error
     assert any("Too little history for a setup read: 60 daily bars" in m.value for m in out.markdown)
+
+
+def test_the_regime_reading_names_the_state_counts_recent_stress_days_and_says_when_it_cannot():
+    """400 calm days (+/-0.1%) then 100 wild ones (+/-4%): stress now, the last 60 (never more) flagged, near-certain; the mirror image is calm with no stress day in the last 60. 100 closes: no reading."""
+    calm, wild = np.tile([0.001, -0.001], 200), np.tile([0.04, -0.04], 50)
+    jitter = np.random.default_rng(1)
+    def path(*parts):
+        """Closes that follow the parts' returns, each scaled a little so no value repeats exactly."""
+        r = np.concatenate(parts)
+        return pd.Series(100 * np.cumprod(1 + np.concatenate([[0.0], r * jitter.uniform(0.7, 1.3, len(r))])))
+    now = tv.regime(path(calm, wild))
+    assert now["status"] == "OK" and now["regime"] == "STRESS" and 59 <= now["stress_days_60"] <= 60 and now["probability"] > 0.95 and now["usual_run"] > 5
+    then = tv.regime(path(wild, calm))
+    assert then["regime"] == "CALM" and then["stress_days_60"] == 0 and then["usual_run"] > 50
+    bursts = tv.regime(path(*[part for _ in range(8) for part in (calm[:60], wild[:10])], calm[:20]))        # calm stretches of 60, stress stretches of 10; now calm
+    assert bursts["regime"] == "CALM" and 30 < bursts["usual_run"] < 120
+    short = tv.regime(path(calm[:99]))
+    assert short["status"] == "INSUFFICIENT_HISTORY" and short["regime"] is None and short["stress_days_60"] is None
+
+
+def stock_page(monkeypatch, rows, loader):
+    """The page for the first stock with stored corporate actions `rows` (a list, or an exception to raise)."""
+    import fundamentals_view
+    import production_repository
+    first = sorted(nse_industry.members())[0]
+    def read(repo):
+        """Serve or fail."""
+        if isinstance(rows, Exception):
+            raise rows
+        return [{**r, "isin": nse_industry.members()[first]["isin"] if r.get("isin") is None else r["isin"]} for r in rows]
+    monkeypatch.setattr(fundamentals_view, "read_actions", read)
+    monkeypatch.setattr(production_repository, "ProductionRepository", lambda *a, **k: object())
+    out = run_page(monkeypatch, loader=loader)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://hidden-host/db")
+    out.selectbox[0].select(first).run()
+    return out
+
+
+def test_a_bonus_the_price_history_missed_is_corrected_on_the_page_and_said(monkeypatch):
+    """Closes halve on the ex-date of a stored 1:1 bonus: a warning names it, the table says MISSED, and the 52-week high level is the corrected one. Another stock's action is ignored."""
+    b = fresh_bars(400, step=0.0, start=100.0)
+    b.iloc[:-50, :4] *= 2
+    day = b.index[-50].date()
+    rows = [{"action_type": "Bonus", "ratio": "1:1", "amount": 0, "ex_date": day, "details": []},
+            {"action_type": "Dividend", "ratio": None, "amount": 5.0, "ex_date": day, "details": [], "isin": "INE000000000"}]
+    out = stock_page(monkeypatch, rows, lambda k: b)
+    assert not out.exception and any("had missed Bonus 1:1" in w.value for w in out.warning)
+    table = next(d.value for d in out.dataframe if "price_factor" in d.value.columns)
+    assert len(table) == 1 and table["check"].iloc[0].startswith("MISSED")
+    high = next(d.value for d in out.dataframe if "level" in d.value.columns).set_index("level").loc["52-week high", "price"]
+    assert high < 110
+
+
+def test_a_failed_corporate_action_read_leaves_the_page_up_and_shows_no_secret(monkeypatch):
+    """The database fails: the tab names the error class only and the chart is still there."""
+    out = stock_page(monkeypatch, RuntimeError("hidden-host is down"), lambda k: fresh_bars())
+    assert not out.exception and any("could not be checked (RuntimeError)" in i.value for i in out.info) and len(out.get("plotly_chart")) == 1
+    assert "hidden" not in " ".join(e.value for kind in (out.info, out.warning, out.error, out.caption, out.markdown) for e in kind)
+
+
+def test_the_corporate_action_tab_says_when_nothing_is_stored(monkeypatch):
+    """No rows for the stock: a plain note, no table."""
+    out = stock_page(monkeypatch, [], lambda k: fresh_bars())
+    assert any("No corporate action is stored" in i.value for i in out.info) and not any("price_factor" in d.value.columns for d in out.dataframe)
+
+
+def test_only_a_short_history_is_told_to_bring_more_bars(monkeypatch):
+    """100 bars: the regime tab names the minimum. A fit that did not converge on 400 bars does not blame the length."""
+    out = run_page(monkeypatch, loader=lambda k: fresh_bars(100))
+    assert any("insufficient history). It needs at least 251" in i.value for i in out.info)
+    monkeypatch.setattr(tv, "regime", lambda close: {"status": "NOT_CONVERGED"})
+    out = run_page(monkeypatch, loader=lambda k: fresh_bars())
+    note = next(i.value for i in out.info if "not converged" in i.value)
+    assert "251" not in note and not out.exception
