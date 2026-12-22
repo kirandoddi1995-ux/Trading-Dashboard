@@ -87,3 +87,12 @@ schedules them five minutes before each slot (17:00 IST for the audit). GitHub's
 only the audit as a late fallback; the four slot crons were removed because a late slot run can never
 capture (ten-minute window). Redeploy the function (same steps as above) before running that SQL.
 Details: `OPTION_CAPTURE.md` ("On-time starts").
+
+## Market-data targets (added 22 Dec 2026)
+
+The function also accepts `intraday-ltp` (dispatches `intraday-ltp.yml` with `dry_run=false`) and
+`exchange-daily` (`exchange-daily.yml` with `dry_run=false`, `days_back=3`). The caller can't choose
+the workflow or any input. `supabase/market-data-cron.sql` starts the price snapshot every five
+minutes from 09:15 to 15:30 IST and the daily exchange files at 19:13 and 21:17 IST, Monday to
+Friday. `intraday-ltp.yml` has no GitHub schedule (a late snapshot is worthless); `exchange-daily.yml`
+keeps its own as a late fallback. Redeploy the function before running that SQL.

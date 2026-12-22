@@ -1,14 +1,9 @@
 name: Intraday last-traded prices (research data)
 
-# intraday_ltp.py: Upstox LTP v3 (GET only, the existing UPSTOX_ANALYTICS_TOKEN) -> quant_app.intraday_ltp every 5 minutes in the NSE cash session, for 6 indices plus the symbols that passed Stage 2 on the latest scan date.
-# Observation only: no orders, no app change. Rows older than 7 days are deleted by the script. GitHub delays or drops scheduled runs; a missed slot is simply a gap, never back-filled.
-# The script skips weekends, NSE holidays (reviewed calendar) and anything outside 09:15-15:35 IST, so the wide cron window below costs a few seconds, not data.
+# intraday_ltp.py: Upstox LTP v3 (GET only, the existing UPSTOX_ANALYTICS_TOKEN) -> quant_app.intraday_ltp every 5 minutes (started by Supabase Cron, supabase/market-data-cron.sql) in the NSE cash session, for 6 indices plus the symbols that passed Stage 2 on the latest scan date.
+# Observation only: no orders, no app change. Rows older than 7 days are deleted by the script. A missed slot is simply a gap, never back-filled. No GitHub `schedule`: it starts runs here 1-8 h late, and a late price snapshot is worthless.
+# The script skips weekends, NSE holidays (reviewed calendar) and anything outside 09:15-15:35 IST, so a start outside them costs a few seconds, not data.
 on:
-  schedule:
-    # 03:46-10:06 UTC = 09:16-15:36 IST, odd minutes (GitHub is busiest on :00 and :30).
-    - cron: '1-59/5 4-9 * * 1-5'
-    - cron: '46-56/5 3 * * 1-5'
-    - cron: '1-6/5 10 * * 1-5'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -30,7 +25,7 @@ jobs:
     timeout-minutes: 5
     env:
       PYTHONUNBUFFERED: '1'
-      REAL_RUN: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
+      REAL_RUN: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run }}
     steps:
       - uses: actions/checkout@v5
         with:
