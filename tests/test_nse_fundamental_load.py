@@ -114,6 +114,15 @@ def test_make_get_primes_cookies_paces_reprimes_on_403_and_retries(monkeypatch):
     assert all(g >= nl.PACE_SECONDS for g in gaps)   # never two requests closer than the pace
 
 
+def test_a_body_that_stalls_after_a_200_is_tried_again(monkeypatch):
+    """The headers came, the body did not: the next try is used. A file over the size limit is final."""
+    clock, sleep, _ = clock_and_sleep()
+    answers = {ep.NSE_HOME: [{"status": 200}], "/a": [{"status": 200, "error": "DeadlineExceeded"}, {"status": 200, "body": b"ok"}], "/big": [{"status": 200, "error": "TooLarge"}, {"status": 200, "body": b"never"}]}
+    monkeypatch.setattr(ep, "fetch", lambda opener, url, **kw: next(v for k, v in answers.items() if url.endswith(k)).pop(0))
+    get = nl.make_get(lambda *a: None, sleep=sleep, clock=clock)
+    assert get("https://x/a") == (200, b"ok") and get("https://x/big") == (None, b"")
+
+
 def test_make_get_raises_blocked_when_the_home_page_keeps_refusing(monkeypatch):
     """Three refusals of the home page raise NseBlocked."""
     clock, sleep, slept = clock_and_sleep()

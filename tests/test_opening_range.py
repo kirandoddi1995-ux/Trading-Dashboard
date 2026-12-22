@@ -96,6 +96,23 @@ def test_a_day_still_running_leaves_the_trade_open():
     assert orb.replay(day(last="14:29"))["status"] == "WAITING" and orb.replay(day(last="14:30"))["status"] == "NO_BREAKOUT"          # there is still time until 14:30
 
 
+def test_a_day_that_is_over_is_never_shown_as_running():
+    """Prices that stop at 11:00 on a finished day: refused, with or without a breakout. A trade stopped out before the gap stays, and so does a day without a breakout by 14:30."""
+    for bars in (day({**above("10:02", "11:00"), **UP}, last="11:00"), day(last="11:00")):
+        with pytest.raises(ValueError, match="stop at 11:00"):
+            orb.replay(bars, over=True)
+    assert orb.replay(day({**UP, "10:30": (100, 100, 90, 95)}, last="11:00"), over=True)["status"] == "TRADE" and orb.replay(day(last="14:30"), over=True)["status"] == "NO_BREAKOUT"
+
+
+def test_no_trade_is_made_up_after_the_closing_time():
+    """Broken out at 14:30, next price at 15:10: there was nothing to enter. At 15:09 there was."""
+    gap = [f"{h}:{m:02d}" for h, m in ((t // 60, t % 60) for t in range(14 * 60 + 31, 15 * 60 + 10))]
+    late = {"14:30": UP["10:00"], **above("15:09", "15:29")}
+    with pytest.raises(ValueError, match="between the breakout at 14:30 and 15:10"):
+        orb.replay(day(late, drop=gap))
+    assert at(orb.replay(day(late, drop=gap[:-1])), "entry_at") == "15:09"
+
+
 def test_a_late_entry_or_exit_is_counted_and_named():
     """The 10:01 entry minute is missing: in at 10:02, one minute counted. The 15:10 minute is missing: out at 15:11 under its own name."""
     good = {**above("10:02", "15:29"), **UP}
@@ -187,6 +204,17 @@ def test_the_page_says_why_there_is_nothing(monkeypatch, answer, where, words):
         return answer
     out = page(monkeypatch, minutes)
     assert not out.exception and any(words in x.value for x in getattr(out, where)) and not any("secret" in e.value for e in out.error)
+
+
+@pytest.mark.parametrize("back, close, words", [(7, dt.time(23, 59, 59, 999999), "stop at 11:00"), (0, dt.time(0, 0), "stop at 11:00"), (0, dt.time(23, 59, 59, 999999), "so far today")])
+def test_the_page_tells_a_finished_day_from_a_running_one(monkeypatch, back, close, words):
+    """Prices up to 11:00: on a past day, or today after the close, they are incomplete; today before the close the day is still running."""
+    monkeypatch.setattr(orb, "CLOSE", close)
+    out = page(monkeypatch, lambda *a, **k: day(last="11:00"))
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+    out.date_input(key="orb_day").set_value(today - dt.timedelta(days=back)).run()
+    out.button(key="orb_run").click().run()
+    assert not out.exception and any(words in x.value for x in out.info)
 
 
 def test_nifty_has_no_replay(monkeypatch):

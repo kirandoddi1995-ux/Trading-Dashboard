@@ -33,6 +33,14 @@ def test_delivery_parses_universe_eq_rows_and_skips_dashes_other_series_and_outs
     assert {r["kind"] for r in rows} == {"delivery"} and rows[0]["trade_date"] == DAY and rows[0]["key"] == "" and rows[0]["source"] == ed.SOURCE_DELIVERY
 
 
+def test_a_file_cut_inside_a_quoted_cell_is_refused():
+    """The last cell lost its closing quote: 4 would pass for 40. A complete quoted cell is fine."""
+    whole = b'A,B\n1,2\n3,"40"\n'
+    assert ed._table(whole, ("A", "B"), "file") == [{"A": "1", "B": "2"}, {"A": "3", "B": "40"}]
+    with pytest.raises(ed.FactError, match="file"):
+        ed._table(whole[:-3], ("A", "B"), "file")
+
+
 def test_delivery_without_a_universe_keeps_every_eq_row():
     """No universe: all reported EQ rows (used for a dry look at a file)."""
     assert [r["symbol"] for r in ed.parse_delivery(raw(line("A"), line("B"), line("C", series="GS")), DAY, None, observed_at=NOW)] == ["A", "B"]

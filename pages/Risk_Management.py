@@ -82,10 +82,11 @@ def _margin(legs: list, spot: float, days: float, volatility: float) -> None:
     symbols = sorted(stored["scan"], key=lambda s: (s not in margin.INDICES, s))
     symbol = st.selectbox("Underlying", symbols, key="opt_margin_symbol")
     scan = stored["scan"][symbol]
+    expires_today = symbol in margin.INDICES and st.checkbox("It expires today", key="opt_margin_expiry", help="The exchange adds 2% on sold index options on their expiry day.")
     if abs(spot / scan[2] - 1.0) > 0.2:
-        st.warning(f"{symbol} closed at {scan[2]:,.2f} on {stored['day']}, far from the price of {spot:,.2f} typed above: check both.")
+        st.warning(f"{symbol} closed at {scan[2]:,.2f} on {stored['scan_day']}, far from the price of {spot:,.2f} typed above: check both.")
     try:
-        need = margin.estimate(legs, symbol=symbol, spot=spot, days=days, volatility_pct=volatility, scan=scan, elm=stored["elm"].get(symbol))
+        need = margin.estimate(legs, symbol=symbol, spot=spot, days=days, volatility_pct=volatility, scan=scan, elm=stored["elm"].get(symbol), expires_today=expires_today)
     except ValueError as exc:
         st.info(f"No margin estimate: {exc}.")
         return
@@ -93,7 +94,8 @@ def _margin(legs: list, spot: float, days: float, volatility: float) -> None:
     m1.metric("SPAN margin", f"{need['span']:,.0f}")
     m2.metric("Extreme loss margin", f"{need['extreme']:,.0f}")
     m3.metric("Margin to keep (estimate)", f"{need['total']:,.0f}")
-    st.caption(f"From the exchange's files of {stored['day']}: {symbol} is tested over a {scan[0]:.1f}% move each way. The premium of bought options is paid on top. An estimate only: your broker's figure decides. "
+    days_read = f"{stored['scan_day']}" + ("" if stored["elm_day"] == stored["scan_day"] else f" (extreme loss rates of {stored['elm_day']})")
+    st.caption(f"From the exchange's files of {days_read}: {symbol}'s own range is a {scan[0]:.1f}% move each way. The premium of bought options is paid on top. For sold options the figure includes the cost of buying them back; the premium you receive is credited to you. An estimate only: your broker's figure decides. "
                "It uses one volatility for all legs, and leaves out extra margins on very volatile or concentrated stocks, the higher margin near a stock contract's expiry, and the broker's own add-ons.")
 
 

@@ -289,6 +289,7 @@ def _sector_file(get: ed.Get, day: dt.date) -> dict[str, float]:
 
 def build(repo: Any, *, load: Callable[[str], pd.DataFrame], get: ed.Get, members: Mapping[str, Mapping[str, str]], filings: Callable[[], pd.DataFrame], now: dt.datetime, pause: float = 0.25) -> dict[str, Any]:
     """Make and store every lane's list for the newest stored day. {"day", "stored": {lane: new or not}, "no_list": {lane: reason}}."""
+    started = time.monotonic()
     with repo.connect() as conn, conn.cursor() as cur:
         cur.execute(DAY_SQL)
         day = cur.fetchone()[0]
@@ -326,6 +327,9 @@ def build(repo: Any, *, load: Callable[[str], pd.DataFrame], get: ed.Get, member
         why["quality"] = "this month's list is stored"
     else:
         attempt("quality", lambda: quality(day, filings(), {s for s, m in members.items() if m["industry"] == "Financial Services"}))
+    now += dt.timedelta(seconds=time.monotonic() - started)          # reading the prices takes minutes: the cutoff holds when the lists are written, not when the run began
+    if not in_time(day, now):
+        raise NoList(f"too late for {day}: the prices took until {now.astimezone(ed.IST):%H:%M}")
     stored = {}
     with repo.connect() as conn:
         with conn.cursor() as cur:
