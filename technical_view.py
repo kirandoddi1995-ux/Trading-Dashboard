@@ -11,6 +11,7 @@ from typing import Any
 import pandas as pd
 
 import indicator_library as il
+import regime_hmm
 
 MIN_BARS = 60
 SETUP_MIN_BARS = 253   # swing_setups.setup_state returns None below this (one year of sessions plus one); a test keeps the two in step
@@ -194,6 +195,21 @@ def alignment(mtf: pd.DataFrame) -> dict[str, int]:
     rsi = mtf["rsi14"].dropna()
     return {"above_sma20": int((above > 0).sum()), "of": int(len(above)), "macd_positive": int((macd > 0).sum()), "macd_of": int(len(macd)),
             "rsi_above_50": int((rsi > 50).sum()), "rsi_of": int(len(rsi))}
+
+
+def regime(close: pd.Series) -> dict[str, Any]:
+    """Two-state calm / stress reading of the daily returns (`regime_hmm`): {"status", "regime", "probability", "stress_days_60", "usual_run"}.
+    The probability of a day uses only returns up to that day, but the model itself is fitted on the whole history shown, so past days are a description, not a test."""
+    returns = close.pct_change().dropna()
+    model = regime_hmm.fit_hmm(returns.to_numpy())
+    now = regime_hmm.current_regime(returns.to_numpy(), model)
+    if now["status"] != "OK":
+        return {"status": now["status"], "regime": None, "probability": None, "stress_days_60": None, "usual_run": None}
+    path = regime_hmm.filter_probabilities(returns.to_numpy(), model).argmax(axis=1)
+    state = model["names"].index(now["regime"])
+    stay = model["stay_probability"][state]
+    return {"status": "OK", "regime": now["regime"], "probability": max(now["probabilities"]), "stress_days_60": int((path[-60:] == 1).sum()),
+            "usual_run": 1.0 / (1.0 - stay) if stay < 1.0 else None}
 
 
 def figure(wide: pd.DataFrame, last_n: int = 250):

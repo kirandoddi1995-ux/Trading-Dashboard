@@ -1,0 +1,244 @@
+"""Extra tables of the Risk page: invented numbers worked out by hand (no network)."""
+import ast
+import math
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import risk_lab as lab
+from tests.test_risk_view import pick_two, run_page, stock_bars
+
+
+def closes(returns, start=100.0):
+    """Closes that follow `returns` on business days."""
+    return pd.Series(start * np.cumprod(1 + np.concatenate([[0.0], returns])), index=pd.bdate_range("2026-01-01", periods=len(returns) + 1))
+
+
+MARKET = np.tile([0.01, -0.01, 0.02, -0.015], 40)
+
+
+def test_beta_is_the_slope_against_the_benchmark():
+    """A stock that moves exactly twice the market has beta 2; the market against itself 1; a benchmark that never moves is refused."""
+    got = lab.betas({"A": closes(2 * MARKET), "B": closes(MARKET)}, closes(MARKET))
+    assert got["A"] == pytest.approx(2.0) and got["B"] == pytest.approx(1.0) and set(got) == {"A", "B"}
+    with pytest.raises(ValueError, match="did not move"):
+        lab.betas({"A": closes(MARKET)}, closes(np.zeros(160)))
+
+
+def test_the_stress_table_works_out_each_loss_and_flags_the_limit():
+    """600 in A (beta 2) and 400 in B (beta 0.5): book beta 1.4. Down 5% is -7% = -70; down 10% -14%; down 20% -28%; sectors: 1.4 x -3% - 15% = -19.2%; gap -10%. A 14% limit flags only what is beyond it."""
+    t = lab.stress_table({"A": 2.0, "B": 0.5}, {"A": "IT", "B": "Metals"}, {"A": 600.0, "B": 400.0}, 14.5).set_index("scenario")
+    assert t["change_pct"].round(6).tolist() == [-7.0, -14.0, -28.0, -19.2, -10.0]
+    assert t.loc["Market falls 5%", "change_inr"] == pytest.approx(-70.0) and t["above_limit"].tolist() == [False, False, True, True, False]
+    with pytest.raises(ValueError, match="no sector"):
+        lab.stress_table({"A": 1.0}, {}, {"A": 1.0}, 10.0)
+    with pytest.raises(ValueError, match="no value"):
+        lab.stress_table({}, {}, {}, 10.0)
+
+
+def test_book_returns_weight_by_rupees_in_column_order():
+    """300 in A and 100 in B: 0.75 x 4% + 0.25 x -8% = 1%, whatever order the amounts come in."""
+    r = pd.DataFrame({"A": [0.04], "B": [-0.08]})
+    assert lab.book_returns(r, {"B": 100.0, "A": 300.0}).iloc[0] == pytest.approx(0.01)
+
+
+def test_the_forward_range_is_repeatable_and_a_constant_history_has_one_outcome():
+    """Every day +1%: ten sessions always give 1.01^10 - 1, no chance of loss. 100 days are too few."""
+    out = lab.forward_range(pd.Series([0.01] * 200), 10)
+    assert out["status"] == "OK" and out["terminal"]["0.05"] == pytest.approx(1.01 ** 10 - 1) and out["probability_of_loss"] == 0 and out["paths"] == lab.PATHS
+    assert lab.forward_range(pd.Series([0.01] * 100), 10)["status"] == "INSUFFICIENT_HISTORY"
+
+
+def test_weight_ideas_lean_to_the_calm_stock_and_keep_the_cap():
+    """Two unrelated stocks, one three times as volatile: both mixes hold more of the calm one, columns sum to 100, lowest volatility is lowest. Cap: 2 names 100%, 4 names 50%, 8 or more 25%."""
+    rng = np.random.default_rng(5)
+    r = pd.DataFrame({"CALM": rng.normal(0, 0.01, 500), "WILD": rng.normal(0, 0.03, 500)})
+    w, vol, notes = lab.weight_ideas(r, {"CALM": 100.0, "WILD": 100.0})
+    assert notes == [] and list(w["Your book"]) == [50.0, 50.0] and w.sum().round(6).tolist() == [100.0] * 3
+    assert w.loc["CALM", "Lowest volatility"] > w.loc["CALM", "Equal risk from each"] > 70 and vol["Lowest volatility"] < vol["Equal risk from each"] < vol["Your book"]
+    assert vol["Your book"] == pytest.approx(math.sqrt(0.01 ** 2 + 0.03 ** 2) / 2 * math.sqrt(252) * 100, rel=0.08)
+    assert [lab.weight_cap(n) for n in (2, 4, 8, 15)] == [1.0, 0.5, 0.25, 0.25]
+
+
+def test_a_method_with_no_answer_is_named_and_the_others_stay(monkeypatch):
+    """The solver fails for one method: a note names it, the other mix is still in the table."""
+    real = lab.portfolio_opt.optimise
+    monkeypatch.setattr(lab.portfolio_opt, "optimise", lambda r, m, cap: {"status": "SOLVER_FAILED"} if m == "min_variance" else real(r, m, cap=cap))
+    r = pd.DataFrame(np.random.default_rng(2).normal(0, 0.01, (200, 2)), columns=["A", "B"])
+    w, _, notes = lab.weight_ideas(r, {"A": 1.0, "B": 1.0})
+    assert list(w.columns) == ["Your book", "Equal risk from each"] and notes == ["Lowest volatility: no answer (SOLVER_FAILED)"]
+
+
+def trade_bars(after):
+    """30 bars at 100 with a range of 2 (ATR 2), then the (open, high, low, close) bars of `after`."""
+    rows = [(100.0, 101.0, 99.0, 100.0)] * 30 + list(after)
+    return pd.DataFrame(rows, columns=["Open", "High", "Low", "Close"], index=pd.bdate_range("2026-09-01", periods=len(rows))).assign(Volume=1000.0)
+
+
+def test_exit_replay_buys_at_the_close_and_starts_the_next_session():
+    """Entry 100, 2 ATR stop 96. Next bar falls through 96: every rule set loses exactly 1 R in one session, less the cost (0.4% of 100 = 0.1 R)."""
+    b = trade_bars([(99.0, 99.5, 95.0, 95.5)])
+    out = lab.exit_replay(b, b.index[29], 2.0, cost_pct=0.4)
+    assert out["entry"] == 100.0 and out["stop"] == pytest.approx(96.0) and out["entry_fill"] == "OK" and out["entry_date"] == b.index[29].date().isoformat()
+    t = out["table"]
+    assert len(t) == 4 and t["result_R"].tolist() == pytest.approx([-1.1] * 4) and set(t["ended"]) == {"stop"} and set(t["sessions"]) == {1}
+    assert set(t["last_day"]) == {b.index[30].date().isoformat()} and set(t["sale_possible"]) == {"OK"}
+
+
+def test_the_rule_sets_part_ways_on_a_rise_that_fails():
+    """Up to 110 (2.5 R), then down to 95. First stop only: -1 R at 96. The ladder books half at 2 R (108) and the rest at the locked 1 R stop (104), 1.5 R. The plain trail ends between them."""
+    b = trade_bars([(101.0, 110.0, 100.5, 109.0), (108.0, 108.0, 95.0, 95.0)])
+    t = lab.exit_replay(b, b.index[29], 2.0)["table"].set_index("rules")["result_R"]
+    assert t["First stop only"] == pytest.approx(-1.0) and t["Full ladder (half at 2R, then trail)"] == pytest.approx(1.5)
+    assert -1.0 < t["Trail 3 ATR below the high"] < 1.5
+
+
+def test_the_time_stop_only_ends_the_variant_that_has_one():
+    """Six flat bars with a three-session time stop: that variant ends on session 3, the rest are still open and their sale is not judged."""
+    b = trade_bars([(100.0, 100.5, 99.5, 100.0)] * 6)
+    t = lab.exit_replay(b, b.index[29], 2.0, time_stop_bars=3)["table"].set_index("rules")
+    assert t.loc["Full ladder + out after 3 flat bars", ["ended", "sessions", "sale_possible"]].tolist() == ["time", 3, "OK"]
+    others = t.drop("Full ladder + out after 3 flat bars")
+    assert set(others["ended"]) == {"still open at the last bar"} and set(others["sale_possible"]) == {"n/a"} and set(others["sessions"]) == {6}
+
+
+def test_a_locked_circuit_is_named_on_either_side():
+    """5% band. Entry day stuck at 105 all day: that buy could not fill. Exit day stuck at the lower limit 95: the sale could not fill. With no band both pass."""
+    up = trade_bars([(105.0, 105.0, 105.0, 105.0), (104.0, 105.0, 103.0, 104.0)])
+    assert lab.exit_replay(up, up.index[30], 2.0, band_pct=5)["entry_fill"] == "UPPER_LOCK" and lab.exit_replay(up, up.index[30], 2.0)["entry_fill"] == "OK"
+    down = trade_bars([(95.0, 95.0, 95.0, 95.0)])
+    assert set(lab.exit_replay(down, down.index[29], 2.0, band_pct=5)["table"]["sale_possible"]) == {"LOWER_LOCK"}
+    assert set(lab.exit_replay(down, down.index[29], 2.0)["table"]["sale_possible"]) == {"OK"}
+
+
+def test_exit_replay_uses_the_last_session_before_a_holiday_and_refuses_impossible_input():
+    """A Sunday entry means Friday's close. The last bar has no session after it; day 5 has no ATR; a huge or zero multiple is refused."""
+    b = trade_bars([(100.0, 100.5, 99.5, 100.0)] * 10)
+    friday = next(d for d in b.index[25:] if d.weekday() == 4)
+    assert lab.exit_replay(b, friday + pd.Timedelta(days=2), 2.0)["entry_date"] == friday.date().isoformat()
+    for day, mult, text in ((b.index[-1], 2.0, "no session after"), (b.index[4], 2.0, "too few bars"), (b.index[0] - pd.Timedelta(days=9), 2.0, "too few bars"),
+                            (b.index[29], 60.0, "at or below zero"), (b.index[29], 0.0, "above zero"), (b.index[29], float("nan"), "above zero")):
+        with pytest.raises(ValueError, match=text):
+            lab.exit_replay(b, day, mult)
+
+
+def csv(frame, **kw):
+    """The frame as CSV text."""
+    return frame.to_csv(index=False, **kw)
+
+
+def noise(cols, n=300, seed=0):
+    """Pure-luck variants."""
+    return pd.DataFrame(np.random.default_rng(seed).normal(0, 0.01, (n, cols)), columns=[f"v{i}" for i in range(cols)])
+
+
+def test_a_date_column_is_dropped_and_bad_files_are_refused_with_the_reason():
+    """Dates in front go, numbers stay. One variant, a blank cell, text, infinity, 59 days, a flat column, 51 columns and an empty file are each refused by name."""
+    good = noise(2)
+    dated = good.copy()
+    dated.insert(0, "day", pd.bdate_range("2025-01-01", periods=300).astype(str))
+    assert list(lab.parse_variants(csv(dated)).columns) == ["v0", "v1"] and len(lab.parse_variants(csv(good))) == 300
+    blank, text, inf, flat = (good.astype(object) for _ in range(4))
+    blank.iloc[3, 1], text.iloc[3, 1], inf.iloc[3, 1] = None, "x", "inf"
+    flat["v1"] = 0.0
+    for bad, why in ((good[["v0"]], "found 1"), (blank, "infinite values in: v1"), (text, "infinite values in: v1"), (inf, "infinite values in: v1"), (good.head(59), "only 59 days"),
+                     (flat, "never change in: v1"), (noise(51), "found 51")):
+        with pytest.raises(ValueError, match=why):
+            lab.parse_variants(csv(bad))
+    with pytest.raises(ValueError, match="not a readable CSV"):
+        lab.parse_variants("")
+    assert len(lab.parse_variants(csv(good.head(60)))) == 60
+
+
+def test_luck_fails_the_check_and_a_real_edge_passes_until_many_tries_are_admitted():
+    """20 pure-noise rules do not pass. One rule with a strong daily edge beside noise passes and is named; the count of tries never drops below the file's columns, and more tries lower the first number."""
+    assert not lab.check_backtest(noise(20), 2)["passes"]
+    edge = noise(5, 600, seed=3)
+    edge["v2"] += 0.004
+    out = lab.check_backtest(edge, 2)
+    assert out["passes"] and out["best"] == "v2" and out["trials"] == 5 and out["days"] == 600 and out["pbo"] == 0
+    assert out["sharpe_annual"] == pytest.approx(edge["v2"].mean() / edge["v2"].std() * math.sqrt(252))
+    weak = noise(5, 600, seed=3)
+    weak["v2"] += 0.001
+    assert lab.check_backtest(weak, 10_000)["dsr"] < lab.check_backtest(weak, 5)["dsr"]
+
+
+def test_missing_sectors_names_the_stock():
+    """Blank or absent industry."""
+    assert lab.missing_sectors(["A", "B", "C"], {"A": "IT", "B": ""}) == ["B", "C"]
+
+
+def test_the_module_never_reaches_a_network_database_or_order():
+    """Only the standard library, numpy, pandas and the project's own pure modules."""
+    names = {a.name.split(".")[0] for n in ast.walk(ast.parse(Path(lab.__file__).read_text(encoding="utf-8"))) if isinstance(n, ast.Import) for a in n.names}
+    assert not names & {"requests", "psycopg", "streamlit", "urllib", "socket"}
+
+
+# ---- on the page ----------------------------------------------------------------------------------------------------------------------
+def test_the_portfolio_tab_shows_stress_range_and_other_weights(monkeypatch):
+    """Two identical stocks that move exactly with NIFTY: beta 1, so a 20% market fall is -20% and passes the 10% limit warning; the range and the weights appear."""
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    a, b = pick_two(out)
+    assert not out.exception and not out.error
+    stress = next(d.value for d in out.dataframe if "scenario" in d.value.columns).set_index("scenario")
+    assert stress.loc["Market falls 20%", "change_pct"] == pytest.approx(-20.0) and any("scenarios lose more than your 10% limit" in w.value for w in out.warning)
+    assert any(m.label == "Chance of a loss" for m in out.metric) and any("Your book" in d.value.columns for d in out.dataframe)
+
+
+def test_nifty_failing_hides_only_the_stress_table(monkeypatch):
+    """NIFTY's read fails: the reason is shown and the range and weights are still there."""
+    def loader(key):
+        """Serve stocks, fail the index."""
+        if key.startswith("NSE_INDEX"):
+            raise ConnectionError("down")
+        return stock_bars()
+    out = run_page(monkeypatch, loader=loader)
+    pick_two(out)
+    assert not out.exception and any("NIFTY could not be read (ConnectionError)" in i.value for i in out.info)
+    assert not any("scenario" in d.value.columns for d in out.dataframe) and any(m.label == "Chance of a loss" for m in out.metric)
+
+
+def with_open(bars):
+    """The page helper's bars plus an open price."""
+    return bars.assign(Open=bars["Close"], Volume=1000.0)
+
+
+def press(out, label):
+    """Click the button with this label."""
+    next(b for b in out.button if b.label == label).click().run()
+
+
+def test_the_exit_tab_replays_a_trade_and_explains_a_bad_one(monkeypatch):
+    """A click gives the four-row table; a stop 10 ATRs wide on a 20% daily range is refused in words, not a traceback."""
+    out = run_page(monkeypatch, loader=lambda k: with_open(stock_bars()))
+    press(out, "Replay the trade")
+    assert not out.exception and not out.error and len(next(d.value for d in out.dataframe if "result_R" in d.value.columns)) == 4
+    out = run_page(monkeypatch, loader=lambda k: with_open(stock_bars(spread=10.0)))
+    out.number_input(key="exit_atr").set_value(10.0).run()
+    press(out, "Replay the trade")
+    assert not out.exception and any("at or below zero" in e.value for e in out.error)
+
+
+def test_the_exit_tab_names_a_failed_read_and_a_rejected_token(monkeypatch):
+    """TimeoutError by class name; PermissionError as the token message."""
+    def fail(exc):
+        """A loader that raises."""
+        def load(key):
+            """Raise."""
+            raise exc
+        return load
+    for exc, text in ((TimeoutError("x"), "TimeoutError"), (PermissionError("x"), "rejected the server's token")):
+        out = run_page(monkeypatch, loader=fail(exc))
+        press(out, "Replay the trade")
+        assert not out.exception and any(text in e.value for e in out.error)
+
+
+def test_the_backtest_tab_checks_a_file_and_refuses_a_bad_one(monkeypatch):
+    """Noise: the not-better-than-luck warning. One column: the reason. Neither reads a price."""
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    out.file_uploader(key="luck_file").upload("r.csv", csv(noise(20)).encode(), "text/csv").run()
+    assert not out.exception and any("not clearly better than luck" in w.value for w in out.warning) and any(m.label.startswith("Best rule: v") for m in out.metric)
+    out.file_uploader(key="luck_file").upload("one.csv", csv(noise(1)).encode(), "text/csv").run()
+    assert not out.exception and any("found 1" in e.value for e in out.error) and out.calls == []

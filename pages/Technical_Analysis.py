@@ -1,5 +1,5 @@
-"""Technical analysis page: one stock's (or NIFTY 50's) daily bars read through 140+ indicators, reference levels, candle patterns, three timeframes and the swing-setup state.
-Research display only: no orders, no Buy / Sell label, no database. The words are conventions (RSI 70, ADX 25, ...), not recommendations, and nothing here is validated or scored.
+"""Technical analysis page: one stock's (or NIFTY 50's) daily bars read through 140+ indicators, reference levels, candle patterns, three timeframes, the calm / stress regime, stored corporate actions and the swing-setup state.
+Research display only: no orders, no Buy / Sell label. Corporate actions are read from the database in a READ ONLY transaction; without it the rest of the page still works. The words are conventions (RSI 70, ADX 25, ...), not recommendations, and nothing here is validated or scored.
 
 Security: Streamlit runs each page as its own script, so this page signs the user in itself, with the app's own gate, before reading anything (a page without it would be open to anyone with the link)."""
 import streamlit as st
@@ -11,25 +11,29 @@ from deployment_security import require_streamlit_auth  # noqa: E402
 require_streamlit_auth(st)
 
 import datetime as dt  # noqa: E402
+import hashlib  # noqa: E402
+import logging  # noqa: E402
 import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
+import corporate_actions_view as cav  # noqa: E402
 import nse_industry  # noqa: E402
 import scan_guard as guard  # noqa: E402
 import swing_setups as setups  # noqa: E402
 import technical_view as tv  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
 
+LOGGER = logging.getLogger("technical_page")
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 HISTORY_DAYS = 1500                      # about six years: enough for 20 monthly bars and the 200-day average
 STALE_DAYS = 10
 INDEX_LABEL = "NIFTY 50 (index)"
 
 
-def _token() -> str:
-    """The app's server-side Upstox token (same order as app.py); never shown or put in a widget."""
-    for name in ("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
+def _secret(*names: str) -> str:
+    """The first configured server-side value among `names` (environment first, then Streamlit secrets); never shown or put in a widget."""
+    for name in names:
         value = os.environ.get(name)
         if not value:
             try:
@@ -39,6 +43,26 @@ def _token() -> str:
         if value:
             return str(value)
     return ""
+
+
+@st.cache_resource(show_spinner=False)
+def _repository(url: str):
+    """One repository for the process, restricted-role and schema checks on (the same settings as the app's own)."""
+    from production_repository import ProductionRepository
+    return ProductionRepository(url, schema_mode="validate", enforce_restricted_role=True)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _actions(_url: str, identity: str) -> list:
+    """Every stored corporate action, kept an hour. `identity` (a one-way tag of the database URL) is the cache key; a failure raises, so it is never cached."""
+    import fundamentals_view
+    return fundamentals_view.read_actions(_repository(_url))
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _regime(close: pd.Series) -> dict:
+    """The calm / stress reading, kept 15 minutes (the fit takes a second or more on long histories)."""
+    return tv.regime(close)
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -53,7 +77,7 @@ st.title("Technical analysis (research)")
 st.caption("Conventional indicator readings on daily bars. Descriptive only: no orders, no Buy / Sell label, and nothing here is validated or a signal.")
 
 members = nse_industry.members()
-token = _token()
+token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 now = dt.datetime.now(IST)
 today = now.date().isoformat()
 if not token:
@@ -87,6 +111,22 @@ if choice != INDEX_LABEL:
 if len(bars) < tv.MIN_BARS:
     st.info(f"Only {len(bars)} daily bars are available (at least {tv.MIN_BARS} are needed).")
     st.stop()
+actions, actions_note = pd.DataFrame(), "Not applicable to an index."
+if choice != INDEX_LABEL:
+    actions_note = "No corporate action is stored for this stock inside its price history."
+    url = _secret("DATABASE_URL")
+    if not url.startswith(("postgresql://", "postgres://")):
+        actions_note = "The database is not configured on this server, so stored corporate actions cannot be checked."
+    else:
+        try:
+            stored = [r for r in _actions(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]) if r["isin"] == members[choice]["isin"]]
+            actions, missed = cav.review(stored, bars, today)
+            bars = cav.correct(bars, missed, today)
+            if missed:
+                st.warning("The price history had missed " + ", ".join(f"{a['purpose']} ({a['ex_date']})" for a in missed) + ": earlier prices are corrected on this page.")
+        except Exception as exc:     # an extra check: its failure must not take the page down
+            LOGGER.exception("corporate action check failed")
+            actions, actions_note = pd.DataFrame(), f"Stored corporate actions could not be checked ({type(exc).__name__}). See the server log."
 last_day = pd.Timestamp(bars.index[-1]).date()
 if (dt.date.fromisoformat(today) - last_day).days > STALE_DAYS:
     st.warning(f"The last bar is from {last_day}: the stock may be suspended, so every reading below is stale.")
@@ -97,7 +137,7 @@ left.metric("Last close", f"{bars['Close'].iloc[-1]:,.2f}", f"{change:+.2f}%")
 mid.metric("Bar date", str(last_day))
 right.metric("Daily bars read", f"{len(bars):,}")
 
-chart, read, level, frames, extras = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup"])
+chart, read, level, frames, extras, regime_tab, actions_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Calm or stress", "Corporate actions"])
 with chart:
     top = min(len(wide), 750)
     shown = st.slider("Bars shown", 60, top, min(250, top)) if top > 60 else top     # a slider needs min < max
@@ -136,3 +176,21 @@ with extras:
         st.write(f"Too little history for a setup read: {len(bars)} daily bars, at least {tv.SETUP_MIN_BARS} are needed.")
     else:
         st.write("No setup forming or fired at the last close.")
+with regime_tab:
+    mood = _regime(bars["Close"])
+    if mood["status"] != "OK":
+        st.info(f"No reading: the calm / stress model gave no usable answer on this history ({mood['status'].replace('_', ' ').lower()}). It needs at least 251 daily bars.")
+    else:
+        r1, r2, r3 = st.columns(3)
+        r1.metric("Now", mood["regime"].title(), f"{mood['probability']:.0%} probability", delta_color="off")
+        r2.metric("Stress days in the last 60", mood["stress_days_60"])
+        r3.metric("Usual length of this state", "n/a" if mood["usual_run"] is None else f"{mood['usual_run']:.0f} sessions")
+        st.caption("A two-state model sorts days by how large the daily moves are. Stress means big moves in either direction, not a falling price. "
+                   "It is fitted on the whole history shown, so past days describe and do not test. Not a signal, and nothing else in the app reads it.")
+with actions_tab:
+    if actions.empty:
+        st.info(actions_note)
+    else:
+        st.dataframe(actions.round(4), hide_index=True, width="stretch")
+        st.caption("Stored bonus, split, dividend and rights records. A bonus or split counts as missed only when the ex-date price sits where an uncorrected history would put it. "
+                   "Price factor multiplies the prices before the ex-date. Dividends are never adjusted into prices.")
