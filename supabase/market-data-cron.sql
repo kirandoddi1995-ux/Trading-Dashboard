@@ -1,0 +1,113 @@
+-- On-time market-data loads: Supabase Cron -> dispatch-scheduled-collector Edge Function ->
+-- GitHub workflow_dispatch of intraday-ltp.yml (every 5 minutes, 09:15-15:30 IST) and
+-- exchange-daily.yml (19:13 and 21:17 IST). GitHub starts this repository's own schedules 1-8 h
+-- late, so a 5-minute price snapshot could never run on them. Both workflows skip NSE holidays or
+-- are insert-only, so an extra start costs seconds and writes nothing twice.
+--
+-- Prerequisites: the same ones as supabase/archive-nightly-cron.sql, and the Edge Function
+-- redeployed with the intraday-ltp / exchange-daily targets.
+-- Contains secret NAMES only. Safe to re-run. Undo: see the last comment.
+
+-- 0. Pre-check before any change: both Vault secrets the jobs read must exist.
+do $precheck$
+begin
+  if (select count(*) from vault.decrypted_secrets
+      where name in ('collector_dispatch_project_url', 'collector_dispatch_shared_secret')
+        and coalesce(decrypted_secret, '') <> '') <> 2 then
+    raise exception 'collector_dispatch_* Vault secrets missing: nothing changed';
+  end if;
+end
+$precheck$;
+
+select cron.unschedule(jobid)
+from cron.job
+where jobname in ('intraday-ltp-open-ist', 'intraday-ltp-day-ist', 'intraday-ltp-close-ist', 'exchange-daily-1913-ist', 'exchange-daily-2117-ist');
+
+select cron.schedule(
+  'intraday-ltp-open-ist',
+  '45-55/5 3 * * 1-5',
+  $job$
+    select net.http_post(
+      url := (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_project_url') || '/functions/v1/dispatch-scheduled-collector',
+      headers := jsonb_build_object(
+        'content-type', 'application/json',
+        'x-dispatch-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_shared_secret')
+      ),
+      body := '{"target":"intraday-ltp","schedule":"09:15-09:25 IST Monday-Friday, every 5 min"}'::jsonb,
+      timeout_milliseconds := 10000
+    );
+  $job$
+);
+
+select cron.schedule(
+  'intraday-ltp-day-ist',
+  '*/5 4-9 * * 1-5',
+  $job$
+    select net.http_post(
+      url := (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_project_url') || '/functions/v1/dispatch-scheduled-collector',
+      headers := jsonb_build_object(
+        'content-type', 'application/json',
+        'x-dispatch-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_shared_secret')
+      ),
+      body := '{"target":"intraday-ltp","schedule":"09:30-15:25 IST Monday-Friday, every 5 min"}'::jsonb,
+      timeout_milliseconds := 10000
+    );
+  $job$
+);
+
+select cron.schedule(
+  'intraday-ltp-close-ist',
+  '0 10 * * 1-5',
+  $job$
+    select net.http_post(
+      url := (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_project_url') || '/functions/v1/dispatch-scheduled-collector',
+      headers := jsonb_build_object(
+        'content-type', 'application/json',
+        'x-dispatch-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_shared_secret')
+      ),
+      body := '{"target":"intraday-ltp","schedule":"15:30 IST Monday-Friday"}'::jsonb,
+      timeout_milliseconds := 10000
+    );
+  $job$
+);
+
+select cron.schedule(
+  'exchange-daily-1913-ist',
+  '43 13 * * 1-5',
+  $job$
+    select net.http_post(
+      url := (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_project_url') || '/functions/v1/dispatch-scheduled-collector',
+      headers := jsonb_build_object(
+        'content-type', 'application/json',
+        'x-dispatch-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_shared_secret')
+      ),
+      body := '{"target":"exchange-daily","schedule":"19:13 IST Monday-Friday"}'::jsonb,
+      timeout_milliseconds := 10000
+    );
+  $job$
+);
+
+select cron.schedule(
+  'exchange-daily-2117-ist',
+  '47 15 * * 1-5',
+  $job$
+    select net.http_post(
+      url := (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_project_url') || '/functions/v1/dispatch-scheduled-collector',
+      headers := jsonb_build_object(
+        'content-type', 'application/json',
+        'x-dispatch-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_shared_secret')
+      ),
+      body := '{"target":"exchange-daily","schedule":"21:17 IST Monday-Friday (repairs a late file)"}'::jsonb,
+      timeout_milliseconds := 10000
+    );
+  $job$
+);
+
+-- Installation check: five rows, active, with these schedules.
+select jobid, jobname, schedule, active
+from cron.job
+where jobname like 'intraday-ltp-%-ist' or jobname like 'exchange-daily-%-ist'
+order by jobname;
+
+-- Undo (stops the price snapshots; exchange-daily keeps its late GitHub schedule):
+--   select cron.unschedule(jobid) from cron.job where jobname like 'intraday-ltp-%-ist' or jobname like 'exchange-daily-%-ist';
