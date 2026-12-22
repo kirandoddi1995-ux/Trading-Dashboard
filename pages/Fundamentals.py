@@ -59,6 +59,17 @@ def _pledges(_repo: ProductionRepository, identity: str) -> list:
     return fv.read_pledges(_repo)
 
 
+def _show_pledges(history: pd.DataFrame, note: str) -> None:
+    """The pledge table with its caption, or `note` when there is nothing to show."""
+    if history.empty:
+        st.info(note)
+        return
+    changes = fv.pledge_changes(history)
+    st.caption(f"Promoter shares pledged as % of the promoters' own holding, by quarter end, from the filed shareholding patterns: {len(changes)} of {len(history)} companies had a pledge in "
+               "at least one stored quarter. Changes are in percentage points. Blank = no figure for that quarter. A description, not a signal.")
+    st.dataframe(changes.round(2), width="stretch")
+
+
 class ScanWindowOpen(Exception):
     """The live collector's session (or scan window) is open: nothing is requested and nothing is kept for that read."""
 
@@ -177,6 +188,8 @@ for label, names in (("No NIFTY 500 instrument key for", closes["missing"]), ("N
 table, skipped = fv.ratio_table(rows, basis, {s: v["price"] for s, v in closes["prices"].items()})
 if table.empty:
     st.info(f"No {basis} annual statements are stored.")
+    st.subheader("Promoter pledge")   # the pledge figures do not depend on the statement basis
+    _show_pledges(pledges, pledge_note)
     st.stop()
 table = fv.altman_manufacturers_only(table, members)
 peer = fv.peers(table, members)
@@ -231,12 +244,6 @@ with company:
     st.caption("Yearly ratios use that year and the two before it and carry no price, so price-based rows (P/E, P/B, EV/EBITDA, yields) stay blank here. A ratio that cannot be defined "
                "(missing line, zero or negative denominator) is blank, never guessed. Share count is implied (net profit / EPS), not filed.")
 with pledge:
-    if pledges.empty:
-        st.info(pledge_note)
-    else:
-        changes = fv.pledge_changes(pledges)
-        st.caption(f"Promoter shares pledged as % of the promoters' own holding, by quarter end, from the filed shareholding patterns: {len(changes)} of {len(pledges)} companies had a pledge in "
-                   "at least one stored quarter. Changes are in percentage points. Blank = no filing for that quarter. A description, not a signal.")
-        st.dataframe(changes.round(2), width="stretch")
+    _show_pledges(pledges, pledge_note)
 st.caption("Source: the provider's published annual statements and shareholding patterns, stored insert-only (a restatement is a new row, never an overwrite). Not loaded yet: quarterly "
            "results and the promoter, FII and DII holding split.")
