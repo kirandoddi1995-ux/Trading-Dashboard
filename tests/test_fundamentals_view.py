@@ -292,6 +292,8 @@ def test_a_quarter_nobody_stored_is_a_blank_column_so_the_quarterly_change_is_ne
     odd = fv.pledge_history([pledge_row("AAA", "2026-03-31", 10.0), pledge_row("AAA", "2026-06-30", 12.0), pledge_row("BBB", "2026-05-15", 4.0)], NOW)
     assert list(odd.columns) == ["2026-03-31", "2026-06-30"] and list(odd.index) == ["AAA"] and fv.pledge_changes(odd).loc["AAA", "change_qoq"] == 2.0   # a listing-day snapshot is not a quarter
     assert fv.pledge_history([pledge_row("BBB", "2026-05-15", 4.0)], NOW).empty
+    tail = fv.pledge_history([pledge_row("AAA", "2026-03-31", 10.0), pledge_row("AAA", "2026-06-30", 12.0), pledge_row("BBB", "2026-10-15", 4.0), pledge_row("CCC", "2025-11-12", 4.0)], NOW)
+    assert list(tail.columns) == ["2026-03-31", "2026-06-30"] and fv.pledge_changes(tail).loc["AAA", "change_qoq"] == 2.0   # nor does it stretch the range by an empty quarter at either end
 
 
 def test_pledge_changes_lists_only_pledged_companies_largest_first_with_both_changes():
