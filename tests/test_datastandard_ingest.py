@@ -216,6 +216,21 @@ def test_eps_is_stored_as_filed_rupees_and_gives_the_page_its_share_count():
     assert got["pe"] == pytest.approx(10.0) and got["pb"] == pytest.approx(90.0 * 1e8 / CR / 500.0)
 
 
+def test_other_equity_joins_eps_in_the_ratios_row_and_completes_the_altman_inputs():
+    """Other equity (rupees) is stored as retained_earnings in crore beside EPS, never in the balance-sheet row, so Z is defined with a price; unusable values are dropped, a negative reserve is kept."""
+    import fundamentals_view as fv
+    plain, full = _by(di.rows_from_screen(_screen(_row()), observed_at=T0)), di.rows_from_screen(_screen(_row(**{di.OTHER_EQUITY: 400 * CR})), observed_at=T0)
+    got = _by(full)
+    assert got[(date(2025, 3, 31), "ratios")] == {"eps": 9.0, "retained_earnings": 400.0} and got[(date(2025, 3, 31), "balance-sheet")] == plain[(date(2025, 3, 31), "balance-sheet")]
+    [(end, lines)] = fi.ratio_years(full)[:1]
+    z = 1.2 * 200 / 1000 + 1.4 * 400 / 1000 + 3.3 * (120 + 30 - 20) / 1000 + 0.6 * 900 / 500 + 1000 / 1000
+    assert fr.altman_z(lines, 90.0, fv.implied_shares(lines)) == pytest.approx(z)
+    for bad in (None, float("nan"), "4", True):
+        assert _by(di.rows_from_screen(_screen(_row(**{di.OTHER_EQUITY: bad})), observed_at=T0))[(date(2025, 3, 31), "ratios")] == {"eps": 9.0}
+    only = _by(di.rows_from_screen(_screen(_row(**{di.OTHER_EQUITY: -5 * CR})), observed_at=T0, eps_only=True))
+    assert only == {(date(2025, 3, 31), "ratios"): {"eps": 9.0, "retained_earnings": -5.0}}
+
+
 def test_a_loss_keeps_its_negative_eps_and_unusable_eps_is_dropped_not_zeroed():
     """A loss-making year keeps a negative EPS (same sign as its loss, so shares still imply); None, NaN, inf, text and bool are dropped; a filed zero is stored as plain 0.0."""
     loss = _by(di.rows_from_screen(_screen(_row(**{"Profit or loss attributable to owners of parent": -50 * CR, "Profit loss for period": -55 * CR, di.EPS: -5.0})), observed_at=T0))
