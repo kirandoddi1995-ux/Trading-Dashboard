@@ -79,30 +79,31 @@ def _read(repo: Any, sql: str) -> list[dict[str, Any]]:
 
 def pledge_history(rows: Sequence[Mapping[str, Any]], as_of: datetime) -> pd.DataFrame:
     """Promoter shares pledged, as % of the promoters' own holding: one row per symbol, one column per quarter end (ISO text, oldest first). Only snapshots public at `as_of`; for a quarter
-    stored twice the one observed last wins. A quarter with no filing (listed later) is blank, never zero."""
-    seen: dict[tuple[str, str], tuple[datetime, float | None]] = {}
+    stored twice the one observed last wins, even when it carries no pledge figure. A quarter with no filing or no figure is blank, never zero, and keeps its column, so neighbouring columns
+    are always neighbouring calendar quarters. A snapshot dated off a quarter end (a listing-day filing) is not a quarter and is left out."""
+    seen: dict[tuple[str, str], tuple[datetime, float]] = {}
     for r in rows:
         key = (str(r["symbol"]), str(r["quarter_end"]))
-        if r["available_at"] <= as_of and (key not in seen or r["observed_at"] >= seen[key][0]):
-            seen[key] = (r["observed_at"], _finite((r["holding_pct"] or {}).get("pledged")))   # the newest row decides even when it carries no pledge figure
-    known = {k: v for k, (_, v) in seen.items() if v is not None}
-    if not known:
+        if r["available_at"] <= as_of and pd.Timestamp(key[1]).is_quarter_end and (key not in seen or r["observed_at"] >= seen[key][0]):
+            value = _finite((r["holding_pct"] or {}).get("pledged"))
+            seen[key] = (r["observed_at"], float("nan") if value is None else value)
+    if not seen:
         return pd.DataFrame()
-    table = pd.Series(known).unstack()
-    calendar = pd.date_range(min(table.columns), max(table.columns), freq="QE").strftime("%Y-%m-%d")   # a quarter nobody has stored is a blank column, so "previous quarter" is always the calendar one
-    return table.reindex(columns=sorted({*table.columns, *calendar}))
+    table = pd.Series({k: v for k, (_, v) in seen.items()}).unstack()
+    quarters = pd.date_range(min(table.columns), max(table.columns), freq="QE").strftime("%Y-%m-%d")
+    return table.reindex(columns=list(quarters)).dropna(how="all")
 
 
 def pledge_changes(history: pd.DataFrame) -> pd.DataFrame:
-    """Companies with a pledge in any stored quarter: the quarter columns and the latest value's change (percentage points) on the previous quarter and since the company's own first filed
-    quarter. A company with no filing for the newest quarter keeps both changes blank (its latest state is unknown), as does one with a single quarter. Largest latest pledge first."""
+    """Companies with a pledge in any stored quarter: the quarter columns and the latest value's change (percentage points) on the previous quarter and since the company's own first
+    quarter with a known pledge. A company with no figure for the newest quarter keeps both changes blank (its latest state is unknown), as does one with a single known quarter. Largest latest pledge first."""
     if history.empty:
         return history
     held = history[(history > 0).any(axis=1)]
     last = held.iloc[:, -1]
     out = held.copy()
     out["change_qoq"] = last - held.iloc[:, -2] if held.shape[1] > 1 else float("nan")
-    out["change_since_first"] = (last - held.bfill(axis=1).iloc[:, 0]).where(held.notna().sum(axis=1) > 1)   # each company's own first filed quarter
+    out["change_since_first"] = (last - held.bfill(axis=1).iloc[:, 0]).where(held.notna().sum(axis=1) > 1)   # each company's own first known quarter
     return out.sort_values(held.columns[-1], ascending=False, kind="stable", na_position="last")
 
 
