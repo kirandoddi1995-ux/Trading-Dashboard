@@ -33,7 +33,7 @@ IST = ZoneInfo("Asia/Kolkata")
 LTP_URL = "https://api.upstox.com/v3/market-quote/ltp"
 INDEX_KEYS = ("NSE_INDEX|Nifty 50", "NSE_INDEX|Nifty Bank", "NSE_INDEX|India VIX", "BSE_INDEX|SENSEX", "NSE_INDEX|Nifty IT", "NSE_INDEX|Nifty Fin Service")
 WATCH_SQL = ("SELECT DISTINCT instrument_key FROM quant_app.scanner_observations WHERE stage2_pass "
-             "AND as_of_date = (SELECT max(as_of_date) FROM quant_app.scanner_observations WHERE stage2_pass)")
+             "AND as_of_date = (SELECT max(as_of_date) FROM quant_app.scanner_observations)")
 INSERT_SQL = ("INSERT INTO quant_app.intraday_ltp (instrument_key, observed_at, last_price, prev_close, volume) "
               "VALUES (%(instrument_key)s, %(observed_at)s, %(last_price)s, %(prev_close)s, %(volume)s) ON CONFLICT (instrument_key, observed_at) DO NOTHING")
 PRUNE_SQL = "DELETE FROM quant_app.intraday_ltp WHERE observed_at < %(cutoff)s"
@@ -83,9 +83,14 @@ def bucket(now: datetime) -> datetime:
 
 def _num(value: Any) -> float | None:
     """A finite number (bool excluded) or None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    try:
+        if not math.isfinite(value):
+            return None
+        return float(value)
+    except OverflowError:  # a JSON integer too large for a float
+        return None
 
 
 def parse(payload: Any, asked: Sequence[str], slot: datetime) -> tuple[list[dict[str, Any]], int]:
@@ -104,10 +109,11 @@ def parse(payload: Any, asked: Sequence[str], slot: datetime) -> tuple[list[dict
         if key not in wanted or price is None or not 0 < price < 1e7:
             dropped += 1
             continue
-        prev, volume = _num(item.get("cp")), _num(item.get("volume"))
+        prev, raw_volume = _num(item.get("cp")), item.get("volume")
+        volume = raw_volume if isinstance(raw_volume, int) and not isinstance(raw_volume, bool) else None  # raw int: a float would round past bigint max
         rows[key] = {"instrument_key": key, "observed_at": slot, "last_price": price,
-                     "prev_close": prev if prev is not None and prev > 0 else None,
-                     "volume": int(volume) if volume is not None and volume >= 0 else None}
+                     "prev_close": prev if prev is not None and 0 < prev < 1e7 else None,
+                     "volume": volume if volume is not None and 0 <= volume <= 2**63 - 1 else None}
     return list(rows.values()), dropped
 
 

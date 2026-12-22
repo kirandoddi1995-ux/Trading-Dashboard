@@ -1,5 +1,6 @@
 """intraday_ltp: session window, strict parsing, per-batch isolation, idempotent slots, bounded storage (fake Upstox, fake database, invented numbers)."""
 import json
+import pathlib
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -30,6 +31,33 @@ def answer(*keys, price=100.5, **extra):
 def test_in_window(when, expected):
     """Weekday session hours run; weekends, listed holidays and off-hours skip; an unreviewed year is never read as a holiday."""
     assert il.in_window(when) == expected
+
+
+def test_parse_survives_huge_and_out_of_range_optional_fields():
+    """A 10**400 integer, cp at the column limit and volume beyond bigint never abort the snapshot; the bigint maximum is kept exactly."""
+    payload = {"data": {
+        "NSE_EQ:A": {"instrument_token": "NSE_EQ|A", "last_price": 10**400, "cp": 5, "volume": 1},
+        "NSE_EQ:B": {"instrument_token": "NSE_EQ|B", "last_price": 5, "cp": 10**400, "volume": 2**63 - 1},
+        "NSE_EQ:C": {"instrument_token": "NSE_EQ|C", "last_price": 5, "cp": 1e7, "volume": 2**63},
+        "NSE_EQ:D": {"instrument_token": "NSE_EQ|D", "last_price": 5, "cp": 99.5, "volume": 12.5}}}
+    rows, dropped = il.parse(payload, ["NSE_EQ|A", "NSE_EQ|B", "NSE_EQ|C", "NSE_EQ|D"], SLOT)
+    by = {r["instrument_key"]: r for r in rows}
+    assert dropped == 1 and "NSE_EQ|A" not in by
+    assert by["NSE_EQ|B"]["prev_close"] is None and by["NSE_EQ|B"]["volume"] == 2**63 - 1
+    assert by["NSE_EQ|C"]["prev_close"] is None and by["NSE_EQ|C"]["volume"] is None
+    assert by["NSE_EQ|D"]["prev_close"] == 99.5 and by["NSE_EQ|D"]["volume"] is None
+
+
+def test_watch_list_picks_the_latest_scan_date_before_filtering_passes():
+    """If the newest scan has no Stage-2 passes the job is indices-only, never yesterday's stale candidates."""
+    assert "max(as_of_date) FROM quant_app.scanner_observations)" in il.WATCH_SQL
+    assert "WHERE stage2_pass)" not in il.WATCH_SQL
+
+
+def test_workflow_does_not_cancel_a_running_snapshot():
+    """A manual dry run must queue behind a scheduled snapshot, not cancel it."""
+    text = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/intraday-ltp.yml").read_text(encoding="utf-8")
+    assert "cancel-in-progress: false" in text and "cancel-in-progress: true" not in text
 
 
 @pytest.mark.parametrize("hour, minute, windows, expected", [
@@ -65,7 +93,7 @@ def test_parse_keeps_good_items_and_nulls_bad_optional_fields():
     payload = {"status": "success", "data": {
         "NSE_EQ:A": {"instrument_token": "NSE_EQ|A", "last_price": 10, "cp": "x", "volume": -5},
         "NSE_EQ:C": {"instrument_token": "NSE_EQ|C", "last_price": 3, "cp": 0, "volume": 0},
-        "NSE_EQ:B": {"instrument_token": "NSE_EQ|B", "last_price": 20.5, "cp": 19, "volume": 7.0}}}
+        "NSE_EQ:B": {"instrument_token": "NSE_EQ|B", "last_price": 20.5, "cp": 19, "volume": 7}}}
     rows, dropped = il.parse(payload, ["NSE_EQ|A", "NSE_EQ|B", "NSE_EQ|C"], SLOT)
     by = {r["instrument_key"]: r for r in rows}
     assert by["NSE_EQ|C"]["prev_close"] is None and by["NSE_EQ|C"]["volume"] == 0
