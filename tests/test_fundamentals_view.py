@@ -1,6 +1,6 @@
 """Fundamentals view: ratio table, history, peers, flags, implied shares, price helper and the read-only reader. All numbers are invented (the provider's real figures are licensed and never committed)."""
 import ast
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -237,6 +237,118 @@ FAKE_URL = "postgresql://app@marker-db-host/quant"
 COLS = ("symbol", "period_end", "period_type", "basis", "statement", "available_at", "lines")
 
 
+PLEDGE_COLS = ("symbol", "quarter_end", "available_at", "observed_at", "holding_pct")
+
+
+def pledge_row(symbol, quarter, value, *, public=None, seen=1):
+    """One invented shareholding snapshot; `public` defaults to 30 days after the quarter end, `seen` orders two loads of one quarter."""
+    end = date.fromisoformat(quarter)
+    at = datetime(end.year, end.month, end.day, tzinfo=timezone.utc) + timedelta(days=30)
+    return {"symbol": symbol, "quarter_end": end, "available_at": public or at, "observed_at": datetime(2026, 12, seen, tzinfo=timezone.utc), "holding_pct": {"pledged": value}}
+
+
+NOW = datetime(2026, 12, 22, tzinfo=timezone.utc)
+
+
+def test_pledge_history_is_point_in_time_and_keeps_missing_quarters_blank():
+    """Quarters run oldest first; a snapshot public later than as_of is not used; a quarter with no filing stays NaN (never zero); a snapshot without a pledge figure is skipped."""
+    rows = [pledge_row("AAA", "2026-06-30", 5.0), pledge_row("AAA", "2026-03-31", 0.0), pledge_row("BBB", "2026-06-30", 0.0),
+            pledge_row("BBB", "2026-09-30", 9.0, public=NOW + timedelta(seconds=1)), pledge_row("CCC", "2026-06-30", None), {**pledge_row("DDD", "2026-06-30", 1.0), "holding_pct": None}]
+    got = fv.pledge_history(rows, NOW)
+    assert list(got.columns) == ["2026-03-31", "2026-06-30"] and list(got.index) == ["AAA", "BBB"]
+    assert got.loc["AAA"].tolist() == [0.0, 5.0] and pd.isna(got.loc["BBB", "2026-03-31"]) and got.loc["BBB", "2026-06-30"] == 0.0
+    assert fv.pledge_history([pledge_row("AAA", "2026-06-30", 5.0, public=NOW)], NOW).shape == (1, 1)   # public exactly now counts
+    assert fv.pledge_history([], NOW).empty
+
+
+def test_a_quarter_stored_twice_uses_the_row_observed_last_whatever_the_row_order():
+    """A corrected snapshot is a new row: the later observation wins in either order."""
+    old, new = pledge_row("AAA", "2026-06-30", 5.0, seen=1), pledge_row("AAA", "2026-06-30", 7.0, seen=2)
+    assert fv.pledge_history([old, new], NOW).iloc[0, 0] == 7.0 and fv.pledge_history([new, old], NOW).iloc[0, 0] == 7.0
+
+
+def test_a_newer_snapshot_without_a_pledge_figure_hides_the_older_figure():
+    """The newest row for a quarter decides: if it carries no pledge the quarter is blank, in either order."""
+    old, new, other = pledge_row("AAA", "2026-06-30", 5.0, seen=1), pledge_row("AAA", "2026-06-30", None, seen=2), pledge_row("AAA", "2026-03-31", 1.0)
+    for rows in ([old, new, other], [new, old, other]):
+        assert fv.pledge_history(rows, NOW).loc["AAA"].to_dict() == {"2026-03-31": 1.0}
+
+
+def test_a_quarter_nobody_stored_is_a_blank_column_so_the_quarterly_change_is_never_over_two_quarters():
+    """March and September stored, June missing: June is a blank column, the quarterly change is blank and the change since the first quarter still counts."""
+    history = fv.pledge_history([pledge_row("AAA", "2026-03-31", 10.0), pledge_row("AAA", "2026-09-30", 20.0)], NOW)
+    got = fv.pledge_changes(history)
+    assert list(history.columns) == ["2026-03-31", "2026-06-30", "2026-09-30"] and pd.isna(got.loc["AAA", "change_qoq"]) and got.loc["AAA", "change_since_first"] == 10.0
+    odd = fv.pledge_history([pledge_row("AAA", "2026-05-15", 4.0), pledge_row("AAA", "2026-06-30", 5.0)], NOW)
+    assert list(odd.columns) == ["2026-05-15", "2026-06-30"]   # a snapshot filed for a date that is not a quarter end is kept, not dropped
+
+
+def test_pledge_changes_lists_only_pledged_companies_largest_first_with_both_changes():
+    """A company that never pledged is left out, one that released its pledge stays; changes are latest minus previous and latest minus first stored quarter."""
+    rows = [pledge_row(s, q, v) for s, vals in {"UP": (10.0, 12.0, 20.0), "OUT": (30.0, 5.0, 0.0), "NONE": (0.0, 0.0, 0.0)}.items()
+            for q, v in zip(("2026-03-31", "2026-06-30", "2026-09-30"), vals)] + [
+                pledge_row("NEW", "2026-09-30", 3.0), pledge_row("LATER", "2026-06-30", 1.0), pledge_row("LATER", "2026-09-30", 1.5), pledge_row("GONE", "2026-03-31", 9.0), pledge_row("GONE", "2026-06-30", 8.0)]
+    got = fv.pledge_changes(fv.pledge_history(rows, NOW))
+    assert list(got.index) == ["UP", "NEW", "LATER", "OUT", "GONE"]
+    assert got.loc["LATER", ["change_qoq", "change_since_first"]].tolist() == [0.5, 0.5] and got.loc["GONE", ["change_qoq", "change_since_first"]].isna().all()
+    assert got.loc["UP", ["change_qoq", "change_since_first"]].tolist() == [8.0, 10.0] and got.loc["OUT", ["change_qoq", "change_since_first"]].tolist() == [-5.0, -30.0]
+    assert got.loc["NEW", ["change_qoq", "change_since_first"]].isna().all()
+    one = fv.pledge_changes(fv.pledge_history([pledge_row("A", "2026-09-30", 3.0)], NOW))
+    assert one["change_qoq"].isna().all() and one["change_since_first"].isna().all()
+    assert fv.pledge_changes(pd.DataFrame()).empty
+
+
+def test_read_pledges_is_read_only_and_checked_like_the_filings():
+    """Same path as the filings: validation first, READ ONLY transaction, one SELECT."""
+    repo = _Repo()
+    fv.read_pledges(repo)
+    assert repo.conn.sql == ["SET TRANSACTION READ ONLY", fv.PLEDGE_SQL] and repo.events == ["ensure_schema", "connect"] and fv.PLEDGE_SQL.startswith("SELECT")
+
+
+def test_altman_is_kept_only_for_manufacturing_industries():
+    """A manufacturer keeps its Z, a services company and an unknown one are blanked, other columns are untouched, and every listed industry really exists in the NSE snapshot."""
+    table = pd.DataFrame({"altman_z": [1.5, 1.5, 1.5, None], "roe": [1.0, 2.0, 3.0, 4.0]}, index=["MFG", "SVC", "UNK", "MFG2"])
+    members = {"MFG": {"industry": "Capital Goods"}, "SVC": {"industry": "Information Technology"}, "MFG2": {"industry": "Chemicals"}}
+    got = fv.altman_manufacturers_only(table, members)
+    assert got["altman_z"].notna().tolist() == [True, False, False, False] and got["roe"].tolist() == [1.0, 2.0, 3.0, 4.0] and table["altman_z"].notna().sum() == 3
+    assert fv.altman_manufacturers_only(table[["roe"]], members).equals(table[["roe"]])
+    care = pd.DataFrame({"altman_z": [2.0, 2.0]}, index=["APOLLOHOSP", "CIPLA"])
+    assert fv.altman_manufacturers_only(care, nse_industry.members())["altman_z"].notna().tolist() == [False, True]   # a hospital is not a manufacturer
+    assert all(nse_industry.members()[s]["industry"] == "Healthcare" for s in fv.HEALTHCARE_SERVICES if s in nse_industry.members())
+    assert fv.ALTMAN_INDUSTRIES <= {m["industry"] for m in nse_industry.members().values()} and "Financial Services" not in fv.ALTMAN_INDUSTRIES
+
+
+def test_the_pledge_tab_and_the_company_line_show_the_stored_quarters(monkeypatch):
+    """The third tab tabulates the pledged company with its change; the company tab prints its quarters."""
+    industry, names = one_industry(5)
+    pledges = [pledge_row(names[0], "2026-06-30", 10.0), pledge_row(names[0], "2026-09-30", 12.5), pledge_row(names[1], "2026-09-30", 0.0)]
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], pledges=pledges)
+    out.selectbox[1].select(names[0]).run()
+    shown = next(d.value for d in out.dataframe if "change_qoq" in d.value.columns)
+    assert list(shown.index) == [names[0]] and shown.iloc[0]["change_qoq"] == 2.5
+    captions = [c.value for c in out.caption]
+    assert any("1 of 2 companies had a pledge" in c for c in captions) and any("2026-06-30: 10.00, 2026-09-30: 12.50" in c for c in captions)
+
+
+def test_a_failed_pledge_read_leaves_the_statements_up_and_names_only_the_error_class(monkeypatch):
+    """The pledge query failing must not take the page down, and its message (which could carry a connection string) is never shown; no rows at all says so."""
+    industry, names = one_industry(5)
+    rows = [r for s in names for r in rows_for(s)]
+    out = run_page(monkeypatch, rows=rows, pledge_fail=RuntimeError("secret-text"))
+    assert not out.exception and any("5 companies with consolidated" in c.value for c in out.caption)
+    assert any("could not be read (RuntimeError)" in i.value for i in out.info) and not any("secret-text" in i.value for i in out.info)
+    assert any("No pledge figures are stored yet" in i.value for i in run_page(monkeypatch, rows=rows).info)
+
+
+def test_the_altman_caption_appears_with_its_ratio_group(monkeypatch):
+    """The limits of the Z-score are printed where it is shown, and only there."""
+    industry, names = one_industry(5)
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)])
+    assert not any("Altman Z is the original" in c.value for c in out.caption)
+    out.selectbox[0].select("Cash flow and quality").run()
+    assert any("Altman Z is the original manufacturing formula" in c.value for c in out.caption)
+
+
 def one_industry(n=5):
     """n real NSE symbols of one industry (from the committed snapshot) so the page's peer view has a group to rank in."""
     by = {}
@@ -249,9 +361,9 @@ def one_industry(n=5):
 class FakeCursor:
     """Cursor with the page's column names."""
 
-    def __init__(self, rows):
+    def __init__(self, rows, cols=None):
         """Keep the rows and name the columns."""
-        self.description = [(c,) for c in COLS]
+        self.description = [(c,) for c in cols or COLS]
         self._rows = rows
 
     def fetchall(self):
@@ -262,6 +374,8 @@ class FakeCursor:
 class FakeRepo:
     """Stand-in for ProductionRepository: serves invented filings, or raises when `fail` is set."""
     rows: list = []
+    pledges: list = []
+    pledge_fail: Exception | None = None
     fail: Exception | None = None
     schema_fail: Exception | None = None
     made_with: list = []
@@ -286,7 +400,11 @@ class FakeRepo:
 
         class Conn:
             def execute(self, sql):
-                """Serve the filings for the SELECT."""
+                """Serve the pledge snapshots for their SELECT, the filings for any other."""
+                if sql == fv.PLEDGE_SQL:
+                    if FakeRepo.pledge_fail:
+                        raise FakeRepo.pledge_fail
+                    return FakeCursor([tuple(r[c] for c in PLEDGE_COLS) for r in FakeRepo.pledges], PLEDGE_COLS)
                 return FakeCursor([tuple(r[c] for c in COLS) for r in FakeRepo.rows])
 
         @contextmanager
@@ -295,7 +413,7 @@ class FakeRepo:
         return cm()
 
 
-def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, window=lambda now: False, session=lambda now: False):
+def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, window=lambda now: False, session=lambda now: False, pledges=(), pledge_fail=None):
     """Run the page with a fake repository and a patched live-scan window (default: closed); returns the AppTest after the first run."""
     import streamlit as st
     from streamlit.testing.v1 import AppTest
@@ -304,6 +422,7 @@ def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="",
     st.cache_data.clear()
     st.cache_resource.clear()
     FakeRepo.rows, FakeRepo.fail, FakeRepo.schema_fail, FakeRepo.made_with, FakeRepo.events = list(rows), fail, schema_fail, [], []
+    FakeRepo.pledges, FakeRepo.pledge_fail = list(pledges), pledge_fail
     monkeypatch.setattr(production_repository, "ProductionRepository", FakeRepo)
     monkeypatch.setattr(swing_setups, "in_scan_window", window)
     monkeypatch.setattr("fundamentals_view.in_nse_session", session)     # the real clock must not decide a test
@@ -360,13 +479,13 @@ def test_the_page_builds_the_repository_with_the_restricted_role_and_validated_s
 
 
 def test_signed_in_with_filings_shows_the_screen_and_the_peer_table(monkeypatch):
-    """Five same-industry companies: two tabs, the company count caption, and a peer table whose composite has numbers for a group of five."""
+    """Five same-industry companies: three tabs, the company count caption, and a peer table whose composite has numbers for a group of five."""
     industry, names = one_industry(5)
     rows = []
     for i, s in enumerate(names):
         rows += rows_for(s, total_debt=100 + 600 * i, interest_expense=30 + 40 * i)
     out = run_page(monkeypatch, rows=rows)
-    assert not out.exception and not out.error and len(out.tabs) == 2
+    assert not out.exception and not out.error and len(out.tabs) == 3
     assert any("5 companies with consolidated statements" in c.value for c in out.caption)
     peer_table = next(d.value for d in out.dataframe if "quality_composite" in d.value.columns)
     assert peer_table["quality_composite"].notna().all() and set(peer_table["group_size"]) == {5}
@@ -548,7 +667,7 @@ def test_a_schema_or_role_refusal_stops_the_page_before_any_filing_is_read(monke
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], schema_fail=RepositoryUnavailable("runtime role is privileged"))
     assert any("runtime role is privileged" in e.value for e in out.error) and FakeRepo.events == ["ensure_schema"] and not out.dataframe
     ok = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
-    assert FakeRepo.events == ["ensure_schema", "connect"] and not ok.error
+    assert FakeRepo.events == ["ensure_schema", "connect"] * 2 and not ok.error   # filings, then pledges
 
 
 def test_a_different_database_is_never_served_the_previous_ones_rows(monkeypatch):

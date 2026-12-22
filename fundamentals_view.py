@@ -18,6 +18,13 @@ import fundamental_ratios as fr
 
 FILINGS_SQL = ("SELECT symbol, period_end, period_type, basis, statement, available_at, lines FROM quant_app.fundamental_filings "
                "WHERE period_type = 'annual' ORDER BY symbol, period_end")
+PLEDGE_SQL = ("SELECT symbol, quarter_end, available_at, observed_at, holding_pct FROM quant_app.shareholding_snapshots ORDER BY symbol, quarter_end, observed_at")
+# NSE industries that make or process goods. The original Altman Z was fitted on listed manufacturers, so it stays blank everywhere else (services, utilities, realty, construction, telecom, and
+# oil and gas, which mixes refiners with pipelines and city-gas sellers).
+ALTMAN_INDUSTRIES = frozenset({"Capital Goods", "Healthcare", "Automobile and Auto Components", "Fast Moving Consumer Goods", "Chemicals", "Metals & Mining",
+                               "Consumer Durables", "Construction Materials", "Textiles"})
+# shortcut: NSE files hospitals, labs and contract research under Healthcare with the drug makers; the NIFTY 500 ones are named here. Check this list when the index membership file is refreshed.
+HEALTHCARE_SERVICES = frozenset({"APOLLOHOSP", "ASTERDM", "FORTIS", "KIMS", "LALPATHLAB", "MAXHEALTH", "MEDANTA", "NH", "RAINBOW", "SYNGENE", "VIJAYA"})
 GROUPS: dict[str, tuple[str, ...]] = {
     "Profitability": ("roe", "roa", "roce", "roic", "gross_margin", "ebitda_margin", "ebit_margin", "net_margin"),
     "Growth": ("revenue_growth", "profit_growth", "peg"),
@@ -52,12 +59,59 @@ def _finite(value: Any) -> float | None:
 def read_filings(repo: Any) -> list[dict[str, Any]]:
     """All annual filing rows through `repo.connect()` in a READ ONLY transaction (the page can never write); a failure is raised, never hidden.
     `repo.ensure_schema()` runs first, so the repository's role and schema checks (restricted runtime role, validated schema) hold before any filing is read."""
+    return _read(repo, FILINGS_SQL)
+
+
+def read_pledges(repo: Any) -> list[dict[str, Any]]:
+    """All stored shareholding snapshots, read exactly like `read_filings` (validated role, READ ONLY transaction)."""
+    return _read(repo, PLEDGE_SQL)
+
+
+def _read(repo: Any, sql: str) -> list[dict[str, Any]]:
+    """Rows of one SELECT keyed by column name, after the repository's role and schema checks, in a READ ONLY transaction."""
     repo.ensure_schema()
     with repo.connect() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
-        cur = conn.execute(FILINGS_SQL)
+        cur = conn.execute(sql)
         names = [d[0] for d in cur.description]
         return [dict(zip(names, row)) for row in cur.fetchall()]
+
+
+def pledge_history(rows: Sequence[Mapping[str, Any]], as_of: datetime) -> pd.DataFrame:
+    """Promoter shares pledged, as % of the promoters' own holding: one row per symbol, one column per quarter end (ISO text, oldest first). Only snapshots public at `as_of`; for a quarter
+    stored twice the one observed last wins. A quarter with no filing (listed later) is blank, never zero."""
+    seen: dict[tuple[str, str], tuple[datetime, float | None]] = {}
+    for r in rows:
+        key = (str(r["symbol"]), str(r["quarter_end"]))
+        if r["available_at"] <= as_of and (key not in seen or r["observed_at"] >= seen[key][0]):
+            seen[key] = (r["observed_at"], _finite((r["holding_pct"] or {}).get("pledged")))   # the newest row decides even when it carries no pledge figure
+    known = {k: v for k, (_, v) in seen.items() if v is not None}
+    if not known:
+        return pd.DataFrame()
+    table = pd.Series(known).unstack()
+    calendar = pd.date_range(min(table.columns), max(table.columns), freq="QE").strftime("%Y-%m-%d")   # a quarter nobody has stored is a blank column, so "previous quarter" is always the calendar one
+    return table.reindex(columns=sorted({*table.columns, *calendar}))
+
+
+def pledge_changes(history: pd.DataFrame) -> pd.DataFrame:
+    """Companies with a pledge in any stored quarter: the quarter columns and the latest value's change (percentage points) on the previous quarter and since the company's own first filed
+    quarter. A company with no filing for the newest quarter keeps both changes blank (its latest state is unknown), as does one with a single quarter. Largest latest pledge first."""
+    if history.empty:
+        return history
+    held = history[(history > 0).any(axis=1)]
+    last = held.iloc[:, -1]
+    out = held.copy()
+    out["change_qoq"] = last - held.iloc[:, -2] if held.shape[1] > 1 else float("nan")
+    out["change_since_first"] = (last - held.bfill(axis=1).iloc[:, 0]).where(held.notna().sum(axis=1) > 1)   # each company's own first filed quarter
+    return out.sort_values(held.columns[-1], ascending=False, kind="stable", na_position="last")
+
+
+def altman_manufacturers_only(table: pd.DataFrame, members: Mapping[str, Mapping[str, str]]) -> pd.DataFrame:
+    """`table` with `altman_z` blanked for every company outside ALTMAN_INDUSTRIES (unknown industry included) and for HEALTHCARE_SERVICES: the formula is not valid there, and a wrong distress flag is worse than none."""
+    if "altman_z" not in table.columns:
+        return table
+    makes = [members.get(s, {}).get("industry") in ALTMAN_INDUSTRIES and s not in HEALTHCARE_SERVICES for s in table.index]
+    return table.assign(altman_z=pd.to_numeric(table["altman_z"], errors="coerce").where(makes))
 
 
 def implied_shares(lines: Mapping[str, Any]) -> float | None:
