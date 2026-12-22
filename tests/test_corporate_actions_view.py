@@ -131,10 +131,17 @@ def test_a_dividend_before_a_later_bonus_is_compared_with_the_price_of_its_own_d
     for bars in (history(50, 50), history(100, 50)):
         table, _ = cav.review([dividend, action("Bonus", ratio="1:1")], bars, "2026-11-27")
         assert table.set_index("ex_date").loc[early.isoformat(), "check"].startswith("1.50% of the close before: below 2%")
-    assert checks([dividend, action("Split", ratio="2:10")], history(50, 50))[0][1].startswith("not judged: a later action")
+    assert checks([dividend, action("Split", ratio="2:10")], history(50, 50))[0][1].startswith("not judged: an action that could not be read")
     assert checks([dividend, action("Bonus", dt.date(2026, 12, 7), ratio="1:1")], history(100, 100))[0][1].startswith("1.50%")
     two = [dividend, action("Bonus", DAYS[8].date(), ratio="1:1"), action("Bonus", ratio="1:1")]
     assert checks(two, history(25, 25))[0][2].startswith("1.50%")
+
+
+def test_a_dividend_on_the_same_day_as_a_bonus_uses_the_price_before_both():
+    """Traded at 200, then a 1:1 bonus and 3 rupees a share on one day; the history already shows 100. The share is 3 / 200 = 1.5%, not 3%. If the history missed the bonus the close still reads 200: 1.5% again."""
+    rows = [action("Bonus", ratio="1:1"), action("Dividend", amount=3)]
+    assert checks(rows, history(100, 100))[0][1].startswith("1.50% of the close before: below 2%") and checks(rows, history(200, 100))[0][1].startswith("1.50%")
+    assert checks([action("Split", ratio="2:10"), action("Dividend", amount=3)], history(100, 100))[0][1].startswith("not judged: an action")
 
 
 def test_a_broken_detail_entry_is_skipped():
