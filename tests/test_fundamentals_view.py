@@ -271,7 +271,17 @@ def test_a_newer_snapshot_without_a_pledge_figure_hides_the_older_figure():
     """The newest row for a quarter decides: if it carries no pledge the quarter is blank, in either order."""
     old, new, other = pledge_row("AAA", "2026-06-30", 5.0, seen=1), pledge_row("AAA", "2026-06-30", None, seen=2), pledge_row("AAA", "2026-03-31", 1.0)
     for rows in ([old, new, other], [new, old, other]):
-        assert fv.pledge_history(rows, NOW).loc["AAA"].to_dict() == {"2026-03-31": 1.0}
+        got = fv.pledge_history(rows, NOW)
+        assert list(got.columns) == ["2026-03-31", "2026-06-30"] and got.loc["AAA", "2026-03-31"] == 1.0 and pd.isna(got.loc["AAA", "2026-06-30"])
+    assert fv.pledge_history([new], NOW).empty   # nothing known at all
+
+
+def test_an_unknown_newest_quarter_blanks_both_changes_instead_of_showing_the_older_ones():
+    """September filed without a pledge figure: its column stays and is blank, so no change is computed against June; an unknown first quarter makes the first known one the baseline."""
+    late = fv.pledge_changes(fv.pledge_history([pledge_row("AAA", "2026-03-31", 10.0), pledge_row("AAA", "2026-06-30", 12.0), pledge_row("AAA", "2026-09-30", None)], NOW))
+    assert "2026-09-30" in late.columns and late.loc["AAA", ["2026-09-30", "change_qoq", "change_since_first"]].isna().all()
+    early = fv.pledge_changes(fv.pledge_history([pledge_row("AAA", "2026-03-31", None), pledge_row("AAA", "2026-06-30", 10.0), pledge_row("AAA", "2026-09-30", 12.0)], NOW))
+    assert early.loc["AAA", ["change_qoq", "change_since_first"]].tolist() == [2.0, 2.0]
 
 
 def test_a_quarter_nobody_stored_is_a_blank_column_so_the_quarterly_change_is_never_over_two_quarters():
@@ -279,8 +289,9 @@ def test_a_quarter_nobody_stored_is_a_blank_column_so_the_quarterly_change_is_ne
     history = fv.pledge_history([pledge_row("AAA", "2026-03-31", 10.0), pledge_row("AAA", "2026-09-30", 20.0)], NOW)
     got = fv.pledge_changes(history)
     assert list(history.columns) == ["2026-03-31", "2026-06-30", "2026-09-30"] and pd.isna(got.loc["AAA", "change_qoq"]) and got.loc["AAA", "change_since_first"] == 10.0
-    odd = fv.pledge_history([pledge_row("AAA", "2026-05-15", 4.0), pledge_row("AAA", "2026-06-30", 5.0)], NOW)
-    assert list(odd.columns) == ["2026-05-15", "2026-06-30"]   # a snapshot filed for a date that is not a quarter end is kept, not dropped
+    odd = fv.pledge_history([pledge_row("AAA", "2026-03-31", 10.0), pledge_row("AAA", "2026-06-30", 12.0), pledge_row("BBB", "2026-05-15", 4.0)], NOW)
+    assert list(odd.columns) == ["2026-03-31", "2026-06-30"] and list(odd.index) == ["AAA"] and fv.pledge_changes(odd).loc["AAA", "change_qoq"] == 2.0   # a listing-day snapshot is not a quarter
+    assert fv.pledge_history([pledge_row("BBB", "2026-05-15", 4.0)], NOW).empty
 
 
 def test_pledge_changes_lists_only_pledged_companies_largest_first_with_both_changes():
@@ -504,11 +515,12 @@ def test_the_company_tab_flags_the_indebted_company_and_charts_its_years(monkeyp
 
 
 def test_standalone_with_no_standalone_rows_says_so(monkeypatch):
-    """No standalone statements stored: an info note instead of an empty table."""
+    """No standalone statements stored: an info note instead of an empty table, and the pledge table (which has no basis) is still shown."""
     industry, names = one_industry(5)
-    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)])
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], pledges=[pledge_row(names[0], "2026-06-30", 10.0), pledge_row(names[0], "2026-09-30", 12.5)])
     out.radio[0].set_value("standalone").run()
-    assert any("No standalone annual statements" in i.value for i in out.info)
+    assert any("No standalone annual statements" in i.value for i in out.info) and not out.exception
+    assert [list(d.value.index) for d in out.dataframe] == [[names[0]]] and out.dataframe[0].value.iloc[0]["change_qoq"] == 2.5
 
 
 def test_a_token_and_a_price_click_fill_the_valuation_columns(monkeypatch):
