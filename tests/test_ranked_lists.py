@@ -71,7 +71,7 @@ def test_swing_takes_the_ten_nearest_their_yearly_high():
 def test_futures_ranks_open_interest_growth_on_each_side_of_the_price():
     """Risers and fallers over five sessions are ranked apart; an unmoved stock or one without earlier open interest is in neither."""
     up = {f"U{i:02d}": closes(100.0, 100.0, 100.0, 100.0, 101.0) for i in range(11)}
-    down = {f"D{i:02d}": closes(100.0, 100.0, 100.0, 100.0, 99.0) for i in range(11)}
+    down = {f"D{i:02d}": closes(102.0, 100.0, 100.0, 100.0, 100.0, 101.0) for i in range(11)}          # up on the day, down on the close five sessions back
     held = up | down | {"FLAT": closes(), "NEW": closes(101.0)}
     chain = {s: {"future_oi": 1000 + 10 * int(s[1:]) if s[1:].isdigit() else 9000, "future_expiry": "2026-12-29"} for s in held}
     earlier = lambda expiry: {s: {"future_oi": 1000, "future_expiry": expiry} for s in held if s != "NEW"}
@@ -145,6 +145,7 @@ def after(first_open, last_close, held, extra=5):
     """Bars after DAY: opens at `first_open`, closes at `last_close` on the last held session, then runs away."""
     rows = [(first_open, first_open)] * held + [(1.0, 1.0)] * extra
     out = pd.DataFrame(rows, columns=["Open", "Close"], index=AFTER[:held + extra], dtype=float)
+    out.iloc[0, 1] = 3 * first_open          # the first close must not matter
     out.iloc[held - 1, 1] = last_close
     return pd.concat([flat(50.0), out])
 
@@ -199,7 +200,7 @@ def test_blocks_keep_neighbouring_days_together(monkeypatch):
     shuffled = list(np.random.default_rng(3).permutation(runs[:125]))
     wide, narrow = rl.verdict("swing", runs[:125]), rl.verdict("swing", shuffled)
     assert wide["high"] - wide["low"] > 1.5 * (narrow["high"] - narrow["low"])
-    days, single = list(np.random.default_rng(4).normal(1.0, 3.0, 125)), []
+    days, single = [1.0 + 3.0 * np.sin(i / 20) for i in range(125)], []          # slow waves: longer blocks keep more of them whole
     whole = rl.verdict("swing", days)
     for blocks in ((), (21,), (63,)):
         with monkeypatch.context() as m:
@@ -341,15 +342,46 @@ def test_the_command_line(monkeypatch, capsys):
 def test_a_real_run_only_fails_when_something_is_wrong(monkeypatch, capsys, error, code):
     """No list to make yet: 0 and the second evening run tries again. A rejected token: 1. A good run prints what was stored."""
     import exchange_probe
+    import fundamental_load as fl
+    import fundamentals_view as fv
     import nse_fundamental_load as nfl
     monkeypatch.setenv("DATABASE_URL", "x")
     monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "x")
     monkeypatch.setattr(exchange_probe, "make_opener", lambda: None)
     monkeypatch.setattr(nfl, "make_get", lambda opener: None)
 
+    class Db:
+        """One stored filing."""
+
+        description = [("symbol",), ("lines",)]
+
+        def __init__(self, url):
+            """The address is not used."""
+
+        @contextmanager
+        def connect(self):
+            """Itself."""
+            yield self
+
+        def execute(self, sql):
+            """The filings statement only."""
+            assert sql == fv.FILINGS_SQL
+            return self
+
+        def fetchall(self):
+            """One row."""
+            return [("AAA", {})]
+
+    def ratios(rows, basis, as_of):
+        """Rows arrive by column name, consolidated, as public now."""
+        assert rows == [{"symbol": "AAA", "lines": {}}] and basis == "consolidated" and as_of.tzinfo is not None
+        return "ratios", []
+    monkeypatch.setattr(fl, "Db", Db)
+    monkeypatch.setattr(fv, "ratio_table", ratios)
+
     def build(repo, **kw):
         """The run itself is tested above; here only its wiring."""
-        assert set(kw) == {"load", "get", "members", "filings", "now"} and len(kw["members"]) > 400
+        assert set(kw) == {"load", "get", "members", "filings", "now"} and len(kw["members"]) > 400 and kw["filings"]() == "ratios"
         if error:
             raise error
         return {"stored": {}}
