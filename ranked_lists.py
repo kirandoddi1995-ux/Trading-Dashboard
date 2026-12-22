@@ -5,7 +5,7 @@ A change to any constant or rule below is a new VERSION that starts at zero days
 Failure model (written before the code):
 - A stock with a short, gapped or jumpy history, or whose bars stand on another price basis than the exchange file (an unhandled bonus or split), is left out and counted; over MAX_LEFT_OUT of them stores nothing.
 - Upstox history does not hold the current day in the evening: the day's own price comes from the stored F&O file; a bar already dated that day is replaced by it.
-- A missing exchange or index file, too few stocks, or an expiry too near: that lane says why and stores nothing. One lane never costs another.
+- A missing exchange or index file, too few stocks, or an expiry too near: that lane says why and stores nothing. One lane never costs another; only NIFTY's own bars are shared by all (they give the session dates), and without them the run fails loudly and the next one tries again.
 - A late run would know the next session: refused from 09:00 IST of the weekday after the list day.
 - Rejected token: raised at once, never retried 200 times. The first stored list of a day is final (insert-only).
 """
@@ -77,16 +77,12 @@ def _pick(scores: Mapping[str, float], side: str, count: int, *, low: bool = Fal
     return [_row(s, side, i, scores[s], (prices or {}).get(s)) for i, s in enumerate(order, start=1)]
 
 
-def closes_to(day: dt.date, bars: pd.DataFrame, spot: float, before: float) -> pd.Series:
-    """The last 252 closes ending with the exchange file's own price for `day`. `before` = that file's price one session earlier: the provider's close of that session must agree with it.
+def closes_to(day: dt.date, sessions: Sequence[dt.date], bars: pd.DataFrame, spot: float, before: float) -> pd.Series:
+    """The closes of the 251 `sessions` before `day` (NIFTY's own, every one must be there), then the exchange file's own price for `day`. `before` = that file's price one session earlier: the provider's close of that session must agree with it.
     NoList names the check that failed."""
-    close = bars["Close"].astype(float)
-    close = close[close.index < pd.Timestamp(day)]
-    if len(close) < YEAR - 1:
-        raise NoList("short history")
-    close = close.iloc[-(YEAR - 1):]
+    close = bars["Close"].astype(float).reindex(pd.DatetimeIndex(sessions))
     if not (np.isfinite(close) & (close > 0)).all():
-        raise NoList("unusable close")
+        raise NoList("a session without a usable close")
     if abs(close.iloc[-1] / before - 1.0) > BASIS_GAP + 1e-9:          # so exactly 1% is not lost to binary rounding
         raise NoList("another price basis than the exchange file")
     out = pd.concat([close, pd.Series([spot], index=[pd.Timestamp(day)])])
@@ -95,8 +91,10 @@ def closes_to(day: dt.date, bars: pd.DataFrame, spot: float, before: float) -> p
     return out
 
 
-def checked(day: dt.date, chain: Mapping[str, Mapping[str, Any]], previous: Mapping[str, Mapping[str, Any]], bars: Mapping[str, pd.DataFrame]) -> dict[str, pd.Series]:
+def checked(day: dt.date, sessions: Sequence[dt.date], chain: Mapping[str, Mapping[str, Any]], previous: Mapping[str, Mapping[str, Any]], bars: Mapping[str, pd.DataFrame]) -> dict[str, pd.Series]:
     """{stock: its 252 closes} for every F&O stock with bars. NoList when more than MAX_LEFT_OUT fail a check or fewer than MIN_STOCKS remain."""
+    if len(sessions) < YEAR - 1:
+        raise NoList("the index history is too short")
     good, bad = {}, {}
     names = [s for s in sorted(chain) if s not in INDEX_NAMES]
     for s in names:
@@ -104,7 +102,7 @@ def checked(day: dt.date, chain: Mapping[str, Mapping[str, Any]], previous: Mapp
         try:
             if s not in bars or not spot or not before:
                 raise NoList("no bars or no exchange price")
-            good[s] = closes_to(day, bars[s], float(spot), float(before))
+            good[s] = closes_to(day, sessions[-(YEAR - 1):], bars[s], float(spot), float(before))
         except NoList as exc:
             bad[s] = str(exc)
     if bad:
@@ -302,7 +300,7 @@ def build(repo: Any, *, load: Callable[[str], pd.DataFrame], get: ed.Get, member
     try:
         chain = _facts(repo, day)
         previous = _facts(repo, sessions[-2])
-        closes = checked(day, chain, previous, _bars({s: "NSE_EQ|" + members[s]["isin"] for s in chain if s in members}, load, pause))
+        closes = checked(day, sessions[:-1], chain, previous, _bars({s: "NSE_EQ|" + members[s]["isin"] for s in chain if s in members}, load, pause))
     except NoList as exc:
         why |= dict.fromkeys(("swing", "futures", "options"), str(exc))
     else:

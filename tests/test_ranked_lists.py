@@ -12,6 +12,7 @@ import ranked_lists as rl
 DAY = dt.date(2026, 12, 22)
 SESSIONS = pd.bdate_range(end="2026-12-21", periods=300)
 AFTER = pd.bdate_range("2026-12-23", periods=130)
+PAST = [d.date() for d in SESSIONS[-251:]]
 NOW = dt.datetime(2026, 12, 22, 14, 0, tzinfo=dt.timezone.utc)          # 19:30 IST
 
 
@@ -34,17 +35,17 @@ def closes(*tail, start=100.0):
 def test_the_days_own_price_joins_a_history_on_the_same_basis():
     """251 earlier closes plus the exchange price; a bar already dated that day is replaced; exactly 1% off the exchange's price of the day before still passes."""
     late = pd.concat([flat(), frame([777.0], [pd.Timestamp(DAY)])])
-    out = rl.closes_to(DAY, late, 101.0, 100.0)
+    out = rl.closes_to(DAY, PAST, late, 101.0, 100.0)
     assert len(out) == 252 and out.iloc[-1] == 101.0 and out.index[-1] == pd.Timestamp(DAY) and 777.0 not in out.tolist()
-    assert len(rl.closes_to(DAY, flat(101.0), 101.0, 100.0)) == 252
+    assert len(rl.closes_to(DAY, PAST, flat(101.0), 101.0, 100.0)) == 252
 
 
-@pytest.mark.parametrize("bars, spot, before, why", [(flat(n=250), 100, 100, "short"), (flat(), 50, 50, "basis"), (frame([100.0] * 299 + [140.0]), 140, 140, "jump"), (flat(), 140, 100, "jump"),
-                                                     (frame([100.0] * 200 + [float("nan")] + [100.0] * 99), 100, 100, "unusable")])
+@pytest.mark.parametrize("bars, spot, before, why", [(flat(n=250), 100, 100, "without"), (flat().drop(SESSIONS[-3]), 100, 100, "without"), (flat(), 50, 50, "basis"), (frame([100.0] * 299 + [140.0]), 140, 140, "jump"), (flat(), 140, 100, "jump"),
+                                                     (frame([100.0] * 200 + [float("nan")] + [100.0] * 99), 100, 100, "without")])
 def test_a_history_that_cannot_be_trusted_is_refused(bars, spot, before, why):
-    """Too short, another price basis (a split not adjusted), a +40% day in the bars or today, a missing close."""
+    """Too short, one session missing though older bars fill the count, another price basis (a split not adjusted), a +40% day in the bars or today, a missing close."""
     with pytest.raises(rl.NoList, match=why):
-        rl.closes_to(DAY, bars, spot, before)
+        rl.closes_to(DAY, PAST, bars, spot, before)
 
 
 def test_too_many_failures_stop_the_lane():
@@ -52,12 +53,14 @@ def test_too_many_failures_stop_the_lane():
     chain = {f"S{i:02d}": {"spot": 100.0} for i in range(70)} | {"NIFTY": {"spot": 1.0}}
     bars = {s: flat() for s in chain if s != "NIFTY"}
     drop = lambda n: {s: b for s, b in bars.items() if int(s[1:]) >= n}
-    assert len(rl.checked(DAY, chain, chain, drop(7))) == 63 and "NIFTY" not in rl.checked(DAY, chain, chain, bars)
+    assert len(rl.checked(DAY, PAST, chain, chain, drop(7))) == 63 and "NIFTY" not in rl.checked(DAY, PAST, chain, chain, bars)
     with pytest.raises(rl.NoList, match="8 of 70"):
-        rl.checked(DAY, chain, chain, drop(8))
+        rl.checked(DAY, PAST, chain, chain, drop(8))
     few = {f"S{i:02d}": {"spot": 100.0} for i in range(59)}
     with pytest.raises(rl.NoList):
-        rl.checked(DAY, few, few, bars)
+        rl.checked(DAY, PAST, few, few, bars)
+    with pytest.raises(rl.NoList, match="index history"):
+        rl.checked(DAY, PAST[1:], chain, chain, bars)
 
 
 def test_swing_takes_the_ten_nearest_their_yearly_high():
