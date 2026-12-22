@@ -65,6 +65,8 @@ def read(raw: bytes, day: dt.date) -> dict[str, dict[str, list[dict[str, Any]]]]
         raise ChainError(f"header changed, missing {missing}")
     out: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for r in reader:
+        if any(r[n] is None for n in NEEDED):          # a record cut short, unlike a cell left blank
+            raise ChainError(f"line {reader.line_num}: the record is cut short")
         if r["TradDt"] != day.isoformat():
             raise ChainError(f"row dated {r['TradDt']!r}, expected {day}")
         try:

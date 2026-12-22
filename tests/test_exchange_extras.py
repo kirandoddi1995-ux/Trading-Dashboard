@@ -132,11 +132,18 @@ def test_holder_filings_keep_the_size_and_never_the_name():
     assert ex.parse_holder_filings(b'{"data": []}', observed_at=NOW) == ex.parse_holder_filings(b"{}", observed_at=NOW) == []
 
 
+FUND_RAISING = b'[{"symbol": "BBB", "purpose": "Fund Raising", "date": "23-Dec-2026"}]'
+
+
 def test_only_results_meetings_are_kept_once_each():
-    """Fund raising is not a results date; the same meeting listed twice is one row."""
-    raw = json.dumps([{"symbol": "AAA", "purpose": "Financial Results/Dividend", "date": "25-Jan-2027"}] * 2 + [{"symbol": "BBB", "purpose": "Fund Raising", "date": "23-Dec-2026"}]).encode()
-    row, = ex.parse_results_dates(raw, observed_at=NOW)
-    assert (row["kind"], row["symbol"], row["trade_date"]) == ("results_date", "AAA", dt.date(2027, 1, 25))
+    """One row for the day the calendar was read: fund raising is not a results date, a meeting listed twice counts once, two meetings are both kept in date order. A calendar with no meeting at all is refused; one without results is stored as nobody."""
+    raw = json.dumps([{"symbol": "AAA", "purpose": "Financial Results/Dividend", "date": "25-Jan-2027"}] * 2 + [{"symbol": "AAA", "purpose": "Financial Results", "date": "23-Jan-2027"}, {"symbol": "BBB", "purpose": "Fund Raising", "date": "23-Dec-2026"}]).encode()
+    row, = ex.parse_results_dates(raw, DAY, observed_at=NOW)
+    assert (row["kind"], row["symbol"], row["trade_date"], row["value"]) == ("results_date", "*", DAY, 1.0) and detail(row) == {"AAA": ["2027-01-23", "2027-01-25"]}
+    later = ex.parse_results_dates(FUND_RAISING, DAY, observed_at=NOW + dt.timedelta(hours=2))[0]
+    assert later["value"] == 0.0 and later["key"] != row["key"] and later["trade_date"] == DAY          # the evening's second reading is stored beside the first, not lost to it
+    with pytest.raises(ed.FactError, match="no meetings at all"):
+        ex.parse_results_dates(b"[]", DAY, observed_at=NOW)
 
 
 def auction(n=100, stamp="22-Dec-2026 09:09:58", **over):
@@ -173,7 +180,7 @@ class Repo:
 
     def execute(self, sql, params):
         """Keep the rows."""
-        assert sql == ex.INSERT_SQL
+        assert sql == ed.INSERT_SQL
         self.stored.append(json.loads(params[0]))
         self.rowcount = len(self.stored[-1])
 
@@ -186,16 +193,16 @@ def answers(day=DAY, **over):
     """Every address answered well, unless overridden by plan name."""
     good = {"surveillance": surveillance(), "bands": bands(), "short_sales": b'"Security Name","Symbol Name","Trade Date","Quantity"\n"A","AAA","21-Dec-2026","1"\n',
             "lending": b"Sr no,Security,Series,Exp Dt,Outstanding Quantity at the end of the day\n1,AAA,X1,05-JAN-2027,100\n", "limits": limits("22-DEC-2026,INE1,A,AAA,1000,1,500,x\n"),
-            "fo_chain": pack([future()]), "cash_flows": flows(), "holder_filings": json.dumps({"data": [filing()]}).encode(), "results_dates": b"[]", "pre_open": auction()}
+            "fo_chain": pack([future()]), "cash_flows": flows(), "holder_filings": json.dumps({"data": [filing()]}).encode(), "results_dates": FUND_RAISING, "pre_open": auction()}
     table = {url: over.get(name, (200, good[name])) for name, url, _ in ex.day_plan(day, observed_at=NOW) + ex.latest_plan(DAY, observed_at=NOW)}
     return lambda url: table.get(url, (404, b""))
 
 
 def test_a_run_stores_each_day_and_then_the_present():
-    """Monday is a holiday here (all 404): nothing stored for it. Tuesday's six files make 11 rows, the present answers 4 more: two inserts, dates as text, details as objects."""
+    """Monday is a holiday here (all 404): nothing stored for it. Tuesday's six files make 11 rows, the present answers 5 more: two inserts, dates as text, details as objects."""
     repo = Repo()
     out = ex.run([dt.date(2026, 12, 21), DAY], get=answers(), repo=repo, now=NOW, today=DAY)
-    assert out["errors"] == [] and out["unavailable"] == 0 and out["rows_new"] == out["rows_offered"] == 15 and [len(s) for s in repo.stored] == [11, 4] and repo.commits == 2
+    assert out["errors"] == [] and out["unavailable"] == 0 and out["rows_new"] == out["rows_offered"] == 16 and [len(s) for s in repo.stored] == [11, 5] and repo.commits == 2
     assert out["files"]["bands"] == {"missing": 1, "ok": 1} and out["per_kind"]["surveillance"] == 6
     first = next(r for r in repo.stored[0] if r["kind"] == "mwpl")
     assert first["detail"] == {"AAA": 50.0} and first["trade_date"] == "2026-12-22" and first["observed_at"] == NOW.isoformat()
@@ -206,26 +213,29 @@ def test_one_bad_and_one_silent_file_cost_only_themselves():
     repo = Repo()
     out = ex.run([DAY], get=answers(fo_chain=(200, b"x"), bands=(503, b""), cash_flows=(200, b"x")), repo=repo, now=NOW, today=DAY)
     assert len(out["errors"]) == 2 and "2026-12-22 fo_chain" in out["errors"][0] and "latest cash_flows" in out["errors"][1] and out["unavailable"] == 1 and out["files"]["fo_chain"] == {"bad": 1} and out["files"]["bands"] == {"unavailable": 1}
-    assert {r["kind"] for s in repo.stored for r in s} == {"surveillance", "short_sale", "lending", "mwpl", "holder_filing", "pre_open"}
+    assert {r["kind"] for s in repo.stored for r in s} == {"surveillance", "short_sale", "lending", "mwpl", "holder_filing", "pre_open", "results_date"}
     dry = ex.run([DAY], get=answers(), repo=None, now=NOW, today=DAY)
-    assert dry["dry_run"] and dry["rows_new"] == 0 and dry["rows_offered"] == 15
+    assert dry["dry_run"] and dry["rows_new"] == 0 and dry["rows_offered"] == 16
 
 
 def test_an_answer_of_another_shape_is_refused_and_costs_only_itself(monkeypatch):
     """An error object where a list belongs, a list where an object belongs, a list of text: each is a FactError. A parser that breaks in an unforeseen way is named by its class and the rest is stored."""
-    for parse, raw in ((ex.parse_cash_flows, b'{"error": "x"}'), (ex.parse_results_dates, b'{"error": "x"}'), (ex.parse_results_dates, b'["x"]'), (ex.parse_holder_filings, b"[]"), (ex.parse_holder_filings, b'{"data": "x"}')):
+    def calendar(raw, **kw):
+        """The results calendar read today."""
+        return ex.parse_results_dates(raw, DAY, **kw)
+    for parse, raw in ((ex.parse_cash_flows, b'{"error": "x"}'), (calendar, b'{"error": "x"}'), (calendar, b'["x"]'), (ex.parse_holder_filings, b"[]"), (ex.parse_holder_filings, b'{"data": "x"}')):
         with pytest.raises(ed.FactError, match="not a list of records"):
             parse(raw, observed_at=NOW)
     monkeypatch.setattr(ex, "parse_bands", lambda *a, **k: 1 / 0)
     repo = Repo()
     out = ex.run([DAY], get=answers(), repo=repo, now=NOW, today=DAY)
-    assert out["errors"] == ["2026-12-22 bands: ZeroDivisionError"] and out["rows_new"] == 14
+    assert out["errors"] == ["2026-12-22 bands: ZeroDivisionError"] and out["rows_new"] == 15
 
 
 def test_nothing_to_store_makes_no_request():
     """An empty list never opens a connection."""
     repo = Repo()
-    assert ex.insert(repo, []) == 0 and repo.stored == []
+    assert ed.insert(repo, []) == 0 and repo.stored == []
 
 
 def test_the_command_checks_its_input_and_its_exit_code(monkeypatch, capsys):

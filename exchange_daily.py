@@ -24,7 +24,6 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import exchange_probe as ep
-import fundamental_ingest as fi
 import fundamental_load as fl
 import nse_fundamental_load as nfl
 import nse_industry
@@ -48,9 +47,11 @@ SYMBOL = re.compile(r"[A-Z0-9&_.-]{1,20}")
 ISIN = re.compile(r"IN[A-Z0-9]{10}")
 SERIES = re.compile(r"[A-Z0-9]{1,3}")        # EQ for shares, other short codes for REITs and InvITs in the list
 MEMBERS_RANGE = (500, 500)     # the NIFTY 500 list holds exactly 500 stocks; a list that lost rows would be stored as removals, so any other count is refused
-INSERT_SQL = ("INSERT INTO quant_app.exchange_daily_facts (kind, trade_date, symbol, key, value, qty, detail, source, observed_at) "
-              "VALUES (%(kind)s, %(trade_date)s, %(symbol)s, %(key)s, %(value)s, %(qty)s, %(detail)s, %(source)s, %(observed_at)s) "
-              "ON CONFLICT (kind, trade_date, symbol, key) DO NOTHING")
+# One statement for a whole day: a round trip per row made a 19-day load run past the job's time limit.
+INSERT_SQL = """INSERT INTO quant_app.exchange_daily_facts (kind, trade_date, symbol, key, value, qty, detail, source, observed_at)
+SELECT kind, trade_date, symbol, key, value, qty, detail, source, observed_at FROM jsonb_to_recordset(%s::jsonb)
+AS r(kind text, trade_date date, symbol text, key text, value numeric, qty numeric, detail jsonb, source text, observed_at timestamptz)
+ON CONFLICT (kind, trade_date, symbol, key) DO NOTHING"""
 
 
 class FactError(ValueError):
@@ -378,6 +379,19 @@ def load_events(repo: Any) -> list[tuple[str, str, date, datetime]]:
         return [tuple(r) for r in cur.fetchall()]
 
 
+def insert(repo: Any, rows: Sequence[Mapping[str, Any]]) -> int:
+    """Store the rows in one transaction; returns how many were new. A failure rolls everything back and is raised."""
+    if not rows:
+        return 0
+    body = json.dumps([{**r, "trade_date": r["trade_date"].isoformat(), "observed_at": r["observed_at"].isoformat(), "detail": None if r["detail"] is None else json.loads(r["detail"])} for r in rows])
+    with repo.connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(INSERT_SQL, (body,))
+            new = max(cur.rowcount, 0)
+        conn.commit()
+    return new
+
+
 def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[str], dry_run: bool, now: datetime, today: date) -> dict[str, Any]:
     """Collect and (unless dry_run) insert. Returns counts only. A FactError on one file leaves only that file unwritten; every other file and day is still collected and stored, and the run raises one FactError after the loop. A refused NIFTY 500 list likewise skips only the index events and the latest-day live universe, so the dated deal files are not lost.
     The live NIFTY 500 list is read first and, when it is whole, is the universe for the latest day's delivery file (earlier days use the committed list). The bulk and block deal files hold only the latest trading day, so they are read once, with the run's last day (a weekend run therefore gets Friday's deals)."""
@@ -407,14 +421,14 @@ def run(days: Sequence[date], *, get: Get, repo: Any | None, universe: Iterable[
         for r in rows:
             summary["per_kind"][r["kind"]] = summary["per_kind"].get(r["kind"], 0) + 1
         if rows and not dry_run:
-            summary["rows_new"] += fi.insert_rows(repo, INSERT_SQL, rows)
+            summary["rows_new"] += insert(repo, rows)
     if live:
         old = stored_members(load_events(repo)) if repo is not None else None
         rows = membership_rows(old, live, today, observed_at=now)
         summary["index_changes"] = len(rows) if old is not None else 0
         summary["rows_offered"] += len(rows)
         if rows and not dry_run:
-            summary["rows_new"] += fi.insert_rows(repo, INSERT_SQL, rows)
+            summary["rows_new"] += insert(repo, rows)
     if errors:
         raise FactError("; ".join(str(e) for e in errors))      # the run fails only after every good day was stored
     return summary

@@ -143,3 +143,53 @@ def test_lock_rung_holds_entry_plus_risk_after_two_r_even_with_a_wide_atr():
     run = bars((100, 110, 100, 109, 10), (108, 108, 104, 105, 10))
     out = ee.simulate_long(run, 100, 95)
     assert out["reason"] == "STOP" and out["exit_price"] == pytest.approx(0.5 * 110 + 0.5 * 105)
+
+
+def test_a_quick_profit_sells_everything_only_inside_its_window():
+    """2R (110) reached on day 2 of a 3-day window: all sold at 110. Opening above it sells at the open. On day 4 the window is shut. A bar that also touches the stop counts as the stop."""
+    rules = ee.ExitRules(fast_r=2.0, fast_bars=3)
+    quiet, spike = (100, 101, 99, 100, 5), (100, 111, 99, 108, 5)
+    out = ee.simulate_long(bars(quiet, spike), 100, 95, rules)
+    assert (out["exit_price"], out["reason"], out["bars_held"], out["partial_booked"]) == (110, "QUICK_PROFIT", 2, False)
+    assert ee.simulate_long(bars((112, 113, 111, 112, 5)), 100, 95, rules)["exit_price"] == 112
+    assert ee.simulate_long(bars(quiet, quiet, spike), 100, 95, rules)["reason"] == "QUICK_PROFIT"
+    assert ee.simulate_long(bars(quiet, quiet, quiet, spike), 100, 95, rules)["reason"] == "OPEN"
+    assert ee.simulate_long(bars((100, 111, 94, 100, 5)), 100, 95, rules)["reason"] == "STOP"
+
+
+def test_a_closing_stop_ignores_a_wick_but_not_a_close_or_a_crash():
+    """Stop 95, hard stop 1.5R = 92.5. A wick to 94 that closes at 97 holds. A close at 95 sells at 95; at 93.5 sells at 93.5. A fall to 92 sells at 92.5, an open at 90 at 90."""
+    rules = ee.ExitRules(hard_mult=1.5)
+    assert ee.simulate_long(bars((99, 100, 94, 97, 5)), 100, 95, rules)["reason"] == "OPEN"
+    for close in (95, 93.5):
+        out = ee.simulate_long(bars((99, 100, 93, close, 5)), 100, 95, rules)
+        assert (out["exit_price"], out["reason"]) == (close, "CLOSED_BELOW_STOP")
+    assert ee.simulate_long(bars((99, 100, 92, 97, 5)), 100, 95, rules)["exit_price"] == 92.5
+    between = ee.simulate_long(bars((94, 97, 92, 96, 5)), 100, 95, rules)
+    assert (between["exit_price"], between["reason"]) == (92.5, "STOP")          # opened under the soft stop but above the hard one: no gap
+    gap = ee.simulate_long(bars((90, 97, 89, 96, 5)), 100, 95, rules)
+    assert (gap["exit_price"], gap["reason"]) == (90, "GAP_STOP")
+
+
+def test_the_average_exit_waits_for_one_r_and_a_close_below():
+    """Before +1R a close below the average does nothing. After it (high 106), a close at 103 under an average of 104 ends the trade at 103; a close on the average does not."""
+    never = dict(chandelier_mult=1e6, breakeven_r=1.0, lock_r=1e6, tight_r=2e6, partial_r=1e6)
+    rules = ee.ExitRules(average_exit=True, **never)
+    def held(*rows):
+        """Bars with an average."""
+        return pd.DataFrame(rows, columns=[*ee.NEEDED, "AVERAGE"])
+    assert ee.simulate_long(held((100, 102, 99, 100, 5, 104)), 100, 95, rules)["reason"] == "OPEN"
+    out = ee.simulate_long(held((100, 106, 100, 105, 5, 104), (105, 105, 102, 103, 5, 104)), 100, 95, rules)
+    assert (out["exit_price"], out["reason"], out["bars_held"]) == (103, "CLOSED_BELOW_AVERAGE", 2)
+    assert ee.simulate_long(held((100, 106, 100, 105, 5, 104), (105, 105, 102, 104, 5, 104)), 100, 95, rules)["reason"] == "OPEN"
+    with pytest.raises(ValueError, match="AVERAGE"):
+        ee.simulate_long(bars((100, 106, 100, 105, 5)), 100, 95, rules)
+    with pytest.raises(ValueError, match="missing"):
+        ee.simulate_long(held((100, 106, 100, 105, 5, float("nan"))), 100, 95, rules)
+
+
+def test_impossible_new_rules_are_refused():
+    """A zero quick target, a zero or half-day window, a hard stop that is not lower than the soft one."""
+    for bad in (dict(fast_r=0), dict(fast_r=float("nan")), dict(fast_bars=0), dict(fast_bars=True), dict(fast_bars=1.5), dict(hard_mult=1.0), dict(hard_mult=float("inf"))):
+        with pytest.raises(ValueError):
+            ee.ExitRules(**bad)

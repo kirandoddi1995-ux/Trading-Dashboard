@@ -536,3 +536,18 @@ def test_only_a_short_history_is_told_to_bring_more_bars(monkeypatch):
     out = run_page(monkeypatch, loader=lambda k: fresh_bars())
     note = next(i.value for i in out.info if "not converged" in i.value)
     assert "251" not in note and not out.exception
+
+
+def test_the_average_price_paid_since_a_day_is_weighted_by_volume():
+    """Two days since the anchor at typical prices 100 (volume 1) and 110 (volume 3): 107.5. Earlier days play no part; without volume there is no figure. Both ends of the year appear among the levels."""
+    b = pd.DataFrame({"High": [900.0, 101, 111], "Low": [900.0, 99, 109], "Close": [900.0, 100, 110], "Volume": [9.0, 1, 3]}, index=pd.bdate_range("2026-12-16", periods=3))
+    assert tv.anchored_vwap(b, b.index[1]) == pytest.approx(107.5) and tv.anchored_vwap(b.assign(Volume=0.0), b.index[1]) is None
+    year = bars(400)
+    names = set(tv.levels(year, tv.indicators(year))["level"])
+    assert {"VWAP since the 52-week high", "VWAP since the 52-week low"} <= names
+
+
+def test_the_regime_tab_reads_the_trendiness_or_says_why_not(monkeypatch):
+    """500 bars: a Hurst figure with its words. 100 bars: the reason."""
+    assert any("Hurst exponent" in m.value for m in run_page(monkeypatch, loader=lambda k: fresh_bars(500)).markdown)
+    assert any("at least 400" in m.value for m in run_page(monkeypatch, loader=lambda k: fresh_bars(100)).markdown)

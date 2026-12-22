@@ -33,11 +33,6 @@ MEASURES = {"GSM": "GSM", "LONGTERMADDITIONALSURVEILLANCEMEASURELONGTERMASM": "L
 MIN_LISTED = 2000               # NSE lists over 3,000 securities; fewer means a partial file
 RESULT_DAYS_AHEAD = 30
 MAX_DAYS_BACK = 60              # about 0.2 MB a day
-# One statement for a whole day: a round trip per row made a 40-day load of the older facts run past the job's time limit.
-INSERT_SQL = """INSERT INTO quant_app.exchange_daily_facts (kind, trade_date, symbol, key, value, qty, detail, source, observed_at)
-SELECT kind, trade_date, symbol, key, value, qty, detail, source, observed_at FROM jsonb_to_recordset(%s::jsonb)
-AS r(kind text, trade_date date, symbol text, key text, value numeric, qty numeric, detail jsonb, source text, observed_at timestamptz)
-ON CONFLICT (kind, trade_date, symbol, key) DO NOTHING"""
 
 
 def _map_row(kind: str, day: date, key: str, listed: Mapping[str, Any], *, source: str, observed_at: datetime) -> dict[str, Any]:
@@ -186,14 +181,17 @@ def parse_holder_filings(raw: bytes, *, observed_at: datetime) -> list[dict[str,
     return rows
 
 
-def parse_results_dates(raw: bytes, *, observed_at: datetime) -> list[dict[str, Any]]:
-    """Board meetings that will approve results, filed under the meeting date. Other meetings are left out."""
-    rows = {}
-    for r in _records(raw, "event calendar answer"):
+def parse_results_dates(raw: bytes, day: date, *, observed_at: datetime) -> list[dict[str, Any]]:
+    """The whole calendar as seen on `day`: symbol -> dates of the board meetings that will approve results. One row per reading (key = its UTC time; the newest one speaks), so a meeting that moved or was cancelled is gone from the next one.
+    No meeting of any sort in a month is a broken answer, not a quiet month: refused."""
+    records = _records(raw, "event calendar answer")
+    if not records:
+        raise ed.FactError("event calendar answer: no meetings at all")
+    dates: dict[str, set[str]] = {}
+    for r in records:
         if "financial result" in str(r.get("purpose") or "").casefold() and ed.SYMBOL.fullmatch(str(r.get("symbol") or "")):
-            day = ed._day(str(r.get("date")), "event calendar answer")
-            rows[day, r["symbol"]] = ed.row("results_date", day, r["symbol"], source="nse-api/event-calendar", observed_at=observed_at)
-    return list(rows.values())
+            dates.setdefault(r["symbol"], set()).add(ed._day(str(r.get("date")), "event calendar answer").isoformat())
+    return [_map_row("results_date", day, f"{observed_at:%H%M}", {s: sorted(d) for s, d in dates.items()}, source="nse-api/event-calendar", observed_at=observed_at)]
 
 
 def parse_pre_open(raw: bytes, *, observed_at: datetime) -> list[dict[str, Any]]:
@@ -232,21 +230,8 @@ def latest_plan(today: date, *, observed_at: datetime) -> Plan:
     since, ahead = today - timedelta(days=5), today + timedelta(days=RESULT_DAYS_AHEAD)
     return [("cash_flows", API + "fiidiiTradeReact", lambda raw: parse_cash_flows(raw, observed_at=observed_at)),
             ("holder_filings", f"{API}corporate-sast-reg29?index=equities&from_date={since:%d-%m-%Y}&to_date={today:%d-%m-%Y}", lambda raw: parse_holder_filings(raw, observed_at=observed_at)),
-            ("results_dates", f"{API}event-calendar?index=equities&from_date={today:%d-%m-%Y}&to_date={ahead:%d-%m-%Y}", lambda raw: parse_results_dates(raw, observed_at=observed_at)),
+            ("results_dates", f"{API}event-calendar?index=equities&from_date={today:%d-%m-%Y}&to_date={ahead:%d-%m-%Y}", lambda raw: parse_results_dates(raw, today, observed_at=observed_at)),
             ("pre_open", API + "market-data-pre-open?key=FO", lambda raw: parse_pre_open(raw, observed_at=observed_at))]
-
-
-def insert(repo: Any, rows: Sequence[Mapping[str, Any]]) -> int:
-    """Store the rows in one transaction; returns how many were new. A failure rolls everything back and is raised."""
-    if not rows:
-        return 0
-    body = json.dumps([{**r, "trade_date": r["trade_date"].isoformat(), "observed_at": r["observed_at"].isoformat(), "detail": None if r["detail"] is None else json.loads(r["detail"])} for r in rows])
-    with repo.connect() as conn:
-        with conn.cursor() as cur:
-            cur.execute(INSERT_SQL, (body,))
-            new = max(cur.rowcount, 0)
-        conn.commit()
-    return new
 
 
 def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, today: date) -> dict[str, Any]:
@@ -275,7 +260,7 @@ def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, t
             out["per_kind"][r["kind"]] = out["per_kind"].get(r["kind"], 0) + 1
         out["rows_offered"] += len(rows)
         if repo is not None:
-            out["rows_new"] += insert(repo, rows)
+            out["rows_new"] += ed.insert(repo, rows)
     return out
 
 

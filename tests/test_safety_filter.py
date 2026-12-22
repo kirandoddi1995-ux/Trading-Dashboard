@@ -34,17 +34,14 @@ def bulk(client, side, day=TODAY, symbol="AAA"):
 
 
 def lists(**named):
-    """Every market-wide list, empty unless named (GSM, LTASM, STASM, ESM, INSOLVENCY, SERIES, band, limit)."""
+    """Every market-wide list, empty unless named (GSM, LTASM, STASM, ESM, INSOLVENCY, SERIES, band, limit, results)."""
     return ([{"kind": "surveillance", "key": k, "detail": named.get(k)} for k in (*sf.WATCHLISTS, "SERIES")]
-            + [{"kind": "price_band", "key": "", "detail": named.get("band")}, {"kind": "mwpl", "key": "", "detail": named.get("limit")}])
+            + [{"kind": "price_band", "key": "", "detail": named.get("band")}, {"kind": "mwpl", "key": "", "detail": named.get("limit")}, {"kind": "results_date", "key": "", "detail": named.get("results")}])
 
 
-ELSEWHERE = [{"symbol": "ZZZ", "trade_date": TODAY}]          # some other company's results day: the calendar is there
-
-
-def run(facts=(), volumes=(), actions=(), entry=100.0, symbol="AAA", key="NSE_EQ|INE1", today=TODAY, listed=None, results=ELSEWHERE):
+def run(facts=(), volumes=(), actions=(), entry=100.0, symbol="AAA", key="NSE_EQ|INE1", today=TODAY, listed=None):
     """The two text cells for one candidate."""
-    out = sf.check({"symbol": symbol, "key": key, "entry": entry}, {"facts": list(facts), "volumes": list(volumes), "actions": list(actions), "lists": lists() if listed is None else listed, "results": results}, today)
+    out = sf.check({"symbol": symbol, "key": key, "entry": entry}, {"facts": list(facts), "volumes": list(volumes), "actions": list(actions), "lists": lists() if listed is None else listed}, today)
     return out["look twice"], out["not checked"]
 
 
@@ -71,6 +68,23 @@ def test_turnover_floor_uses_the_exchange_figure_then_stored_volume():
     assert run(ban_file(), volumes) == ("thin: about 1.0 crore a day", "delivery")
     assert run(ban_file(), volumes[:4])[1] == "turnover, delivery"
     assert run(ban_file(), [{**v, "instrument_key": "NSE_EQ|OTHER"} for v in volumes])[1] == "turnover, delivery"
+
+
+def test_old_turnover_is_not_checked_and_a_fresh_volume_history_steps_in():
+    """A history ending 5 days ago still speaks, 6 days ago does not; stale delivery falls back to fresh volumes, and both stale leave the gap open."""
+    def volumes(age):
+        """Five days of volume, the newest `age` days old."""
+        return [{"instrument_key": "NSE_EQ|INE1", "trade_date": TODAY - dt.timedelta(days=age + 4 - i), "max_captured_volume": 100_000} for i in range(5)]
+    old = delivery(**BIG, end=TODAY - dt.timedelta(days=6)) + ban_file()
+    assert "turnover" not in run(delivery(**BIG, end=TODAY - dt.timedelta(days=5)) + ban_file())[1] and run(old)[1] == "turnover, delivery"
+    assert run(old, volumes(5)) == ("thin: about 1.0 crore a day", "delivery") and run(old, volumes(6))[1] == "turnover, delivery"
+
+
+def test_turnover_is_the_last_twenty_sessions_only():
+    """Heavy days more than 20 sessions back do not hide that the stock trades 10 crore a day now."""
+    rows = delivery(n=24, traded=1_000_000)
+    busy = [{**r, "detail": {**r["detail"], "turnover_lacs": 100_000.0}} for r in rows[:5]] + rows[5:]
+    assert "thin: about 10.0 crore a day" in run(busy + ban_file())[0]
 
 
 def test_a_low_price_is_named_at_the_line():
@@ -115,7 +129,7 @@ def test_too_few_sessions_or_an_old_file_leave_delivery_unchecked():
     """15 earlier sessions are enough, 14 are not. A newest row 6 days old says nothing about today; rows without trades or turnover are skipped, never read as zero."""
     jump = {"pct": 60.0}
     assert run(delivery(n=15, last=jump, **BIG) + ban_file())[1] == "" and run(delivery(n=14, last=jump, **BIG) + ban_file())[1] == "delivery"
-    assert run(delivery(last=jump, end=TODAY - dt.timedelta(days=6), **BIG) + ban_file())[1] == "delivery"
+    assert run(delivery(last=jump, end=TODAY - dt.timedelta(days=6), **BIG) + ban_file())[1] == "turnover, delivery"
     assert run(delivery(last=jump, end=TODAY - dt.timedelta(days=5), **BIG) + ban_file())[1] == ""
     bare = [{**r, "detail": None} for r in delivery(**BIG)]
     assert sf.delivery_days(bare) == [] and run(bare + ban_file())[1] == "turnover, delivery"
@@ -146,21 +160,21 @@ def test_one_client_on_both_sides_the_same_day_is_named():
 def test_every_market_wide_list_speaks_for_its_own_stock():
     """Surveillance names and stages, trade-for-trade and small-company series, narrow bands (5 yes, 10 no, 0 = none fixed), limits from 85%, results days. Another stock on the lists changes nothing."""
     base = delivery(**BIG) + ban_file()
-    def note(results=ELSEWHERE, **named):
+    def note(**named):
         """The notes with these lists."""
-        return run(base, listed=lists(**named), results=results)
+        return run(base, listed=lists(**named))
     assert note(GSM={"AAA": "2"}, STASM={"AAA": "1"}) == ("on the GSM list (stage 2); on the short-term ASM list (stage 1)", "")
     assert note(SERIES={"AAA": "BE"})[0] == "series BE: delivery only, no same-day exit" and note(SERIES={"AAA": "SM"})[0].startswith("series SM: small-company")
     assert note(band={"AAA": 5})[0] == "5% circuit: a stop may not fill" and note(band={"AAA": 10})[0] == note(band={"AAA": 0})[0] == ""
     assert note(limit={"AAA": 85.0})[0] == "85% of the F&O limit used: ban risk" and note(limit={"AAA": 84.9})[0] == ""
-    assert note(results=[{"symbol": "AAA", "trade_date": dt.date(2026, 12, 24)}])[0] == "results 24 Dec"
+    assert note(results={"AAA": ["2026-12-20", "2026-12-21", "2026-12-24", "2026-12-29", "2026-12-30"], "BBB": ["2026-12-23"]})[0] == "results 21 Dec; results 24 Dec; results 29 Dec"          # yesterday to 7 days ahead
     assert note(GSM={"BBB": "2"}, SERIES={"BBB": "BE"}, band={"BBB": 2}, limit={"BBB": 99.0}) == ("", "")
 
 
 def test_a_missing_list_is_a_gap_not_a_pass():
     """No lists and no results calendar: all four are named as not checked; one missing surveillance list is enough."""
     base = delivery(**BIG) + ban_file()
-    assert run(base, listed=[], results=[]) == ("", "surveillance, circuit band, F&O limit, results date")
+    assert run(base, listed=[]) == ("", "surveillance, circuit band, F&O limit, results date")
     assert run(base, listed=[r for r in lists() if r["key"] != "ESM"])[1] == "surveillance"
 
 
@@ -232,12 +246,12 @@ class Repo:
 
 
 def test_the_reader_checks_the_role_then_reads_only_with_bound_values():
-    """Role check first, READ ONLY next, then five SELECTs whose stock names travel as parameters; 45 days back; ex-dates from yesterday to 4 days ahead."""
+    """Role check first, READ ONLY next, then four SELECTs whose stock names travel as parameters; 45 days back; ex-dates from yesterday to 4 days ahead."""
     repo = Repo()
     out = sf.read_facts(repo, ["AAA"], ["NSE_EQ|INE1", "bad"], TODAY)
-    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and out == {k: [{"a": 1, "b": 2}] for k in ("facts", "volumes", "actions", "lists", "results")}
+    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and out == {k: [{"a": 1, "b": 2}] for k in ("facts", "volumes", "actions", "lists")}
     since = dt.date(2026, 11, 7)
     assert repo.log[2:] == [(sf.FACTS_SQL, (since, ["AAA"])), (sf.VOLUME_SQL, (["NSE_EQ|INE1", "bad"], since)),
                             (sf.ACTIONS_SQL, (["INE1"], dt.date(2026, 12, 21), dt.date(2026, 12, 26))),
-                            (sf.LISTS_SQL, (dt.date(2026, 12, 17),)), (sf.RESULTS_SQL, (dt.date(2026, 12, 21), dt.date(2026, 12, 29)))]
-    assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL, sf.LISTS_SQL, sf.RESULTS_SQL))
+                            (sf.LISTS_SQL, (dt.date(2026, 12, 17),))]
+    assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL, sf.LISTS_SQL)) and "'results_date'" in sf.LISTS_SQL

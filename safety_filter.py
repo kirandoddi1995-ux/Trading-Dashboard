@@ -40,9 +40,9 @@ WATCHLISTS = {"GSM": "GSM", "LTASM": "long-term ASM", "STASM": "short-term ASM",
 
 FACTS_SQL = """SELECT kind, symbol, trade_date, key, value, qty, detail FROM quant_app.exchange_daily_facts
 WHERE trade_date >= %s AND ((kind IN ('delivery', 'bulk_deal') AND symbol = ANY(%s)) OR kind IN ('fo_ban', 'fo_ban_file')) ORDER BY trade_date"""
-LISTS_SQL = """SELECT DISTINCT ON (kind, key) kind, key, detail FROM quant_app.exchange_daily_facts
-WHERE kind IN ('surveillance', 'price_band', 'mwpl') AND symbol = '*' AND trade_date >= %s ORDER BY kind, key, trade_date DESC"""
-RESULTS_SQL = "SELECT symbol, trade_date FROM quant_app.exchange_daily_facts WHERE kind = 'results_date' AND trade_date BETWEEN %s AND %s ORDER BY trade_date"
+# The results calendar is stored once per reading: its key (the time) is dropped, so only the newest reading comes back.
+LISTS_SQL = """SELECT DISTINCT ON (kind, name) kind, name AS key, detail FROM (SELECT *, CASE WHEN kind = 'results_date' THEN '' ELSE key END AS name FROM quant_app.exchange_daily_facts
+WHERE kind IN ('surveillance', 'price_band', 'mwpl', 'results_date') AND symbol = '*' AND trade_date >= %s) f ORDER BY kind, name, trade_date DESC, observed_at DESC"""
 VOLUME_SQL = "SELECT instrument_key, trade_date, max_captured_volume FROM quant_app.market_daily_volumes WHERE instrument_key = ANY(%s) AND trade_date >= %s ORDER BY trade_date"
 ACTIONS_SQL = "SELECT isin, action_type, ex_date FROM quant_app.corporate_actions WHERE isin = ANY(%s) AND ex_date BETWEEN %s AND %s ORDER BY ex_date"
 
@@ -59,12 +59,12 @@ def _num(value: Any) -> float | None:
 
 
 def read_facts(repo: Any, symbols: Sequence[str], keys: Sequence[str], today: dt.date) -> dict[str, list[dict[str, Any]]]:
-    """{"facts", "volumes", "actions", "lists", "results"}: the stored rows the checks need for these stocks, in one READ ONLY transaction after the repository's role and schema checks."""
+    """{"facts", "volumes", "actions", "lists"}: the stored rows the checks need for these stocks, in one READ ONLY transaction after the repository's role and schema checks."""
     since = today - dt.timedelta(days=LOOKBACK_DAYS)
     isins = [k.split("|", 1)[1] for k in keys if "|" in k]
     queries = {"facts": (FACTS_SQL, (since, list(symbols))), "volumes": (VOLUME_SQL, (list(keys), since)),
                "actions": (ACTIONS_SQL, (isins, today - dt.timedelta(days=EX_AFTER), today + dt.timedelta(days=EX_BEFORE))),
-               "lists": (LISTS_SQL, (today - dt.timedelta(days=FRESH_DAYS),)), "results": (RESULTS_SQL, (today - dt.timedelta(days=1), today + dt.timedelta(days=RESULTS_AHEAD)))}
+               "lists": (LISTS_SQL, (today - dt.timedelta(days=FRESH_DAYS),))}
     repo.ensure_schema()
     out = {}
     with repo.connect() as conn:
@@ -120,15 +120,15 @@ def round_trips(rows: Iterable[Mapping[str, Any]]) -> bool:
     return any({"BUY", "SELL"} <= s for s in sides.values())
 
 
-def _turnover_crore(days: Sequence[Mapping[str, Any]], volumes: Sequence[Mapping[str, Any]], entry: float) -> float | None:
-    """Average crore traded a day: the exchange's own figure when stored, else stored volume times the entry price; None when neither has five days."""
-    rupees = [d["rupees"] for d in days[-SESSIONS:]]
-    if len(rupees) < 5:
-        rupees = [v * entry for v in (_num(r["max_captured_volume"]) for r in volumes[-SESSIONS:]) if v is not None]
-    return statistics.fmean(rupees) / CRORE if len(rupees) >= 5 else None
+def _turnover_crore(days: Sequence[Mapping[str, Any]], volumes: Sequence[Mapping[str, Any]], entry: float, fresh: dt.date) -> float | None:
+    """Average crore traded a day: the exchange's own figure when stored, else stored volume times the entry price; None when neither has five days ending on or after `fresh`."""
+    for history in ([(d["day"], d["rupees"]) for d in days], [(r["trade_date"], v * entry) for r in volumes if (v := _num(r["max_captured_volume"])) is not None]):
+        if len(history) >= 5 and history[-1][0] >= fresh:
+            return statistics.fmean(rupees for _, rupees in history[-SESSIONS:]) / CRORE
+    return None
 
 
-def listed(symbol: str, stored: Mapping[str, Sequence[Mapping[str, Any]]]) -> tuple[list[str], list[str]]:
+def listed(symbol: str, stored: Mapping[str, Sequence[Mapping[str, Any]]], today: dt.date) -> tuple[list[str], list[str]]:
     """(notes, gaps) from the lists that cover every NSE share: surveillance, series, circuit band, F&O position limit and results dates."""
     lists = {(r["kind"], r["key"]): r.get("detail") or {} for r in stored["lists"]}
     notes, gaps = [], []
@@ -148,9 +148,10 @@ def listed(symbol: str, stored: Mapping[str, Sequence[Mapping[str, Any]]]) -> tu
     used = lists.get(("mwpl", ""), {}).get(symbol, 0)
     if used >= LIMIT_WARNING:
         notes.append(f"{used:.0f}% of the F&O limit used: ban risk")
-    if not stored["results"]:
+    if ("results_date", "") not in lists:
         gaps.append("results date")
-    notes += [f"results {r['trade_date']:%d %b}" for r in stored["results"] if r["symbol"] == symbol]
+    meetings = (dt.date.fromisoformat(d) for d in lists.get(("results_date", ""), {}).get(symbol, ()))
+    notes += [f"results {d:%d %b}" for d in meetings if -1 <= (d - today).days <= RESULTS_AHEAD]
     return notes, gaps
 
 
@@ -166,9 +167,9 @@ def check(row: Mapping[str, Any], stored: Mapping[str, Sequence[Mapping[str, Any
     """{"look twice": reasons, "not checked": what could not be judged} for one candidate (keys symbol, key, entry). Both are plain text, empty when there is nothing to say."""
     symbol, key, entry = row["symbol"], str(row.get("key") or ""), float(row["entry"])
     facts, fresh = stored["facts"], today - dt.timedelta(days=FRESH_DAYS)
-    notes, gaps = listed(symbol, stored)
+    notes, gaps = listed(symbol, stored, today)
     days = delivery_days(r for r in facts if r["kind"] == "delivery" and r["symbol"] == symbol)
-    crore = _turnover_crore(days, [r for r in stored["volumes"] if r["instrument_key"] == key], entry)
+    crore = _turnover_crore(days, [r for r in stored["volumes"] if r["instrument_key"] == key], entry, fresh)
     banned = _banned(symbol, facts, fresh)
     seen = footprint(days) if days and days[-1]["day"] >= fresh else None
     gaps += [name for name, missing in (("turnover", crore is None), ("F&O ban", banned is None), ("delivery", seen is None), ("ex-dates", "|" not in key)) if missing]
