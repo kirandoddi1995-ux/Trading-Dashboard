@@ -84,7 +84,8 @@ def _margin(legs: list, spot: float, days: float, volatility: float) -> None:
     scan = stored["scan"][symbol]
     expires_today = symbol in margin.INDICES and st.checkbox("It expires today", key="opt_margin_expiry", help="The exchange adds 2% on sold index options on their expiry day.")
     if abs(spot / scan[2] - 1.0) > 0.2:
-        st.warning(f"{symbol} closed at {scan[2]:,.2f} on {stored['scan_day']}, far from the price of {spot:,.2f} typed above: check both.")
+        st.warning(f"{symbol} closed at {scan[2]:,.2f} on {stored['scan_day']}, far from the price of {spot:,.2f} typed above. No margin estimate: a figure would mix the two. Type the legs and the price of {symbol}.")
+        return
     try:
         need = margin.estimate(legs, symbol=symbol, spot=spot, days=days, volatility_pct=volatility, scan=scan, elm=stored["elm"].get(symbol), expires_today=expires_today)
     except ValueError as exc:
