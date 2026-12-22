@@ -1,0 +1,245 @@
+"""The extra NSE files on invented content in the real layouts (seen 22 Dec 2026)."""
+import datetime as dt
+import io
+import json
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+import exchange_daily as ed
+import exchange_extras as ex
+from tests.test_fo_chain import future, option, pack
+
+DAY = dt.date(2026, 12, 22)
+NOW = dt.datetime(2026, 12, 22, 14, 0, tzinfo=dt.timezone.utc)
+SURV_HEAD = "ScripCode,Symbol,Nse Exclusive,Status,Series,GSM,Long_Term_Additional_Surveillance_Measure (Long Term ASM),Insolvency_Resolution_Process(IRP),Short_Term_Additional_Surveillance_Measure (Short Term ASM),ESM,Filler4,Filler5"
+
+
+def detail(row):
+    """The stored map."""
+    return json.loads(row["detail"]) if row["detail"] else {}
+
+
+def surveillance(*special, n=2000):
+    """`n` plain shares plus the special lines (symbol, series, gsm, ltasm, irp, stasm, esm)."""
+    lines = [SURV_HEAD] + [f"NA,S{i},N,A,EQ,100,100,100,100,100,," for i in range(n)] + [f"NA,{s},N,A,{ser},{','.join(v)},," for s, ser, *v in special]
+    return "\n".join(lines).encode()
+
+
+def test_surveillance_keeps_each_list_and_the_series():
+    """One stock per measure, one in trade-for-trade; bonds (series N1) are ignored; an empty list is a stored nobody."""
+    rows = ex.parse_surveillance(surveillance(("AAA", "BE", "4", "100", "100", "100", "100"), ("BBB", "EQ", "100", "13", "100", "11", "100"), ("CCC", "SM", "100", "100", "100", "100", "1"), ("BOND", "N1", "1", "1", "1", "1", "1")), DAY, observed_at=NOW)
+    got = {r["key"]: (r["value"], detail(r)) for r in rows}
+    assert got == {"GSM": (1, {"AAA": "4"}), "LTASM": (1, {"BBB": "13"}), "STASM": (1, {"BBB": "11"}), "ESM": (1, {"CCC": "1"}), "INSOLVENCY": (0, {}), "SERIES": (2, {"AAA": "BE", "CCC": "SM"})}
+    assert {(r["kind"], r["symbol"], r["trade_date"]) for r in rows} == {("surveillance", "*", DAY)}
+
+
+def test_a_short_or_changed_surveillance_file_is_refused():
+    """1,999 shares or a renamed column."""
+    with pytest.raises(ed.FactError, match="only 1999"):
+        ex.parse_surveillance(surveillance(n=1999), DAY, observed_at=NOW)
+    with pytest.raises(ed.FactError, match="header changed"):
+        ex.parse_surveillance(surveillance().replace(b",GSM,", b",XSM,", 1), DAY, observed_at=NOW)
+
+
+def bands(*special, n=2000):
+    """A band list."""
+    return "\n".join(["Symbol,Series,Security Name,Band,Remarks"] + [f'S{i},EQ,NAME,20,"-"' for i in range(n)] + [f'{s},{ser},NAME,{b},"-"' for s, ser, b in special]).encode()
+
+
+def test_bands_keep_only_the_unusual_ones():
+    """2, 5 and 10 are kept, 'No Band' is 0, 20 and bonds are left out; an odd band or a short file is refused."""
+    row, = ex.parse_bands(bands(("A", "EQ", "5"), ("B", "BZ", "2"), ("C", "EQ", "No Band"), ("D", "N1", "5")), DAY, observed_at=NOW)
+    assert detail(row) == {"A": 5, "B": 2, "C": 0} and row["value"] == 3 and row["kind"] == "price_band"
+    for raw, why in ((bands(("A", "EQ", "7")), "band '7'"), (bands(n=10), "only 10")):
+        with pytest.raises(ed.FactError, match=why):
+            ex.parse_bands(raw, DAY, observed_at=NOW)
+
+
+def test_short_sales_are_filed_under_the_day_inside_the_file():
+    """A file published on the 22nd reports the 21st; two lines of one stock add up; two dates are refused; only a header is no row."""
+    head = '"Security Name","Symbol Name","Trade Date","Quantity"\n'
+    row, = ex.parse_short_sales((head + '"A LTD","AAA","21-Dec-2026","25"\n"A LTD","AAA","21-Dec-2026","5"\n"B","BBB","21-Dec-2026","1"\n').encode(), observed_at=NOW)
+    assert row["trade_date"] == dt.date(2026, 12, 21) and detail(row) == {"AAA": 30.0, "BBB": 1.0}
+    assert ex.parse_short_sales(head.encode(), observed_at=NOW) == []
+    with pytest.raises(ed.FactError, match="more than one"):
+        ex.parse_short_sales((head + '"A","AAA","21-Dec-2026","1"\n"A","AAA","18-Dec-2026","1"\n').encode(), observed_at=NOW)
+
+
+def test_lending_adds_the_months_up():
+    """Two lending months of one stock are one figure."""
+    raw = b"Sr no,Security,Series,Exp Dt,Outstanding Quantity at the end of the day\n1,AAA,X1,05-JAN-2027,100\n2,AAA,X2,02-FEB-2027,50\n3,BBB,X1,05-JAN-2027,7\n"
+    row, = ex.parse_lending(raw, DAY, observed_at=NOW)
+    assert detail(row) == {"AAA": 150.0, "BBB": 7.0} and row["trade_date"] == DAY
+
+
+def limits(body, names=("c.csv", "c.xml")):
+    """The position limit zip."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        for n in names:
+            z.writestr(n, "Date, ISIN, Scrip Name, NSE Symbol, MWPL, Open Interest, Future Equivalent Open Interest, Limit for Next Day\n" + body)
+    return buffer.getvalue()
+
+
+def test_position_limit_used_is_a_percentage_of_the_limit():
+    """959 of 1,000 is 95.9%. Another day, a zero limit, no stocks, two CSVs or no zip are refused."""
+    good = "22-DEC-2026,INE1,A LTD,AAA,1000,2000,959,No Fresh Positions\n"
+    row, = ex.parse_limits(limits(good), DAY, observed_at=NOW)
+    assert detail(row) == {"AAA": 95.9} and row["kind"] == "mwpl"
+    for raw, why in ((limits(good.replace("22-DEC", "21-DEC")), "row dated"), (limits(good.replace("1000", "0", 1)), "no limit"), (limits(""), "no stocks"), (limits(good, ("a.csv", "b.csv")), "not one CSV"), (b"x", "not a zip")):
+        with pytest.raises(ed.FactError, match=why):
+            ex.parse_limits(raw, DAY, observed_at=NOW)
+
+
+def test_chain_rows_carry_the_figures_and_a_bad_file_is_a_fact_error():
+    """One row per underlying."""
+    row, = ex.parse_chain(pack([future(), option(100, "CE", 5)]), DAY, observed_at=NOW)
+    assert row["kind"] == "fo_chain" and row["symbol"] == "AAA" and detail(row)["basis_pct"] == 1.0
+    with pytest.raises(ed.FactError, match="F&O file"):
+        ex.parse_chain(b"x", DAY, observed_at=NOW)
+
+
+def flows(**over):
+    """The cash-flow answer."""
+    fii = {"category": "FII/FPI", "date": "22-Dec-2026", "buyValue": "10,000.50", "sellValue": "12000.25", "netValue": "-1999.75", **over}
+    return json.dumps([{"category": "DII", "date": "22-Dec-2026", "buyValue": "15436.64", "sellValue": "12105.2", "netValue": "3331.44"}, fii]).encode()
+
+
+def test_cash_flows_need_both_groups_and_a_net_that_adds_up():
+    """FII -1,999.75 crore, DII +3,331.44. A net that does not add up, an unknown group, one group only, text and non-JSON are refused."""
+    got = {r["symbol"]: (r["value"], r["trade_date"], detail(r)) for r in ex.parse_cash_flows(flows(), observed_at=NOW)}
+    assert got["FII"] == (-1999.75, DAY, {"bought": 10000.5, "sold": 12000.25}) and got["DII"][0] == 3331.44
+    for raw, why in ((flows(netValue="5"), "not bought minus sold"), (flows(category="XYZ"), "category"), (flows(category="DII"), "not exactly one"), (flows(buyValue="abc"), "unreadable"), (b"<html>", "not JSON")):
+        with pytest.raises(ed.FactError, match=why):
+            ex.parse_cash_flows(raw, observed_at=NOW)
+
+
+def filing(**over):
+    """One holder filing."""
+    return {"symbol": "AAA", "application_no": "18", "totAcqShare": "0.05", "totSaleShare": None, "totAftShare": "3.72", "timestamp": "21-Dec-2026 12:19", "promoterType": "Y", "acquisitionMode": "Open Market", "acquirerName": "A PERSON", **over}
+
+
+def test_holder_filings_keep_the_size_and_never_the_name():
+    """A purchase of 0.05% and a sale of 2%; filings without a symbol, size, date or number are skipped, and no name is stored."""
+    raw = json.dumps({"data": [filing(), filing(application_no="19", totAcqShare=None, totSaleShare="2.0", promoterType="N", totAftShare="-"), filing(symbol="a b"), filing(application_no=None), filing(totAcqShare=None),
+                               filing(timestamp="x"), filing(totAcqShare="n.a.")]}).encode()
+    rows = ex.parse_holder_filings(raw, observed_at=NOW)
+    assert [(r["key"], r["value"]) for r in rows] == [("18", 0.05), ("19", -2.0)] and detail(rows[0]) == {"after": 3.72, "promoter": True, "mode": "Open Market"}
+    assert detail(rows[1])["after"] is None and detail(rows[1])["promoter"] is False and rows[0]["trade_date"] == dt.date(2026, 12, 21) and "PERSON" not in json.dumps([r["detail"] for r in rows])
+    assert ex.parse_holder_filings(b'{"data": []}', observed_at=NOW) == ex.parse_holder_filings(b"{}", observed_at=NOW) == []
+
+
+def test_only_results_meetings_are_kept_once_each():
+    """Fund raising is not a results date; the same meeting listed twice is one row."""
+    raw = json.dumps([{"symbol": "AAA", "purpose": "Financial Results/Dividend", "date": "25-Jan-2027"}] * 2 + [{"symbol": "BBB", "purpose": "Fund Raising", "date": "23-Dec-2026"}]).encode()
+    row, = ex.parse_results_dates(raw, observed_at=NOW)
+    assert (row["kind"], row["symbol"], row["trade_date"]) == ("results_date", "AAA", dt.date(2027, 1, 25))
+
+
+def auction(n=100, stamp="22-Dec-2026 09:09:58", **over):
+    """The pre-open answer: `n` flat stocks and AAA up 5%."""
+    return json.dumps({"timestamp": stamp, "data": [{"metadata": {"symbol": f"S{i}", "iep": 100, "previousClose": 100}} for i in range(n)] + [{"metadata": {"symbol": "AAA", "iep": 105, "previousClose": 100, **over}}]}).encode()
+
+
+def test_the_pre_open_gap_is_against_the_previous_close():
+    """AAA +5%. A stock with no auction price is left out; under 100 stocks, no date or another shape is refused."""
+    row, = ex.parse_pre_open(auction(), observed_at=NOW)
+    assert detail(row)["AAA"] == 5.0 and row["value"] == 101 and row["trade_date"] == DAY and row["key"] == "FO"
+    assert "AAA" not in detail(ex.parse_pre_open(auction(iep=None), observed_at=NOW)[0])
+    for raw, why in ((auction(98), "only 99"), (auction(stamp="soon"), "ValueError"), (b'{"data": []}', "KeyError"), (b'[1]', "TypeError")):
+        with pytest.raises(ed.FactError, match=why):
+            ex.parse_pre_open(raw, observed_at=NOW)
+
+
+class Repo:
+    """Keeps each insert's rows and says all were new."""
+
+    def __init__(self):
+        """Nothing yet."""
+        self.stored, self.commits, self.rowcount = [], 0, 0
+
+    @contextmanager
+    def connect(self):
+        """A connection."""
+        yield self
+
+    @contextmanager
+    def cursor(self):
+        """That is its own cursor."""
+        yield self
+
+    def execute(self, sql, params):
+        """Keep the rows."""
+        assert sql == ex.INSERT_SQL
+        self.stored.append(json.loads(params[0]))
+        self.rowcount = len(self.stored[-1])
+
+    def commit(self):
+        """Count commits."""
+        self.commits += 1
+
+
+def answers(day=DAY, **over):
+    """Every address answered well, unless overridden by plan name."""
+    good = {"surveillance": surveillance(), "bands": bands(), "short_sales": b'"Security Name","Symbol Name","Trade Date","Quantity"\n"A","AAA","21-Dec-2026","1"\n',
+            "lending": b"Sr no,Security,Series,Exp Dt,Outstanding Quantity at the end of the day\n1,AAA,X1,05-JAN-2027,100\n", "limits": limits("22-DEC-2026,INE1,A,AAA,1000,1,500,x\n"),
+            "fo_chain": pack([future()]), "cash_flows": flows(), "holder_filings": json.dumps({"data": [filing()]}).encode(), "results_dates": b"[]", "pre_open": auction()}
+    table = {url: over.get(name, (200, good[name])) for name, url, _ in ex.day_plan(day, observed_at=NOW) + ex.latest_plan(DAY, observed_at=NOW)}
+    return lambda url: table.get(url, (404, b""))
+
+
+def test_a_run_stores_each_day_and_then_the_present():
+    """Monday is a holiday here (all 404): nothing stored for it. Tuesday's six files make 11 rows, the present answers 4 more: two inserts, dates as text, details as objects."""
+    repo = Repo()
+    out = ex.run([dt.date(2026, 12, 21), DAY], get=answers(), repo=repo, now=NOW, today=DAY)
+    assert out["errors"] == [] and out["unavailable"] == 0 and out["rows_new"] == out["rows_offered"] == 15 and [len(s) for s in repo.stored] == [11, 4] and repo.commits == 2
+    assert out["files"]["bands"] == {"missing": 1, "ok": 1} and out["per_kind"]["surveillance"] == 6
+    first = next(r for r in repo.stored[0] if r["kind"] == "mwpl")
+    assert first["detail"] == {"AAA": 50.0} and first["trade_date"] == "2026-12-22" and first["observed_at"] == NOW.isoformat()
+
+
+def test_one_bad_and_one_silent_file_cost_only_themselves():
+    """A broken F&O file is named, an unanswered band file counted; the other rows are stored. A dry run stores nothing."""
+    repo = Repo()
+    out = ex.run([DAY], get=answers(fo_chain=(200, b"x"), bands=(503, b""), cash_flows=(200, b"x")), repo=repo, now=NOW, today=DAY)
+    assert len(out["errors"]) == 2 and "2026-12-22 fo_chain" in out["errors"][0] and "latest cash_flows" in out["errors"][1] and out["unavailable"] == 1 and out["files"]["fo_chain"] == {"bad": 1} and out["files"]["bands"] == {"unavailable": 1}
+    assert {r["kind"] for s in repo.stored for r in s} == {"surveillance", "short_sale", "lending", "mwpl", "holder_filing", "pre_open"}
+    dry = ex.run([DAY], get=answers(), repo=None, now=NOW, today=DAY)
+    assert dry["dry_run"] and dry["rows_new"] == 0 and dry["rows_offered"] == 15
+
+
+def test_nothing_to_store_makes_no_request():
+    """An empty list never opens a connection."""
+    repo = Repo()
+    assert ex.insert(repo, []) == 0 and repo.stored == []
+
+
+def test_the_command_checks_its_input_and_its_exit_code(monkeypatch, capsys):
+    """0 or 61 days, or a real run without a database: 2. A clean dry run: 0. A bad file: 1. NSE refusing: 1."""
+    import exchange_probe
+    import nse_fundamental_load as nfl
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(exchange_probe, "make_opener", lambda: None)
+    assert [ex.main(a) for a in (["--dry-run", "--days-back", "0"], ["--dry-run", "--days-back", "61"], [])] == [2, 2, 2]
+    monkeypatch.setattr(nfl, "make_get", lambda opener: (lambda url: (404, b"")))
+    assert ex.main(["--dry-run"]) == 0 and json.loads(capsys.readouterr().out)["dry_run"] is True
+    monkeypatch.setattr(nfl, "make_get", lambda opener: (lambda url: (200, b"x")))
+    assert ex.main(["--dry-run"]) == 1
+    monkeypatch.setattr(nfl, "make_get", lambda opener: (lambda url: (None, b"")))
+    assert ex.main(["--dry-run"]) == 1
+
+    def refuse(opener):
+        """NSE says no."""
+        raise nfl.NseBlocked("no")
+    monkeypatch.setattr(nfl, "make_get", refuse)
+    assert ex.main(["--dry-run"]) == 1
+
+
+def test_the_database_list_and_the_code_allow_the_same_kinds():
+    """The applied SQL names exactly the kinds the code may write."""
+    import re
+    sql = (Path(__file__).resolve().parents[1] / "sql" / "exchange_daily_facts_more_kinds_applied_2026-12-22.sql").read_text(encoding="utf-8")
+    assert set(re.findall(r"'([a-z_]+)'", sql)) == set(ed.KINDS)

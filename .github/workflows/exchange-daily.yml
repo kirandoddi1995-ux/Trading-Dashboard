@@ -31,6 +31,8 @@ on:
   pull_request:
     paths:
       - exchange_daily.py
+      - exchange_extras.py
+      - fo_chain.py
       - macro_series.py
       - .github/workflows/exchange-daily.yml
 
@@ -69,6 +71,11 @@ jobs:
         env:
           DAYS_BACK: ${{ inputs.days_back || '3' }}
         run: python exchange_daily.py --dry-run --days-back "$DAYS_BACK"
+      - name: Extras dry run (surveillance, bands, short sales, lending, limits, F&O figures, cash flows, filings, results dates, pre-open)
+        if: ${{ !cancelled() && env.REAL_RUN != 'true' }}
+        env:
+          DAYS_BACK: ${{ inputs.days_back || '3' }}
+        run: python exchange_extras.py --dry-run --days-back "$DAYS_BACK"
       - name: Macro dry run (fetch and parse, no write, no secret)
         if: ${{ !cancelled() && env.REAL_RUN != 'true' }}
         env:
@@ -82,6 +89,12 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DAYS_BACK: ${{ inputs.days_back || '3' }}
         run: python exchange_daily.py --days-back "$DAYS_BACK"
+      - name: Extras load (runs even if the first load failed, never without storage admission)
+        if: ${{ !cancelled() && env.REAL_RUN == 'true' && steps.admission.outcome == 'success' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DAYS_BACK: ${{ inputs.days_back || '3' }}
+        run: python exchange_extras.py --days-back "$DAYS_BACK"
       - name: Macro load (runs even if the exchange load failed, never without storage admission)
         if: ${{ !cancelled() && env.REAL_RUN == 'true' && steps.admission.outcome == 'success' }}
         env:
