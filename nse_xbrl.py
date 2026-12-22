@@ -140,8 +140,8 @@ def _first(inst: Instance, elements: tuple[str, ...], want: Any) -> float | None
 
 
 def _eps(inst: Instance, want: Any) -> float | None:
-    """Basic EPS for the year: the continuing-and-discontinued figure when the file has one, else the first other basic-EPS element."""
-    names = sorted({n for n, _, _ in inst.facts if n.startswith(EPS_PREFIX)}, key=lambda n: ("ContinuingAndDiscontinued" not in n, n))
+    """Basic EPS for the year: the continuing-and-discontinued figure when the file has one, else the first other basic-EPS element. One of discontinued operations alone is never used."""
+    names = sorted({n for n, _, _ in inst.facts if n.startswith(EPS_PREFIX) and ("Discontinued" not in n or "ContinuingAndDiscontinued" in n)}, key=lambda n: ("ContinuingAndDiscontinued" not in n, n))
     return next((v for v in (_pick(inst, n, want) for n in names) if v is not None), None)
 
 
