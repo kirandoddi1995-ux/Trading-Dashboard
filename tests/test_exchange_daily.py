@@ -369,9 +369,12 @@ def test_workflow_is_weekday_read_only_with_preflight_before_any_write():
     assert "DATABASE_URL" not in dry and "--dry-run" in dry
     load = text.split("- name: Load")[1]
     assert "--dry-run" not in load and "secrets.DATABASE_URL" in load
-    assert text.index("collector_storage_preflight.py --check") < text.index("- name: Load")
+    assert text.index("collector_storage_preflight.py --check") < text.index("- name: Load") < text.index("- name: Extras load") < text.index("- name: Macro load")
+    extras = text.split("- name: Extras load")[1].split("- name: Macro load")[0]
+    assert "steps.admission.outcome == 'success'" in extras and "!cancelled()" in extras and "--dry-run" not in extras
+    assert "DATABASE_URL" not in text.split("- name: Extras dry run")[1].split("- name: Macro dry run")[0]
     assert all("${{" not in line for line in text.splitlines() if line.strip().startswith("run:"))
-    assert text.count("inputs.days_back || '3'") == 2          # a scheduled run re-reads three weekdays, so a file posted late is caught next day (inserts are idempotent)
+    assert text.count("inputs.days_back || '3'") == 4          # the first load and the extras, dry and real: a scheduled run re-reads three weekdays, so a file posted late is caught next day (inserts are idempotent)
 
 
 def test_delivery_dash_for_a_universe_stock_is_missing_not_zero():

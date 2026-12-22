@@ -56,9 +56,9 @@ def _verdict(factors: list[float | None], parsed: list[dict | None], move: float
 
 
 def _dividend(amount: float, traded: float | None) -> str:
-    """The dividend as a share of the close before the ex-date AS TRADED that day (None: a later action makes that price unknown), and what the 2% rule does with it."""
+    """The dividend as a share of the close before the ex-date AS TRADED that day (None: an unreadable action the same day or later makes that price unknown), and what the 2% rule does with it."""
     if traded is None:
-        return "not judged: a later action that could not be read changed the old prices"
+        return "not judged: an action that could not be read changed the old prices"
     rule = "F&O strikes are adjusted (2% rule)" if ex.extraordinary_dividend(amount, traded) else "below 2%, F&O strikes are not adjusted"
     return f"{amount / traded * 100.0:.2f}% of the close before: {rule}"
 
@@ -73,7 +73,7 @@ def _by_day(rows: Iterable[Mapping[str, Any]]) -> list[tuple[pd.Timestamp, list[
 
 def review(rows: Iterable[Mapping[str, Any]], bars: pd.DataFrame, as_of) -> tuple[pd.DataFrame, list[dict]]:
     """(table of the actions inside the price history plus any still to come, newest first; the bonus / split actions the history missed, ready for `correct`).
-    Days are read newest first because a later bonus or split already in the history has scaled every older close: `scale` undoes that before a dividend is compared with the price of its day."""
+    Days are read newest first because a bonus or split already in the history has scaled every older close, the one just before it included: `scale` undoes that before a dividend is compared with the price of its day."""
     days = pd.DatetimeIndex(bars.index)
     days = (days.tz_localize(None) if days.tz is not None else days).normalize()
     close = pd.Series(bars["Close"].to_numpy(dtype=float), index=days)
@@ -87,6 +87,8 @@ def review(rows: Iterable[Mapping[str, Any]], bars: pd.DataFrame, as_of) -> tupl
         factors = [_factor(p) for p in parsed]
         waiting = "still to come" if day > pd.Timestamp(as_of).normalize() else "no price since the ex-date, so it cannot be judged" if after.empty else None
         verdict = waiting or _verdict(factors, parsed, float(after.iloc[0]) / previous)
+        if waiting is None and verdict != MISSED:          # a missed action never touched the older closes, so it needs no undoing; the day's own bonus or split did touch the close before it
+            scale = None if scale is None or any(p is None for p in parsed) else scale * math.prod(f for f in factors if f is not None)
         for action, p, f in zip(actions, parsed, factors):
             if p is None:
                 check = "not checked by this page"
@@ -97,8 +99,6 @@ def review(rows: Iterable[Mapping[str, Any]], bars: pd.DataFrame, as_of) -> tupl
             if check == MISSED:
                 missed.append(action)
             out.append({"ex_date": day.date().isoformat(), "action": action["purpose"], "price_factor": f, "close_before": previous, "check": check})
-        if waiting is None and verdict != MISSED:          # a missed action never touched the older closes, so it needs no undoing
-            scale = None if scale is None or any(p is None for p in parsed) else scale * math.prod(f for f in factors if f is not None)
     return pd.DataFrame(out, columns=COLUMNS), missed
 
 
