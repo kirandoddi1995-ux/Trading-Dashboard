@@ -143,3 +143,11 @@ def test_patched_msgpack_preserves_roundtrip_and_strict_map_key_rejection():
     assert msgpack.unpackb(msgpack.packb(value, use_bin_type=True), raw=False) == value
     with pytest.raises(ValueError, match="map key"):
         msgpack.unpackb(msgpack.packb({42: b"synthetic"}, use_bin_type=True))
+
+
+def test_requirements_keep_the_dated_restart_line():
+    """Streamlit Cloud pulls new files without restarting, so a changed module stays old in memory; editing this dated line is what forces the restart after a release."""
+    import re
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text(encoding="utf-8")
+    assert len(re.findall(r"(?m)^# deploy-restart 20\d\d-\d\d-\d\d \(#\d+\): ", text)) == 1
