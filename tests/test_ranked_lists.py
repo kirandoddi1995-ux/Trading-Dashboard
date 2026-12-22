@@ -354,6 +354,22 @@ def test_unreadable_bars_are_counted_and_a_rejected_token_stops_at_once():
         rl.build(*[world()[0]], **{**world()[1], "load": rejected})
 
 
+@pytest.mark.parametrize("earlier, enough", [(251, True), (250, False)])
+def test_a_short_index_history_makes_no_list_and_no_crash(earlier, enough):
+    """251 sessions before the list day are enough; one fewer means a broken source: a reason, nothing stored."""
+    def short(key):
+        """NIFTY's history cut to `earlier` sessions before the list day."""
+        bars = flat()
+        return bars[bars.index < pd.Timestamp(DAY)].iloc[-earlier:] if key.startswith("NSE_INDEX") else bars
+    repo, kw = world(load=short)
+    if enough:
+        assert not rl.build(repo, **kw)["no_list"]
+    else:
+        with pytest.raises(rl.NoList, match="holds 251 sessions, 252 needed"):
+            rl.build(repo, **kw)
+        assert repo.lists == {}
+
+
 def test_a_late_run_and_an_empty_store_are_refused():
     """The next morning at 09:00 IST, and with nothing stored: no list."""
     repo, kw = world(now=dt.datetime(2026, 12, 23, 3, 30, tzinfo=dt.timezone.utc))

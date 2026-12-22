@@ -27,7 +27,7 @@ TAG_LIMIT = 600   # element names printed for the chosen XBRL file (taxonomy nam
 SAMPLES = ("ABB", "ACC", "HDFCBANK", "BAJFINANCE", "SBILIFE")
 META_FIELDS = ("period", "relatingTo", "financialYear", "consolidated", "audited", "indAs", "bank", "format", "filingDate", "broadCastDate", "reInd", "oldNewFlag")
 CHUNK = 65536
-MAX_BYTES = 5_000_000
+MAX_BYTES = 20_000_000              # the largest file read is the SPAN parameter zip, 10 MB
 
 
 class DeadlineExceeded(Exception):

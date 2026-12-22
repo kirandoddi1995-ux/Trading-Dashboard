@@ -67,6 +67,12 @@ def test_unbalanced_unreadable_or_wrong_year_files_return_none():
     assert nx.statements(xbrl(), date(2023, 3, 31)) is None
 
 
+def test_an_eps_of_discontinued_operations_alone_is_never_used():
+    """A file whose only basic EPS is that of discontinued operations has no EPS."""
+    body = xbrl().replace(b"BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations", b"BasicEarningsLossPerShareFromDiscontinuedOperations").replace(b"BasicEarningsLossPerShareFromContinuingOperations", b"Other").replace(b"BasicEarningsLossPerShareBeforeSomething", b"Other")
+    assert b"BasicEarningsLossPerShareFromDiscontinuedOperations" in body and "eps" not in nx.statements(body, END)["profit-loss"]
+
+
 def test_eps_falls_back_to_continuing_and_missing_lines_are_left_out():
     """Without the continuing-and-discontinued EPS the continuing one is used; lines the file lacks are simply absent (no zeros invented)."""
     body = xbrl().replace(b"BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations", b"SomethingElse").replace(b"BasicEarningsLossPerShareBeforeSomething", b"Other")

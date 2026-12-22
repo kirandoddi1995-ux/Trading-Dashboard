@@ -265,13 +265,13 @@ def two_symbols():
     return sorted(nse_industry.members())[:2]
 
 
-def test_the_page_signs_in_first_and_has_no_order_or_database_code():
-    """Gate order as on every page; no app import, orders, database or HTTP client in the page."""
+def test_the_page_signs_in_first_and_has_no_order_or_write_code():
+    """Gate order as on every page; no app import, orders, database driver or HTTP client in the page (the margin parameters are read through the restricted repository)."""
     text = PAGE.read_text(encoding="utf-8")
     body = [n for n in ast.parse(text).body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
     assert ast.unparse(body[0]) == "import streamlit as st" and ast.unparse(body[1]).startswith("st.set_page_config(")
     assert ast.unparse(body[2]) == "from deployment_security import require_streamlit_auth" and ast.unparse(body[3]) == "require_streamlit_auth(st)"
-    assert all(bad not in text for bad in ("import app\n", "place_order", "order/place", "psycopg", "DATABASE_URL", "import requests"))
+    assert all(bad not in text for bad in ("import app\n", "place_order", "order/place", "psycopg", "INSERT", "UPDATE ", "DELETE", "import requests"))
 
 
 def test_signed_out_shows_the_sign_in_error_and_nothing_else(monkeypatch):
@@ -528,3 +528,43 @@ def test_trailing_missing_closes_do_not_hide_a_stale_last_real_bar(monkeypatch):
     out = run_page(monkeypatch, loader=loader)
     pick_two(out)
     assert not out.exception and any("Stale last bar" in w.value for w in out.warning) and any(m.label == "Volatility (annual)" for m in out.metric)
+
+
+def margin_page(monkeypatch, stored, url="postgresql://x"):
+    """The Option strategy tab with the margin box ticked; `stored` is what the database answers, or an error to raise."""
+    import production_repository
+    import span_margin
+    import streamlit as st
+
+    def read(repo, today):
+        """The stored parameters."""
+        if isinstance(stored, Exception):
+            raise stored
+        return stored
+    monkeypatch.setattr(production_repository, "ProductionRepository", lambda *a, **k: object())
+    monkeypatch.setattr(span_margin, "read", read)
+    monkeypatch.setenv("DATABASE_URL", url)
+    st.cache_resource.clear()
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    assert not any(m.label == "SPAN margin" for m in out.metric)          # nothing is read until asked
+    next(c for c in out.checkbox if c.key == "opt_margin").check()
+    return out.run()
+
+
+def test_the_margin_estimate_is_shown_for_the_typed_legs(monkeypatch):
+    """The default call spread on an index listed first; a price far from the stored close is pointed out."""
+    import datetime as dt
+    day = dt.date.today()
+    out = margin_page(monkeypatch, {"day": day, "scan": {"AAA": [30.0, 10.0, 100.0], "NIFTY": [9.0, 4.0, 100.0], "ZZZ": [30.0, 10.0, 500.0]}, "elm": {"AAA": [3.5, 5.25]}})
+    values = {m.label: m.value for m in out.metric}
+    pick = next(s for s in out.selectbox if s.key == "opt_margin_symbol")
+    assert not out.exception and pick.options[0] == "NIFTY" and values["Extreme loss margin"] == "200" and values["Margin to keep (estimate)"] and not any("closed at" in w.value for w in out.warning)
+    out = pick.set_value("ZZZ").run()
+    assert not out.exception and any("closed at 500.00" in w.value for w in out.warning) and any("no extreme loss margin rate is stored for ZZZ" in i.value for i in out.info)
+
+
+@pytest.mark.parametrize("stored, url, said", [({}, "postgresql://x", "not stored yet"), (OSError("x"), "postgresql://x", "could not be read (OSError)"), ({}, "", "not configured")])
+def test_no_margin_figure_without_the_exchange_files(monkeypatch, stored, url, said):
+    """Nothing stored, a failed read, no database: a sentence instead of a number."""
+    out = margin_page(monkeypatch, stored, url)
+    assert not out.exception and any(said in x.value for x in [*out.info, *out.warning]) and not any(m.label == "SPAN margin" for m in out.metric)

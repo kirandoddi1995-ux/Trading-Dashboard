@@ -299,6 +299,8 @@ def build(repo: Any, *, load: Callable[[str], pd.DataFrame], get: ed.Get, member
     if not in_time(day, now):
         raise NoList(f"too late for {day}: the next session may have begun")
     sessions = [d.date() for d in load("NSE_INDEX|Nifty 50").index if d.date() < day] + [day]
+    if len(sessions) < YEAR:
+        raise NoList(f"NIFTY's own history holds {len(sessions)} sessions, {YEAR} needed: the source is broken")
     lists: dict[str, tuple[list, list]] = {}
     why: dict[str, str] = {}
 

@@ -1,4 +1,4 @@
-"""More free NSE daily files for `exchange_daily`: surveillance lists and series, circuit bands, short selling, stock lending, position limits, F&O figures per underlying,
+"""More free NSE daily files for `exchange_daily`: surveillance lists and series, circuit bands, short selling, stock lending, position limits, F&O figures per underlying, margin parameters,
 FII / DII cash flows, large-holder filings, results dates and the pre-open auction.
 
 Stored, not traded on. Parsers are pure and strict like `exchange_daily`'s: a changed header, a wrong day or an impossible figure raises FactError and nothing of that file is stored.
@@ -21,6 +21,7 @@ from typing import Any
 
 import exchange_daily as ed
 import fo_chain
+import span_margin as margin
 
 log = logging.getLogger("exchange_extras")
 
@@ -222,7 +223,9 @@ def day_plan(day: date, *, observed_at: datetime) -> Plan:
             ("short_sales", f"{A}archives/equities/shortSelling/shortselling_{day:%d%m%Y}.csv", lambda raw: parse_short_sales(raw, observed_at=observed_at)),
             ("lending", f"{A}archives/slbs/open_pos/slb_openpos_{day:%d%m%Y}.csv", lambda raw: parse_lending(raw, day, observed_at=observed_at)),
             ("limits", f"{A}archives/nsccl/mwpl/combineoi_{day:%d%m%Y}.zip", lambda raw: parse_limits(raw, day, observed_at=observed_at)),
-            ("fo_chain", fo_chain.url(day), lambda raw: parse_chain(raw, day, observed_at=observed_at))]
+            ("fo_chain", fo_chain.url(day), lambda raw: parse_chain(raw, day, observed_at=observed_at)),
+            ("margin_scan", margin.scan_url(day), lambda raw: margin.parse_scan(raw, day, observed_at=observed_at)),
+            ("margin_elm", margin.elm_url(day), lambda raw: margin.parse_elm(raw, day, observed_at=observed_at))]
 
 
 def latest_plan(today: date, *, observed_at: datetime) -> Plan:
