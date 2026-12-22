@@ -187,11 +187,14 @@ test("an archive target with a wrong caller secret is refused before contacting 
   assert.equal(calls.length, 0);
 });
 
-test("the fixed targets are exactly archive-nightly, three watchdog slots and five option-capture runs, frozen", () => {
+test("the fixed targets are exactly archive-nightly, three watchdog slots, five option-capture runs and two market-data loads, frozen", () => {
   // Pins the exact target set and each target's fixed workflow and inputs; all frozen.
   assert.deepEqual(Object.keys(FIXED_TARGETS),
     ["archive-nightly", "run-watchdog-1130", "run-watchdog-1600", "run-watchdog-0400",
-     "option-capture-1015", "option-capture-1145", "option-capture-1345", "option-capture-1500", "option-capture-audit"]);
+     "option-capture-1015", "option-capture-1145", "option-capture-1345", "option-capture-1500", "option-capture-audit",
+     "intraday-ltp", "exchange-daily"]);
+  assert.deepEqual(FIXED_TARGETS["intraday-ltp"], { workflow: "intraday-ltp.yml", inputs: { dry_run: "false" } });
+  assert.deepEqual(FIXED_TARGETS["exchange-daily"], { workflow: "exchange-daily.yml", inputs: { dry_run: "false", days_back: "3" } });
   const options = { "option-capture-1015": "40 4 * * 1-5", "option-capture-1145": "10 6 * * 1-5",
     "option-capture-1345": "10 8 * * 1-5", "option-capture-1500": "25 9 * * 1-5", "option-capture-audit": "30 11 * * 1-5" };
   for (const [name, cron] of Object.entries(options)) {
@@ -256,4 +259,16 @@ test("option-capture targets: bare name, mode or wrong caller secret are refused
   const response = await handler(request({ target: "option-capture-audit" }, "wrong-secret"));
   assert.equal(response.status, 401);
   assert.equal(calls.length, 0);
+});
+
+test("market-data targets dispatch only their fixed inputs, and are refused with a mode or a wrong secret", async () => {
+  const { calls, githubFetch } = capture();
+  const handler = createHandler({ githubToken: "github-secret", sharedSecret: "shared-test-secret" }, githubFetch);
+  const response = await handler(request({ target: "exchange-daily", inputs: { days_back: "40" }, days_back: "40", ref: "evil" }));
+  assert.equal(response.status, 202);
+  assert.match(calls[0].url, /\/actions\/workflows\/exchange-daily\.yml\/dispatches$/);
+  assert.deepEqual(calls[0].body, { ref: "main", inputs: { dry_run: "false", days_back: "3" } });
+  await assertTargetRejected({ target: "intraday-ltp", mode: "scan" });
+  assert.equal((await handler(request({ target: "intraday-ltp" }, "wrong-secret"))).status, 401);
+  assert.equal(calls.length, 1);
 });
