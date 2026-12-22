@@ -267,12 +267,30 @@ def test_a_quarter_stored_twice_uses_the_row_observed_last_whatever_the_row_orde
     assert fv.pledge_history([old, new], NOW).iloc[0, 0] == 7.0 and fv.pledge_history([new, old], NOW).iloc[0, 0] == 7.0
 
 
+def test_a_newer_snapshot_without_a_pledge_figure_hides_the_older_figure():
+    """The newest row for a quarter decides: if it carries no pledge the quarter is blank, in either order."""
+    old, new, other = pledge_row("AAA", "2026-06-30", 5.0, seen=1), pledge_row("AAA", "2026-06-30", None, seen=2), pledge_row("AAA", "2026-03-31", 1.0)
+    for rows in ([old, new, other], [new, old, other]):
+        assert fv.pledge_history(rows, NOW).loc["AAA"].to_dict() == {"2026-03-31": 1.0}
+
+
+def test_a_quarter_nobody_stored_is_a_blank_column_so_the_quarterly_change_is_never_over_two_quarters():
+    """March and September stored, June missing: June is a blank column, the quarterly change is blank and the change since the first quarter still counts."""
+    history = fv.pledge_history([pledge_row("AAA", "2026-03-31", 10.0), pledge_row("AAA", "2026-09-30", 20.0)], NOW)
+    got = fv.pledge_changes(history)
+    assert list(history.columns) == ["2026-03-31", "2026-06-30", "2026-09-30"] and pd.isna(got.loc["AAA", "change_qoq"]) and got.loc["AAA", "change_since_first"] == 10.0
+    odd = fv.pledge_history([pledge_row("AAA", "2026-05-15", 4.0), pledge_row("AAA", "2026-06-30", 5.0)], NOW)
+    assert list(odd.columns) == ["2026-05-15", "2026-06-30"]   # a snapshot filed for a date that is not a quarter end is kept, not dropped
+
+
 def test_pledge_changes_lists_only_pledged_companies_largest_first_with_both_changes():
     """A company that never pledged is left out, one that released its pledge stays; changes are latest minus previous and latest minus first stored quarter."""
     rows = [pledge_row(s, q, v) for s, vals in {"UP": (10.0, 12.0, 20.0), "OUT": (30.0, 5.0, 0.0), "NONE": (0.0, 0.0, 0.0)}.items()
-            for q, v in zip(("2026-03-31", "2026-06-30", "2026-09-30"), vals)] + [pledge_row("NEW", "2026-09-30", 3.0)]
+            for q, v in zip(("2026-03-31", "2026-06-30", "2026-09-30"), vals)] + [
+                pledge_row("NEW", "2026-09-30", 3.0), pledge_row("LATER", "2026-06-30", 1.0), pledge_row("LATER", "2026-09-30", 1.5), pledge_row("GONE", "2026-03-31", 9.0), pledge_row("GONE", "2026-06-30", 8.0)]
     got = fv.pledge_changes(fv.pledge_history(rows, NOW))
-    assert list(got.index) == ["UP", "NEW", "OUT"]
+    assert list(got.index) == ["UP", "NEW", "LATER", "OUT", "GONE"]
+    assert got.loc["LATER", ["change_qoq", "change_since_first"]].tolist() == [0.5, 0.5] and got.loc["GONE", ["change_qoq", "change_since_first"]].isna().all()
     assert got.loc["UP", ["change_qoq", "change_since_first"]].tolist() == [8.0, 10.0] and got.loc["OUT", ["change_qoq", "change_since_first"]].tolist() == [-5.0, -30.0]
     assert got.loc["NEW", ["change_qoq", "change_since_first"]].isna().all()
     one = fv.pledge_changes(fv.pledge_history([pledge_row("A", "2026-09-30", 3.0)], NOW))
@@ -294,6 +312,9 @@ def test_altman_is_kept_only_for_manufacturing_industries():
     got = fv.altman_manufacturers_only(table, members)
     assert got["altman_z"].notna().tolist() == [True, False, False, False] and got["roe"].tolist() == [1.0, 2.0, 3.0, 4.0] and table["altman_z"].notna().sum() == 3
     assert fv.altman_manufacturers_only(table[["roe"]], members).equals(table[["roe"]])
+    care = pd.DataFrame({"altman_z": [2.0, 2.0]}, index=["APOLLOHOSP", "CIPLA"])
+    assert fv.altman_manufacturers_only(care, nse_industry.members())["altman_z"].notna().tolist() == [False, True]   # a hospital is not a manufacturer
+    assert all(nse_industry.members()[s]["industry"] == "Healthcare" for s in fv.HEALTHCARE_SERVICES if s in nse_industry.members())
     assert fv.ALTMAN_INDUSTRIES <= {m["industry"] for m in nse_industry.members().values()} and "Financial Services" not in fv.ALTMAN_INDUSTRIES
 
 
