@@ -241,8 +241,43 @@ def probe(opener: Opener) -> dict[str, Any]:
 
 
 def main() -> int:
-    """Print the report as JSON; exit 0 whatever the exchanges answered (the answers are the result)."""
-    print(json.dumps(probe(make_opener()), indent=1, sort_keys=True))
+    """Temporary probe of free NSE files: status, size, header and two rows."""
+    import io, zipfile
+    A = "https://nsearchives.nseindia.com/"
+    d, d2 = "22122026", "221226"
+    urls = [A+p for p in (f"content/cm/REG1_IND{d2}.csv", f"content/cm/REG_IND{d2}.csv", "content/cm/REG1_IND211226.csv", f"surveillance/REG1_IND{d2}.csv",
+      f"archives/equities/shortSelling/shortselling_{d}.csv", "archives/equities/shortSelling/shortselling_21122026.csv", f"archives/slbs/bhavcopy/SLBM_BC_{d}.DAT", f"archives/slbs/open_pos/slb_openpos_{d}.csv",
+      f"content/equities/sec_list_{d}.csv", f"content/equities/eq_band_changes_{d}.csv", "content/fo/BhavCopy_NSE_FO_0_0_0_20261222_F_0000.csv.zip", "content/fo/BhavCopy_NSE_FO_0_0_0_20261028_F_0000.csv.zip",
+      f"content/nsccl/mwpl_cli_{d}.xls", f"archives/nsccl/mwpl/combineoi_{d}.zip", f"archives/nsccl/mwpl/nseoi_{d}.zip")]
+    apis = ["https://www.nseindia.in/api/corporates-pit?index=equities&from_date=18-12-2026&to_date=22-12-2026", "https://www.nseindia.in/api/corporate-sast-reg29?index=equities&from_date=18-12-2026&to_date=22-12-2026",
+      "https://www.nseindia.in/api/corporate-pledgedata?index=equities", "https://www.nseindia.in/api/market-data-pre-open?key=FO", "https://www.nseindia.in/api/reportASM", "https://www.nseindia.in/api/reportGSM",
+      "https://www.nseindia.in/api/fiidiiTradeReact", "https://www.nseindia.in/api/corporate-board-meetings?index=equities", "https://www.nseindia.in/api/event-calendar?index=equities", "https://www.nseindia.in/api/corporates-corporateActions?index=equities"]
+    op = make_opener()
+    def get(u, ref=None):
+        h = {"User-Agent": UA, "Accept": "*/*", "Accept-Language": "en-US,en;q=0.9"}
+        if ref: h["Referer"] = ref
+        try:
+            with op(urllib.request.Request(u, headers=h), 30) as r: return r.status, r.read(30_000_000)
+        except urllib.error.HTTPError as e: return e.code, b""
+        except Exception as e: return type(e).__name__, b""
+    for u in urls:
+        st, b = get(u); n = len(b)
+        if b[:2] == b"PK":
+            z = zipfile.ZipFile(io.BytesIO(b)); name = z.namelist()[0]; b = z.read(name); print("zip", z.namelist()[:3])
+        t = b.decode("utf-8", "replace").splitlines()
+        print("==", u, st, n, "lines", len(t)); [print("   ", x[:900]) for x in t[:4]]
+    print("home", get(NSE_HOME)[0])
+    for u in apis:
+        st, b = get(u, NSE_HOME); print("==", u, st, len(b))
+        try: j = json.loads(b)
+        except Exception: continue
+        def walk(o, depth=0):
+            if isinstance(o, dict):
+                return {k: walk(v, depth+1) if isinstance(v,(dict,list)) and depth < 3 else str(v)[:40] for k, v in list(o.items())[:45]}
+            if isinstance(o, list): return [len(o)] + [walk(o[0], depth+1)] if o else []
+            return str(o)[:40]
+        print("   ", json.dumps(walk(j))[:1800])
+        time.sleep(1)
     return 0
 
 
