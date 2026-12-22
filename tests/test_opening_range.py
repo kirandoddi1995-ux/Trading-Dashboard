@@ -4,6 +4,7 @@ import datetime as dt
 import pandas as pd
 import pytest
 
+import nse_industry
 import opening_range as orb
 from daily_candles import HistoryUnavailable
 
@@ -133,3 +134,46 @@ def test_a_bad_answer_is_an_error_never_an_empty_day(client, error):
     """Rejected token, server error, no JSON, no list."""
     with pytest.raises(error):
         orb.fetch_minutes(client, "T", "K", DAY, now=NOW)
+
+
+def page(monkeypatch, minutes, pick=1):
+    """The technical page on a stock (or NIFTY, the page's default, for pick 0) with invented minutes, after one press of the button."""
+    from test_technical_view import fresh_bars, run_page
+    monkeypatch.setattr(orb, "fetch_minutes", minutes)
+    out = run_page(monkeypatch, loader=lambda key: fresh_bars())
+    if pick:
+        out.selectbox[0].set_value(sorted(nse_industry.members())[0]).run()
+        out.button(key="orb_run").click().run()
+    return out
+
+
+def test_the_page_shows_the_trade_and_what_is_missing(monkeypatch):
+    """The +1.5R day with one missing minute: four figures and the warning."""
+    asked = []
+
+    def minutes(client, token, key, when, *, now):
+        """Serve the invented day."""
+        asked.append((key[:7], when))
+        return day({**above("10:02", "15:29"), **UP, "15:10": (104, 104.2, 103, 103)}, drop=("11:00",))
+    out = page(monkeypatch, minutes)
+    shown = {m.label: (m.value, m.delta) for m in out.metric}
+    assert not out.exception and shown["Side"] == ("long", "broke out 10:00") and shown["Out"] == ("104.00", "15:10, 15:10 exit") and shown["Result before costs"] == ("+2.36%", "+1.50 R")
+    assert any("1 minute(s) are missing" in w.value for w in out.warning) and [a[0] for a in asked] == ["NSE_EQ|"]
+
+
+@pytest.mark.parametrize("answer, where, words", [(day(), "info", "no trade"), (day().iloc[:0], "info", "holiday"), (PermissionError("x"), "error", "rejected"), (RuntimeError("secret"), "error", "could not be read (RuntimeError)")])
+def test_the_page_says_why_there_is_nothing(monkeypatch, answer, where, words):
+    """No breakout, no bars, a rejected token, a failed read; no detail of the failure leaks."""
+    def minutes(*args, **kw):
+        """Answer or fail."""
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    out = page(monkeypatch, minutes)
+    assert not out.exception and any(words in x.value for x in getattr(out, where)) and not any("secret" in e.value for e in out.error)
+
+
+def test_nifty_has_no_replay(monkeypatch):
+    """Its minutes are sealed: no button, no read."""
+    out = page(monkeypatch, lambda *a, **k: pytest.fail("read"), pick=0)
+    assert not out.exception and any("kept unread" in i.value for i in out.info) and "orb_run" not in [b.key for b in out.button]

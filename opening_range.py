@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import pandas as pd
+import requests
 
 from daily_candles import UPSTOX_API, HistoryUnavailable, _history_to_dataframe
 
@@ -27,11 +28,11 @@ RANGES = (5, 15, 30, 60)
 MAX_MISSING = 0.2
 
 
-def fetch_minutes(client: Any, token: str, key: str, day: dt.date, *, now: dt.datetime) -> pd.DataFrame:
-    """The finished one-minute bars of `day`'s session on naive IST times; `now` is IST time. PermissionError for a rejected token, HistoryUnavailable for any other failure."""
+def fetch_minutes(client: Any | None, token: str, key: str, day: dt.date, *, now: dt.datetime) -> pd.DataFrame:
+    """The finished one-minute bars of `day`'s session on naive IST times; `now` is IST time, `client` a requests-like object (None: requests itself). PermissionError for a rejected token, HistoryUnavailable for any other failure."""
     name = urllib.parse.quote(key, safe="")
     path = f"intraday/{name}/minutes/1" if day == now.date() else f"{name}/minutes/1/{day.isoformat()}/{day.isoformat()}"
-    response = client.get(f"{UPSTOX_API}/v3/historical-candle/{path}", headers={"Accept": "application/json", "Authorization": f"Bearer {token}"}, timeout=(5, 25))
+    response = (client or requests).get(f"{UPSTOX_API}/v3/historical-candle/{path}", headers={"Accept": "application/json", "Authorization": f"Bearer {token}"}, timeout=(5, 25))
     if response.status_code in (401, 403):
         raise PermissionError("Upstox rejected the Analytics Token")
     if response.status_code != 200:
