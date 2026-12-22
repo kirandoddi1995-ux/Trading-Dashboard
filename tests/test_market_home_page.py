@@ -329,3 +329,17 @@ def test_the_figures_tab_shows_the_newest_day_with_cash_flows_and_survives_a_fai
     assert any("No F&O figures are stored" in i.value for i in run_page(monkeypatch, rows=TWO).info)
     out = run_page(monkeypatch, rows=TWO, extra={fop.CHAIN_SQL: RuntimeError("secret detail")})
     assert not out.exception and any("figures could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2
+
+
+def test_the_ranked_tab_says_unproven_warns_when_old_and_survives_a_failure(monkeypatch):
+    """One stored swing list from December 2025: its table, the old-list warning, a plain note for the four others. A failed read: the class name only."""
+    import ranked_lists as rl
+    sql = "SELECT * FROM (" + rl.PAGE_SQL + ") q WHERE newest = 1"
+    member = {"symbol": "AAA", "side": "long", "rank": 1, "score": 0.99, "price": 100.0}
+    extra = {sql: (("lane", "list_date", "members", "ranked", "days"), [("swing", dt.date(2025, 12, 2), [member], 180, 3)])}
+    out = run_page(monkeypatch, rows=TWO, extra=extra)
+    table = next(d.value for d in out.dataframe if "price that day" in d.value.columns)
+    assert not out.exception and table["name"].tolist() == ["AAA"] and any("UNPROVEN" in c.value and "125" in c.value for c in out.caption)
+    assert any("2025-12-02: it is old" in w.value for w in out.warning) and sum("No list is stored yet" in i.value for i in out.info) == 4 and any("List days stored: 3" in m.value for m in out.markdown)
+    out = run_page(monkeypatch, rows=TWO, extra={sql: RuntimeError("secret detail")})
+    assert not out.exception and any("ranked lists could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2
