@@ -19,6 +19,7 @@ import pandas as pd  # noqa: E402
 
 import corporate_actions_view as cav  # noqa: E402
 import nse_industry  # noqa: E402
+import research_labels as rl  # noqa: E402
 import scan_guard as guard  # noqa: E402
 import swing_setups as setups  # noqa: E402
 import technical_view as tv  # noqa: E402
@@ -57,6 +58,12 @@ def _actions(_url: str, identity: str) -> list:
     """Every stored corporate action, kept an hour. `identity` (a one-way tag of the database URL) is the cache key; a failure raises, so it is never cached."""
     import fundamentals_view
     return fundamentals_view.read_actions(_repository(_url))
+
+
+@st.cache_data(ttl=900, show_spinner=False, max_entries=20)
+def _wide(bars: pd.DataFrame, bench: pd.Series | None) -> pd.DataFrame:
+    """Every indicator column, kept 15 minutes so the chart slider and the group filter do not work them out again."""
+    return tv.indicators(bars, benchmark_close=bench)
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -130,7 +137,7 @@ if choice != INDEX_LABEL:
 last_day = pd.Timestamp(bars.index[-1]).date()
 if (dt.date.fromisoformat(today) - last_day).days > STALE_DAYS:
     st.warning(f"The last bar is from {last_day}: the stock may be suspended, so every reading below is stale.")
-wide = tv.indicators(bars, benchmark_close=bench)
+wide = _wide(bars, bench)
 change = (bars["Close"].iloc[-1] / bars["Close"].iloc[-2] - 1.0) * 100.0
 left, mid, right = st.columns(3)
 left.metric("Last close", f"{bars['Close'].iloc[-1]:,.2f}", f"{change:+.2f}%")
@@ -187,6 +194,13 @@ with regime_tab:
         r3.metric("Usual length of this state", "n/a" if mood["usual_run"] is None else f"{mood['usual_run']:.0f} sessions")
         st.caption("A two-state model sorts days by how large the daily moves are. Stress means big moves in either direction, not a falling price. "
                    "It is fitted on the whole history shown, so past days describe and do not test. Not a signal, and nothing else in the app reads it.")
+    try:
+        trendiness = rl.hurst(bars["Close"])
+    except ValueError as exc:
+        st.write(f"Trending or snapping back: not shown ({exc}).")
+    else:
+        st.write(f"Hurst exponent {trendiness:.2f}: " + ("leans towards trending" if trendiness > 0.55 else "leans towards snapping back" if trendiness < 0.45 else "no different from a random walk") + ".")
+        st.caption("Above 0.55 moves have tended to continue, below 0.45 to reverse, over the whole history shown. A noisy measure that describes the past.")
 with actions_tab:
     if actions.empty:
         st.info(actions_note)

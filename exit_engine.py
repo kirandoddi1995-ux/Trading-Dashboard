@@ -6,6 +6,9 @@ Rules (from the 20 Dec 2026 gap list; every number is a named constant of `ExitR
   * break-even: at +`breakeven_r` R the stop is at least entry plus round-trip cost
   * lock: at +`lock_r` R the stop is at least entry + 1R; tight trail: at +`tight_r` R the stop is at least high - `tight_mult` x ATR
   * partial: `partial_frac` of the position is booked at +`partial_r` R; the rest runs on the trail
+  * quick profit (off by default): the whole trade is sold when it reaches +`fast_r` R within the first `fast_bars` bars
+  * closing stop (`hard_mult` set): the stop counts only when a bar CLOSES at or below it, sold at that close; a hard stop sits (`hard_mult` - 1) x the initial risk lower for a crash inside the day
+  * average exit (`average_exit`): once +`breakeven_r` R has been reached, a close below the bar's `AVERAGE` column ends the trade at that close
   * time stop: after `time_stop_bars` bars with the best profit under `time_stop_min_r` R, exit at the close
 No look-ahead: the stop used on bar t is the one set after bar t-1 closed. A bar that gaps through the stop fills at its OPEN, not at the stop.
 A bar that touches both stop and target counts as the stop (worst case). A bar with bad numbers raises ValueError: nothing is skipped silently.
@@ -34,6 +37,10 @@ class ExitRules:
     cost_pct: float = 0.0                      # round-trip cost as a fraction of entry (0.003 = 0.3%)
     time_stop_bars: int | None = None
     time_stop_min_r: float = 0.5
+    fast_r: float | None = None
+    fast_bars: int = 1
+    hard_mult: float | None = None
+    average_exit: bool = False
 
     def __post_init__(self) -> None:
         """Refuse any rule value that is not finite, positive and in order."""
@@ -49,15 +56,22 @@ class ExitRules:
             raise ValueError("cost_pct must be a fraction in [0, 0.1)")
         if self.time_stop_bars is not None and (isinstance(self.time_stop_bars, bool) or not isinstance(self.time_stop_bars, int) or self.time_stop_bars < 1):
             raise ValueError("time_stop_bars must be a whole number of at least 1")
+        if self.fast_r is not None and not (math.isfinite(self.fast_r) and self.fast_r > 0):
+            raise ValueError("fast_r must be a positive finite number")
+        if isinstance(self.fast_bars, bool) or not isinstance(self.fast_bars, int) or self.fast_bars < 1:
+            raise ValueError("fast_bars must be a whole number of at least 1")
+        if self.hard_mult is not None and not (math.isfinite(self.hard_mult) and self.hard_mult > 1):
+            raise ValueError("hard_mult must be above 1")
         if not math.isfinite(self.time_stop_min_r):
             raise ValueError("time_stop_min_r must be finite")
 
 
-def _check(bars: pd.DataFrame, entry: float, stop: float) -> None:
+def _check(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules) -> None:
     """Refuse anything that could make a replay quietly wrong."""
+    needed = NEEDED + (("AVERAGE",) if rules.average_exit else ())
     if not isinstance(bars, pd.DataFrame) or bars.empty:
         raise ValueError("bars must be a non-empty DataFrame")
-    missing = [c for c in NEEDED if c not in bars.columns]
+    missing = [c for c in needed if c not in bars.columns]
     if missing:
         raise ValueError(f"bars lack columns {missing}")
     for value, name in ((entry, "entry"), (stop, "stop")):
@@ -65,9 +79,9 @@ def _check(bars: pd.DataFrame, entry: float, stop: float) -> None:
             raise ValueError(f"{name} must be a positive finite number")
     if stop >= entry:
         raise ValueError("stop must be below entry (long only)")
-    frame = bars[list(NEEDED)].apply(pd.to_numeric, errors="coerce")
+    frame = bars[list(needed)].apply(pd.to_numeric, errors="coerce")
     if not (frame.notna().all().all() and (frame > 0).all().all() and np.isfinite(frame).all().all()):
-        raise ValueError("bars hold a missing, non-finite or non-positive Open/High/Low/Close/ATR")
+        raise ValueError(f"bars hold a missing, non-finite or non-positive {'/'.join(needed)}")
     if ((frame["High"] < frame[["Open", "Close", "Low"]].max(axis=1)) | (frame["Low"] > frame[["Open", "Close", "High"]].min(axis=1))).any():
         raise ValueError("a bar has High below, or Low above, its own prices")
 
@@ -76,19 +90,27 @@ def simulate_long(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRule
     """Replay one long position through `bars` (the first bar is the first one held). Returns the average exit price, `r_multiple` (average
     exit minus entry, in units of the initial risk, before costs), the reason, bars held, whether the partial was booked and on which bar (1 = the first held, None when not)."""
     rules = rules or ExitRules()
-    _check(bars, entry, stop)
+    _check(bars, entry, stop, rules)
     risk = entry - stop
     current, highest, remaining, booked, partial = float(stop), float(entry), 1.0, 0.0, None
     target = entry + rules.partial_r * risk
+    slack = 0.0 if rules.hard_mult is None else (rules.hard_mult - 1.0) * risk
+    averages = bars["AVERAGE"].astype(float).to_numpy() if rules.average_exit else None
     held = 0
     for held, (o, h, l, c, a) in enumerate(bars[list(NEEDED)].astype(float).itertuples(index=False, name=None), start=1):
-        if l <= current:
-            fill = min(o, current)
-            return _done(entry, risk, booked + remaining * fill, "GAP_STOP" if o < current else "STOP", held, partial)
+        if l <= current - slack:
+            fill = min(o, current - slack)
+            return _done(entry, risk, booked + remaining * fill, "GAP_STOP" if o < current - slack else "STOP", held, partial)
+        if rules.fast_r is not None and held <= rules.fast_bars and h >= entry + rules.fast_r * risk:
+            return _done(entry, risk, booked + remaining * max(o, entry + rules.fast_r * risk), "QUICK_PROFIT", held, partial)
         if partial is None and h >= target:
             booked, remaining, partial = booked + rules.partial_frac * max(o, target), remaining - rules.partial_frac, held
+        if slack and c <= current:
+            return _done(entry, risk, booked + remaining * c, "CLOSED_BELOW_STOP", held, partial)
         highest = max(highest, h)
         gain = (highest - entry) / risk
+        if averages is not None and gain >= rules.breakeven_r and c < averages[held - 1]:
+            return _done(entry, risk, booked + remaining * c, "CLOSED_BELOW_AVERAGE", held, partial)
         current = _next_stop(current, highest, gain, entry, risk, a, rules)
         if rules.time_stop_bars is not None and held >= rules.time_stop_bars and gain < rules.time_stop_min_r:
             return _done(entry, risk, booked + remaining * c, "TIME", held, partial)

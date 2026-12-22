@@ -1,4 +1,4 @@
-"""Long-only portfolio weights from a table of daily returns: minimum variance, equal risk contribution, maximum Sharpe.
+"""Long-only portfolio weights from a table of daily returns: minimum variance, equal risk contribution, maximum Sharpe, hierarchical risk parity.
 
 Research tool, never used for scoring or orders (`consumed_by_scoring` is False). Covariance is shrunk toward a scaled identity
 (Ledoit-Wolf 2004) so it stays invertible with few days or near-duplicate stocks. Expected returns are the noisiest input in
@@ -13,7 +13,9 @@ with no weights; nothing falls back silently to equal weights.
 from __future__ import annotations
 
 import numpy as np
+from scipy.cluster.hierarchy import leaves_list, linkage
 from scipy.optimize import minimize
+from scipy.spatial.distance import squareform
 
 MIN_DAYS = 60
 DEFAULT_CAP = 0.25
@@ -48,8 +50,63 @@ def _solve(objective, n: int, cap: float, start=None) -> np.ndarray | None:
     return w if np.all(w <= cap + 1e-9) else None
 
 
+def hierarchical_weights(cov: np.ndarray) -> np.ndarray:
+    """Hierarchical risk parity (Lopez de Prado 2016): stocks are ordered so that similar ones sit together, then the money is split in two again and again, each side getting less the riskier it is.
+    No matrix is inverted, so near-duplicate stocks cannot blow the weights up."""
+    vol = np.sqrt(np.diag(cov))
+    corr = np.clip(cov / np.outer(vol, vol), -1.0, 1.0)
+    np.fill_diagonal(corr, 1.0)
+    order = leaves_list(linkage(squareform(np.sqrt((1.0 - corr) / 2.0), checks=False), "single"))
+    w, stack = np.ones(len(cov)), [order]
+
+    def risk(items: np.ndarray) -> float:
+        """Variance of the group held in inverse-variance weights."""
+        inverse = 1.0 / np.diag(cov)[items]
+        inverse /= inverse.sum()
+        return float(inverse @ cov[np.ix_(items, items)] @ inverse)
+
+    while stack:
+        group = stack.pop()
+        if len(group) < 2:
+            continue
+        left, right = group[:len(group) // 2], group[len(group) // 2:]
+        share = 1.0 - risk(left) / (risk(left) + risk(right))
+        w[left] *= share
+        w[right] *= 1.0 - share
+        stack += [left, right]
+    return w
+
+
+def _cap(w: np.ndarray, cap: float) -> np.ndarray:
+    """Weights with none above `cap`: the excess goes to the others in proportion, again and again until nothing is above it (needs n x cap >= 1)."""
+    w = w / w.sum()
+    full = np.zeros(len(w), dtype=bool)
+    while (w > cap + 1e-12).any():
+        full |= w > cap - 1e-12
+        w = np.where(full, cap, w)
+        room = 1.0 - cap * full.sum()
+        if full.all() or room <= 0:
+            break
+        w = np.where(full, cap, w / w[~full].sum() * room)
+    return w
+
+
+def with_view(returns, held: dict, stock: str, yearly_return: float, *, confidence: float, risk_aversion: float = 2.5) -> np.ndarray:
+    """Daily expected returns (one per column) by Black-Litterman: start from the returns that would make today's holdings the sensible choice, then lean towards one view, `stock` earning `yearly_return`
+    (a fraction), as far as `confidence` (0 to 1, exclusive) says. Correlated stocks move with the view. For `optimise(method="max_sharpe", expected_returns=...)`."""
+    names = list(returns.columns)
+    if stock not in names or not 0 < confidence < 1 or not np.isfinite(yearly_return):
+        raise ValueError("the view needs one of the held stocks, a finite return and a confidence between 0 and 1")
+    cov, _ = shrunk_covariance(returns)
+    w = np.array([float(held[n]) for n in names])
+    implied = risk_aversion * cov @ (w / w.sum())
+    pick = np.array([n == stock for n in names], dtype=float)
+    # confidence 0.5 moves the stock's own expected return half way to the view (Idzorek's reading of the view's uncertainty)
+    return implied + cov @ pick / float(pick @ cov @ pick) * confidence * (yearly_return / 252.0 - float(pick @ implied))
+
+
 def optimise(returns, method: str = "min_variance", *, cap: float = DEFAULT_CAP, expected_returns=None, risk_free: float = 0.0) -> dict:
-    """returns: T x N array or DataFrame of daily returns. method: min_variance | risk_parity | max_sharpe | equal_weight.
+    """returns: T x N array or DataFrame of daily returns. method: min_variance | risk_parity | hrp | max_sharpe | equal_weight.
     Result {"status", "method", "weights": {name: w}, "volatility_daily", "shrinkage", "risk_contribution": {name: share},
     "cap", "consumed_by_scoring": False}. Status OK, BAD_INPUT, INSUFFICIENT_HISTORY, INFEASIBLE_CAP or SOLVER_FAILED.
     `expected_returns` (daily, one per column) is required for max_sharpe."""
@@ -61,7 +118,7 @@ def optimise(returns, method: str = "min_variance", *, cap: float = DEFAULT_CAP,
         x = np.asarray(returns, dtype=float)
     except (TypeError, ValueError):
         return out
-    if method not in ("min_variance", "risk_parity", "max_sharpe", "equal_weight") or x.ndim != 2 or x.shape[1] < 2 or not np.all(np.isfinite(x)):
+    if method not in ("min_variance", "risk_parity", "hrp", "max_sharpe", "equal_weight") or x.ndim != 2 or x.shape[1] < 2 or not np.all(np.isfinite(x)):
         return out
     t_len, n = x.shape
     names = names or [f"asset_{i}" for i in range(n)]
@@ -79,6 +136,8 @@ def optimise(returns, method: str = "min_variance", *, cap: float = DEFAULT_CAP,
     elif method == "min_variance":
         scaled = cov / (np.trace(cov) / n)         # unit-scale objective: the solver tolerance is absolute
         w = _solve(lambda v: v @ scaled @ v, n, cap)
+    elif method == "hrp":
+        w = _cap(hierarchical_weights(cov), cap) if (np.diag(cov) > 0).all() else None
     elif method == "risk_parity":
         def spread(v):
             contribution = v * (cov @ v)
@@ -96,7 +155,7 @@ def optimise(returns, method: str = "min_variance", *, cap: float = DEFAULT_CAP,
         w = _solve(lambda v: -(v @ mu - risk_free) / np.sqrt(max(v @ cov @ v, 1e-18)), n, cap)
         if w is not None and w @ mu <= risk_free:
             return {**out, "status": "NO_POSITIVE_EXCESS_RETURN"}   # no capped mix beats the risk-free rate
-    if w is None:
+    if w is None or not np.isfinite(w).all():          # hrp divides by group variances: a group whose risk cancels to zero has no answer
         return {**out, "status": "SOLVER_FAILED"}
     variance = float(w @ cov @ w)
     share = w * (cov @ w) / variance if variance > 0 else np.full(n, 1.0 / n)

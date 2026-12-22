@@ -131,17 +131,24 @@ def test_a_dividend_before_a_later_bonus_is_compared_with_the_price_of_its_own_d
     for bars in (history(50, 50), history(100, 50)):
         table, _ = cav.review([dividend, action("Bonus", ratio="1:1")], bars, "2026-11-27")
         assert table.set_index("ex_date").loc[early.isoformat(), "check"].startswith("1.50% of the close before: below 2%")
-    assert checks([dividend, action("Split", ratio="2:10")], history(50, 50))[0][1].startswith("not judged: an action that could not be read")
+    assert checks([dividend, action("Split", ratio="2:10")], history(50, 50))[0][1].startswith("not judged: another action")
     assert checks([dividend, action("Bonus", dt.date(2026, 12, 7), ratio="1:1")], history(100, 100))[0][1].startswith("1.50%")
     two = [dividend, action("Bonus", DAYS[8].date(), ratio="1:1"), action("Bonus", ratio="1:1")]
     assert checks(two, history(25, 25))[0][2].startswith("1.50%")
+
+
+def test_a_dividend_before_a_bonus_too_small_to_check_is_not_judged():
+    """2.10 on a shown close of 100 is 2.1%; if the later 1:10 bonus is already in the history the real close was 110 and the share 1.9%. Which side of 2% it fell cannot be told, so nothing is claimed. A second dividend later on changes nothing."""
+    early = action("Dividend", DAYS[5].date(), amount=2.1)
+    assert checks([early, action("Bonus", ratio="1:10")], history(100, 100))[0][1].startswith("not judged: another action")
+    assert checks([early, action("Dividend", amount=1)], history(100, 100))[0][1].startswith("2.10%")
 
 
 def test_a_dividend_on_the_same_day_as_a_bonus_uses_the_price_before_both():
     """Traded at 200, then a 1:1 bonus and 3 rupees a share on one day; the history already shows 100. The share is 3 / 200 = 1.5%, not 3%. If the history missed the bonus the close still reads 200: 1.5% again."""
     rows = [action("Bonus", ratio="1:1"), action("Dividend", amount=3)]
     assert checks(rows, history(100, 100))[0][1].startswith("1.50% of the close before: below 2%") and checks(rows, history(200, 100))[0][1].startswith("1.50%")
-    assert checks([action("Split", ratio="2:10"), action("Dividend", amount=3)], history(100, 100))[0][1].startswith("not judged: an action")
+    assert checks([action("Split", ratio="2:10"), action("Dividend", amount=3)], history(100, 100))[0][1].startswith("not judged: another action")
 
 
 def test_a_broken_detail_entry_is_skipped():

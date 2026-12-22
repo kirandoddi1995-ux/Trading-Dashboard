@@ -306,3 +306,16 @@ def test_strip_gap_counts_from_the_end_of_the_read(monkeypatch):
     clock.t += 2.0
     cache.get("T", in_session=True)
     assert len(calls) == 1
+
+
+def test_the_strip_reads_any_named_keys():
+    """Asked for one stock by name: one request for that key only, answered under that name."""
+    s = _Session(_Resp(200, {"data": {"NSE_EQ:AAA": {"last_price": 105.0, "cp": 100.0, "instrument_token": "NSE_EQ|INE1"}}}))
+    out = mh.fetch_index_strip("T", session=s, now=1.0, keys={"AAA": "NSE_EQ|INE1"})
+    assert out["quotes"] == {"AAA": {"last": 105.0, "prev_close": 100.0, "change_pct": 5.0}} and s.calls[0][1]["params"] == {"instrument_key": "NSE_EQ|INE1"}
+
+
+def test_a_candidate_keeps_its_key_and_a_missing_one_is_blank():
+    """The instrument key travels with the row; None becomes an empty string."""
+    kept, _ = mh.clean_candidates([{**_row("A"), "instrument_key": "NSE_EQ|INE1"}, {**_row("B"), "instrument_key": None}, _row("C")])
+    assert [r["key"] for r in kept] == ["NSE_EQ|INE1", "", ""]
