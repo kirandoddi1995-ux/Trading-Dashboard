@@ -32,6 +32,20 @@ def test_in_window(when, expected):
     assert il.in_window(when) == expected
 
 
+@pytest.mark.parametrize("hour, minute, windows, expected", [
+    (9, 30, [("09:15", "10:00"), ("11:30", "12:30")], (True, "ok")),
+    (10, 5, [("09:15", "10:00"), ("11:30", "12:30")], (True, "ok")),      # end + 5 min grace
+    (10, 6, [("09:15", "10:00"), ("11:30", "12:30")], (False, "outside special-session window")),
+    (11, 0, [("09:15", "10:00"), ("11:30", "12:30")], (False, "outside special-session window")),
+    (12, 0, [("09:15", "10:00"), ("11:30", "12:30")], (True, "ok")),
+    (10, 0, None, (False, "outside special-session window")),              # a special day with no published window
+])
+def test_in_window_special_session_respects_its_windows(monkeypatch, hour, minute, windows, expected):
+    """A limited-hours special day stores prices only inside its own windows; missing windows skip."""
+    monkeypatch.setattr(il, "cash_session", lambda day: {"kind": "SPECIAL", "windows": windows})
+    assert il.in_window(datetime(2026, 12, 22, hour, minute, tzinfo=IST)) == expected
+
+
 def test_in_window_converts_utc_and_refuses_a_naive_clock():
     """The same instant in UTC gives the same verdict; a naive clock is a programming error."""
     assert il.in_window(TUE_1000.astimezone(timezone.utc))[0] is True

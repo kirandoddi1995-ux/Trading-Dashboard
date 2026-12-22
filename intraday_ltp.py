@@ -58,11 +58,20 @@ def in_window(now: datetime) -> tuple[bool, str]:
     if not OPEN <= local.time() <= CLOSE:
         return False, "outside 09:15-15:35 IST"
     try:
-        kind = cash_session(local.date())["kind"]
+        session = cash_session(local.date())
     except ValueError:
         return True, "calendar year not reviewed (not read as a holiday)"
-    if kind == "CLOSED":
+    if session["kind"] == "CLOSED":
         return False, "NSE holiday"
+    if session["kind"] == "SPECIAL":
+        # Special-hours day: only inside its published windows (+5 min like CLOSE). Weekend specials never run (shortcut: weekday gate above).
+        t = local.time()
+        for start, end in session["windows"] or []:
+            hs, ms = map(int, start.split(":"))
+            he, me = map(int, end.split(":"))
+            if dtime(hs, ms) <= t <= (datetime.combine(local.date(), dtime(he, me)) + timedelta(minutes=5)).time():
+                return True, "ok"
+        return False, "outside special-session window"
     return True, "ok"
 
 
