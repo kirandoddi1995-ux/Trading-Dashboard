@@ -104,6 +104,13 @@ def test_the_forward_is_the_future_of_the_options_own_month():
     assert f["atm_iv"] == pytest.approx(25.0, abs=0.02)
 
 
+def test_a_placeholder_option_without_a_strike_does_not_choose_the_month():
+    """A zero-strike line in the near month beside real options in the far month: the far month's future (110) is still the forward."""
+    rows = [{**r, "FininstrmActlXpryDt": FAR.isoformat()} for r in priced(0.25, forward=110.0, days=34, strikes=(105, 110, 115))]
+    f = fc.facts(pack([future(), future(expiry=FAR, close=110.0), option(0, "CE", 5), *rows]), DAY)["AAA"]
+    assert f["atm_iv"] == pytest.approx(25.0, abs=0.02) and f["option_expiry"] == FAR.isoformat()
+
+
 def test_the_gamma_estimate_matches_the_formula_and_flips_with_the_heavier_side():
     """One strike at the forward (100), 7 days, 20%: gamma = pdf(d1) / (S vol root t). A million calls against 400,000 puts: 600,000 x gamma x 100 squared x 1% / 1 crore. Puts heavier: negative."""
     years = 7 / 365

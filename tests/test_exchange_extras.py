@@ -149,7 +149,7 @@ def test_the_pre_open_gap_is_against_the_previous_close():
     row, = ex.parse_pre_open(auction(), observed_at=NOW)
     assert detail(row)["AAA"] == 5.0 and row["value"] == 101 and row["trade_date"] == DAY and row["key"] == "FO"
     assert "AAA" not in detail(ex.parse_pre_open(auction(iep=None), observed_at=NOW)[0])
-    for raw, why in ((auction(98), "only 99"), (auction(stamp="soon"), "ValueError"), (b'{"data": []}', "KeyError"), (b'[1]', "TypeError")):
+    for raw, why in ((auction(98), "only 99"), (auction(stamp="soon"), "ValueError"), (b'{"data": []}', "KeyError"), (b'[1]', "not a list of records")):
         with pytest.raises(ed.FactError, match=why):
             ex.parse_pre_open(raw, observed_at=NOW)
 
@@ -209,6 +209,17 @@ def test_one_bad_and_one_silent_file_cost_only_themselves():
     assert {r["kind"] for s in repo.stored for r in s} == {"surveillance", "short_sale", "lending", "mwpl", "holder_filing", "pre_open"}
     dry = ex.run([DAY], get=answers(), repo=None, now=NOW, today=DAY)
     assert dry["dry_run"] and dry["rows_new"] == 0 and dry["rows_offered"] == 15
+
+
+def test_an_answer_of_another_shape_is_refused_and_costs_only_itself(monkeypatch):
+    """An error object where a list belongs, a list where an object belongs, a list of text: each is a FactError. A parser that breaks in an unforeseen way is named by its class and the rest is stored."""
+    for parse, raw in ((ex.parse_cash_flows, b'{"error": "x"}'), (ex.parse_results_dates, b'{"error": "x"}'), (ex.parse_results_dates, b'["x"]'), (ex.parse_holder_filings, b"[]"), (ex.parse_holder_filings, b'{"data": "x"}')):
+        with pytest.raises(ed.FactError, match="not a list of records"):
+            parse(raw, observed_at=NOW)
+    monkeypatch.setattr(ex, "parse_bands", lambda *a, **k: 1 / 0)
+    repo = Repo()
+    out = ex.run([DAY], get=answers(), repo=repo, now=NOW, today=DAY)
+    assert out["errors"] == ["2026-12-22 bands: ZeroDivisionError"] and out["rows_new"] == 14
 
 
 def test_nothing_to_store_makes_no_request():

@@ -274,7 +274,7 @@ def test_the_notes_label_the_candidates_and_never_drop_or_reorder_one(monkeypatc
     facts = [tuple(r[c] for c in FACT_COLS) for r in ban_file(today, "AAA")]
     t = top_table(run_page(monkeypatch, rows=TWO, extra={sf.FACTS_SQL: (FACT_COLS, facts)}))
     assert list(t.index) == ["AAA", "BBB"] and t.loc["AAA", "look twice"].startswith("F&O ban") and t.loc["BBB", "look twice"] == "price under 50"
-    assert t.loc["AAA", "not checked"] == "surveillance, circuit band, results date, turnover, delivery" and "key" not in t.columns and 0 < t.loc["AAA", "after_costs"] < t.loc["AAA", "reward_risk"]
+    assert t.loc["AAA", "not checked"] == "surveillance, circuit band, F&O limit, results date, turnover, delivery" and list(t.columns)[:2] == ["look twice", "not checked"] and "key" not in t.columns and 0 < t.loc["AAA", "after_costs"] < t.loc["AAA", "reward_risk"]
 
 
 def test_failed_notes_leave_the_candidates_and_say_nothing_was_checked(monkeypatch):

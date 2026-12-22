@@ -183,6 +183,8 @@ with today_tab:
             st.caption(f"Scan date {scan_date}: {len(rows)} candidates" + (f"; {dropped} dropped for unusable levels" if dropped else "") + ".")
             rows = _with_notes(mh.top_n(rows, len(rows), by="score"), dt.datetime.now(IST).date())
             shown = pd.DataFrame(mh.rounded(rows)).drop(columns=["key"])
+            first = [c for c in ("symbol", "look twice", "not checked", "live") if c in shown]          # the warnings sit beside the name, not off the right edge of a phone
+            shown = shown[first + [c for c in shown if c not in first]]
             st.dataframe(shown.head(5), hide_index=True, use_container_width=True)
             st.caption("'look twice' lists reasons to be careful; it never removes or reorders a stock. An empty box with something under 'not checked' does not mean safe: delivery is stored for NIFTY 500 stocks only. "
                        "Results dates are the ones companies have announced so far. 'after_costs' is reward to risk once charges, tax and slippage on an order of about 1 lakh are taken off.")

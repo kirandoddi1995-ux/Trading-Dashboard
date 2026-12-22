@@ -158,9 +158,9 @@ def test_every_market_wide_list_speaks_for_its_own_stock():
 
 
 def test_a_missing_list_is_a_gap_not_a_pass():
-    """No lists and no results calendar: all three are named as not checked; one missing surveillance list is enough."""
+    """No lists and no results calendar: all four are named as not checked; one missing surveillance list is enough."""
     base = delivery(**BIG) + ban_file()
-    assert run(base, listed=[], results=[]) == ("", "surveillance, circuit band, results date")
+    assert run(base, listed=[], results=[]) == ("", "surveillance, circuit band, F&O limit, results date")
     assert run(base, listed=[r for r in lists() if r["key"] != "ESM"])[1] == "surveillance"
 
 

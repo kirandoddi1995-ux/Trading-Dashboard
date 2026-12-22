@@ -177,7 +177,7 @@ def facts(raw: bytes, day: dt.date) -> dict[str, dict[str, Any]]:
     out = {}
     for name, held in sorted(read(raw, day).items()):
         spot = max((c["spot"] for part in held.values() for c in part), default=0.0)
-        nearest = min((o["expiry"] for o in held["options"]), default=None)
+        nearest = min((o["expiry"] for o in held["options"] if o["strike"] > 0), default=None)
         forward = next((f["settle"] for f in held["futures"] if f["expiry"] == nearest and f["settle"] > 0), None)
         figures = futures_part(held["futures"]) | options_part(held["options"], day, forward)
         if figures:

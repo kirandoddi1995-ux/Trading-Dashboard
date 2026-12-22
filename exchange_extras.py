@@ -129,12 +129,17 @@ def parse_chain(raw: bytes, day: date, *, observed_at: datetime) -> list[dict[st
     return [ed.row("fo_chain", day, name, detail=figures, source="nse-archives/BhavCopy_NSE_FO", observed_at=observed_at) for name, figures in found.items()]
 
 
-def _json(raw: bytes, what: str) -> Any:
-    """The body as JSON, or FactError."""
+def _records(raw: bytes, what: str, field: str | None = None) -> list[dict[str, Any]]:
+    """The answer's list of records (the whole body, or its `field`); any other shape, such as an error object, is a FactError. A missing or null field is an empty list."""
     try:
-        return json.loads(raw)
+        answer = json.loads(raw)
     except ValueError:
         raise ed.FactError(f"{what}: not JSON") from None
+    if field is not None:
+        answer = (answer.get(field) or []) if isinstance(answer, dict) else None
+    if not isinstance(answer, list) or not all(isinstance(r, dict) for r in answer):
+        raise ed.FactError(f"{what}: not a list of records")
+    return answer
 
 
 def _signed(value: Any, what: str) -> float:
@@ -148,7 +153,7 @@ def _signed(value: Any, what: str) -> float:
 def parse_cash_flows(raw: bytes, *, observed_at: datetime) -> list[dict[str, Any]]:
     """FII and DII cash-market net buying in crore for the day the answer names (value = net, detail = bought and sold). Bought minus sold must equal net."""
     rows = []
-    for r in _json(raw, "FII/DII answer"):
+    for r in _records(raw, "FII/DII answer"):
         who = str(r.get("category", "")).upper()
         name = "DII" if who.startswith("DII") else "FII" if who.startswith("FII") else None
         if name is None:
@@ -166,7 +171,7 @@ def parse_holder_filings(raw: bytes, *, observed_at: datetime) -> list[dict[str,
     """Takeover-rule filings by holders of 5% or more (value = change in % of shares, sales negative; detail = % held after, promoter or not, how). Names are not kept.
     A filing without a readable symbol or size is skipped: NSE leaves these fields free-form."""
     rows = []
-    for r in _json(raw, "holder filings answer").get("data") or []:
+    for r in _records(raw, "holder filings answer", "data"):
         symbol, number = str(r.get("symbol") or ""), str(r.get("application_no") or "")
         try:
             bought, sold = (abs(_signed(r.get(k), "x")) if r.get(k) not in (None, "", "-") else 0.0 for k in ("totAcqShare", "totSaleShare"))
@@ -184,7 +189,7 @@ def parse_holder_filings(raw: bytes, *, observed_at: datetime) -> list[dict[str,
 def parse_results_dates(raw: bytes, *, observed_at: datetime) -> list[dict[str, Any]]:
     """Board meetings that will approve results, filed under the meeting date. Other meetings are left out."""
     rows = {}
-    for r in _json(raw, "event calendar answer"):
+    for r in _records(raw, "event calendar answer"):
         if "financial result" in str(r.get("purpose") or "").casefold() and ed.SYMBOL.fullmatch(str(r.get("symbol") or "")):
             day = ed._day(str(r.get("date")), "event calendar answer")
             rows[day, r["symbol"]] = ed.row("results_date", day, r["symbol"], source="nse-api/event-calendar", observed_at=observed_at)
@@ -193,11 +198,11 @@ def parse_results_dates(raw: bytes, *, observed_at: datetime) -> list[dict[str, 
 
 def parse_pre_open(raw: bytes, *, observed_at: datetime) -> list[dict[str, Any]]:
     """The 9:08 auction of the F&O stocks: symbol -> gap in % from the previous close, under the day the answer names."""
-    answer = _json(raw, "pre-open answer")
+    records = _records(raw, "pre-open answer", "data")
     try:
-        day = datetime.strptime(str(answer["timestamp"])[:11], "%d-%b-%Y").date()
+        day = datetime.strptime(str(json.loads(raw)["timestamp"])[:11], "%d-%b-%Y").date()
         gaps = {}
-        for r in answer["data"]:
+        for r in records:
             m = r["metadata"]
             price, before = (ed._number(str(m[k]), "pre-open answer") if m.get(k) is not None else None for k in ("iep", "previousClose"))
             if price and before:
@@ -259,6 +264,10 @@ def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, t
                 except ed.FactError as exc:
                     state = "bad"
                     out["errors"].append(f"{label} {name}: {exc}")
+                except Exception as exc:        # a shape no parser foresaw: named and skipped, so it never costs the other files
+                    log.exception("%s %s", label, name)
+                    state = "bad"
+                    out["errors"].append(f"{label} {name}: {type(exc).__name__}")
             out["unavailable"] += state == "unavailable"
             counts = out["files"].setdefault(name, {})
             counts[state] = counts.get(state, 0) + 1

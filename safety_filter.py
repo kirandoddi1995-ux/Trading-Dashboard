@@ -143,6 +143,8 @@ def listed(symbol: str, stored: Mapping[str, Sequence[Mapping[str, Any]]]) -> tu
     band = lists.get(("price_band", ""), {}).get(symbol, 20)
     if 0 < band <= NARROW_BAND:
         notes.append(f"{band}% circuit: a stop may not fill")
+    if ("mwpl", "") not in lists:
+        gaps.append("F&O limit")
     used = lists.get(("mwpl", ""), {}).get(symbol, 0)
     if used >= LIMIT_WARNING:
         notes.append(f"{used:.0f}% of the F&O limit used: ban risk")
