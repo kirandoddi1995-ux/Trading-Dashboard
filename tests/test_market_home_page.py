@@ -28,6 +28,7 @@ class FakeRepo:
     rows: list = []
     fail: Exception | None = None
     made_with: list = []
+    extra: dict = {}
 
     def __init__(self, url, **kw):
         """Init."""
@@ -63,7 +64,11 @@ class FakeRepo:
                 if sql == mh.LATEST_RUN_SQL:
                     return Cur(("as_of_date", "run"), [(FakeRepo.rows[0][5], "run-1")] if FakeRepo.rows else FakeRepo.latest)
                 if sql == mh.CANDIDATE_SQL:
-                    return Cur(("trading_symbol", "score", "entry", "stop", "target"), [r[:5] for r in FakeRepo.rows])
+                    return Cur(("trading_symbol", "score", "entry", "stop", "target", "instrument_key"), [(*r[:5], f"NSE_EQ|{r[0]}") for r in FakeRepo.rows])
+                if sql in FakeRepo.extra:
+                    if isinstance(FakeRepo.extra[sql], Exception):
+                        raise FakeRepo.extra[sql]
+                    return Cur(*FakeRepo.extra[sql])
                 return Cur((), [])
 
         @contextmanager
@@ -73,16 +78,16 @@ class FakeRepo:
         return cm()
 
 
-def run_page(monkeypatch, auth=True, url=FAKE_URL, token="", rows=(), fail=None, strip=None, filings=()):
+def run_page(monkeypatch, auth=True, url=FAKE_URL, token="", rows=(), fail=None, strip=None, filings=(), extra=None):
     """Run page."""
     import streamlit as st
     from streamlit.testing.v1 import AppTest
     import production_repository
     st.cache_data.clear()
     st.cache_resource.clear()
-    FakeRepo.rows, FakeRepo.fail, FakeRepo.made_with, FakeRepo.filings = list(rows), fail, [], list(filings)
+    FakeRepo.rows, FakeRepo.fail, FakeRepo.made_with, FakeRepo.filings, FakeRepo.extra = list(rows), fail, [], list(filings), extra or {}
     monkeypatch.setattr(production_repository, "ProductionRepository", FakeRepo)
-    monkeypatch.setattr(mh, "fetch_index_strip", strip or (lambda t: {"read_at": 1.0, "error": "NO_TOKEN"}))
+    monkeypatch.setattr(mh, "fetch_index_strip", strip or (lambda t, **kw: {"read_at": 1.0, "error": "NO_TOKEN"}))
     for name in ("DATABASE_URL", "UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     if url:
@@ -244,3 +249,83 @@ def test_empty_state_names_the_dropped_rows(monkeypatch):
     out = run_page(monkeypatch, rows=rows)
     assert not out.exception
     assert any("No passing candidates for 2026-12-21" in i.value and "2 stored rows had unusable levels" in i.value for i in out.info)
+
+
+# ---- safety notes, live notes and positions -------------------------------------------------------------------------------------------
+import datetime as dt  # noqa: E402
+
+import fo_positioning as fop  # noqa: E402
+import safety_filter as sf  # noqa: E402
+from tests.test_fo_positioning import rows as holding  # noqa: E402
+from tests.test_safety_filter import ban_file  # noqa: E402
+
+FACT_COLS = ("kind", "symbol", "trade_date", "key", "value", "qty", "detail")
+TWO = [("AAA", 60.0, 100.0, 95.0, 110.0, "2026-12-21"), ("BBB", 50.0, 40.0, 38.0, 44.0, "2026-12-21")]
+
+
+def top_table(out):
+    """The Today table, one row per symbol."""
+    return next(d.value for d in out.dataframe if "after_costs" in d.value.columns).set_index("symbol")
+
+
+def test_the_notes_label_the_candidates_and_never_drop_or_reorder_one(monkeypatch):
+    """AAA is in today's ban file, BBB costs 40: each gets its own note, both stay, in score order, with the gaps named and no raw key column."""
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+    facts = [tuple(r[c] for c in FACT_COLS) for r in ban_file(today, "AAA")]
+    t = top_table(run_page(monkeypatch, rows=TWO, extra={sf.FACTS_SQL: (FACT_COLS, facts)}))
+    assert list(t.index) == ["AAA", "BBB"] and t.loc["AAA", "look twice"].startswith("F&O ban") and t.loc["BBB", "look twice"] == "price under 50"
+    assert t.loc["AAA", "not checked"] == "surveillance, circuit band, F&O limit, results date, turnover, delivery" and list(t.columns)[:2] == ["look twice", "not checked"] and "key" not in t.columns and 0 < t.loc["AAA", "after_costs"] < t.loc["AAA", "reward_risk"]
+
+
+def test_failed_notes_leave_the_candidates_and_say_nothing_was_checked(monkeypatch):
+    """The facts read fails: a warning with the class name only, both candidates still listed, no note columns that could look like a clean result."""
+    out = run_page(monkeypatch, rows=TWO, extra={sf.FACTS_SQL: RuntimeError("secret detail")})
+    t = top_table(out)
+    assert not out.exception and list(t.index) == ["AAA", "BBB"] and "look twice" not in t.columns
+    assert any("nothing below has been checked" in w.value and "RuntimeError" in w.value for w in out.warning) and all("secret" not in w.value for w in out.warning)
+
+
+def test_live_prices_are_read_once_for_the_candidates_and_a_failure_is_said(monkeypatch):
+    """AAA at 105 is 5% above its entry, BBB has no quote. An error answer leaves the column out and names the code."""
+    def strip(token, *, keys=None):
+        """Serve the index strip and the candidates apart."""
+        if keys is None:
+            return {"read_at": 1.0, "error": "X"}
+        assert keys == {"AAA": "NSE_EQ|AAA", "BBB": "NSE_EQ|BBB"}
+        return {"read_at": 1.0, "quotes": {"AAA": {"last": 105.0}, "BBB": {"unavailable": "no usable price"}}}
+    t = top_table(run_page(monkeypatch, token="T", rows=TWO, strip=strip))
+    assert t.loc["AAA", "live"] == "+5.0% from the entry: too far to chase" and t.loc["BBB", "live"] == "no live price"
+    out = run_page(monkeypatch, token="T", rows=TWO, strip=lambda token, **kw: {"read_at": 1.0, "error": "HTTP_500"})
+    assert "live" not in top_table(out).columns and any("could not be read (HTTP_500)" in c.value for c in out.caption)
+
+
+def test_the_positions_tab_shows_net_contracts_warns_when_old_and_survives_a_failure(monkeypatch):
+    """Two stored days in December 2025: the net table, the old-file warning. No rows: a plain note. A failed read: the class name only, the other tabs stay."""
+    cols = ("symbol", "trade_date", "key", "value")
+    data = [tuple(r[c] for c in cols) for day, long in ((dt.date(2025, 12, 1), 10), (dt.date(2025, 12, 2), 30)) for r in holding(day, "FII", "FUTUREINDEX", long, 90)]
+    out = run_page(monkeypatch, rows=TWO, extra={fop.SQL: (cols, data)})
+    net = next(d.value for d in out.dataframe if "net_contracts" in d.value.columns)
+    assert net["net_contracts"].tolist() == [-60.0] and net["change"].tolist() == [20.0] and any("these positions are old" in w.value for w in out.warning)
+    assert any("No participant positions" in i.value for i in run_page(monkeypatch, rows=TWO).info)
+    out = run_page(monkeypatch, rows=TWO, extra={fop.SQL: RuntimeError("secret detail")})
+    assert not out.exception and any("positions could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2
+
+
+def test_the_expiry_line_is_shown_when_there_is_one(monkeypatch):
+    """The note function decides; the page only shows it."""
+    monkeypatch.setattr(sf, "expiry_note", lambda today: "NIFTY expiry is tomorrow.")
+    assert any("expiry is tomorrow" in i.value for i in run_page(monkeypatch).info)
+    monkeypatch.setattr(sf, "expiry_note", lambda today: "")
+    assert not any("expiry" in i.value for i in run_page(monkeypatch).info)
+
+
+def test_the_figures_tab_shows_the_newest_day_with_cash_flows_and_survives_a_failure(monkeypatch):
+    """An old day: the table, the old-file warning, the flows. Nothing stored: a note. A failed read: the class name only."""
+    day = dt.date(2025, 12, 2)
+    extra = {fop.CHAIN_SQL: (("symbol", "trade_date", "detail"), [("NIFTY", day, {"pcr": 1.2, "max_pain": 26000.0})]), fop.CASH_SQL: (("symbol", "trade_date", "value"), [("FII", day, -7), ("DII", day, 5)])}
+    out = run_page(monkeypatch, rows=TWO, extra=extra)
+    table = next(d.value for d in out.dataframe if "max pain" in d.value.columns)
+    assert not out.exception and table["put/call"].tolist() == [1.2] and any("these figures are old" in w.value for w in out.warning) and any("FII" in d.value.columns for d in out.dataframe)
+    assert any("No F&O figures are stored" in i.value for i in run_page(monkeypatch, rows=TWO).info)
+    out = run_page(monkeypatch, rows=TWO, extra={fop.CHAIN_SQL: RuntimeError("secret detail")})
+    assert not out.exception and any("figures could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2

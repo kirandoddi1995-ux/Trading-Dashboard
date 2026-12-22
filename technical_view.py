@@ -134,7 +134,7 @@ def readings(wide: pd.DataFrame) -> pd.DataFrame:
 
 
 def levels(bars: pd.DataFrame, wide: pd.DataFrame) -> pd.DataFrame:
-    """Reference prices around the last close, nearest first: moving averages, 20-day channel, 52-week range, pivots of the last bar, the 60-bar Fibonacci grid and the latest swing points.
+    """Reference prices around the last close, nearest first: moving averages, 20-day channel, 52-week range, average price paid since each end of it, pivots of the last bar, the 60-bar Fibonacci grid and the latest swing points.
     Columns: level, price, distance_pct (from the close, negative = below), side (above / below / at the close)."""
     last, close = wide.iloc[-1], _num(bars["Close"].iloc[-1])
     if close is None:
@@ -150,9 +150,17 @@ def levels(bars: pd.DataFrame, wide: pd.DataFrame) -> pd.DataFrame:
     year = bars.tail(252)
     if len(year) >= 252:
         rows["52-week high"], rows["52-week low"] = _num(year["High"].max()), _num(year["Low"].min())
+        rows["VWAP since the 52-week high"], rows["VWAP since the 52-week low"] = anchored_vwap(year, year["High"].idxmax()), anchored_vwap(year, year["Low"].idxmin())
     out = [{"level": n, "price": p, "distance_pct": (p / close - 1.0) * 100.0, "side": "above" if p > close else "below" if p < close else "at"} for n, p in rows.items() if p is not None and p > 0]
     frame = pd.DataFrame(out, columns=["level", "price", "distance_pct", "side"])
     return frame.reindex(frame["distance_pct"].abs().sort_values().index).reset_index(drop=True)
+
+
+def anchored_vwap(bars: pd.DataFrame, anchor) -> float | None:
+    """Average price paid since the `anchor` day, weighted by volume, from daily bars (each day counted at its (high + low + close) / 3). None without volume. An approximation: the true figure needs every trade."""
+    part = bars[bars.index >= anchor]
+    volume = pd.to_numeric(part["Volume"], errors="coerce").fillna(0.0)
+    return _num(((part["High"] + part["Low"] + part["Close"]) / 3 * volume).sum() / volume.sum()) if volume.sum() > 0 else None
 
 
 def candle_patterns(wide: pd.DataFrame, bars_back: int = PATTERN_BARS) -> pd.DataFrame:

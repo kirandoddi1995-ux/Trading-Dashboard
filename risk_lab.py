@@ -26,6 +26,7 @@ BENCHMARK = "__benchmark__"
 SCENARIO_NAMES = {"market_down_5": "Market falls 5%", "market_down_10": "Market falls 10%", "market_down_20": "Market falls 20%",
                   "sector_crash_15": "Market falls 3% and every sector 15% more", "stock_gap_down_10": "Every stock gaps down 10%"}
 PATHS = 5_000
+AVERAGE_DAYS, LOW_DAYS, LOW_BUFFER = 20, 20, 0.2
 OFF = 1e6                       # a trigger this many R (or ATRs) away is never reached: switches that rule off
 MIN_ROWS, MAX_VARIANTS, MAX_BLOCKS = 60, 50, 10
 LUCK_LINE = 0.95
@@ -68,14 +69,18 @@ def weight_cap(names: int) -> float:
     return min(1.0, max(portfolio_opt.DEFAULT_CAP, 2.0 / names))
 
 
-def weight_ideas(returns: pd.DataFrame, amounts: Mapping[str, float]) -> tuple[pd.DataFrame, dict[str, float], list[str]]:
-    """(weights in % per stock, yearly volatility in % per mix, notes for a method that gave no answer). The first mix is the book as it is."""
+def weight_ideas(returns: pd.DataFrame, amounts: Mapping[str, float], view: tuple[str, float, float] | None = None) -> tuple[pd.DataFrame, dict[str, float], list[str]]:
+    """(weights in % per stock, yearly volatility in % per mix, notes for a method that gave no answer). The first mix is the book as it is.
+    `view` = (stock, expected yearly return in %, confidence in %) adds the mix that leans towards your own opinion (Black-Litterman)."""
     cov, _ = portfolio_opt.shrunk_covariance(returns)
     total = float(sum(amounts.values()))
     mixes = {"Your book": {s: amounts[s] / total for s in returns.columns}}
     notes = []
-    for label, method in (("Lowest volatility", "min_variance"), ("Equal risk from each", "risk_parity")):
-        out = portfolio_opt.optimise(returns, method, cap=weight_cap(returns.shape[1]))
+    asked: list[tuple[str, str, dict]] = [("Lowest volatility", "min_variance", {}), ("Equal risk from each", "risk_parity", {}), ("Split by similar groups", "hrp", {})]
+    if view:
+        asked.append(("With your view", "max_sharpe", {"expected_returns": portfolio_opt.with_view(returns, dict(amounts), view[0], view[1] / 100.0, confidence=view[2] / 100.0)}))
+    for label, method, extra in asked:
+        out = portfolio_opt.optimise(returns, method, cap=weight_cap(returns.shape[1]), **extra)
         if out["status"] == "OK":
             mixes[label] = out["weights"]
         else:
@@ -86,23 +91,27 @@ def weight_ideas(returns: pd.DataFrame, amounts: Mapping[str, float]) -> tuple[p
 
 
 def exit_variants(cost_pct: float, time_stop_bars: int) -> dict[str, exit_engine.ExitRules]:
-    """The rule sets compared: the first stop only, the full ladder, a wide trail with no partial steps, and the ladder with a time stop."""
+    """The rule sets compared: the first stop only, a wide trail, the full ladder, the ladder with a time stop, an exit on the average, a stop that counts only at the close, and a quick profit."""
     never = {"breakeven_r": OFF, "lock_r": 2 * OFF, "tight_r": 3 * OFF, "partial_r": OFF}
     cost = cost_pct / 100.0
     return {"First stop only": exit_engine.ExitRules(chandelier_mult=OFF, cost_pct=cost, **never),
             "Trail 3 ATR below the high": exit_engine.ExitRules(cost_pct=cost, **never),
             "Full ladder (half at 2R, then trail)": exit_engine.ExitRules(cost_pct=cost),
-            f"Full ladder + out after {time_stop_bars} flat bars": exit_engine.ExitRules(cost_pct=cost, time_stop_bars=int(time_stop_bars))}
+            f"Full ladder + out after {time_stop_bars} flat bars": exit_engine.ExitRules(cost_pct=cost, time_stop_bars=int(time_stop_bars)),
+            f"Out below the {AVERAGE_DAYS}-day average after 1R": exit_engine.ExitRules(chandelier_mult=OFF, cost_pct=cost, average_exit=True, **{**never, "breakeven_r": 1.0}),
+            "Stop counts at the close only (hard stop 1.5R)": exit_engine.ExitRules(cost_pct=cost, hard_mult=1.5),
+            "Sell all at 2R if reached within 3 days, else ladder": exit_engine.ExitRules(cost_pct=cost, fast_r=2.0, fast_bars=3)}
 
 
-def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float, *, band_pct: float | None = None, cost_pct: float = 0.0, time_stop_bars: int = 10) -> dict:
-    """One long trade bought at the close of the last session on or before `entry_day`, replayed under every rule set.
+def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, band_pct: float | None = None, cost_pct: float = 0.0, time_stop_bars: int = 10) -> dict:
+    """One long trade bought at the close of the last session on or before `entry_day`, replayed under every rule set. The first stop is `atr_multiple` ATRs below the entry, or (None) just under the lowest low of the last 20 sessions.
     Returns {"entry_date", "entry", "stop", "entry_fill", "table"}; `entry_fill` is OK or the reason that buy could not have been filled. `sale_possible` covers every sale of the
     trade, the half booked early included."""
-    if not math.isfinite(atr_multiple) or atr_multiple <= 0:
+    if atr_multiple is not None and (not math.isfinite(atr_multiple) or atr_multiple <= 0):
         raise ValueError("the ATR multiple must be above zero")
     frame = bars[["Open", "High", "Low", "Close"] + (["Volume"] if "Volume" in bars else [])].copy()
     frame["ATR"] = il.atr(frame["High"], frame["Low"], frame["Close"], 14)
+    frame["AVERAGE"] = frame["Close"].ewm(span=AVERAGE_DAYS, adjust=False).mean()
     at = int(frame.index.searchsorted(pd.Timestamp(entry_day).normalize(), side="right")) - 1
     if at < 1 or not (math.isfinite(frame["ATR"].iloc[at]) and frame["ATR"].iloc[at] > 0):
         raise ValueError("there are too few bars before that day for a 14-day ATR")
@@ -110,9 +119,10 @@ def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float, *, band_pct:
     if held.empty:
         raise ValueError("no session after the entry day is in the price history yet")
     entry = float(frame["Close"].iloc[at])
-    stop = entry - atr_multiple * float(frame["ATR"].iloc[at])
+    atr = float(frame["ATR"].iloc[at])
+    stop = float(frame["Low"].iloc[max(at + 1 - LOW_DAYS, 0):at + 1].min()) - LOW_BUFFER * atr if atr_multiple is None else entry - atr_multiple * atr
     if stop <= 0:
-        raise ValueError("that ATR multiple puts the stop at or below zero")
+        raise ValueError("that puts the stop at or below zero")
 
     def fill(side: str, position: int) -> str:
         """The band check of one bar against the close before it."""
