@@ -318,6 +318,13 @@ def test_read_pledges_is_read_only_and_checked_like_the_filings():
     assert repo.conn.sql == ["SET TRANSACTION READ ONLY", fv.PLEDGE_SQL] and repo.events == ["ensure_schema", "connect"] and fv.PLEDGE_SQL.startswith("SELECT")
 
 
+def test_read_actions_is_read_only_and_checked_like_the_filings():
+    """Same path as the filings: validation first, READ ONLY transaction, one SELECT."""
+    repo = _Repo()
+    fv.read_actions(repo)
+    assert repo.conn.sql == ["SET TRANSACTION READ ONLY", fv.ACTIONS_SQL] and repo.events == ["ensure_schema", "connect"] and fv.ACTIONS_SQL.startswith("SELECT")
+
+
 def test_altman_is_kept_only_for_manufacturing_industries():
     """A manufacturer keeps its Z, a services company and an unknown one are blanked, other columns are untouched, and every listed industry really exists in the NSE snapshot."""
     table = pd.DataFrame({"altman_z": [1.5, 1.5, 1.5, None], "roe": [1.0, 2.0, 3.0, 4.0]}, index=["MFG", "SVC", "UNK", "MFG2"])
