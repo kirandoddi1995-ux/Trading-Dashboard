@@ -17,6 +17,7 @@ import price_guard
 
 TOLERANCE = 0.10
 SMALL = (0.8, 1.25)              # a combined factor strictly inside this range is too close to a normal day's move to judge
+SMALL_MOVE = "too small to tell from a normal day"
 MISSED = "MISSED by the price history: corrected on this page"
 COLUMNS = ["ex_date", "action", "price_factor", "close_before", "check"]
 
@@ -51,14 +52,14 @@ def _verdict(factors: list[float | None], parsed: list[dict | None], move: float
         return "not judged: another action that day could not be read"
     combined = math.prod(f for f in factors if f is not None)
     if SMALL[0] < combined < SMALL[1]:
-        return "too small to tell from a normal day"
+        return SMALL_MOVE
     return MISSED if abs(move / combined - 1.0) <= TOLERANCE + 1e-9 else "already in the price history"
 
 
 def _dividend(amount: float, traded: float | None) -> str:
-    """The dividend as a share of the close before the ex-date AS TRADED that day (None: an unreadable action the same day or later makes that price unknown), and what the 2% rule does with it."""
+    """The dividend as a share of the close before the ex-date AS TRADED that day (None: an action the same day or later that could not be checked makes that price unknown), and what the 2% rule does with it."""
     if traded is None:
-        return "not judged: an action that could not be read changed the old prices"
+        return "not judged: a bonus or split that day or later could not be checked"
     rule = "F&O strikes are adjusted (2% rule)" if ex.extraordinary_dividend(amount, traded) else "below 2%, F&O strikes are not adjusted"
     return f"{amount / traded * 100.0:.2f}% of the close before: {rule}"
 
@@ -88,7 +89,9 @@ def review(rows: Iterable[Mapping[str, Any]], bars: pd.DataFrame, as_of) -> tupl
         waiting = "still to come" if day > pd.Timestamp(as_of).normalize() else "no price since the ex-date, so it cannot be judged" if after.empty else None
         verdict = waiting or _verdict(factors, parsed, float(after.iloc[0]) / previous)
         if waiting is None and verdict != MISSED:          # a missed action never touched the older closes, so it needs no undoing; the day's own bonus or split did touch the close before it
-            scale = None if scale is None or any(p is None for p in parsed) else scale * math.prod(f for f in factors if f is not None)
+            own = math.prod(f for f in factors if f is not None)
+            unsure = any(p is None for p in parsed) or (own != 1.0 and verdict == SMALL_MOVE)        # whether the history includes it is not known
+            scale = None if scale is None or unsure else scale * own
         for action, p, f in zip(actions, parsed, factors):
             if p is None:
                 check = "not checked by this page"

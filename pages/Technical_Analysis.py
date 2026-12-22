@@ -60,6 +60,12 @@ def _actions(_url: str, identity: str) -> list:
     return fundamentals_view.read_actions(_repository(_url))
 
 
+@st.cache_data(ttl=900, show_spinner=False, max_entries=20)
+def _wide(bars: pd.DataFrame, bench: pd.Series | None) -> pd.DataFrame:
+    """Every indicator column, kept 15 minutes so the chart slider and the group filter do not work them out again."""
+    return tv.indicators(bars, benchmark_close=bench)
+
+
 @st.cache_data(ttl=900, show_spinner=False)
 def _regime(close: pd.Series) -> dict:
     """The calm / stress reading, kept 15 minutes (the fit takes a second or more on long histories)."""
@@ -131,7 +137,7 @@ if choice != INDEX_LABEL:
 last_day = pd.Timestamp(bars.index[-1]).date()
 if (dt.date.fromisoformat(today) - last_day).days > STALE_DAYS:
     st.warning(f"The last bar is from {last_day}: the stock may be suspended, so every reading below is stale.")
-wide = tv.indicators(bars, benchmark_close=bench)
+wide = _wide(bars, bench)
 change = (bars["Close"].iloc[-1] / bars["Close"].iloc[-2] - 1.0) * 100.0
 left, mid, right = st.columns(3)
 left.metric("Last close", f"{bars['Close'].iloc[-1]:,.2f}", f"{change:+.2f}%")
