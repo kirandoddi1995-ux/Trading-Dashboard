@@ -36,8 +36,8 @@ SECTORS = ("Nifty Auto", "Nifty Bank", "Nifty Energy", "Nifty FMCG", "Nifty Heal
            "Nifty PSU Bank", "Nifty Realty")
 TOP, SECTOR_TOP, QUALITY_TOP = 10, 3, 20
 YEAR, VOL_DAYS, OI_DAYS, SECTOR_DAYS = 252, 20, 5, 126
-MIN_EXPIRY_DAYS, MAX_FILING_DAYS = 7, 548
-MIN_STOCKS, MAX_LEFT_OUT, BASIS_GAP, JUMP = 60, 0.10, 0.01, math.log(1.35)
+MIN_EXPIRY_DAYS, FILING_MONTHS = 7, 18
+MIN_STOCKS, MAX_LEFT_OUT, BASIS_GAP, JUMP = 60, 0.10, 0.01, (0.74, 1.35)
 HISTORY_DAYS = 400              # calendar days asked for: more than 252 sessions
 HELD = {"swing": 10, "futures": 5, "options": 10, "sectors": 21, "quality": 126}
 COST_PCT = {"swing": 0.60, "futures": 0.40, "options": 0.0, "sectors": 0.40, "quality": 0.60}
@@ -50,6 +50,7 @@ TITLES = {
 }
 SIDES = {"long": "buy side", "short": "sell side", "rich": "dear", "cheap": "cheap"}
 LOOKS, DRAWS, SEED, USABLE = (125, 250), 10_000, 20261222, 0.8
+QUALITY_LOOK = 24                # monthly lists
 BLOCKS = (21, 63)                # list days, besides twice the holding period
 JUDGED = ("swing", "futures")    # the other lanes are described only
 
@@ -86,7 +87,7 @@ def closes_to(day: dt.date, sessions: Sequence[dt.date], bars: pd.DataFrame, spo
     if abs(close.iloc[-1] / before - 1.0) > BASIS_GAP + 1e-9:          # so exactly 1% is not lost to binary rounding
         raise NoList("another price basis than the exchange file")
     out = pd.concat([close, pd.Series([spot], index=[pd.Timestamp(day)])])
-    if (np.log(out).diff().abs() > JUMP).any():
+    if not (out / out.shift()).iloc[1:].between(JUMP[0] - 1e-9, JUMP[1] + 1e-9).all():
         raise NoList("a one-day jump")
     return out
 
@@ -131,6 +132,8 @@ def futures(closes: Mapping[str, pd.Series], chain: Mapping[str, Mapping[str, An
             sides["long" if move > 0 else "short"][s] = float(now) / float(then) - 1.0
     if min(len(v) for v in sides.values()) < TOP:
         raise NoList(f"only {len(sides['long'])} risers and {len(sides['short'])} fallers")
+    if sum(map(len, sides.values())) < MIN_STOCKS:
+        raise NoList(f"only {sum(map(len, sides.values()))} stocks with open interest on both days")
     prices = {s: float(c.iloc[-1]) for s, c in closes.items()}
     return [r for side, scores in sides.items() for r in _pick(scores, side, TOP, prices=prices)], sorted([*sides["long"], *sides["short"]])
 
@@ -141,14 +144,19 @@ def realised_vol(closes: pd.Series, days: int = VOL_DAYS) -> float:
 
 
 def options(day: dt.date, closes: Mapping[str, pd.Series], chain: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
-    """(members, stocks ranked): implied over realised volatility, richest and cheapest. `iv` is kept with each member: the result needs it."""
-    scores = {}
+    """(members, stocks ranked): implied over realised volatility, richest and cheapest. `iv` is kept with each member: the result needs it.
+    A stock whose expiry is too near failed a data check: it counts with those already missing from `closes`."""
+    scores: dict[str, float] = {}
+    names = [s for s in chain if s not in INDEX_NAMES]
+    near = [s for s in closes if (e := chain[s].get("option_expiry")) and (dt.date.fromisoformat(e) - day).days < MIN_EXPIRY_DAYS]
+    if len(names) - len(closes) + len(near) > MAX_LEFT_OUT * len(names):
+        raise NoList(f"{len(names) - len(closes)} of {len(names)} stocks failed the data checks and {len(near)} expire in under {MIN_EXPIRY_DAYS} days")
     for s, c in closes.items():
-        iv, expiry, vol = chain[s].get("atm_iv"), chain[s].get("option_expiry"), realised_vol(c)
-        if iv and expiry and vol > 0 and (dt.date.fromisoformat(expiry) - day).days >= MIN_EXPIRY_DAYS:
+        iv, vol = chain[s].get("atm_iv"), realised_vol(c)
+        if iv and chain[s].get("option_expiry") and vol > 0 and s not in near:
             scores[s] = float(iv) / vol
     if len(scores) < MIN_STOCKS:
-        raise NoList(f"only {len(scores)} stocks with an expiry {MIN_EXPIRY_DAYS} or more days away")
+        raise NoList(f"only {len(scores)} stocks with an implied and a realised volatility")
     prices = {s: float(closes[s].iloc[-1]) for s in scores}
     rows = _pick(scores, "rich", TOP, prices=prices) + _pick(scores, "cheap", TOP, low=True, prices=prices)
     return [{**r, "iv": float(chain[r["symbol"]]["atm_iv"])} for r in rows], sorted(scores)
@@ -174,7 +182,7 @@ def quality(day: dt.date, table: pd.DataFrame, financial: Set[str] = frozenset()
     if table.empty or any(c not in table for c in columns):
         raise NoList("no filings with the three ratios")
     table = table[~table.index.isin(financial)]
-    recent = table[pd.to_datetime(table["fy_end"]) >= pd.Timestamp(day - dt.timedelta(days=MAX_FILING_DAYS))]
+    recent = table[pd.to_datetime(table["fy_end"]) >= pd.Timestamp(day) - pd.DateOffset(months=FILING_MONTHS)]
     values = recent[columns].apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     if len(values) < MIN_STOCKS:
         raise NoList(f"only {len(values)} companies with a recent filing and all three ratios")
@@ -192,22 +200,22 @@ def in_time(day: dt.date, now: dt.datetime) -> bool:
 
 # ---------------------------------------------------------------- result of a list day, and the registered look
 
-def day_result(lane: str, day: dt.date, members: Sequence[Mapping[str, Any]], universe: Sequence[str], bars: Mapping[str, pd.DataFrame]) -> float | None:
-    """One list day's result in % (volatility points for options) BEFORE cost: next session's open to the close of the last held session. None while it is not finished or when under 80% of a side can be priced."""
-    held = HELD[lane]
+def day_result(lane: str, day: dt.date, members: Sequence[Mapping[str, Any]], universe: Sequence[str], bars: Mapping[str, pd.DataFrame], sessions: Sequence[dt.date]) -> float | None:
+    """One list day's result in % (volatility points for options) BEFORE cost: next session's open to the close of the last held session. None while it is not finished or when under 80% of a side can be priced.
+    `sessions` = the market's own session dates (NIFTY's): every name enters and leaves on the same two days, and a name without a bar there has no price."""
+    held = pd.DatetimeIndex([d for d in sessions if d > day][:HELD[lane]])
+    if len(held) < HELD[lane]:
+        return None
 
     def outcome(row: Mapping[str, Any]) -> float | None:
         """One name's return, or implied minus later realised volatility."""
         frame = bars.get(row["symbol"])
         if frame is None:
             return None
-        after = frame[frame.index > pd.Timestamp(day)].iloc[:held]
-        if len(after) < held:
-            return None
         if lane == "options":
-            start = frame[frame.index <= pd.Timestamp(day)]["Close"].iloc[-1:]
-            return row["iv"] - realised_vol(pd.concat([start, after["Close"]]).astype(float), held) if len(start) else None
-        first, last = float(after["Open"].iloc[0]), float(after["Close"].iloc[-1])
+            closes = frame["Close"].astype(float).reindex(held.insert(0, pd.Timestamp(day)))
+            return row["iv"] - realised_vol(closes, len(held)) if (closes > 0).all() else None
+        first, last = float(frame["Open"].get(held[0], math.nan)), float(frame["Close"].get(held[-1], math.nan))
         return (last / first - 1.0) * 100.0 if first > 0 and last > 0 else None
 
     def side(rows: Sequence[Mapping[str, Any]]) -> float | None:
@@ -221,12 +229,16 @@ def day_result(lane: str, day: dt.date, members: Sequence[Mapping[str, Any]], un
 
 
 def verdict(lane: str, results: Sequence[float]) -> dict[str, Any]:
-    """The registered look on finished list days, oldest first. The interval is the widest of three block lengths. Lanes outside JUDGED are described, never judged. Below 125 days, and always for quality, only a count comes back: no average, so nobody can peek."""
+    """The registered look on finished list days, oldest first. The interval is the widest of three block lengths. Lanes outside JUDGED are described, never judged. Before its first look a lane gives only a count: no average, so nobody can peek. Quality has one look, at 24 monthly lists, and only the mean of those."""
     look = max((n for n in LOOKS if len(results) >= n), default=None)
-    if lane == "quality" or look is None:
-        return {"status": "COUNTING", "days": len(results), "needed": None if lane == "quality" else LOOKS[0]}
+    if lane == "quality":
+        look = QUALITY_LOOK if len(results) >= QUALITY_LOOK else None
+    if look is None:
+        return {"status": "COUNTING", "days": len(results), "needed": QUALITY_LOOK if lane == "quality" else LOOKS[0]}
     x = np.asarray(results[:look], dtype=float)
     net = x - COST_PCT[lane]
+    if lane == "quality":          # lists that overlap for six months: an interval would claim more than they hold
+        return {"status": "DESCRIBED", "days": look, "mean": float(net.mean())}
     ends = []
     for block in (2 * HELD[lane], *BLOCKS):
         starts = np.random.default_rng(SEED).integers(0, look, size=(DRAWS, math.ceil(look / block)))
@@ -298,9 +310,9 @@ def build(repo: Any, *, load: Callable[[str], pd.DataFrame], get: ed.Get, member
             why[lane] = str(exc)
 
     try:
-        chain = _facts(repo, day)
+        chain = {s: d for s, d in _facts(repo, day).items() if s in members}          # the registered universe: a stock outside the NIFTY 500 list is no failure
         previous = _facts(repo, sessions[-2])
-        closes = checked(day, sessions[:-1], chain, previous, _bars({s: "NSE_EQ|" + members[s]["isin"] for s in chain if s in members}, load, pause))
+        closes = checked(day, sessions[:-1], chain, previous, _bars({s: "NSE_EQ|" + members[s]["isin"] for s in chain}, load, pause))
     except NoList as exc:
         why |= dict.fromkeys(("swing", "futures", "options"), str(exc))
     else:
@@ -352,14 +364,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     now = dt.datetime.now(dt.timezone.utc)
     today = now.astimezone(ed.IST).date()
     try:
-        get = nfl.make_get(ep.make_opener())
         if args.dry_run:
-            return _dry_run(get, today)
+            return _dry_run(nfl.make_get(ep.make_opener()), today)
         import fundamental_load as fl
         import fundamentals_view as fv
         import momentum_paper as paper
         import nse_industry
         repo = fl.Db(url)
+
+        reader: list[ed.Get] = []
+
+        def get(url: str) -> tuple[int, bytes]:
+            """NSE's file, the reader opened at the first call: a refusal by NSE costs the sectors lane only."""
+            try:
+                if not reader:
+                    reader.append(nfl.make_get(ep.make_opener()))
+                return reader[0](url)
+            except nfl.NseBlocked as exc:
+                raise NoList(f"NSE refused: {exc}") from exc
 
         def filings() -> pd.DataFrame:
             """Ratios of the latest filed year."""

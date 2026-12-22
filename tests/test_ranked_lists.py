@@ -12,6 +12,7 @@ import ranked_lists as rl
 DAY = dt.date(2026, 12, 22)
 SESSIONS = pd.bdate_range(end="2026-12-21", periods=300)
 AFTER = pd.bdate_range("2026-12-23", periods=130)
+LATER = [d.date() for d in AFTER]
 PAST = [d.date() for d in SESSIONS[-251:]]
 NOW = dt.datetime(2026, 12, 22, 14, 0, tzinfo=dt.timezone.utc)          # 19:30 IST
 
@@ -48,6 +49,16 @@ def test_a_history_that_cannot_be_trusted_is_refused(bars, spot, before, why):
         rl.closes_to(DAY, PAST, bars, spot, before)
 
 
+@pytest.mark.parametrize("today, fine", [(74.0, True), (135.0, True), (73.9, False), (135.1, False)])
+def test_the_jump_bounds_themselves_are_allowed(today, fine):
+    """-26% and +35% exactly pass; beyond them is a jump."""
+    if fine:
+        assert rl.closes_to(DAY, PAST, flat(), today, 100.0).iloc[-1] == today
+    else:
+        with pytest.raises(rl.NoList, match="jump"):
+            rl.closes_to(DAY, PAST, flat(), today, 100.0)
+
+
 def test_too_many_failures_stop_the_lane():
     """7 of 70 stocks out is 10%: allowed. 8 is not. 59 stocks are too few. Indices are not stocks."""
     chain = {f"S{i:02d}": {"spot": 100.0} for i in range(70)} | {"NIFTY": {"spot": 1.0}}
@@ -73,18 +84,20 @@ def test_swing_takes_the_ten_nearest_their_yearly_high():
 
 def test_futures_ranks_open_interest_growth_on_each_side_of_the_price():
     """Risers and fallers over five sessions are ranked apart; an unmoved stock or one without earlier open interest is in neither."""
-    up = {f"U{i:02d}": closes(100.0, 100.0, 100.0, 100.0, 101.0) for i in range(11)}
-    down = {f"D{i:02d}": closes(102.0, 100.0, 100.0, 100.0, 100.0, 101.0) for i in range(11)}          # up on the day, down on the close five sessions back
+    up = {f"U{i:02d}": closes(100.0, 100.0, 100.0, 100.0, 101.0) for i in range(30)}
+    down = {f"D{i:02d}": closes(102.0, 100.0, 100.0, 100.0, 100.0, 101.0) for i in range(30)}          # up on the day, down on the close five sessions back
     held = up | down | {"FLAT": closes(), "NEW": closes(101.0)}
     chain = {s: {"future_oi": 1000 + 10 * int(s[1:]) if s[1:].isdigit() else 9000, "future_expiry": "2026-12-29"} for s in held}
     earlier = lambda expiry: {s: {"future_oi": 1000, "future_expiry": expiry} for s in held if s != "NEW"}
     rows, ranked = rl.futures(held, chain, earlier("2026-12-29"))
-    assert [r["symbol"] for r in rows if r["side"] == "long"] == [f"U{i:02d}" for i in range(10, 0, -1)] and [r["symbol"] for r in rows if r["side"] == "short"] == [f"D{i:02d}" for i in range(10, 0, -1)]
-    assert rows[0]["score"] == 0.1 and ranked == sorted([*up, *down])
-    with pytest.raises(rl.NoList, match="11 risers and 0 fallers"):
+    assert [r["symbol"] for r in rows if r["side"] == "long"] == [f"U{i:02d}" for i in range(29, 19, -1)] and [r["symbol"] for r in rows if r["side"] == "short"] == [f"D{i:02d}" for i in range(29, 19, -1)]
+    assert rows[0]["score"] == 0.29 and ranked == sorted([*up, *down])
+    with pytest.raises(rl.NoList, match="30 risers and 0 fallers"):
         rl.futures(up, chain, earlier("2026-12-29"))
     with pytest.raises(rl.NoList, match="monthly expiry"):
         rl.futures(held, chain, earlier("2026-11-24"))
+    with pytest.raises(rl.NoList, match="only 59"):
+        rl.futures({s: c for s, c in held.items() if s != "U00"}, chain, earlier("2026-12-29"))
 
 
 def wave(size):
@@ -103,6 +116,18 @@ def test_options_ranks_implied_over_realised_and_keeps_the_implied():
     assert rows[0]["iv"] == 69.0 and rows[0]["score"] == pytest.approx(69.0 / vol, abs=1e-6)
     with pytest.raises(rl.NoList, match="only 59"):
         rl.options(DAY, {s: c for s, c in held.items() if s != "S00"}, chain)
+
+
+def test_a_near_expiry_counts_with_the_stocks_already_left_out():
+    """70 stocks, 3 already out: 4 near expiries make 7 (10%, allowed), 5 make 8. A stock without an implied volatility is not a failed check. An index is not a stock."""
+    held = {f"S{i:02d}": wave(0.01) for i in range(3, 70)}
+    chain = lambda near: {f"S{i:02d}": {"atm_iv": 20.0 + i, "option_expiry": "2026-12-28" if 3 <= i < 3 + near else "2026-12-29"} for i in range(70)} | {"NIFTY": {}}
+    assert len(rl.options(DAY, held, chain(4))[1]) == 63
+    with pytest.raises(rl.NoList, match="3 of 70 .* 5 expire"):
+        rl.options(DAY, held, chain(5))
+    no_iv = chain(4)
+    no_iv["S69"]["atm_iv"] = None
+    assert len(rl.options(DAY, held, no_iv)[1]) == 62
 
 
 def index_file(day=DAY, skip=None, **values):
@@ -126,14 +151,14 @@ def filings(n=60, end="2026-03-31"):
 
 
 def test_quality_uses_recent_filings_with_all_three_ratios():
-    """The best on all three leads with the top rank; a year end 549 days back is too old, 548 is not; a blank or infinite ratio takes the company out."""
+    """The best on all three leads with the top rank; a year end exactly 18 months back is in, also when that is 549 days; a day more is out; a blank or infinite ratio takes the company out."""
     rows, ranked = rl.quality(DAY, filings())
     assert [r["symbol"] for r in rows[:2]] == ["S59", "S58"] and rows[0]["score"] == 1.0 and len(rows) == 20 and len(ranked) == 60
-    assert rl.quality(DAY, filings(end=str(DAY - dt.timedelta(days=548))))
+    assert rl.quality(DAY, filings(end="2025-06-22")) and rl.quality(dt.date(2027, 2, 26), filings(end="2025-08-26"))
     assert "S70" not in rl.quality(DAY, filings(71), {"S70"})[1] and rl.quality(DAY, filings(71), {"S70"})[0][0]["symbol"] == "S69"          # a bank is not ranked
     blank = filings()
     blank.iloc[0, 1] = float("inf")
-    for table in (filings(end=str(DAY - dt.timedelta(days=549))), blank, pd.DataFrame()):
+    for table in (filings(end="2025-06-21"), blank, pd.DataFrame()):
         with pytest.raises(rl.NoList):
             rl.quality(DAY, table)
 
@@ -150,7 +175,7 @@ def after(first_open, last_close, held, extra=5):
     out = pd.DataFrame(rows, columns=["Open", "Close"], index=AFTER[:held + extra], dtype=float)
     out.iloc[0, 1] = 3 * first_open          # the first close must not matter
     out.iloc[held - 1, 1] = last_close
-    return pd.concat([flat(50.0), out])
+    return pd.concat([flat(50.0), frame([50.0], [pd.Timestamp(DAY)]), out])
 
 
 def side(names, which="long", **more):
@@ -161,30 +186,43 @@ def side(names, which="long", **more):
 def test_the_result_runs_from_the_next_open_to_the_close_of_the_last_held_session():
     """Swing: the list +10%, the universe (it and a flat stock) +5%: 5. Futures: long +10%, short -10%: 20. One session short of the holding period: no result."""
     bars = {"A": after(100, 110, 10), "B": after(100, 100, 10)}
-    assert rl.day_result("swing", DAY, side("A"), ["A", "B"], bars) == pytest.approx(5.0)
-    assert rl.day_result("swing", DAY, side("A"), ["A", "B"], {s: b.iloc[:-6] for s, b in bars.items()}) is None
-    assert rl.day_result("futures", DAY, side("A") + side("B", "short"), [], {"A": after(100, 110, 5), "B": after(100, 90, 5)}) == pytest.approx(20.0)
+    assert rl.day_result("swing", DAY, side("A"), ["A", "B"], bars, LATER) == pytest.approx(5.0)
+    assert rl.day_result("swing", DAY, side("A"), ["A", "B"], bars, [*PAST, DAY, *LATER[:9]]) is None
+    assert rl.day_result("futures", DAY, side("A") + side("B", "short"), [], {"A": after(100, 110, 5), "B": after(100, 90, 5)}, LATER) == pytest.approx(20.0)
 
 
 def test_a_side_needs_four_fifths_of_its_names():
     """4 of 5 priced: a result; 3 of 5: none. A stock with no bars, or a zero open, has no price."""
     bars = {s: after(100, 110, 10) for s in "ABCD"} | {"U": after(100, 100, 10)}
-    assert rl.day_result("swing", DAY, side("ABCDE"), ["U"], bars) == pytest.approx(10.0)
-    assert rl.day_result("swing", DAY, side("ABCDE"), ["U"], bars | {"D": after(0, 110, 10)}) is None
+    assert rl.day_result("swing", DAY, side("ABCDE"), ["U"], bars, LATER) == pytest.approx(10.0)
+    assert rl.day_result("swing", DAY, side("ABCDE"), ["U"], bars | {"D": after(0, 110, 10)}, LATER) is None
+
+
+def test_every_name_uses_the_same_two_days():
+    """Three of ten names have no bar on the entry day (or the exit day) but later ones: 70% priced, no result. Missing between the two days does not matter."""
+    names = "ABCDEFGHIJ"
+    bars = {s: after(100, 110, 10) for s in names} | {"U": after(100, 100, 10)}
+    without = lambda i: bars | {s: bars[s].drop(AFTER[i]) for s in "ABC"}
+    assert rl.day_result("swing", DAY, side(names), ["U"], without(0), LATER) is None and rl.day_result("swing", DAY, side(names), ["U"], without(9), LATER) is None
+    assert rl.day_result("swing", DAY, side(names), ["U"], without(4), LATER) == pytest.approx(10.0)
 
 
 def test_the_options_result_is_implied_minus_later_realised():
     """A stock that does not move later realises 0: rich 40 minus cheap 15 leaves 25 volatility points."""
-    bars = {s: pd.concat([flat(100.0), frame([100.0] * 10, AFTER[:10])]) for s in "RC"}
-    assert rl.day_result("options", DAY, side("R", "rich", iv=40.0) + side("C", "cheap", iv=15.0), [], bars) == pytest.approx(25.0)
-    moving = pd.concat([flat(100.0), frame([100.0 * np.exp(0.01 * (i % 2 == 0)) for i in range(10)], AFTER[:10])])
-    assert rl.day_result("options", DAY, side("R", "rich", iv=40.0) + side("C", "cheap", iv=15.0), [], bars | {"R": moving}) == pytest.approx(25.0 - np.sqrt(10 / 9) * np.sqrt(252))
+    bars = {s: pd.concat([flat(100.0), frame([100.0] * 11, [pd.Timestamp(DAY), *AFTER[:10]])]) for s in "RC"}
+    assert rl.day_result("options", DAY, side("R", "rich", iv=40.0) + side("C", "cheap", iv=15.0), [], bars, LATER) == pytest.approx(25.0)
+    moving = pd.concat([flat(100.0), frame([100.0] + [100.0 * np.exp(0.01 * (i % 2 == 0)) for i in range(10)], [pd.Timestamp(DAY), *AFTER[:10]])])
+    assert rl.day_result("options", DAY, side("R", "rich", iv=40.0) + side("C", "cheap", iv=15.0), [], bars | {"R": moving}, LATER) == pytest.approx(25.0 - np.sqrt(10 / 9) * np.sqrt(252))
+    for gone in (pd.Timestamp(DAY), AFTER[4]):          # a missing starting or middle close would shift the returns
+        assert rl.day_result("options", DAY, side("R", "rich", iv=40.0) + side("C", "cheap", iv=15.0), [], bars | {"R": moving.drop(gone)}, LATER) is None
 
 
 def test_no_average_leaves_before_a_registered_look():
-    """124 days: only a count. Quality: only ever a count. 125: a verdict on 125 days; 200 days still read the first 125; 250 read 250."""
+    """124 days: only a count. Quality: a count until 24 monthly lists, then their mean after cost and nothing more. 125: a verdict on 125 days; 200 days still read the first 125; 250 read 250."""
     good = list(np.random.default_rng(1).normal(3.0, 0.5, 260))
-    assert rl.verdict("swing", good[:124]) == {"status": "COUNTING", "days": 124, "needed": 125} and rl.verdict("quality", good)["status"] == "COUNTING"
+    assert rl.verdict("swing", good[:124]) == {"status": "COUNTING", "days": 124, "needed": 125}
+    assert rl.verdict("quality", good[:23]) == {"status": "COUNTING", "days": 23, "needed": 24}
+    assert rl.verdict("quality", good) == {"status": "DESCRIBED", "days": 24, "mean": pytest.approx(np.mean(good[:24]) - 0.60)}
     first = rl.verdict("swing", good[:125])
     assert first["status"] == "EDGE" and first["mean"] == pytest.approx(np.mean(good[:125]) - 0.60) and first["low"] < first["mean"] < first["high"]
     assert rl.verdict("swing", good[:125] + [-99.0] * 75) == first and rl.verdict("swing", good)["days"] == 250
@@ -303,6 +341,9 @@ def test_unreadable_bars_are_counted_and_a_rejected_token_stops_at_once():
         return flat()
     repo, kw = world(load=broken)
     assert "7 of 64" in rl.build(repo, **kw)["no_list"]["swing"]
+    repo, kw = world()
+    repo.facts[DAY] |= {f"X{i}": {"spot": 1.0} for i in range(20)}          # F&O stocks outside the NIFTY 500 list are no failures
+    assert not rl.build(repo, **kw)["no_list"]
 
     def rejected(key):
         """The index works, the first stock is refused."""
@@ -351,7 +392,15 @@ def test_a_real_run_only_fails_when_something_is_wrong(monkeypatch, capsys, erro
     monkeypatch.setenv("DATABASE_URL", "x")
     monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "x")
     monkeypatch.setattr(exchange_probe, "make_opener", lambda: None)
-    monkeypatch.setattr(nfl, "make_get", lambda opener: None)
+    opened = []
+
+    def make_get(opener):
+        """NSE refuses the home page the first time."""
+        opened.append(1)
+        if len(opened) == 1:
+            raise nfl.NseBlocked("x")
+        return lambda url: (200, b"")
+    monkeypatch.setattr(nfl, "make_get", make_get)
 
     class Db:
         """One stored filing."""
@@ -384,7 +433,10 @@ def test_a_real_run_only_fails_when_something_is_wrong(monkeypatch, capsys, erro
 
     def build(repo, **kw):
         """The run itself is tested above; here only its wiring."""
-        assert set(kw) == {"load", "get", "members", "filings", "now"} and len(kw["members"]) > 400 and kw["filings"]() == "ratios"
+        assert set(kw) == {"load", "get", "members", "filings", "now"} and len(kw["members"]) > 400 and kw["filings"]() == "ratios" and not opened
+        with pytest.raises(rl.NoList, match="NSE refused"):          # costs its own lane, not the run
+            kw["get"]("u")
+        assert kw["get"]("u") == kw["get"]("u") == (200, b"") and len(opened) == 2
         if error:
             raise error
         return {"stored": {}}
