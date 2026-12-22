@@ -202,7 +202,7 @@ with opening_tab:
         if st.button("Replay the day", key="orb_run"):
             st.session_state.pop("orb_kept", None)
             try:
-                st.session_state["orb_kept"] = (asked, orb.replay(_minutes(key, orb_day.isoformat(), token), orb_minutes))
+                st.session_state["orb_kept"] = (asked, orb.replay(_minutes(key, orb_day.isoformat(), token), orb_minutes, over=orb_day < now.date() or now.time() >= orb.CLOSE))
             except ValueError as exc:
                 st.info(f"Not shown: {exc}.")
             except PermissionError:

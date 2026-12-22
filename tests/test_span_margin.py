@@ -16,6 +16,7 @@ from iv_surface import black_scholes_price
 DAY = dt.date(2026, 12, 22)
 NOW = dt.datetime(2026, 12, 22, 14, 0, tzinfo=dt.timezone.utc)
 STOCK, INDEX = (30.0, 10.0, 100.0), (9.0, 4.0, 100.0)
+INDEX_RATES = (2.0, 3.0)
 
 
 def under(name="AAA", price="200.000000", scan="18.00", vol="0.10"):
@@ -40,8 +41,8 @@ def elm_csv(day=DAY, *extra, n=150):
 
 
 def test_the_scan_file_gives_each_underlying_its_range_and_price():
-    """AAA: 18 on 200 is 9%, volatility 0.10 is 10 points. The future's block is not an underlying."""
-    row, = sm.parse_scan(span_zip(DAY, under("M&M")), DAY, observed_at=NOW)
+    """AAA: 18 on 200 is 9%, volatility 0.10 is 10 points. The future's block is not an underlying. The file writes M&amp;M, every other file M&M."""
+    row, = sm.parse_scan(span_zip(DAY, under("M&amp;M")), DAY, observed_at=NOW)
     detail = json.loads(row["detail"])
     assert detail["M&M"] == [9.0, 10.0, 200.0] and "FUTONLY" not in detail and row["value"] == 151 and (row["kind"], row["symbol"], row["key"], row["trade_date"]) == ("margin", "*", "scan", DAY)
 
@@ -68,16 +69,16 @@ def test_a_wrong_rate_file_is_refused(raw, why):
         sm.parse_elm(raw, DAY, observed_at=NOW)
 
 
-def need(*legs, symbol="AAA", days=1, vol=1.0, scan=STOCK, elm=(3.5, 5.25), spot=100.0):
+def need(*legs, symbol="AAA", days=1, vol=1.0, scan=STOCK, elm=(3.5, 5.25), spot=100.0, **more):
     """The estimate for (kind, side, strike, units) legs; at 1 day and 1% volatility an option is worth its pay-off, so the cases can be done by hand."""
     cleaned = option_strategy.clean([{"kind": k, "side": s, "strike": x, "premium": 1.0, "units": u} for k, s, x, u in legs])
-    return {k: pytest.approx(v, abs=0.6) for k, v in sm.estimate(cleaned, symbol=symbol, spot=spot, days=days, volatility_pct=vol, scan=scan, elm=elm).items()}
+    return {k: pytest.approx(v, abs=0.6) for k, v in sm.estimate(cleaned, symbol=symbol, spot=spot, days=days, volatility_pct=vol, scan=scan, elm=elm, **more).items()}
 
 
 def test_a_future_is_margined_on_the_full_range_and_its_value():
-    """NIFTY: 50 units lose 9 each at the bottom of the range; 2% of the traded value on top. Bought or sold is the same."""
+    """NIFTY: 50 units lose 9 each at the bottom of the range; 2% of the last close on top, whatever price it was traded at. Bought or sold is the same."""
     for side in ("BUY", "SELL"):
-        assert need(("FUT", side, 110.0, 50), symbol="NIFTY", scan=INDEX, elm=None) == {"span": 450.0, "extreme": 110.0, "total": 560.0}
+        assert need(("FUT", side, 110.0, 50), symbol="NIFTY", scan=INDEX, elm=None) == {"span": 450.0, "extreme": 100.0, "total": 550.0}
 
 
 def test_a_bought_option_needs_no_margin_beyond_its_premium():
@@ -99,17 +100,40 @@ def test_the_extreme_move_catches_a_far_option():
 
 
 def test_an_index_option_is_far_at_ten_percent_and_dearer_on_expiry_day():
-    """11% out: 3% instead of 2%. With one day left 2% more; a stock has no such addition, nor does an index with two days left."""
-    call = lambda strike, days: need(("CE", "SELL", strike, 100), symbol="NIFTY", days=days, scan=INDEX, elm=None)["extreme"]
-    assert [call(111.0, 5), call(109.0, 5), call(109.0, 1), call(111.0, 1), call(109.0, 2)] == [300.0, 200.0, 400.0, 500.0, 200.0]
+    """11% out: 3% instead of 2%. On the expiry day itself 2% more, not the day before; a stock has no such addition."""
+    call = lambda strike, days, today=False, symbol="NIFTY": need(("CE", "SELL", strike, 100), symbol=symbol, days=days, scan=INDEX, elm=INDEX_RATES, expires_today=today)["extreme"]
+    assert [call(111.0, 5), call(109.0, 5), call(109.0, 1, True), call(111.0, 1, True), call(109.0, 1), call(109.0, 1, True, "AAA")] == [300.0, 200.0, 400.0, 500.0, 200.0, 200.0]
+    assert need(("CE", "SELL", 109.0, 100), symbol="NIFTY", days=5, scan=INDEX, elm=None)["extreme"] == 200.0          # the published rates stand in
+
+
+def test_an_index_option_over_nine_months_away_has_its_own_rate_and_range():
+    """275 days: 5% near or far and a range of at least 17.7%; at 274 days, for a stock or for a future alone, the usual figures."""
+    sold = lambda days, symbol="NIFTY", strike=100.0, scan=INDEX: need(("CE", "SELL", strike, 100), symbol=symbol, days=days, vol=15.0, scan=scan, elm=INDEX_RATES)
+    assert [sold(275)["extreme"], sold(275, strike=120.0)["extreme"], sold(274)["extreme"], sold(275, "AAA")["extreme"]] == [500.0, 500.0, 200.0, 200.0]
+    wide = [17.7, *INDEX[1:]]
+    assert sold(275) == sold(275, scan=wide) and sold(274)["span"].expected < sold(274, scan=wide)["span"].expected - 100 and sold(275, scan=[25.0, *INDEX[1:]])["span"].expected > sold(275)["span"].expected + 100
+    assert need(("FUT", "BUY", 100.0, 100), symbol="NIFTY", days=275, scan=INDEX, elm=None)["span"] == 900.0
+    assert need(("FUT", "BUY", 100.0, 100), ("CE", "BUY", 100.0, 5), ("CE", "SELL", 100.0, 5), symbol="NIFTY", days=275, scan=INDEX, elm=None)["span"] == 900.0          # cancelled options are no options
+
+
+def test_a_sold_option_adds_what_buying_it_back_costs():
+    """A sold 90 call is worth 10 now and 40 at +30%: 30 of risk and 10 to buy it back. A bought 80 call worth 20 pays for it and more."""
+    assert need(("CE", "SELL", 90.0, 100)) == {"span": 4000.0, "extreme": 350.0, "total": 4350.0}
+    assert need(("CE", "SELL", 90.0, 100), ("CE", "BUY", 80.0, 100))["span"] == 0
+
+
+def test_the_extreme_loss_margin_uses_the_last_close_not_the_typed_price():
+    """Close 100, typed price 105: the 132 call is 32% away from the close, so it is far and charged on 100. So is a future."""
+    assert need(("FUT", "BUY", 105.0, 100), spot=105.0)["extreme"] == 350.0
+    assert need(("CE", "SELL", 132.0, 100), spot=105.0)["extreme"] == 525.0
 
 
 def test_opposite_legs_of_one_contract_cancel():
-    """100 sold and 60 bought of one call are 40 sold; equal sizes are nothing; futures at two prices are one contract, valued at the remaining side's average price."""
+    """100 sold and 60 bought of one call are 40 sold; equal sizes are nothing; futures at two prices are one contract."""
     assert need(("CE", "SELL", 110.0, 100), ("CE", "BUY", 110.0, 60)) == need(("CE", "SELL", 110.0, 40))
     assert need(("CE", "SELL", 110.0, 50), ("CE", "BUY", 110.0, 50)) == {"span": 0, "extreme": 0, "total": 0}
     assert need(("FUT", "BUY", 100.0, 30), ("FUT", "SELL", 105.0, 30)) == {"span": 0, "extreme": 0, "total": 0}
-    assert need(("FUT", "BUY", 100.0, 30), ("FUT", "BUY", 120.0, 30), ("FUT", "SELL", 200.0, 20))["extreme"] == 40 * 110.0 * 0.035
+    assert need(("FUT", "BUY", 100.0, 30), ("FUT", "BUY", 120.0, 30), ("FUT", "SELL", 200.0, 20))["extreme"] == 40 * 100.0 * 0.035
 
 
 def test_the_worst_case_is_priced_two_days_on_with_volatility_moved():
@@ -118,9 +142,9 @@ def test_the_worst_case_is_priced_two_days_on_with_volatility_moved():
     cases = {(move, shift): price(100 * (1 + 0.3 * move), 28, 0.3 + shift) - price(100, 30, 0.3) for move in (0, 1 / 3, -1 / 3, 2 / 3, -2 / 3, 1, -1) for shift in (0.1, -0.1)}
     worst = max(cases, key=cases.get)
     assert abs(worst[0]) == 1 and worst[1] == 0.1
-    assert need(("CE", "SELL", 100.0, 100), ("PE", "SELL", 100.0, 100), days=30, vol=30.0)["span"] == pytest.approx(100 * cases[worst], abs=0.6)
+    assert need(("CE", "SELL", 100.0, 100), ("PE", "SELL", 100.0, 100), days=30, vol=30.0)["span"] == pytest.approx(100 * (cases[worst] + price(100, 30, 0.3)), abs=0.6)          # the risk and the cost of buying both back
     sold = black_scholes_price(100, 100, 30 / 365, 0.05, option_type="CE", risk_free_rate=math.log(1.08))          # volatility under the range's 10 points: floored, never negative
-    assert need(("CE", "SELL", 100.0, 100), days=30, vol=5.0)["span"].expected > 100 * (30 - sold)
+    assert need(("CE", "SELL", 100.0, 100), days=30, vol=5.0)["span"].expected > 100 * 30 > 100 * (30 - sold)
 
 
 def test_a_bought_option_pays_towards_other_risk():
@@ -161,7 +185,7 @@ class Repo:
 
 
 def test_the_page_reads_both_files_or_nothing():
-    """Role check, READ ONLY, one SELECT of the last week; the older day is shown; one file alone is no estimate."""
+    """Role check, READ ONLY, one SELECT of the last week; each file keeps its own day; one file alone is no estimate."""
     repo = Repo([("scan", DAY, {"A": 1}), ("elm", dt.date(2026, 12, 21), {"A": 2})])
-    assert sm.read(repo, DAY) == {"day": dt.date(2026, 12, 21), "scan": {"A": 1}, "elm": {"A": 2}} and repo.log == ["checked", ("SET", None), ("SELECT", (dt.date(2026, 12, 15),))]
+    assert sm.read(repo, DAY) == {"scan": {"A": 1}, "scan_day": DAY, "elm": {"A": 2}, "elm_day": dt.date(2026, 12, 21)} and repo.log == ["checked", ("SET", None), ("SELECT", (dt.date(2026, 12, 15),))]
     assert sm.read(Repo([("scan", DAY, {})]), DAY) == {}

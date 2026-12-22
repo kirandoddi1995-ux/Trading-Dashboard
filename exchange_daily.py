@@ -87,7 +87,7 @@ def _table(raw: bytes, needed: Sequence[str], what: str, *, aliases: Mapping[str
     except UnicodeError:
         raise FactError(f"{what}: not UTF-8") from None
     try:
-        reader = csv.reader(io.StringIO(text))
+        reader = csv.reader(io.StringIO(text), strict=True)          # a file cut inside a quoted cell is an error, not a shorter cell
         header = next(reader, None)
         if not header:
             raise FactError(f"{what}: empty file")
