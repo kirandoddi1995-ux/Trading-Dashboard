@@ -4,9 +4,10 @@ Descriptive replay of ONE day, not a test of the rule and not a signal: no list 
 Rules: the range is the high and low of the first `minutes`. The first later minute that CLOSES outside it triggers; the trade is entered at the next minute's open, stopped at the other side of the range,
 and otherwise closed at the 15:10 open, before brokers square off intraday positions.
 Failure model (written before the code):
-- Missing minutes: over MAX_MISSING of the range, or any missing first minute, refuses the day; a gap after entry is counted and shown.
+- Missing minutes: over MAX_MISSING of the range, or any missing first minute, refuses the day; every minute missing between the breakout and the exit is counted and shown, a late entry or exit included.
 - A minute that opens past the stop exits at that open, never at the better stop price.
 - No breakout by the last entry time, or an entry that opens back beyond the stop: said, no trade.
+- A day that has not reached the last entry time without a breakout is WAITING, not a day without a trade.
 - Today: only finished minutes are used; an open trade is shown as open.
 - NIFTY is refused by the page: its minute bars from 2025 on are sealed for a later study.
 """
@@ -55,7 +56,7 @@ def fetch_minutes(client: Any | None, token: str, key: str, day: dt.date, *, now
 
 def replay(bars: pd.DataFrame, minutes: int = 15) -> dict[str, Any]:
     """One day under the rules above. {"status", "high", "low", "missing"} and, once a trade was entered, side, trigger_at, entry_at, entry, stop, exit_at, exit, reason, result_pct, result_R.
-    status: TRADE, OPEN (not finished yet), NO_BREAKOUT, NO_ENTRY. ValueError when the opening range cannot be trusted."""
+    status: TRADE, OPEN (not finished yet), WAITING (no breakout so far, still time for one), NO_BREAKOUT, NO_ENTRY. ValueError when the opening range cannot be trusted."""
     if minutes not in RANGES:
         raise ValueError(f"the opening range must be one of {RANGES} minutes")
     if bars.empty:
@@ -70,7 +71,7 @@ def replay(bars: pd.DataFrame, minutes: int = 15) -> dict[str, Any]:
     out: dict[str, Any] = {"status": "NO_BREAKOUT", "high": high, "low": low, "missing": 0}
     outside = later[((later["Close"] > high) | (later["Close"] < low)) & (later.index.time <= LAST_ENTRY)]
     if outside.empty:
-        return out
+        return out | {"status": "WAITING"} if bars.index[-1].time() < LAST_ENTRY else out
     trigger = outside.index[0]
     side = 1.0 if outside["Close"].iloc[0] > high else -1.0
     held = later[later.index > trigger]
@@ -86,13 +87,13 @@ def replay(bars: pd.DataFrame, minutes: int = 15) -> dict[str, Any]:
         if (opened - stop) * side <= 0:
             exit_at, price, reason = at, opened, "opened past the stop"
         elif at.time() >= OUT:
-            exit_at, price, reason = at, opened, "15:10 exit"
+            exit_at, price, reason = at, opened, "15:10 exit" if (at.hour, at.minute) == (OUT.hour, OUT.minute) else "first price after 15:10"
         elif (float(bar["Low"] if side > 0 else bar["High"]) - stop) * side <= 0:
             exit_at, price, reason = at, stop, "stop"
         else:
             continue
         break
     gain = (price - entry) * side
-    minutes_held = int((exit_at - held.index[0]).total_seconds() // 60) + 1
+    since_breakout = int((exit_at - trigger).total_seconds() // 60)
     return out | {"status": "OPEN" if reason == "still open" else "TRADE", "exit_at": exit_at, "exit": price, "reason": reason, "result_pct": gain / entry * 100.0, "result_R": gain / abs(entry - stop),
-                  "missing": minutes_held - int((held.index <= exit_at).sum())}
+                  "missing": since_breakout - int((held.index <= exit_at).sum())}

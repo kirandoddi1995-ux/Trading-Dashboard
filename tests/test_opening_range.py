@@ -93,6 +93,16 @@ def test_a_day_still_running_leaves_the_trade_open():
     assert out["status"] == "OPEN" and out["exit"] == 102 and out["reason"] == "still open"
     out = orb.replay(day({"10:00": UP["10:00"]}, last="10:00"))
     assert out["status"] == "OPEN" and "entry" not in out
+    assert orb.replay(day(last="14:29"))["status"] == "WAITING" and orb.replay(day(last="14:30"))["status"] == "NO_BREAKOUT"          # there is still time until 14:30
+
+
+def test_a_late_entry_or_exit_is_counted_and_named():
+    """The 10:01 entry minute is missing: in at 10:02, one minute counted. The 15:10 minute is missing: out at 15:11 under its own name."""
+    good = {**above("10:02", "15:29"), **UP}
+    out = orb.replay(day(good, drop=("10:01",)))
+    assert at(out, "entry_at") == "10:02" and out["missing"] == 1 and out["reason"] == "15:10 exit"
+    out = orb.replay(day(good, drop=("15:10",)))
+    assert at(out, "exit_at") == "15:11" and out["reason"] == "first price after 15:10" and out["missing"] == 1
 
 
 class Client:
@@ -161,6 +171,10 @@ def test_the_page_shows_the_trade_and_what_is_missing(monkeypatch):
     shown = {m.label: (m.value, m.delta) for m in out.metric}
     assert not out.exception and shown["Side"] == ("long", "broke out 10:00") and shown["Out"] == ("104.00", "15:10, 15:10 exit") and shown["Result before costs"] == ("+2.36%", "+1.50 R")
     assert any("1 minute(s) are missing" in w.value for w in out.warning) and [a[0] for a in asked] == ["NSE_EQ|"]
+    out.slider[0].set_value(100).run()
+    assert "Result before costs" in {m.label for m in out.metric} and len(asked) == 1          # another tab's control does not wipe it
+    out.selectbox(key="orb_minutes").set_value(30).run()
+    assert "Result before costs" not in {m.label for m in out.metric}          # another range is another question
 
 
 @pytest.mark.parametrize("answer, where, words", [(day(), "info", "no trade"), (day().iloc[:0], "info", "holiday"), (PermissionError("x"), "error", "rejected"), (RuntimeError("secret"), "error", "could not be read (RuntimeError)")])

@@ -198,9 +198,11 @@ with opening_tab:
         o1, o2 = st.columns(2)
         orb_day = o1.date_input("Day", value=bars.index[-1].date(), min_value=orb.FIRST_DAY, max_value=now.date(), key="orb_day")
         orb_minutes = o2.selectbox("Opening range (minutes)", orb.RANGES, index=1, key="orb_minutes")
+        asked = (key, orb_day, orb_minutes)
         if st.button("Replay the day", key="orb_run"):
+            st.session_state.pop("orb_kept", None)
             try:
-                result = orb.replay(_minutes(key, orb_day.isoformat(), token), orb_minutes)
+                st.session_state["orb_kept"] = (asked, orb.replay(_minutes(key, orb_day.isoformat(), token), orb_minutes))
             except ValueError as exc:
                 st.info(f"Not shown: {exc}.")
             except PermissionError:
@@ -210,18 +212,20 @@ with opening_tab:
             except Exception as exc:
                 LOGGER.exception("minute bars failed")
                 st.error(f"Minute prices could not be read ({type(exc).__name__}).")
+        kept = st.session_state.get("orb_kept")
+        if kept and kept[0] == asked:          # stays while other tabs are used; gone when the stock, day or range changes
+            result = kept[1]
+            st.write(f"Opening range {result['low']:,.2f} to {result['high']:,.2f}.")
+            if "exit" not in result:
+                st.info({"WAITING": "No minute has closed outside it so far today.", "NO_BREAKOUT": "No minute closed outside it by 14:30: no trade.", "NO_ENTRY": "It broke out, but the next minute opened back beyond the stop: no trade."}.get(result["status"], "It has just broken out: the entry minute is not finished yet."))
             else:
-                st.write(f"Opening range {result['low']:,.2f} to {result['high']:,.2f}.")
-                if "exit" not in result:
-                    st.info({"NO_BREAKOUT": "No minute closed outside it by 14:30: no trade.", "NO_ENTRY": "It broke out, but the next minute opened back beyond the stop: no trade."}.get(result["status"], "It has just broken out: the entry minute is not finished yet."))
-                else:
-                    w1, w2, w3, w4 = st.columns(4)
-                    w1.metric("Side", result["side"], f"broke out {result['trigger_at']:%H:%M}", delta_color="off")
-                    w2.metric("In", f"{result['entry']:,.2f}", f"{result['entry_at']:%H:%M}, stop {result['stop']:,.2f}", delta_color="off")
-                    w3.metric("Last price" if result["status"] == "OPEN" else "Out", f"{result['exit']:,.2f}", f"{result['exit_at']:%H:%M}, {result['reason']}", delta_color="off")
-                    w4.metric("Result before costs", f"{result['result_pct']:+.2f}%", f"{result['result_R']:+.2f} R", delta_color="off")
-                    if result["missing"]:
-                        st.warning(f"{result['missing']} minute(s) are missing while the trade was on: the real path may differ.")
+                w1, w2, w3, w4 = st.columns(4)
+                w1.metric("Side", result["side"], f"broke out {result['trigger_at']:%H:%M}", delta_color="off")
+                w2.metric("In", f"{result['entry']:,.2f}", f"{result['entry_at']:%H:%M}, stop {result['stop']:,.2f}", delta_color="off")
+                w3.metric("Last price" if result["status"] == "OPEN" else "Out", f"{result['exit']:,.2f}", f"{result['exit_at']:%H:%M}, {result['reason']}", delta_color="off")
+                w4.metric("Result before costs", f"{result['result_pct']:+.2f}%", f"{result['result_R']:+.2f} R", delta_color="off")
+                if result["missing"]:
+                    st.warning(f"{result['missing']} minute(s) are missing while the trade was on: the real path may differ.")
         st.caption("One day says nothing about the rule. Costs and slippage are left out, and on many days they are larger than the move.")
 with regime_tab:
     mood = _regime(bars["Close"])
