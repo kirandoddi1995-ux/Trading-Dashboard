@@ -84,7 +84,7 @@ def pledge_history(rows: Sequence[Mapping[str, Any]], as_of: datetime) -> pd.Dat
     seen: dict[tuple[str, str], tuple[datetime, float]] = {}
     for r in rows:
         key = (str(r["symbol"]), str(r["quarter_end"]))
-        if r["available_at"] <= as_of and (key not in seen or r["observed_at"] >= seen[key][0]):
+        if r["available_at"] <= as_of and pd.Timestamp(key[1]).is_quarter_end and (key not in seen or r["observed_at"] >= seen[key][0]):
             value = _finite((r["holding_pct"] or {}).get("pledged"))
             seen[key] = (r["observed_at"], float("nan") if value is None else value)
     if not seen:
