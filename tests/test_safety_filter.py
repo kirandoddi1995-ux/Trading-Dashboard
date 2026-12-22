@@ -1,0 +1,212 @@
+"""Safety notes: invented rows, every threshold worked out by hand (no network, no database)."""
+import datetime as dt
+from contextlib import contextmanager
+from decimal import Decimal
+
+import pytest
+
+import safety_filter as sf
+
+TODAY = dt.date(2026, 12, 22)
+
+
+def delivery(symbol="AAA", n=20, *, last=None, pct=50.0, traded=1_000_000, price=100.0, trades=10_000, end=TODAY):
+    """`n` normal sessions ending the day before `end`, with a tiny alternation so nothing is constant, then one on `end` with the `last` overrides."""
+    rows = []
+    for i in range(n + 1):
+        spec = {"pct": pct + (1 if i % 2 else -1), "traded": traded * (1.05 if i % 2 else 0.95), "price": price, "trades": trades}
+        if i == n:
+            spec = {"pct": pct, "traded": traded, "price": price, "trades": trades, **(last or {})}
+        rows.append({"kind": "delivery", "symbol": symbol, "trade_date": end - dt.timedelta(days=n - i), "key": "", "value": spec["pct"], "qty": spec["traded"] * spec["pct"] / 100,
+                     "detail": {"trades": spec["trades"], "turnover_lacs": spec["traded"] * spec["price"] / 1e5}})
+    return rows
+
+
+def ban_file(day=TODAY, *names):
+    """The marker of one ban file and the stocks in it."""
+    return [{"kind": "fo_ban_file", "symbol": "*", "trade_date": day, "key": "", "value": None, "qty": None, "detail": {}}] + [
+        {"kind": "fo_ban", "symbol": n, "trade_date": day, "key": "", "value": None, "qty": None, "detail": None} for n in names]
+
+
+def bulk(client, side, day=TODAY, symbol="AAA"):
+    """One bulk deal."""
+    return {"kind": "bulk_deal", "symbol": symbol, "trade_date": day, "key": client + side, "value": 100.0, "qty": 1, "detail": {"client": client, "side": side}}
+
+
+def run(facts=(), volumes=(), actions=(), entry=100.0, symbol="AAA", key="NSE_EQ|INE1", today=TODAY):
+    """The two text cells for one candidate."""
+    out = sf.check({"symbol": symbol, "key": key, "entry": entry}, {"facts": list(facts), "volumes": list(volumes), "actions": list(actions)}, today)
+    return out["look twice"], out["not checked"]
+
+
+BIG = {"traded": 4_000_000}      # 4 million shares at 100 = 40 crore a day
+
+
+def test_a_normal_liquid_stock_has_nothing_to_say():
+    """40 crore a day, usual delivery, a fresh ban file without it: both cells empty."""
+    assert run(delivery(**BIG) + ban_file()) == ("", "")
+
+
+def test_a_stock_outside_the_delivery_file_is_not_checked_never_clean():
+    """No delivery row, no volumes, no ban file, no instrument key: each gap is named and nothing is called clean."""
+    assert run(key="") == ("", "turnover, F&O ban, delivery, ex-dates")
+    assert run(delivery(symbol="BBB", **BIG) + ban_file()) == ("", "turnover, delivery")
+
+
+def test_turnover_floor_uses_the_exchange_figure_then_stored_volume():
+    """10 crore a day is thin; exactly 20 is not. Without delivery rows, 5 days of 100,000 shares at 100 make 1 crore; 4 days are too few; another stock's volume is ignored."""
+    assert run(delivery(traded=1_000_000) + ban_file())[0] == "thin: about 10.0 crore a day"
+    level = [{**r, "detail": {**r["detail"], "turnover_lacs": 2000.0}} for r in delivery(**BIG)]
+    assert "thin" not in run(level + ban_file())[0]
+    volumes = [{"instrument_key": "NSE_EQ|INE1", "trade_date": TODAY - dt.timedelta(days=i), "max_captured_volume": 100_000} for i in range(5)]
+    assert run(ban_file(), volumes) == ("thin: about 1.0 crore a day", "delivery")
+    assert run(ban_file(), volumes[:4])[1] == "turnover, delivery"
+    assert run(ban_file(), [{**v, "instrument_key": "NSE_EQ|OTHER"} for v in volumes])[1] == "turnover, delivery"
+
+
+def test_a_low_price_is_named_at_the_line():
+    """49.99 is under 50; 50 is not."""
+    assert "price under 50" in run(delivery(**BIG) + ban_file(), entry=49.99)[0] and "price" not in run(delivery(**BIG) + ban_file(), entry=50.0)[0]
+
+
+def test_only_the_newest_and_recent_ban_file_counts():
+    """In today's file: named. Only in yesterday's file, gone today: not named. The newest file 5 days old still speaks; 6 days old does not."""
+    base = delivery(**BIG)
+    assert run(base + ban_file(TODAY, "AAA"))[0] == "F&O ban: no new futures or options"
+    assert run(base + ban_file(TODAY - dt.timedelta(days=1), "AAA") + ban_file(TODAY, "BBB")) == ("", "")
+    assert run(base + ban_file(TODAY - dt.timedelta(days=5), "AAA"))[0].startswith("F&O ban")
+    assert run(base + ban_file(TODAY - dt.timedelta(days=6), "AAA")) == ("", "F&O ban")
+
+
+def test_a_delivery_jump_matters_only_when_the_price_did_not_rise():
+    """Delivery near 50% (sd about 1) jumps to 60%. Price flat or down: named. Price up 0.5% or more: real buying is possible, not named. 52% is no jump."""
+    for price, hit in ((100.0, True), (97.0, True), (100.4, True), (100.6, False)):
+        assert ("delivery jumped" in run(delivery(last={"pct": 60.0, "price": price}, **BIG) + ban_file())[0]) is hit
+    assert run(delivery(last={"pct": 52.0}, **BIG) + ban_file())[0] == ""
+
+
+def test_the_day_is_compared_with_the_session_before_it_not_with_an_older_one():
+    """The price climbed from 80 to 100 over the month and stood still on the newest day: the delivery jump is still named."""
+    days = delivery(last={"pct": 60.0}, **BIG)
+    for i, r in enumerate(days[:-1]):
+        r["detail"] = {**r["detail"], "turnover_lacs": r["detail"]["turnover_lacs"] * (0.8 + 0.2 * i / 19)}
+    assert run(days + ban_file())[0].startswith("delivery jumped")
+
+
+def test_circular_volume_needs_heavy_volume_small_trades_and_a_flat_price():
+    """Three times the volume in six times the trades at the same price: named. The same with a 1% move, or with bigger trades than usual, is not."""
+    heavy = {"traded": 12_000_000, "trades": 60_000}
+    assert run(delivery(last=heavy, **BIG) + ban_file())[0] == "heavy volume in small trades with no price move"
+    assert run(delivery(last={**heavy, "price": 101.0}, **BIG) + ban_file())[0] == ""
+    assert run(delivery(last={**heavy, "price": 99.0}, **BIG) + ban_file())[0] == ""
+    assert run(delivery(last={**heavy, "trades": 20_000}, **BIG) + ban_file())[0] == ""
+
+
+def test_too_few_sessions_or_an_old_file_leave_delivery_unchecked():
+    """15 earlier sessions are enough, 14 are not. A newest row 6 days old says nothing about today; rows without trades or turnover are skipped, never read as zero."""
+    jump = {"pct": 60.0}
+    assert run(delivery(n=15, last=jump, **BIG) + ban_file())[1] == "" and run(delivery(n=14, last=jump, **BIG) + ban_file())[1] == "delivery"
+    assert run(delivery(last=jump, end=TODAY - dt.timedelta(days=6), **BIG) + ban_file())[1] == "delivery"
+    assert run(delivery(last=jump, end=TODAY - dt.timedelta(days=5), **BIG) + ban_file())[1] == ""
+    bare = [{**r, "detail": None} for r in delivery(**BIG)]
+    assert sf.delivery_days(bare) == [] and run(bare + ban_file())[1] == "turnover, delivery"
+
+
+def test_history_is_the_twenty_sessions_before_the_newest():
+    """Older sessions at 90% delivery must not hide a jump from 50 to 60: only the last 20 before the newest day are the yardstick."""
+    old = [{**r, "trade_date": r["trade_date"] - dt.timedelta(days=30), "value": 90.0, "qty": 3_600_000} for r in delivery(**BIG)]
+    assert "delivery jumped" in run(old + delivery(last={"pct": 60.0}, **BIG) + ban_file())[0]
+
+
+def test_a_history_that_never_varies_has_no_spread_and_raises_nothing():
+    """Identical days: standard deviation 0, so no jump is claimed."""
+    flat = [{**r, "value": 50.0, "qty": 2_000_000, "detail": {"trades": 10_000, "turnover_lacs": 4000.0}} for r in delivery(**BIG)]
+    assert run(flat + ban_file()) == ("", "")
+
+
+def test_one_client_on_both_sides_the_same_day_is_named():
+    """Same client, same day, both sides (name case and spaces aside): named. Different days, different clients, another stock, a blank name, or 6 days ago: not."""
+    base = delivery(**BIG) + ban_file()
+    y = TODAY - dt.timedelta(days=1)
+    assert run(base + [bulk("Abc Ltd", "BUY"), bulk(" ABC LTD ", "SELL")])[0] == "one client bought and sold in bulk"
+    for deals in ([bulk("A", "BUY"), bulk("A", "SELL", y)], [bulk("A", "BUY"), bulk("B", "SELL")], [bulk("A", "BUY", symbol="BBB"), bulk("A", "SELL", symbol="BBB")],
+                  [bulk("", "BUY"), bulk("", "SELL")], [bulk("A", s, TODAY - dt.timedelta(days=6)) for s in ("BUY", "SELL")]):
+        assert run(base + deals)[0] == ""
+
+
+def test_an_ex_date_is_named_for_its_own_stock_only():
+    """The stock's bonus ex-date is written out; another ISIN's is not."""
+    acts = [{"isin": "INE1", "action_type": "Bonus", "ex_date": dt.date(2026, 12, 24)}, {"isin": "INE2", "action_type": "Split", "ex_date": dt.date(2026, 12, 23)}]
+    assert run(delivery(**BIG) + ban_file(), actions=acts)[0] == "bonus ex-date 24 Dec"
+
+
+def test_numbers_from_the_database_may_be_decimal():
+    """psycopg returns Decimal for numeric columns; infinity, text, zero, bool and None are not numbers here."""
+    assert sf._num(Decimal("1.5")) == 1.5 and [sf._num(v) for v in (None, True, "x", 0, -1, float("inf"), float("nan"))] == [None] * 7
+
+
+def test_costs_shrink_the_win_and_grow_the_loss():
+    """100 / 95 / 110 is 2.0 before costs. By hand on 1,000 shares: buy 100,000 costs 192.37 (20 brokerage and 3.17 charges, +18% GST; 100 STT, 15 stamp, 50 slippage), sell at 110,000 costs 212.71, sell at 95,000 costs 189.65:
+    (10,000 - 192.34 - 212.71) / (5,000 + 192.34 + 189.65)."""
+    def order(value, stamp, dp):
+        """One order by hand."""
+        return (20 + value * 0.0000317) * 1.18 + value * (0.001 + 0.0005 + stamp) + dp
+    win = 10_000 - order(100_000, 0.00015, 0) - order(110_000, 0, 20)
+    loss = 5_000 + order(100_000, 0.00015, 0) + order(95_000, 0, 20)
+    assert sf.after_costs(100, 95, 110) == pytest.approx(win / loss, abs=1e-4) and sf.after_costs(100, 95, 110) < 1.85
+    assert sf.after_costs(1000, 950, 1100) == pytest.approx(sf.after_costs(100, 95, 110), abs=1e-4)
+
+
+def test_the_live_note_covers_every_side_of_the_levels():
+    """Stop 95, entry 100, target 110. The lines themselves count as reached; 4.5% above is too far; no quote says so."""
+    row = {"entry": 100.0, "stop": 95.0, "target": 110.0}
+    def note(last):
+        """The note for one price."""
+        return sf.live_note(row, {"last": last})
+    assert note(95.0).startswith("at or below the stop") and note(110.0).startswith("at or above the target")
+    assert note(104.5) == "+4.5% from the entry: too far to chase" and note(104.4) == "+4.4% from the entry" and note(96.0) == "-4.0% from the entry"
+    assert sf.live_note(row, None) == sf.live_note(row, {"unavailable": "x"}) == note(float("nan")) == "no live price"
+
+
+def test_the_expiry_line_knows_its_own_limit():
+    """Tuesday 22 Dec 2026 is an expiry, Monday the day before it, Wednesday nothing; in 2027 it says it does not know."""
+    assert sf.expiry_note(TODAY).startswith("NIFTY expiry today") and sf.expiry_note(dt.date(2026, 12, 21)) == "NIFTY expiry is tomorrow." and sf.expiry_note(dt.date(2026, 12, 23)) == ""
+    assert "not known" in sf.expiry_note(dt.date(2027, 1, 1)) and "not known" not in sf.expiry_note(dt.date(2026, 12, 31))
+
+
+class Repo:
+    """Records what is asked and serves one row per query."""
+
+    def __init__(self):
+        """Nothing asked yet."""
+        self.log = []
+
+    def ensure_schema(self):
+        """The role and schema check."""
+        self.log.append("checked")
+
+    @contextmanager
+    def connect(self):
+        """A connection that is its own cursor."""
+        yield self
+
+    def execute(self, sql, params=None):
+        """Keep the call."""
+        self.log.append((sql, params))
+        self.description = [("a",), ("b",)]
+        return self
+
+    def fetchall(self):
+        """One invented row."""
+        return [(1, 2)]
+
+
+def test_the_reader_checks_the_role_then_reads_only_with_bound_values():
+    """Role check first, READ ONLY next, then three SELECTs whose stock names travel as parameters; 45 days back; ex-dates from yesterday to 4 days ahead."""
+    repo = Repo()
+    out = sf.read_facts(repo, ["AAA"], ["NSE_EQ|INE1", "bad"], TODAY)
+    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and out == {k: [{"a": 1, "b": 2}] for k in ("facts", "volumes", "actions")}
+    since = dt.date(2026, 11, 7)
+    assert repo.log[2:] == [(sf.FACTS_SQL, (since, ["AAA"])), (sf.VOLUME_SQL, (["NSE_EQ|INE1", "bad"], since)),
+                            (sf.ACTIONS_SQL, (["INE1"], dt.date(2026, 12, 21), dt.date(2026, 12, 26)))]
+    assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL))
