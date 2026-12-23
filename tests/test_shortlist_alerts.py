@@ -82,7 +82,7 @@ def test_the_pace_compares_the_last_five_minutes_with_the_day_before_them():
 def test_twice_the_rate_is_heavy(change, told):
     """The limit itself counts. 1000 a minute for 122 minutes, then `change` thousand a minute for five."""
     one = stock(1)
-    start = AT.replace(hour=11)
+    start = AT.replace(hour=11, minute=15)
     for i in range(6):
         sa.step(one, {"last": 99.0, "vwap": 100.0, "volume": 122_000.0}, start + dt.timedelta(minutes=i))
     sa.step(one, {"last": 101.0, "vwap": 100.0, "volume": 122_000.0}, start + dt.timedelta(minutes=6))
@@ -274,6 +274,16 @@ def test_the_lists_are_asked_for_again_after_a_failure_at_ten():
     m.repo.execute = execute
     assert watch.run()["stocks"] == 2 and any(t == dt.time(10, 5) for t, _ in m.repo.asked)
     m = Market()
+    watch = m.watch()
+    real_too, m.repo.execute = m.repo.execute, None
+
+    def longer(sql, args=()):
+        """Away from ten o'clock until after the last moment the list can come."""
+        m.repo.broken = {"lists"} if dt.time(10, 0) <= m.now.time() < dt.time(10, 30) else set()
+        return real_too(sql, args)
+    m.repo.execute = longer
+    assert watch.run()["stocks"] == 2 and [t.replace(second=0, microsecond=0) for t, _ in m.repo.asked if t > dt.time(10, 0)] == [dt.time(10, 30)]
+    m = Market()
     m.repo.broken = {"lists"}
     with pytest.raises(OSError):
         m.watch().run()
@@ -326,7 +336,7 @@ def test_a_day_without_any_list_is_a_failure_after_the_ten_oclock_window():
     m = Market(lists={"intraday": (dt.time(10, 2), DAY, [member("ABB")])})
     assert m.watch().run()["alerts"] == 1 and sa.TEN_LATER not in m.sent[0][1]
     m = Market(lists={"swing": (dt.time(0), DAY - dt.timedelta(days=1), [member("ABB")])})
-    assert m.watch().run()["alerts"] == 1 and dt.time(10, 18) < max(t for t, _ in m.repo.asked) <= dt.time(10, 20)          # the ten o'clock list never came
+    assert m.watch().run()["alerts"] == 1 and dt.time(10, 20) < max(t for t, _ in m.repo.asked) <= dt.time(10, 22)          # the ten o'clock list never came
     m = Market(lists={})
     with pytest.raises(sa.NoWatch, match="no list"):
         m.watch().run()

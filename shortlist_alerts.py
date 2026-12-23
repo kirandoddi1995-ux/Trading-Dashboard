@@ -164,6 +164,7 @@ class Watch:
         self.stocks: dict[tuple[str, int], Stock] = {}
         self.count: Counter[str] = Counter()
         self.lanes: set[str] = set()
+        self.settled = False             # no more list can come
         self.day = clock().date()
 
     def look_for_lists(self) -> None:
@@ -176,6 +177,7 @@ class Watch:
             log.warning("the lists were not read again (%s)", type(exc).__name__)          # asked again in a minute
             return
         self.lanes = set(lists)
+        self.settled = ten.LANE in lists or self.clock().time() > TEN_BY
         for key, where in names(lists, self.day).items():
             if key[0] not in self.keys:
                 continue
@@ -249,7 +251,7 @@ class Watch:
             self.sleep(5.0)
         failed, begun = 0, False
         while (now := self.clock()).time() < UNTIL:
-            if not begun or (ten.LANE not in self.lanes and now.time() <= TEN_BY):
+            if not self.settled:
                 self.look_for_lists()
             if self.stocks:
                 self.read_edges()
@@ -260,7 +262,7 @@ class Watch:
                 self.count["rounds"] += 1
                 if failed >= MAX_FAILED:
                     raise NoWatch(f"{failed} readings failed one after the other")
-            elif now.time() > TEN_BY:
+            elif self.settled:
                 raise NoWatch("no list is stored")
             self.sleep(max(1.0, EVERY - (self.clock() - now).total_seconds()))
         return {"stocks": len(self.stocks), **self.count}
