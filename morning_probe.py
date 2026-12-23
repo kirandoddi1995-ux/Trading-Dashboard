@@ -1,4 +1,4 @@
-"""Throwaway: dry run of the quarterly loader (counts only)."""
-import nse_quarterly_load as q
-S = "TCS,HDFCBANK,BAJFINANCE,SBILIFE,ICICIGI,ABB,M&M,ITC,VEDL,MRF,LICI,GICRE,ETERNAL,DIXON,LT,IRFC,NAUKRI,360ONE,GODREJPROP,PAYTM"
-q.main(["results", "--dry-run", "--symbols", S]); q.main(["ownership", "--dry-run", "--symbols", S])
+"""Throwaway: dry run of the quarterly loader on 120 companies (counts only)."""
+import nse_industry, nse_quarterly_load as q
+S = ",".join(sorted(nse_industry.members())[::4])
+q.main(["results", "--dry-run", "--symbols", S, "--max-minutes", "60"])

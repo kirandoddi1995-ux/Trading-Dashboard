@@ -5,7 +5,8 @@ Ownership: promoters, foreign institutions, domestic institutions (mutual funds 
 Insert-only and resumable: only a filing newer than the stored one of its quarter is downloaded, so a weekly run costs one list per company plus the new files. No orders, no app change.
 Failure model (written before the code):
 - A filing that is unreadable, lacks its own quarter or whose shares do not add up is skipped and logged, never guessed; a download that may succeed later fails the company, which is tried again next run.
-- The files state money in rupees. A filer who sent crores or lakhs as rupees would be wrong by 100,000 times or more: a quarter whose revenue is over 50 times away from the company's other quarters is refused.
+- The files state money in rupees. A filer who sent crores or lakhs as rupees would be wrong by 100,000 times or more: a quarter whose revenue is over 50 times away from the company's other quarters is refused, and so is one whose profit and EPS
+  give an impossible number of shares (EPS is never in crores: that catches a company that is wrong in every quarter).
 - A company that reports consolidated figures now is read consolidated, else standalone: the two are never mixed in one row.
 - Two filings for one quarter: the newest speaks. A stopped run keeps what it stored.
 """
@@ -35,8 +36,10 @@ log = logging.getLogger("nse_quarterly_load")
 API = "https://www.nseindia.in/api/"
 SOURCE = "nse-xbrl/integrated-filing"
 QUARTERS = 9                             # a year of year-on-year changes and one more quarter
+RESULTS_SINCE, OWNERS_SINCE = date(2025, 3, 31), date(2025, 6, 30)          # the first quarters filed in the forms read here; older ownership files name their tables differently
 CRORE = 1e-7                             # the files are in rupees
 OUTLIER = 50.0
+SHARES = (2e6, 1e12)                     # profit / EPS must give a number of shares a listed company can have: the smallest count in the NIFTY 500 is about 4 million
 QUARTER_DAYS = (80, 100)
 # line -> elements, the first one present wins; the names differ between companies, banks, life and general insurers
 LINES = {"revenue": ("RevenueFromOperations", "NetPremiumIncome", "PremiumEarned", "Income"), "other_income": ("OtherIncome",), "interest_expense": ("FinanceCosts", "InterestExpended"),
@@ -82,10 +85,10 @@ def _seen(text: Any) -> datetime | None:
         return None
 
 
-def _newest(found: Sequence[Filing]) -> list[Filing]:
-    """The newest filing of each quarter and basis, newest quarter first, QUARTERS quarters at most."""
+def _newest(found: Sequence[Filing], since: date) -> list[Filing]:
+    """The newest filing of each quarter from `since` on, newest quarter first, QUARTERS quarters at most."""
     best: dict[tuple[date, str], Filing] = {}
-    for f in sorted(found, key=lambda f: f.seen):
+    for f in sorted((f for f in found if f.end >= since), key=lambda f: f.seen):
         best[(f.end, f.basis)] = f
     return sorted(best.values(), key=lambda f: f.end, reverse=True)[:QUARTERS]
 
@@ -99,12 +102,12 @@ def listed_results(body: bytes) -> list[Filing]:
         return []
     newest = max(f.end for f in found)
     basis = "consolidated" if any(f.end == newest and f.basis == "consolidated" for f in found) else "standalone"
-    return _newest([f for f in found if f.basis == basis])
+    return _newest([f for f in found if f.basis == basis], RESULTS_SINCE)
 
 
 def listed_owners(body: bytes) -> list[Filing]:
     """The shareholding patterns to read."""
-    return _newest([Filing(end, "", r["xbrl"], seen) for r in json.loads(body) if (end := _day(r.get("date"))) and (seen := _seen(r.get("broadcastDate"))) and ep.nse_url(r.get("xbrl"))])
+    return _newest([Filing(end, "", r["xbrl"], seen) for r in json.loads(body) if (end := _day(r.get("date"))) and (seen := _seen(r.get("broadcastDate"))) and ep.nse_url(r.get("xbrl"))], OWNERS_SINCE)
 
 
 def quarter_lines(xml: bytes, end: date) -> dict[str, float] | None:
@@ -125,6 +128,8 @@ def quarter_lines(xml: bytes, end: date) -> dict[str, float] | None:
     if nx._pick(inst, "RevenueFromOperations", quarter) is not None and {"pbt", "interest_expense", "depreciation"} <= out.keys():
         out["ebitda"] = out["pbt"] + out["interest_expense"] - out.get("other_income", 0.0) + out["depreciation"]
     eps = nx._first(inst, EPS, quarter)
+    if eps and abs(eps) >= 0.1 and out["net_profit"] and not SHARES[0] <= abs(out["net_profit"] / CRORE / eps) <= SHARES[1]:          # a tiny EPS is too coarsely rounded to judge by
+        return None
     return {k: round(v, 4) for k, v in (out | ({} if eps is None else {"eps": eps})).items()}
 
 
@@ -133,7 +138,7 @@ def owners(xml: bytes) -> dict[str, float] | None:
     inst = nx.parse_instance(xml)
     if inst is None:
         return None
-    held = {ctx.rsplit("_ContextI", 1)[0]: value for name, ctx, value in inst.facts if name == SHARE and ctx.endswith("_ContextI")}
+    held = {ctx.rsplit("_ContextI", 1)[0]: value for name, ctx, value in inst.facts if name == SHARE}          # single holders sit in ..._Context15 and the like
     whole = held.get(WHOLE)
     if not whole or "PublicShareholding" not in held:
         return None
