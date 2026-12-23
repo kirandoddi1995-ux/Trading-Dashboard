@@ -7,7 +7,7 @@ Failure model (written before the code):
 - A filing that is unreadable, lacks its own quarter or whose shares do not add up is skipped and logged, never guessed; a download that may succeed later fails the company, which is tried again next run.
 - The files state money in rupees. A filer who sent crores or lakhs as rupees would be wrong by 100,000 times or more: a quarter whose revenue is over 50 times away from the company's other quarters is refused, and so is one whose profit and EPS
   give an impossible number of shares (EPS is never in crores: that catches a company that is wrong in every quarter).
-- Many groups fill in the owners' share of the profit wrongly (0, or another line's figure; seen 23 Dec 2026 in 21 of 101 files). EPS times the number of shares says what it must be: of the figures the file offers the nearest is
+- Many groups fill in the owners' share of the profit wrongly (0, or another line's figure; seen 23 Dec 2026 in 20 of 99 files). EPS times the number of shares says what it must be: of the figures the file offers the nearest is
   taken, and when none is within a quarter of it the profit is left blank. Without EPS or a believable share count the figures are taken in the order of LINES, a 0 beside a real EPS excepted.
 - A company that reports consolidated figures now is read consolidated, else standalone: the two are never mixed in one row.
 - Two filings for one quarter: the newest speaks, even when it restores the figures of the first. A stopped run keeps what it stored.
