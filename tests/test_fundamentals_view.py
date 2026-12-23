@@ -303,6 +303,14 @@ def test_one_filing_read_twice_speaks_as_it_was_read_last():
     assert fv.quarter_history([again, quarter_row("A", "2026-09-30", 100.0, 70.0, public=NOW, seen=1)], "A", NOW).iloc[0]["net profit"] == 70.0 and "observed_at" in fv.QUARTERLY_SQL
 
 
+def test_growth_that_speeds_up_is_said_in_points():
+    """Revenue +10% on the year in June 2026 and +25% in September: 15 points faster; profit +50% then +20%: 30 slower. June has no quarter before it with a year ago: blank."""
+    rows = [quarter_row("A", "2025-06-30", 100.0, 10.0), quarter_row("A", "2025-09-30", 100.0, 10.0), quarter_row("A", "2026-06-30", 110.0, 15.0), quarter_row("A", "2026-09-30", 125.0, 12.0)]
+    table = fv.quarter_history(rows, "A", NOW)
+    assert table.loc["2026-09-30", "revenue growth faster by (points)"] == pytest.approx(15.0) and table.loc["2026-09-30", "profit growth faster by (points)"] == pytest.approx(-30.0)
+    assert pd.isna(table.loc["2026-06-30", "revenue growth faster by (points)"])
+
+
 def test_the_quarter_screen_lists_companies_by_name():
     """Each company's own newest quarter; one whose only filing is not public yet is left out."""
     rows = [quarter_row("B", "2026-09-30", 10.0, 1.0, ebitda=5.0), quarter_row("A", "2026-06-30", 99.0, 1.0, ebitda=5.0), quarter_row("C", "2026-09-30", 1.0, 1.0, public=NOW + timedelta(days=1))]

@@ -147,6 +147,10 @@ def quarter_history(rows: Sequence[Mapping[str, Any]], symbol: str, as_of: datet
         table[end] = {"revenue": revenue, "revenue vs year ago %": _growth(revenue, year.get("revenue")), "revenue vs last quarter %": _growth(revenue, before.get("revenue")),
                       "net profit": now.get("net_profit"), "profit vs year ago %": _growth(now.get("net_profit"), year.get("net_profit")), "profit vs last quarter %": _growth(now.get("net_profit"), before.get("net_profit")),
                       "turned": _turned(now.get("net_profit"), year.get("net_profit")), "operating margin %": ebitda / revenue * 100.0 if ebitda is not None and revenue and revenue > 0 else float("nan"), "eps": now.get("eps")}
+    for name in ("revenue", "profit"):          # growth now less growth a quarter ago; blank unless the row a quarter before is on file with its own year ago
+        pace = {end: row[f"{name} vs year ago %"] for end, row in table.items()}
+        for end, row in table.items():
+            row[f"{name} growth faster by (points)"] = pace[end] - pace.get(_quarter(end, 1), float("nan"))
     return pd.DataFrame.from_dict(table, orient="index").assign(basis=basis)
 
 

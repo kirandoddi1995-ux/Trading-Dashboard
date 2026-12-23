@@ -98,7 +98,7 @@ def weight_ideas(returns: pd.DataFrame, amounts: Mapping[str, float], view: tupl
 
 
 def exit_variants(cost_pct: float, time_stop_bars: int, short: bool = False) -> dict[str, exit_engine.ExitRules]:
-    """The rule sets compared: the first stop only, a wide trail, the full ladder, the ladder with a time stop, an exit on the average, the usual swing plan, a stop that counts only at the close, and a quick profit."""
+    """The rule sets compared: the first stop only, a wide trail, the full ladder, the ladder with a time stop, an exit on the average, the usual swing plan, a stop that counts only at the close, a quick profit, and one night only."""
     never = {"breakeven_r": OFF, "lock_r": 2 * OFF, "tight_r": 3 * OFF, "partial_r": OFF}
     cost = cost_pct / 100.0
     return {"First stop only": exit_engine.ExitRules(chandelier_mult=OFF, cost_pct=cost, **never),
@@ -108,7 +108,8 @@ def exit_variants(cost_pct: float, time_stop_bars: int, short: bool = False) -> 
             f"Out {'above' if short else 'below'} the {AVERAGE_DAYS}-day average after 1R": exit_engine.ExitRules(chandelier_mult=OFF, cost_pct=cost, average_exit=True, **{**never, "breakeven_r": 1.0}),
             "Swing plan: half at 2R, then 2.5 ATR trail judged at the close (hard stop 1.5R)": exit_engine.ExitRules(chandelier_mult=2.5, cost_pct=cost, hard_mult=1.5, **{**never, "partial_r": 2.0}),
             "Stop counts at the close only (hard stop 1.5R)": exit_engine.ExitRules(cost_pct=cost, hard_mult=1.5),
-            f"{'Buy back' if short else 'Sell'} all at 2R if reached within 3 days, else ladder": exit_engine.ExitRules(cost_pct=cost, fast_r=2.0, fast_bars=3)}
+            f"{'Buy back' if short else 'Sell'} all at 2R if reached within 3 days, else ladder": exit_engine.ExitRules(cost_pct=cost, fast_r=2.0, fast_bars=3),
+            f"One night only: {'buy back' if short else 'sell'} at the next close, or at the stop": exit_engine.ExitRules(chandelier_mult=OFF, cost_pct=cost, time_stop_bars=1, time_stop_min_r=OFF, **never)}
 
 
 def _entered(bars: pd.DataFrame, entry_day, atr_multiple: float | None, short: bool) -> tuple[pd.DataFrame, int, float, float]:
