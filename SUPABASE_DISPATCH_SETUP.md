@@ -90,7 +90,7 @@ Details: `OPTION_CAPTURE.md` ("On-time starts").
 
 ## Market-data targets (added 22 Dec 2026)
 
-The function also accepts `intraday-list` (dispatches `intraday-list.yml`, no inputs; 10:01 IST), `shortlist-alerts` (dispatches `shortlist-alerts.yml`, no inputs; hourly 09:20 to 14:20 IST), `intraday-ltp` (dispatches `intraday-ltp.yml` with `dry_run=false`) and
+The function also accepts `intraday-list` (dispatches `intraday-list.yml`, no inputs; 10:01 IST), `shortlist-alerts` (dispatches `shortlist-alerts.yml`, no inputs; 09:20, 09:25 and every 15 minutes to 14:15 IST), `intraday-ltp` (dispatches `intraday-ltp.yml` with `dry_run=false`) and
 `exchange-daily` (`exchange-daily.yml` with `dry_run=false`, `days_back=3`). The caller can't choose
 the workflow or any input. `supabase/market-data-cron.sql` starts the price snapshot every five
 minutes from 09:15 to 15:30 IST and the daily exchange files at 19:13 and 21:17 IST, Monday to

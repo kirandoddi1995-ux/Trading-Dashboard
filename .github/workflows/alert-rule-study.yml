@@ -1,0 +1,43 @@
+name: Alert rule study (PREREG7)
+
+# alert_rule_study.py: one-minute bars of the F&O stocks, 2024 and 2025, about two hours at one request a second. Reads only, stores nothing, prints means and intervals. One look: do not run the first period again after its result is known.
+# Start it in the evening: it shares the Upstox quota with the collector's scans. `confirm` reads 2026, only after the first look said HELPS.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Run the kept year 2026 (only after a HELPS)
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alert-rule-study
+  cancel-in-progress: false
+
+jobs:
+  study:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      PYTHONUNBUFFERED: '1'
+      CONFIRM: ${{ inputs.confirm }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read, count and look once
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: if [ "$CONFIRM" = "true" ]; then python alert_rule_study.py --confirm; else python alert_rule_study.py; fi

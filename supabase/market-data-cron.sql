@@ -1,7 +1,7 @@
 -- On-time market-data loads: Supabase Cron -> dispatch-scheduled-collector Edge Function ->
 -- GitHub workflow_dispatch of intraday-ltp.yml (every 5 minutes, 09:15-15:30 IST), intraday-list.yml
--- (10:01 IST; it refuses quotes read after 10:15), shortlist-alerts.yml (hourly 09:20-14:20 IST; one
--- run watches until 15:00, the next stands by) and
+-- (10:01 IST; it refuses quotes read after 10:15), shortlist-alerts.yml (09:20, 09:25, then every
+-- 15 minutes to 14:15 IST; one run watches until 15:00, the next stands by) and
 -- exchange-daily.yml (19:13 and 21:17 IST). GitHub starts this repository's own schedules 1-8 h
 -- late, so a 5-minute price snapshot could never run on them. The workflows skip NSE holidays or
 -- are insert-only, so an extra start costs seconds and writes nothing twice.
@@ -23,7 +23,7 @@ $precheck$;
 
 select cron.unschedule(jobid)
 from cron.job
-where jobname in ('intraday-ltp-open-ist', 'intraday-ltp-day-ist', 'intraday-ltp-close-ist', 'intraday-list-1001-ist', 'shortlist-alerts-ist', 'exchange-daily-1913-ist', 'exchange-daily-2117-ist');
+where jobname in ('intraday-ltp-open-ist', 'intraday-ltp-day-ist', 'intraday-ltp-close-ist', 'intraday-list-1001-ist', 'shortlist-alerts-ist', 'shortlist-alerts-day-ist', 'exchange-daily-1913-ist', 'exchange-daily-2117-ist');
 
 select cron.schedule(
   'intraday-ltp-open-ist',
@@ -91,7 +91,7 @@ select cron.schedule(
 
 select cron.schedule(
   'shortlist-alerts-ist',
-  '50 3-8 * * 1-5',
+  '50,55 3 * * 1-5',
   $job$
     select net.http_post(
       url := (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_project_url') || '/functions/v1/dispatch-scheduled-collector',
@@ -99,7 +99,23 @@ select cron.schedule(
         'content-type', 'application/json',
         'x-dispatch-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_shared_secret')
       ),
-      body := '{"target":"shortlist-alerts","schedule":"09:20-14:20 IST Monday-Friday, every hour (one run watches, the next stands by)"}'::jsonb,
+      body := '{"target":"shortlist-alerts","schedule":"09:20 and 09:25 IST Monday-Friday (one run watches, the next stands by)"}'::jsonb,
+      timeout_milliseconds := 10000
+    );
+  $job$
+);
+
+select cron.schedule(
+  'shortlist-alerts-day-ist',
+  '*/15 4-8 * * 1-5',
+  $job$
+    select net.http_post(
+      url := (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_project_url') || '/functions/v1/dispatch-scheduled-collector',
+      headers := jsonb_build_object(
+        'content-type', 'application/json',
+        'x-dispatch-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_shared_secret')
+      ),
+      body := '{"target":"shortlist-alerts","schedule":"09:30-14:15 IST Monday-Friday, every 15 min (stand-by for the alerts)"}'::jsonb,
       timeout_milliseconds := 10000
     );
   $job$
@@ -137,11 +153,11 @@ select cron.schedule(
   $job$
 );
 
--- Installation check: seven rows, active, with these schedules.
+-- Installation check: eight rows, active, with these schedules.
 select jobid, jobname, schedule, active
 from cron.job
-where jobname like 'intraday-l%-ist' or jobname like 'exchange-daily-%-ist' or jobname = 'shortlist-alerts-ist'
+where jobname like 'intraday-l%-ist' or jobname like 'exchange-daily-%-ist' or jobname like 'shortlist-alerts%-ist'
 order by jobname;
 
 -- Undo (stops the price snapshots, the ten o'clock list and the alerts; exchange-daily keeps its late GitHub schedule):
---   select cron.unschedule(jobid) from cron.job where jobname like 'intraday-l%-ist' or jobname like 'exchange-daily-%-ist' or jobname = 'shortlist-alerts-ist';
+--   select cron.unschedule(jobid) from cron.job where jobname like 'intraday-l%-ist' or jobname like 'exchange-daily-%-ist' or jobname like 'shortlist-alerts%-ist';
