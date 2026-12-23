@@ -21,6 +21,7 @@ import pandas as pd  # noqa: E402
 import exchange_view as xv  # noqa: E402
 import fo_positioning as fop  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
+import intraday_list as ten  # noqa: E402
 import intraday_view as iv  # noqa: E402
 import market_home as mh  # noqa: E402
 import momentum_paper as paper  # noqa: E402
@@ -109,6 +110,12 @@ def _live(keys: tuple, _token_value: str) -> dict:
 def _fo_stocks(_repo: ProductionRepository, identity: str, today_iso: str) -> dict:
     """The stored F&O names and each stock's normal day, kept 15 minutes."""
     return iv.read_stored(_repo, dt.date.fromisoformat(today_iso))
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _ten_oclock(_repo: ProductionRepository, identity: str) -> dict | None:
+    """The newest stored ten o'clock list, kept two minutes."""
+    return ten.read_page(_repo)
 
 
 @st.cache_data(ttl=600, show_spinner=False, max_entries=3)
@@ -267,6 +274,7 @@ def _intraday() -> None:
     """Re-runs alone each minute; the other tabs do not reload. Prices are asked for once a minute in the session and once in ten minutes outside it, so a page left open neither misses the open nor keeps asking after the close."""
     now = dt.datetime.now(IST)
     today = now.date()
+    scores = _todays_list(now)          # first: it is stored, so it shows even when no price can be read
     try:
         stored = _fo_stocks(_repository(url), identity, today.isoformat())
     except Exception as exc:
@@ -297,6 +305,8 @@ def _intraday() -> None:
     busy = c3.number_input("At least this busy", min_value=0.0, max_value=20.0, value=0.0, step=0.5, key="intraday_busy", help="1 = as busy for this time of day as the middle F&O stock is right now, each against its own normal day.")
     shown = iv.keep(rows, gap=float(gap), side=side, busy=float(busy))
     st.write(f"{len(shown)} of {len(rows)} stocks, read at {dt.datetime.fromtimestamp(live['read_at'], IST):%H:%M:%S} IST" + ("." if now.time() < orb.CLOSE else ": the session is over."))
+    if scores:
+        shown = shown.assign(**{"score at 10": shown["stock"].map(scores)})
     st.dataframe(shown.round(2), hide_index=True, use_container_width=True)
     st.caption("Listed by name: a description, not a ranking or a signal. VWAP is the average price paid today. 'price in range' is 0 at the day's low and 100 at its high. "
                "'busy' compares rupees traded so far with the stock's own normal day, then with the middle F&O stock at this moment: on a day when everything is busy, 1 is busy too.")
@@ -305,6 +315,26 @@ def _intraday() -> None:
     if missing := sorted(s for s in stored["stocks"] if s not in known and not s.startswith(("NIFTY", *fop.INDICES))):
         st.caption("Not covered (no share code on file): " + ", ".join(missing) + ".")
     _opening_ranges(list(shown["stock"]), keys, stored["normal"], now)
+
+
+def _todays_list(now: dt.datetime) -> dict:
+    """Show today's ten o'clock list, or when it comes, and return {stock: its score}; {} without one."""
+    try:
+        newest = _ten_oclock(_repository(url), identity)
+    except Exception as exc:
+        LOGGER.exception("ten o'clock list read failed")
+        st.warning(f"The ten o'clock list could not be read ({type(exc).__name__}). See the server log.")
+        return {}
+    with st.expander("Ten o'clock list and score (UNPROVEN, under a forward test)", expanded=True):
+        st.caption(f"{ten.RULE} The first look is after {ten.DESCRIBE} days and the verdict after {ten.LOOK}; until then no average result is worked out, here or anywhere.")
+        if newest is None or newest["list_date"] != now.date():
+            st.info("There is no list for today" + (": it is made between 10:01 and 10:15 IST on trading days." if now.time() < ten.END else ": none was stored between 10:00 and 10:15.")
+                    + (f" The last one is of {newest['list_date']}." if newest else ""))
+            return {}
+        st.write(f"Prices of {newest['observed_at'].astimezone(IST):%H:%M:%S} IST, {len(newest['universe'])} stocks ranked. Days stored: {newest['days']}.")
+        st.dataframe(ranked.table(newest["members"], _list_notes({"intraday": newest}, now.date())), hide_index=True, use_container_width=True)
+        st.caption("'look twice' lists reasons to be careful; it never removes or reorders a name. The score is not worked out again later in the day: only the ten o'clock one is tested.")
+    return {s: score for s, score, _ in newest["universe"]}
 
 
 def _opening_ranges(picked: list, keys: dict, normal: dict, now: dt.datetime) -> None:
@@ -347,6 +377,7 @@ with intraday_tab:
     if not db_ok:
         st.info("The database is not configured on this server.")
     elif not token:
+        _todays_list(dt.datetime.now(IST))
         st.warning("No Upstox token: prices are unavailable.")
     else:
         _intraday()
