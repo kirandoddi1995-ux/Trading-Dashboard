@@ -21,6 +21,13 @@
         "successor_raw_sha256": "b3213be35626ffd8989b01f935eb2605076068fe94c0718732844d9db56f1374"
       }
     ],
+    "nifty_session_calendar.py": [
+      {
+        "predecessor_legacy_sha256": "b6274191ca3399d65314d238194589482ff88c7599e52bce2517c1c0212a935b",
+        "reason": "NSE_CALENDAR_2027_2026-12-23.md",
+        "successor_raw_sha256": "e573db2f602caa8e6e41376a813c9c7adbe135d6f90ab59c56882f5e75c4f9ae"
+      }
+    ],
     "scheduled_collector.py": [
       {
         "predecessor_legacy_sha256": "6be0f30152472309f3e83378f6053ed9f1a8b09e2c10be4aecef5343d7554dde",
@@ -64,6 +71,13 @@
         "predecessor_legacy_sha256": "dcaeb0056b5b34dc81a235779f260e4e13feb3fc82cfdd0b8b4e56a2d1ae20d2",
         "reason": "ARCHIVE_DELETION_RECOMMISSIONING_2026-11-04.md",
         "successor_raw_sha256": "70aa5fad3e105f64f06db34b7cf97e769386049148d7a744ceeb95069165a046"
+      }
+    ],
+    "tests/test_research_forward_cohort.py": [
+      {
+        "predecessor_legacy_sha256": "01ba197e61eda39a20049868d449d2d7f608c5d069791f76cd675684f76cc13c",
+        "reason": "NSE_CALENDAR_2027_2026-12-23.md",
+        "successor_raw_sha256": "232e4ad6b80319376cff9fc6447fd3701a89af0f842e09c6238947081cc27e1f"
       }
     ]
   },

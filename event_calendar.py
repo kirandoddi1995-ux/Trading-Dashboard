@@ -6,7 +6,7 @@ categories the parser already knows (RBI_POLICY, UNION_BUDGET, MACRO_RELEASE) st
 NSE_INDEX_EXPIRY: the Nifty weekly expiry is the Tuesday of the week, and the monthly one the last Tuesday of the month, for
 expiries on/after 1 Sep 2025 (NSE circular NSE/FAOP/68747 of 25 Jun 2025). A Tuesday that is not a regular cash session moves
 to the previous trading day (rule stated in the same circular series and by NSE's contract lists). The expiry settles at the
-15:30 IST close. Rows stop at 31 Dec 2026: the NSE 2027 holiday list is not published, so 2027 expiries cannot be placed
+15:30 IST close. Rows stop at 31 Dec 2027, the last day of the reviewed NSE holiday lists: later expiries cannot be placed
 without guessing (`nifty_session_calendar` raises for an unreviewed year and this module lets that error through).
 
 RESULTS_DATE: converts a snapshot of a results-calendar provider (rows with `ticker` and `result_date`) into events. The date
@@ -25,7 +25,7 @@ IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 EXPIRY_SOURCE = "https://nsearchives.nseindia.com/web/sites/default/files/inline-files/FAOP68747.pdf"
 EXPIRY_PUBLISHED = dt.datetime(2025, 6, 25, 23, 59, tzinfo=IST)  # circular date; time of day unknown -> end of day
 FIRST_TUESDAY_EXPIRY = dt.date(2025, 9, 2)
-LAST_SUPPORTED_DAY = dt.date(2026, 12, 31)
+LAST_SUPPORTED_DAY = dt.date(2027, 12, 31)
 EXPIRY, RESULTS = "NSE_INDEX_EXPIRY", "RESULTS_DATE"
 # Circular that moved one expiry, by new expiry date: NSE/FAOP/71876 of 18 Dec 2025 (time of day unknown -> end of day).
 # Moved expiries without a verified circular stay at the conservative 1 Jan of their year.
@@ -45,11 +45,11 @@ def _trading_day_on_or_before(day: dt.date) -> dt.date:
 
 
 def nifty_expiry_events(last: dt.date = LAST_SUPPORTED_DAY) -> list[CalendarEvent]:
-    """Nifty expiry events from 2 Sep 2025 up to `last` (at most 31 Dec 2026), oldest first; id says WEEKLY or MONTHLY."""
+    """Nifty expiry events from 2 Sep 2025 up to `last` (at most 31 Dec 2027), oldest first; id says WEEKLY or MONTHLY."""
     if last > LAST_SUPPORTED_DAY:
         raise ValueError("EXPIRY_CALENDAR_BEYOND_REVIEWED_HOLIDAYS")
     events, tuesday = [], FIRST_TUESDAY_EXPIRY
-    while tuesday <= LAST_SUPPORTED_DAY:  # a later Tuesday needs the unpublished 2027 holiday list
+    while tuesday <= LAST_SUPPORTED_DAY:  # a later Tuesday needs a holiday list that is not reviewed yet
         day = _trading_day_on_or_before(tuesday)
         if day > last:
             break
