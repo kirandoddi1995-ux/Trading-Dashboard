@@ -189,6 +189,14 @@ def test_a_corrected_bonus_replaces_the_first_and_a_buy_back_is_left_out():
     assert len(cav.combine([], [nse("Dividend - Rs 1 Per Share"), nse("Special Dividend - Rs 2 Per Share")])) == 2 and cav.combine([], [nse("Buy Back"), nse("Buyback")]) == [] and cav.combine([action("Buy Back"), action("BuyBack")], []) == []
 
 
+def test_a_rewritten_dividend_is_one_payment_and_equal_ones_on_other_days_stay():
+    """Rs 1.50 rewritten as Rs. 1.50, or corrected to 1, is one payment, the later reading; a special one beside it is another. The provider's equal dividend two days later is its own payment."""
+    for later in ("Dividend - Rs. 1.50 Per Share", "Dividend - Re 1/- Per Share"):
+        assert words(cav.combine([], [nse(later, seen=2), nse("Dividend - Rs 1.50 Per Share")])) == [later]
+    assert len(cav.combine([], [nse("Dividend - Rs 1.50 Per Share"), nse("Special Dividend - Rs 1.50 Per Share")])) == 2
+    assert len(cav.combine([action("Dividend", EX + dt.timedelta(days=2), amount=1.5)], [nse("Dividend - Rs 1.50 Per Share")])) == 2
+
+
 def test_a_bonus_and_a_split_on_one_day_are_judged_together():
     """3:1 bonus and 10 to 2: one share becomes 20. 2,000 then 100 is missed on both rows and corrected to 100 throughout."""
     rows = cav.combine([], [nse("Bonus 3:1"), nse("Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share")])
@@ -197,7 +205,7 @@ def test_a_bonus_and_a_split_on_one_day_are_judged_together():
 
 
 def test_the_two_percent_rule_takes_the_days_dividends_together():
-    """1.5 and 1 on a close of 100 are 2.5%: strikes are adjusted, though neither reaches 2% alone. A dividend of another day is not added."""
+    """One and a half and 1 on a close of 100 are 2.5%: strikes are adjusted, though neither reaches 2% alone. A dividend of another day is not added."""
     rows = [nse("Dividend - Rs 1.50 Per Share"), nse("Special Dividend - Re 1 Per Share"), nse("Dividend - Re 1 Per Share", DAYS[5].date())]
     text, _ = checks(cav.combine([], rows), history(100, 100))
     assert [t.split(" ")[0] for t in text] == ["2.50%", "2.50%", "1.00%"] and "are adjusted" in text[0] and "not adjusted" in text[2]

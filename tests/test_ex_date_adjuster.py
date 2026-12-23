@@ -18,6 +18,8 @@ import ex_date_adjuster as ex
     ("Dividend - Rs 5 Per Share & Special Dividend Rs 2.50 Per Share", {"kind": "DIVIDEND", "amount": 7.5}),
     ("Annual General Meetingdividend - Rs 5 Per Share", {"kind": "DIVIDEND", "amount": 5.0}), ("Dividend - Rs5 Per Share", {"kind": "DIVIDEND", "amount": 5.0}),
     ("Face Value Split (Sub-Division) - From Rs10/- Per Share To Re1/- Per Share", {"kind": "SPLIT", "old_fv": 10.0, "new_fv": 1.0}), ("Annual General Meeting/Dividend - Rs Per Share", None),
+    ("Dividend-Rs.8.50 Per Share (Including Special Dividend Of Rs.2/- Per Share)", {"kind": "DIVIDEND", "amount": 8.5}),
+    ("Dividend - Rs 8 Per Share Including Special Dividend Of Rs 2 & Interim Dividend Rs 3", {"kind": "DIVIDEND", "amount": 11.0}), ("Dividend Including Special Dividend - Rs 8", None),
     ("Scheme Of Arrangement - Bonus Ncrps 46:1", None), ("Bonus Debentures 1:1", None), ("Rights - 7 Ccps And 7 Warrants:40", None), ("Demerger", None),
     ("Distribution - Rs 3 Per Unit Consist Of Re 1 Per Unit As Dividend/ Rs 2 Per Unit As Interest", None),
     ("Bonus 1:1.5", None), ("Bonus 1.5:1", None), ("Bonus 1:1 / Face Value Split - From Rs 10 To Rs 2", None),
