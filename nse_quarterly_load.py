@@ -7,6 +7,8 @@ Failure model (written before the code):
 - A filing that is unreadable, lacks its own quarter or whose shares do not add up is skipped and logged, never guessed; a download that may succeed later fails the company, which is tried again next run.
 - The files state money in rupees. A filer who sent crores or lakhs as rupees would be wrong by 100,000 times or more: a quarter whose revenue is over 50 times away from the company's other quarters is refused, and so is one whose profit and EPS
   give an impossible number of shares (EPS is never in crores: that catches a company that is wrong in every quarter).
+- Many groups fill in the owners' share of the profit wrongly (0, or another line's figure; seen 23 Dec 2026 in 20 of 99 files). EPS times the number of shares says what it must be: of the figures the file offers the nearest is
+  taken, and when none is within a quarter of it the profit is left blank. Without EPS or a believable share count the figures are taken in the order of LINES, a 0 beside a real EPS excepted.
 - A company that reports consolidated figures now is read consolidated, else standalone: the two are never mixed in one row.
 - Two filings for one quarter: the newest speaks, even when it restores the figures of the first. A stopped run keeps what it stored.
 - NSE changes the form of its files: every file would be skipped one by one and nothing said. A run in which over half of the recent files are unusable ends red.
@@ -35,13 +37,14 @@ import nse_xbrl as nx
 
 log = logging.getLogger("nse_quarterly_load")
 API = "https://www.nseindia.in/api/"
-SOURCE = "nse-xbrl/integrated-filing"
+SOURCE = "nse-xbrl/integrated-filing-v2"          # v2: the profit is checked against the EPS; a new number makes every filing be read again, and the row observed last speaks
 QUARTERS = 9                             # a year of year-on-year changes and one more quarter
 RESULTS_SINCE, OWNERS_SINCE = date(2025, 3, 31), date(2025, 6, 30)          # the first quarters filed in the forms read here; older ownership files name their tables differently
 CRORE = 1e-7                             # the files are in rupees
 OUTLIER = 50.0
 RECENT = timedelta(days=30)              # an old unusable file is read again every run and says nothing about today's form
 MIN_JUDGED = 5
+PROFIT_FIT = 0.25                        # share issues, treasury shares and payments on perpetual bonds move profit / EPS by up to about an eighth
 SHARES = (2e6, 1e12)                     # profit / EPS must give a number of shares a listed company can have: the smallest count in the NIFTY 500 is about 4 million
 QUARTER_DAYS = (80, 100)
 # line -> elements, the first one present wins; the names differ between companies, banks, life and general insurers
@@ -113,8 +116,22 @@ def listed_owners(body: bytes) -> list[Filing]:
     return _newest([Filing(end, "", r["xbrl"], seen) for r in json.loads(body) if (end := _day(r.get("date"))) and (seen := _seen(r.get("broadcastDate"))) and ep.nse_url(r.get("xbrl"))], OWNERS_SINCE)
 
 
+def _profit(inst: nx.Instance, first: float, eps: float | None, quarter: Callable[..., bool]) -> tuple[float, bool | None]:
+    """The owners' profit in crore and whether the file's own EPS and share count confirm it. They confirm the nearest figure offered (True) or none (False, with that figure); None: they cannot say, `first` (in the order of LINES) stands."""
+    paid, face, minority = (nx._pick(inst, name, quarter) for name in ("PaidUpValueOfEquityShareCapital", "FaceValueOfEquityShareCapital", "ProfitOrLossAttributableToNonControllingInterests"))
+    whole, shares = nx._first(inst, LINES["net_profit"][2:], quarter), paid / face if paid and face else 0.0
+    if not (eps and abs(eps) >= 0.1 and SHARES[0] <= shares <= SHARES[1]):
+        return (whole * CRORE if first == 0 and eps and whole is not None else first), None          # an owners' share left at 0 beside a real EPS
+    offered = [v for name in LINES["net_profit"] if (v := nx._pick(inst, name, quarter)) is not None]
+    if whole is not None and minority is not None:
+        offered.append(whole - minority)
+    wanted = eps * shares
+    best = min(offered, key=lambda v: abs(v - wanted))
+    return best * CRORE, abs(best / wanted - 1.0) <= PROFIT_FIT
+
+
 def quarter_lines(xml: bytes, end: date) -> dict[str, float] | None:
-    """The quarter's own lines in INR crore (EPS in rupees), None without revenue and net profit. `ebitda` = profit before tax + finance costs - other income + depreciation, only where revenue comes from operations."""
+    """The quarter's own lines in INR crore (EPS in rupees), None without revenue and any profit figure; the profit alone is left out when it contradicts the EPS (see `_profit`). `ebitda` = profit before tax + finance costs - other income + depreciation, only where revenue comes from operations."""
     inst = nx.parse_instance(xml)
     if inst is None:
         return None
@@ -124,15 +141,15 @@ def quarter_lines(xml: bytes, end: date) -> dict[str, float] | None:
         return stop == end and start is not None and QUARTER_DAYS[0] <= (stop - start).days <= QUARTER_DAYS[1]
     out = {line: value * CRORE for line, elements in LINES.items() if (value := nx._first(inst, elements, quarter)) is not None}
     eps = nx._first(inst, EPS, quarter)
-    if "net_profit" not in out or (out["net_profit"] == 0 and eps):          # some groups leave the owners' share at 0 beside a real EPS: the whole profit then
-        whole = nx._first(inst, LINES["net_profit"][2:], quarter)
-        out |= {"net_profit": whole * CRORE} if whole is not None else {}
     if "revenue" not in out or "net_profit" not in out:
         return None
+    out["net_profit"], fits = _profit(inst, out["net_profit"], eps, quarter)
     if nx._pick(inst, "RevenueFromOperations", quarter) is not None and {"pbt", "interest_expense", "depreciation"} <= out.keys():
         out["ebitda"] = out["pbt"] + out["interest_expense"] - out.get("other_income", 0.0) + out["depreciation"]
-    if eps and abs(eps) >= 0.1 and out["net_profit"] and not SHARES[0] <= abs(out["net_profit"] / CRORE / eps) <= SHARES[1]:          # a tiny EPS is too coarsely rounded to judge by
+    if not fits and eps and abs(eps) >= 0.1 and out["net_profit"] and not SHARES[0] <= abs(out["net_profit"] / CRORE / eps) <= SHARES[1]:          # a wrong unit, so every line is wrong; a tiny EPS is too coarsely rounded to judge by
         return None
+    if fits is False:
+        del out["net_profit"]
     return {k: round(v, 4) for k, v in (out | ({} if eps is None else {"eps": eps})).items()}
 
 
