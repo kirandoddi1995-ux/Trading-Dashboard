@@ -205,6 +205,8 @@ def test_the_page_shows_the_trade_and_what_is_missing(monkeypatch):
     out = page(monkeypatch, minutes)
     shown = {m.label: (m.value, m.delta) for m in out.metric}
     assert not out.exception and shown["Side"] == ("long", "broke out 10:00") and shown["Out"] == ("104.00", "15:10, 15:10 exit") and shown["Result before costs"] == ("+2.36%", "+1.50 R")
+    table = next(d.value for d in out.dataframe if "result R" in d.value.columns)
+    assert table["exit"].iloc[0] == "Stop or 15:10 only" and table["result R"].iloc[0] == 1.5 and len(table) == 5
     assert any("1 minute(s) are missing" in w.value for w in out.warning) and [a[0] for a in asked] == ["NSE_EQ|"]
     out.slider[0].set_value(100).run()
     assert "Result before costs" in {m.label for m in out.metric} and len(asked) == 1          # another tab's control does not wipe it
@@ -239,3 +241,85 @@ def test_nifty_has_no_replay(monkeypatch):
     """Its minutes are sealed: no button, no read."""
     out = page(monkeypatch, lambda *a, **k: pytest.fail("read"), pick=0)
     assert not out.exception and any("kept unread" in i.value for i in out.info) and "orb_run" not in [b.key for b in out.button]
+
+
+def exits(changes, short=False, volume=None):
+    """{exit name: row} for the day's trade."""
+    bars = day({**above("10:02", "15:29", 98.2 if short else 102.0), **(DOWN if short else UP), **changes})
+    if volume is not None:
+        bars["Volume"] = volume
+    return orb.exits(bars, orb.replay(bars)).set_index("exit")
+
+
+def test_the_same_trade_under_other_exits_by_hand():
+    """In at 101.6, stop 100, risk 1.6: 1R is 103.2, 2R 104.8. At 11:00 the price touches 103.4, falls to 101 at 12:00 and is 102 at 15:10. First stop only: +0.25R at 15:10. Stop to the entry: 101.6, the same with the average, which the 5-minute closes of 102 never undercut before noon. All out at 1R: 103.2. 2R is never reached."""
+    t = exits({"11:00": (102.2, 103.4, 102, 103), "12:00": (101.8, 102, 101, 101.7)})
+    assert t["why"].tolist() == ["15:10 exit", "stop at the entry", "stop at the entry", "target", "15:10 exit"] and t["out at"].tolist() == ["15:10", "12:00", "12:00", "11:00", "15:10"]
+    assert t["price"].tolist() == pytest.approx([102.0, 101.6, 101.6, 103.2, 102.0]) and t.loc["All out at 1R", "result R"] == pytest.approx(1.0) and t.loc["Stop to the entry at 1R", "result %"] == pytest.approx(0.0)
+    first = orb.replay(day({**above("10:02", "15:29"), **UP}))
+    assert exits({}).iloc[0]["price"] == first["exit"] and "past VWAP" not in " ".join(t.index)          # no volumes: no VWAP
+
+
+def test_a_line_counts_only_at_the_close_of_five_minutes_and_after_one_r():
+    """Before 1R is reached a close under the average means nothing. After it, the close at 11:07 is no block's end; the one at 11:09 is: out at the 11:10 open."""
+    name = "1R reached, then out on a 5-minute close past the 9-bar average"
+    assert exits({"10:34": (101, 101.2, 100.6, 100.7)}).loc[name, "why"] == "15:10 exit"
+    high = above("11:00", "15:29", 103.5)
+    t = exits({**high, "11:07": (103.5, 103.6, 101.9, 101.9), "11:29": (103.5, 103.6, 101.9, 102.0), "11:30": (102.6, 103, 102, 103)})
+    assert (t.loc[name, "out at"], t.loc[name, "price"], t.loc[name, "why"]) == ("11:30", 102.6, "closed past the line")
+    # the day's average price at 11:29 is about (46 x 100.5 + 59 x 102 + 30 x 103.5) / 135 = 101.8
+    whys = [exits({**high, "11:29": (103.5, 103.6, 101.65, close)}, volume=1000.0).loc["1R reached, then out on a 5-minute close past VWAP", ["out at", "why"]].tolist() for close in (101.7, 101.9)]
+    assert whys == [["11:30", "closed past the line"], ["15:10", "15:10 exit"]]
+
+
+def test_a_target_touched_to_the_paisa_is_reached_and_a_missing_volume_means_no_vwap():
+    """1R is 103.2: a high of exactly that sells. One blank volume in the day: the VWAP row is left out, the others stay."""
+    assert exits({"11:00": (102.2, 101.6 + 1.6, 102, 102)}).loc["All out at 1R", "why"] == "target"
+    volume = pd.Series(1000.0, index=day().index)
+    volume.iloc[50] = float("nan")
+    assert len(exits({}, volume=1000.0)) == 6 and len(exits({}, volume=volume)) == 5
+
+
+def test_other_exits_mirror_for_a_short_and_take_the_worse_case():
+    """Short at 99.4, stop 101: 1R is 97.8. A minute that opens at 97.5 fills the target there. A minute that touches the stop and the target is a stop. A minute that opens past the stop leaves at that open."""
+    t = exits({"11:00": (97.5, 98, 97, 97.6)}, short=True)
+    assert t.loc["All out at 1R", "price"] == 97.5 and t.loc["All out at 1R", "result R"] == pytest.approx(1.9 / 1.6)
+    t = exits({"11:00": (98, 101, 97, 98)}, short=True)
+    assert set(t["why"]) == {"stop"} and set(t["price"]) == {101.0}
+    assert set(exits({"11:00": (102, 102, 101.5, 101.5)}, short=True)["price"]) == {102.0}
+    t = exits({"11:00": (98, 98.2, 97.6, 98), "12:00": (98, 99.4, 97.9, 98)}, short=True)
+    assert t.loc["Stop to the entry at 1R", ["price", "why"]].tolist() == [99.4, "stop at the entry"]
+
+
+def test_a_day_still_running_is_marked_open_under_every_exit():
+    """Prices to 11:00 only: every row is still open at the last close."""
+    bars = day({**above("10:02", "11:00"), **UP}, last="11:00")
+    assert set(orb.exits(bars, orb.replay(bars))["why"]) == {"still open"}
+
+
+def gap(changes, stop=101.5, opened=100.5, **kw):
+    """`gap_wait` on a day that opens at 100.5 and trades 100 to 101."""
+    return orb.gap_wait(day(changes), stop, opened, **kw)
+
+
+def test_waiting_after_a_gap_past_the_stop_by_hand():
+    """The first 15 minutes range from 100 to 101 under a stop of 101.5. A later minute at 99.9 leaves at 100; one that opens at 99 leaves there; none: the last close. Back over the stop at 9:29: the trade goes on."""
+    out = gap({"11:00": (100.5, 100.5, 99.9, 100)})
+    assert out["at"] == "11:00" and out["price"] == 100.0 and out["what"].startswith("out past") and out["better_pct"] == pytest.approx(-0.5 / 100.5 * 100)
+    assert gap({"11:00": (99.0, 100, 98, 99)})["price"] == 99.0
+    out = gap({"15:29": (103, 103, 103, 103)})
+    assert (out["at"], out["price"]) == ("15:29", 103.0) and "never traded past" in out["what"] and out["better_pct"] > 0
+    out = gap({"09:29": (101, 101.8, 101, 101.6), "11:00": (99.0, 100, 98, 99)})
+    assert out["what"].startswith("back past the stop") and out["price"] == 100.5
+    assert not gap({"09:29": (101, 101.8, 101, 101.5)})["what"].startswith("back")          # at the stop is not past it
+
+
+def test_waiting_mirrors_for_a_short_and_refuses_what_it_cannot_judge():
+    """A short stopped at 99.5 by an open of 100.5: out over 101. Missing minutes, no minutes, or a daily open over 1% away: refused."""
+    out = gap({"11:00": (100.5, 101.4, 100.5, 101)}, stop=99.5, short=True)
+    assert out["price"] == 101.0 and out["better_pct"] == pytest.approx(-0.5 / 100.5 * 100)
+    assert gap({"11:00": (102, 102.4, 101, 102)}, stop=99.5, short=True)["price"] == 102.0
+    assert gap({}, opened=100.5 / 1.0099)
+    for bars, opened, words in ((day(), 50.0, "another basis"), (day(drop=("09:15",)), 100.5, "not complete"), (day(last="09:29"), 100.5, "not complete"), (day().iloc[:0], 100.5, "no minute prices"), (day(drop=[f"09:{m}" for m in range(20, 24)]), 100.5, "not complete")):
+        with pytest.raises(ValueError, match=words):
+            orb.gap_wait(bars, 101.5, opened)

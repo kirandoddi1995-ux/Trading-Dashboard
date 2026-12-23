@@ -98,7 +98,7 @@ def weight_ideas(returns: pd.DataFrame, amounts: Mapping[str, float], view: tupl
 
 
 def exit_variants(cost_pct: float, time_stop_bars: int, short: bool = False) -> dict[str, exit_engine.ExitRules]:
-    """The rule sets compared: the first stop only, a wide trail, the full ladder, the ladder with a time stop, an exit on the average, a stop that counts only at the close, and a quick profit."""
+    """The rule sets compared: the first stop only, a wide trail, the full ladder, the ladder with a time stop, an exit on the average, the usual swing plan, a stop that counts only at the close, and a quick profit."""
     never = {"breakeven_r": OFF, "lock_r": 2 * OFF, "tight_r": 3 * OFF, "partial_r": OFF}
     cost = cost_pct / 100.0
     return {"First stop only": exit_engine.ExitRules(chandelier_mult=OFF, cost_pct=cost, **never),
@@ -106,6 +106,7 @@ def exit_variants(cost_pct: float, time_stop_bars: int, short: bool = False) -> 
             "Full ladder (half at 2R, then trail)": exit_engine.ExitRules(cost_pct=cost),
             f"Full ladder + out after {time_stop_bars} flat bars": exit_engine.ExitRules(cost_pct=cost, time_stop_bars=int(time_stop_bars)),
             f"Out {'above' if short else 'below'} the {AVERAGE_DAYS}-day average after 1R": exit_engine.ExitRules(chandelier_mult=OFF, cost_pct=cost, average_exit=True, **{**never, "breakeven_r": 1.0}),
+            "Swing plan: half at 2R, then 2.5 ATR trail judged at the close (hard stop 1.5R)": exit_engine.ExitRules(chandelier_mult=2.5, cost_pct=cost, hard_mult=1.5, **{**never, "partial_r": 2.0}),
             "Stop counts at the close only (hard stop 1.5R)": exit_engine.ExitRules(cost_pct=cost, hard_mult=1.5),
             f"{'Buy back' if short else 'Sell'} all at 2R if reached within 3 days, else ladder": exit_engine.ExitRules(cost_pct=cost, fast_r=2.0, fast_bars=3)}
 
@@ -135,7 +136,7 @@ def _entered(bars: pd.DataFrame, entry_day, atr_multiple: float | None, short: b
 
 def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, short: bool = False, band_pct: float | None = None, cost_pct: float = 0.0, time_stop_bars: int = 10) -> dict:
     """One trade entered at a close (see `_entered`), bought or, with `short`, sold short, replayed under every rule set.
-    Returns {"entry_date", "entry", "stop", "entry_fill", "table"}; `entry_fill` is OK or the reason that order could not have been filled. `exit_possible` covers every exit of the
+    Returns {"entry_date", "entry", "stop", "entry_fill", "table", "gaps"}; `gaps`: (rules, day, stop, open) of every exit forced by a day that opened past the stop; `entry_fill` is OK or the reason that order could not have been filled. `exit_possible` covers every exit of the
     trade, the half booked early included."""
     frame, at, entry, stop = _entered(bars, entry_day, atr_multiple, short)
     into, out_of = ("SELL", "BUY") if short else ("BUY", "SELL")
@@ -144,16 +145,18 @@ def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, sh
         """The band check of one bar against the close before it."""
         return price_bands.fill_check(side, frame.iloc[position].to_dict(), float(frame["Close"].iloc[position - 1]), band_pct)[1]
 
-    rows = []
+    rows, gaps = [], []
     for name, out in exit_engine.compare(frame.iloc[at + 1:], entry, stop, exit_variants(cost_pct, time_stop_bars, short), short=short).items():
         open_trade = out["reason"] == "OPEN"
         last = at + out["bars_held"]
+        if "stop_level" in out:
+            gaps.append((name, frame.index[last].date(), out["stop_level"], out["fills"][-1][2]))
         exits = ([at + out["partial_bar"]] if out["partial_booked"] else []) + ([] if open_trade else [last])
         blocked = [reason for reason in (fill(out_of, position) for position in exits) if reason != "OK"]
         rows.append({"rules": name, "result_R": out["r_multiple"] - cost_pct / 100.0 * entry / abs(entry - stop), "average_exit": out["exit_price"],
                      "ended": _ended(out["reason"]), "sessions": out["bars_held"],
                      "last_day": frame.index[last].date().isoformat(), "exit_possible": blocked[0] if blocked else "OK" if exits else "n/a"})
-    return {"entry_date": frame.index[at].date().isoformat(), "entry": entry, "stop": stop, "entry_fill": fill(into, at), "table": pd.DataFrame(rows)}
+    return {"entry_date": frame.index[at].date().isoformat(), "entry": entry, "stop": stop, "entry_fill": fill(into, at), "table": pd.DataFrame(rows), "gaps": gaps}
 
 
 def _ended(reason: str) -> str:

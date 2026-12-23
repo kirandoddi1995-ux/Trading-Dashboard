@@ -90,7 +90,7 @@ def _check(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules, side
 def simulate_long(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules | None = None) -> dict:
     """Replay one long position through `bars` (the first bar is the first one held). Returns the average exit price, `r_multiple` (average
     exit minus entry, in units of the initial risk, before costs), the reason, bars held, whether the partial was booked and on which bar (1 = the first held, None when not),
-    and `fills`: (bar, fraction of the position, price) of every exit, the mark at the last close of an open trade included."""
+    and `fills`: (bar, fraction of the position, price) of every exit, the mark at the last close of an open trade included. A trade that opened past its stop also gives that `stop_level`."""
     rules = rules or ExitRules()
     _check(bars, entry, stop, rules)
     return _run(bars, entry, stop, rules, 1.0)
@@ -104,7 +104,8 @@ def simulate_short(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRul
     if rules.average_exit:
         mirror["AVERAGE"] = -bars["AVERAGE"]
     out = _run(mirror, -entry, -stop, rules, -1.0)
-    return out | {"exit_price": -out["exit_price"], "reason": out["reason"].replace("BELOW", "ABOVE"), "fills": [(bar, part, -price) for bar, part, price in out["fills"]]}
+    level = {"stop_level": -out["stop_level"]} if "stop_level" in out else {}
+    return out | level | {"exit_price": -out["exit_price"], "reason": out["reason"].replace("BELOW", "ABOVE"), "fills": [(bar, part, -price) for bar, part, price in out["fills"]]}
 
 
 def _run(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules, side: float) -> dict:
@@ -118,7 +119,8 @@ def _run(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules, side: 
     for held, (o, h, l, c, a) in enumerate(bars[list(NEEDED)].astype(float).itertuples(index=False, name=None), start=1):
         if l <= current - slack:
             fill = min(o, current - slack)
-            return _done(entry, risk, booked, fill, "GAP_STOP" if o < current - slack else "STOP", held)
+            out = _done(entry, risk, booked, fill, "GAP_STOP" if o < current - slack else "STOP", held)
+            return out | {"stop_level": current - slack} if o < current - slack else out
         if rules.fast_r is not None and held <= rules.fast_bars and h >= entry + rules.fast_r * risk:
             return _done(entry, risk, booked, max(o, entry + rules.fast_r * risk), "QUICK_PROFIT", held)
         if not booked and h >= target:

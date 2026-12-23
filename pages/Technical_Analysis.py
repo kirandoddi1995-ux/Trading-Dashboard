@@ -205,7 +205,9 @@ with opening_tab:
         if st.button("Replay the day", key="orb_run"):
             st.session_state.pop("orb_kept", None)
             try:
-                st.session_state["orb_kept"] = (asked, orb.replay(_minutes(key, orb_day.isoformat(), token), orb_minutes, over=orb_day < now.date() or now.time() >= orb.CLOSE))
+                minutes = _minutes(key, orb_day.isoformat(), token)
+                found = orb.replay(minutes, orb_minutes, over=orb_day < now.date() or now.time() >= orb.CLOSE)
+                st.session_state["orb_kept"] = (asked, found, orb.exits(minutes, found) if "exit" in found else None)
             except ValueError as exc:
                 st.info(f"Not shown: {exc}.")
             except PermissionError:
@@ -227,6 +229,8 @@ with opening_tab:
                 w2.metric("In", f"{result['entry']:,.2f}", f"{result['entry_at']:%H:%M}, stop {result['stop']:,.2f}", delta_color="off")
                 w3.metric("Last price" if result["status"] == "OPEN" else "Out", f"{result['exit']:,.2f}", f"{result['exit_at']:%H:%M}, {result['reason']}", delta_color="off")
                 w4.metric("Result before costs", f"{result['result_pct']:+.2f}%", f"{result['result_R']:+.2f} R", delta_color="off")
+                st.write("The same trade under other same-day exits, before costs:")
+                st.dataframe(kept[2].round(2), hide_index=True, width="stretch")
                 if result["missing"]:
                     st.warning(f"{result['missing']} minute(s) are missing while the trade was on: the real path may differ.")
         st.caption("One day says nothing about the rule. Costs and slippage are left out, and on many days they are larger than the move.")

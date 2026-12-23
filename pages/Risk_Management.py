@@ -17,6 +17,7 @@ import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
+import opening_range as orb  # noqa: E402
 import option_strategy as strategy  # noqa: E402
 import page_stocks  # noqa: E402
 import risk_lab as lab  # noqa: E402
@@ -52,6 +53,33 @@ def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
     """One instrument's daily bars (High / Low / Close), kept for 15 minutes (the token is left out of the cache key)."""
     import momentum_paper as paper
     return guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1), key)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
+    """One stock's minute bars of one past day; read only outside the live scans."""
+    return guard.guarded(lambda k: orb.fetch_minutes(None, _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key, attempts=1)
+
+
+def _gap_days(gaps: list, key: str, short: bool) -> None:
+    """For each exit forced by a day that opened past the stop: what waiting for the first 15 minutes would have done. One request a day; a day that cannot be read is said, the rest of the replay stays."""
+    rows, failed = [], []
+    for name, day, stop, opened in gaps:
+        try:
+            if day < orb.FIRST_DAY:
+                raise ValueError(f"minute prices begin in {orb.FIRST_DAY:%B %Y}")
+            rows.append({"rules": name, "day": day.isoformat(), "stop": stop, "out at the open": opened, **orb.gap_wait(_minutes(key, day.isoformat(), token), stop, opened, short=short)})
+        except guard.ScanWindowOpen:
+            failed.append("the live scan is about to start or running")
+        except ValueError as exc:
+            failed.append(f"{day}: {exc}")
+        except Exception as exc:
+            failed.append(f"{day}: {type(exc).__name__}")
+    st.write("The price opened past the stop. Leaving at that open, against waiting for the first 15 minutes (9:15 to 9:30):")
+    if rows:
+        st.dataframe(pd.DataFrame(rows).rename(columns={"better_pct": "better than the open by %"}).round(2), hide_index=True, width="stretch")
+    if failed:
+        st.caption("Not worked out: " + "; ".join(dict.fromkeys(failed)) + ".")
 
 
 @st.cache_resource(show_spinner=False)
@@ -364,6 +392,8 @@ with exits:
                 if stuck:
                     st.warning("The exit could not have been made on its day under: " + ", ".join(stuck) + ". The real exit would have been later and probably worse.")
                 st.dataframe(replay["table"].round(2), hide_index=True, width="stretch")
+                if replay["gaps"]:
+                    _gap_days(replay["gaps"], "NSE_EQ|" + members[chosen]["isin"], trade == "Short the stock")
                 if trade == "Short the stock":
                     st.caption("Shares cannot be held short overnight in the cash market: this stands for selling the stock's future. Share prices are used, so the future's premium over the share and the cost of rolling it are left out.")
             st.caption("R is the distance from the entry to the first stop" + ("" if option else "; results are after the cost you typed") + ". Daily bars only: when a bar touches both the stop and the target, the stop counts. "
