@@ -83,6 +83,7 @@ class Stock:
     edge: float | None = None            # the high (up) or the low (down) of the first 15 minutes
     tries: int = 0
     seen: deque[tuple[dt.datetime, float]] = field(default_factory=deque)          # (moment, shares traded so far), the last RECENT_MOST
+    owed: bool = False                   # listed when this run took over from an earlier one: crosses it missed are still to be told
     replayed: bool = False               # `seen` holds totals from bars, not yet joined to the quotes' totals
     lines: dict[str, Line] = field(default_factory=lambda: {"vwap": Line(), "range": Line()})
 
@@ -187,7 +188,6 @@ class Watch:
         self.count: Counter[str] = Counter()
         self.lanes: set[str] = set()
         self.settled = False             # no more list can come
-        self.takeover = False            # the first pass of a run that follows an earlier one today
         self.late: list[dict[str, Any]] = []
         self.day = clock().date()
 
@@ -232,7 +232,7 @@ class Watch:
                 s.edge = found["high"] if s.side > 0 else found["low"]
                 missed = replay(s, bars)
                 since = ten.START if s.lists == (LANES[ten.LANE],) else FROM          # not on any list before
-                self.late += [e for e in missed if self.takeover and self.clock() - e["at"] <= CATCH and e["at"].time() >= since]
+                self.late += [e for e in missed if s.owed and self.clock() - e["at"] <= CATCH and e["at"].time() >= since]
 
     def store(self, rows: Sequence[Mapping[str, Any]]) -> list[bool]:
         """For each row whether it is new; a row that could not be stored counts as new."""
@@ -282,7 +282,9 @@ class Watch:
                 self.look_for_lists()
             if self.stocks:
                 first = not begun and self.store([ed.row(KIND, self.day, "*", key="start", qty=len(self.stocks), source=SOURCE, observed_at=now)])[0]
-                self.takeover = not begun and (not first or self.count["not_stored"] > 0)          # not known: a late message is cheaper than none
+                if not begun and (not first or self.count["not_stored"] > 0):          # not known: a late message is cheaper than none
+                    for stock in self.stocks.values():
+                        stock.owed = True
                 self.read_edges()
                 if first:
                     self.tell(f"Watching {len({s.symbol for s in self.stocks.values()})} listed stocks from {now:%H:%M} until {UNTIL:%H:%M}. {'' if ten.LANE in self.lanes else TEN_LATER}{NOTE}")
