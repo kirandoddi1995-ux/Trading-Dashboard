@@ -22,6 +22,7 @@ type FixedTarget = Readonly<{ workflow: string; inputs: Readonly<Record<string, 
 // itself skips holidays and anything outside the session). "exchange-daily" = exchange-daily.yml
 // dry_run=false days_back=3: the same insert-only load its late GitHub schedule runs.
 // "intraday-list" = intraday-list.yml: the PREREG6 ten o'clock list (the script refuses quotes read outside 10:00-10:15 IST).
+// "shortlist-alerts" = shortlist-alerts.yml: the phone alerts of the day (the script stops at 15:00 IST and skips holidays).
 // Frozen and exported so the tests pin the exact set of targets.
 export const FIXED_TARGETS: Readonly<Record<string, FixedTarget>> = Object.freeze({
   "archive-nightly": Object.freeze({ workflow: "drive-archive.yml", inputs: Object.freeze({ mode: "nightly" }) }),
@@ -36,6 +37,7 @@ export const FIXED_TARGETS: Readonly<Record<string, FixedTarget>> = Object.freez
   "intraday-ltp": Object.freeze({ workflow: "intraday-ltp.yml", inputs: Object.freeze({ dry_run: "false" }) }),
   "exchange-daily": Object.freeze({ workflow: "exchange-daily.yml", inputs: Object.freeze({ dry_run: "false", days_back: "3" }) }),
   "intraday-list": Object.freeze({ workflow: "intraday-list.yml", inputs: Object.freeze({}) }),
+  "shortlist-alerts": Object.freeze({ workflow: "shortlist-alerts.yml", inputs: Object.freeze({}) }),
 });
 
 export type DispatcherConfig = {

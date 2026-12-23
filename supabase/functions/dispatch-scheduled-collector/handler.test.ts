@@ -187,12 +187,13 @@ test("an archive target with a wrong caller secret is refused before contacting 
   assert.equal(calls.length, 0);
 });
 
-test("the fixed targets are exactly archive-nightly, three watchdog slots, five option-capture runs and three market-data loads, frozen", () => {
+test("the fixed targets are exactly archive-nightly, three watchdog slots, five option-capture runs and four market-data starts, frozen", () => {
   // Pins the exact target set and each target's fixed workflow and inputs; all frozen.
   assert.deepEqual(Object.keys(FIXED_TARGETS),
     ["archive-nightly", "run-watchdog-1130", "run-watchdog-1600", "run-watchdog-0400",
      "option-capture-1015", "option-capture-1145", "option-capture-1345", "option-capture-1500", "option-capture-audit",
-     "intraday-ltp", "exchange-daily", "intraday-list"]);
+     "intraday-ltp", "exchange-daily", "intraday-list", "shortlist-alerts"]);
+  assert.deepEqual(FIXED_TARGETS["shortlist-alerts"], { workflow: "shortlist-alerts.yml", inputs: {} });
   assert.deepEqual(FIXED_TARGETS["intraday-list"], { workflow: "intraday-list.yml", inputs: {} });
   assert.deepEqual(FIXED_TARGETS["intraday-ltp"], { workflow: "intraday-ltp.yml", inputs: { dry_run: "false" } });
   assert.deepEqual(FIXED_TARGETS["exchange-daily"], { workflow: "exchange-daily.yml", inputs: { dry_run: "false", days_back: "3" } });
