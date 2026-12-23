@@ -11,7 +11,7 @@ Failure model (written before the code):
   give an impossible number of shares (EPS is never in crores: that catches a company that is wrong in every quarter).
 - Many groups fill in the owners' share of the profit wrongly (0, or another line's figure; seen 23 Dec 2026 in 20 of 99 files). EPS times the number of shares says what it must be: of the figures the file offers the nearest is
   taken, and when none is within 15% of it the profit is left blank. Without EPS or a believable share count the figures are taken in the order of LINES, a 0 beside a real EPS excepted.
-- A bank's consolidated file often holds 0 for bad loans and capital ratios: not filled in, so left out, never shown as zero. A balance sheet that does not balance, or a profit that contradicts the EPS, is not stored.
+- A bank's consolidated file often holds 0 for bad loans and capital ratios: not filled in, so left out, never shown as zero, and the bank's own file of that year is read beside it as a standalone row. A balance sheet that does not balance, or a profit that contradicts the EPS, is not stored.
 - A company that reports consolidated figures now is read consolidated, else standalone: the two are never mixed in one row.
 - Two filings for one quarter: the newest speaks, even when it restores the figures of the first. A stopped run keeps what it stored.
 - NSE changes the form of its files: every file would be skipped one by one and nothing said. A run in which over half of the recent files are unusable ends red.
@@ -63,7 +63,7 @@ WHOLE = "ShareholdingPattern"
 
 RESULTS_STATE = f"SELECT symbol, period_end, basis, max(available_at), (array_agg((lines->>'revenue')::float8 ORDER BY available_at DESC))[1] FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' AND source LIKE '{SOURCE}#%' GROUP BY 1, 2, 3"
 ANNUAL = "nse-xbrl/integrated-annual-v1"
-ANNUAL_STATE = f"SELECT symbol, period_end, basis, max(available_at), NULL FROM quant_app.fundamental_filings WHERE period_type = 'annual' AND source LIKE '{ANNUAL}#%' GROUP BY 1, 2, 3"
+ANNUAL_STATE = f"SELECT symbol, period_end, basis, max(available_at), max(CASE WHEN statement = 'bank' AND (lines->>'kind')::float8 = 0 AND NOT lines ?& ARRAY['gnpa', 'cet1'] THEN 1 END) FROM quant_app.fundamental_filings WHERE period_type = 'annual' AND source LIKE '{ANNUAL}#%' GROUP BY 1, 2, 3"
 YEAR_DAYS = (350, 380)
 LENDER_LOANS = 0.4                       # a finance company with at least this share of its assets lent out is a lender; the others are brokers, fund houses, exchanges
 BANK, LENDER, OTHER = 0.0, 1.0, 2.0      # `kind` in a 'bank' row
@@ -112,11 +112,16 @@ def _newest(found: Sequence[Filing], since: date) -> list[Filing]:
     return sorted(best.values(), key=lambda f: f.end, reverse=True)[:QUARTERS]
 
 
+def _listed(body: bytes) -> list[Filing]:
+    """Every financial filing of the answer, both bases."""
+    records = json.loads(body).get("data") or []
+    return [Filing(end, basis, r["xbrl"], seen) for r in records if "Financials" in str(r.get("type")) and (end := _day(r.get("qe_Date"))) and (seen := _seen(r.get("broadcast_Date")))
+             and (basis := str(r.get("consolidated")).lower()) in ("consolidated", "standalone") and ep.nse_url(r.get("xbrl"))]
+
+
 def listed_results(body: bytes) -> list[Filing]:
     """The financial filings to read, on one basis: consolidated when the newest quarter has it, else standalone."""
-    records = json.loads(body).get("data") or []
-    found = [Filing(end, basis, r["xbrl"], seen) for r in records if "Financials" in str(r.get("type")) and (end := _day(r.get("qe_Date"))) and (seen := _seen(r.get("broadcast_Date")))
-             and (basis := str(r.get("consolidated")).lower()) in ("consolidated", "standalone") and ep.nse_url(r.get("xbrl"))]
+    found = _listed(body)
     if not found:
         return []
     newest = max(f.end for f in found)
@@ -277,6 +282,16 @@ def listed_years(body: bytes) -> list[Filing]:
     return [f for f in listed_results(body) if f.end.month == 3]
 
 
+def listed_own_years(body: bytes) -> list[Filing]:
+    """The March filings of the company alone, without its subsidiaries."""
+    return [f for f in _newest([f for f in _listed(body) if f.basis == "standalone"], RESULTS_SINCE) if f.end.month == 3]
+
+
+def _silent(row: Mapping[str, Any]) -> bool:
+    """A bank's group year that leaves out its bad loans or its core capital: the bank's own file states them."""
+    return row["basis"] == "consolidated" and row["statement"] == "bank" and (lines := json.loads(row["lines"]))["kind"] == BANK and not {"gnpa", "cet1"} <= set(lines)
+
+
 def year_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], _stored: Mapping[date, float], now: datetime) -> list[dict[str, Any]]:
     """The rows of one company's newly read years, one a statement."""
     rows = []
@@ -308,10 +323,11 @@ class Kind:
     rows: Callable[..., list[dict[str, Any]]]
     state: str
     insert: str
+    own: Callable[[bytes], list[Filing]] | None = None          # what else to read for a bank whose group file is silent on bad loans or capital
 
 
 KINDS = {"results": Kind(API + "integrated-filing-results?type=Integrated%20Filing-%20Financials&page=1&size=60&symbol=", listed_results, result_rows, RESULTS_STATE, fi.FILINGS_SQL),
-         "annual": Kind(API + "integrated-filing-results?type=Integrated%20Filing-%20Financials&page=1&size=60&symbol=", listed_years, year_rows, ANNUAL_STATE, fi.FILINGS_SQL),
+         "annual": Kind(API + "integrated-filing-results?type=Integrated%20Filing-%20Financials&page=1&size=60&symbol=", listed_years, year_rows, ANNUAL_STATE, fi.FILINGS_SQL, listed_own_years),
          "ownership": Kind(API + "corporate-share-holdings-master?index=equities&symbol=", listed_owners, owner_rows, OWNERS_STATE, fi.HOLDINGS_SQL)}
 
 
@@ -320,20 +336,30 @@ def load_company(kind: Kind, symbol: str, get: nfl.Get, state: State, now: datet
     status, body = get(kind.address + urllib.parse.quote(symbol, safe=""))
     if status != 200:
         raise RuntimeError(f"the list answered {status}")
-    filings, read = kind.listed(body), []
-    for f in filings:
-        known = state.get((symbol, f.end, f.basis))
-        if known and known[0] >= f.seen:
-            continue
-        status, xml = get(f.url)
-        if status == 200:
-            read.append((f, xml))
-        elif nfl.RETRYABLE(status):
-            raise RuntimeError(f"the filing of {f.end} answered {status}")
-        else:
-            log.warning("%s %s: the filing answered %s, skipped", symbol, f.end, status)
-    basis = filings[0].basis if filings else ""
-    return kind.rows(symbol, read, {end: v[1] for (s, end, b), v in state.items() if s == symbol and b == basis and v[1] is not None}, now) if read else [], [f for f, _ in read]
+
+    def fetch(filings: Sequence[Filing]) -> list[tuple[Filing, bytes]]:
+        """The files of the filings that are newer than the store."""
+        read = []
+        for f in filings:
+            known = state.get((symbol, f.end, f.basis))
+            if known and known[0] >= f.seen:
+                continue
+            status, xml = get(f.url)
+            if status == 200:
+                read.append((f, xml))
+            elif nfl.RETRYABLE(status):
+                raise RuntimeError(f"the filing of {f.end} answered {status}")
+            else:
+                log.warning("%s %s: the filing answered %s, skipped", symbol, f.end, status)
+        return read
+    filings = kind.listed(body)
+    read, basis = fetch(filings), filings[0].basis if filings else ""
+    rows = kind.rows(symbol, read, {end: v[1] for (s, end, b), v in state.items() if s == symbol and b == basis and v[1] is not None}, now) if read else []
+    if kind.own:
+        silent = {end for (s, end, b), v in state.items() if s == symbol and b == "consolidated" and v[1]} | {r["period_end"] for r in rows if _silent(r)}
+        more = fetch([f for f in kind.own(body) if f.end in silent])
+        rows, read = rows + kind.rows(symbol, more, {}, now), read + more
+    return rows, [f for f, _ in read]
 
 
 def run(kind: Kind, symbols: Sequence[str], *, get: nfl.Get, repo: Any | None, dry_run: bool, now: datetime, deadline: float, clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:

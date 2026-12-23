@@ -117,7 +117,7 @@ def _show_banks(filed: list) -> None:
     kept = st.session_state.get("bank_closes")
     table = fv.bank_table(filed, kept[1] if kept and kept[0] == today else None, dt.datetime.now(dt.timezone.utc))
     st.caption(f"The latest year of {len(table)} finance companies from NSE's filings, in INR crore, by kind and name: a description, not a ranking. Debt and margins mean something else here than for a factory, so these companies have their own table. "
-               "'bad loans' come only where the bank's own file states them (many consolidated files leave them out). 'other finance' are brokers, fund houses and exchanges: interest figures are left blank. Insurers are not covered.")
+               "Where a bank's group figures leave out bad loans or core capital they come from the bank's own file ('bank alone'). 'other finance' are brokers, fund houses and exchanges: interest figures are left blank. Insurers are not covered.")
     st.dataframe(table.round(2), width="stretch")
 
 

@@ -375,6 +375,24 @@ def test_a_banks_year():
     assert q.year_statements(year_xml({**BANK_YEAR, "Income": 0}, BANK_DAY), MARCH) is None
 
 
+def test_a_silent_group_file_sends_the_run_to_the_banks_own_file():
+    """The group's March file leaves bad loans at 0: the bank's own file of that year, and only of that year, is read too. A group file that states both figures, or a company that is no bank, costs no second file. A stored silent year is made good later."""
+    def lists(symbol="BANK"):
+        """March 2026 on both bases, and an own file of March 2025 without a group file."""
+        return {symbol: (200, body(*(result("31-MAR-2026", b, at="08-May-2026 10:00:00", name=f"{b[0]}26") for b in ("Consolidated", "Standalone")), result("31-MAR-2025", "Standalone", at="08-May-2025 10:00:00", name="S25")))}
+    silent, full = (200, year_xml({**BANK_YEAR, "GrossNonPerformingAssets": 0}, BANK_DAY)), (200, year_xml(BANK_YEAR, BANK_DAY))
+    _, stored, asked = go(lists(), {"C26": silent, "S26": full}, kind="annual")
+    assert len(asked) == 3 and [(r["basis"], r["period_end"], "gnpa" in r["lines"]) for _, r in stored] == [("consolidated", MARCH, False), ("standalone", MARCH, True)]
+    assert len(go(lists(), {"C26": full, "S26": full}, kind="annual")[2]) == 2 and go(lists(), {"C26": silent, "S26": full}, kind="annual", dry=True)[0]["judged"] == 2
+    assert len(go(lists(), {"C26": (200, year_xml({**BANK_YEAR, "CET1Ratio": 0}, BANK_DAY)), "S26": full}, kind="annual")[2]) == 3
+    assert len(go(lists(), {"C26": (200, year_xml(LENDER_YEAR, LENDER_DAY)), "S26": full}, kind="annual")[2]) == 2
+    seen = datetime(2026, 5, 8, 4, 30, tzinfo=timezone.utc)
+    _, stored, asked = go(lists(), {"S26": full}, kind="annual", state=[("BANK", MARCH, "consolidated", seen, 1)])
+    assert len(asked) == 2 and [r["basis"] for _, r in stored] == ["standalone"]
+    known = [("BANK", MARCH, "consolidated", seen, 1), ("BANK", MARCH, "standalone", seen, None)]
+    assert len(go(lists(), {}, kind="annual", state=known)[2]) == 1 and len(go(lists(), {}, kind="annual", state=[("BANK", MARCH, "consolidated", seen, None)])[2]) == 1
+
+
 def test_a_lender_and_another_finance_company():
     """Running costs are what is left of the expenses after interest and bad loans. Under 40% of the assets lent out: neither bank nor lender."""
     got = q.year_statements(year_xml(LENDER_YEAR, LENDER_DAY), MARCH)["bank"]
