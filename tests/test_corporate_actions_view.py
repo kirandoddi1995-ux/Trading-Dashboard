@@ -137,6 +137,16 @@ def test_a_dividend_before_a_later_bonus_is_compared_with_the_price_of_its_own_d
     assert checks(two, history(25, 25))[0][2].startswith("1.50%")
 
 
+def test_a_dividend_before_a_split_without_a_price_yet_is_not_judged():
+    """Seen live on 23 Dec 2026: the provider had already divided Bosch's older prices by 20 on the split day, before its first new bar. Whether it has is not known from the bars, so an older dividend gets no percentage.
+    The dividend of a day still to come, or one with only a dividend after it, is judged as before."""
+    early, today = action("Dividend", DAYS[5].date(), amount=2.7), dt.date(2026, 11, 30)          # the Monday after the last bar
+    text, _ = checks([early, split(10.0, 2.0, today)], history(100, 100), as_of="2026-11-30")
+    assert text == ["no price since the ex-date, so it cannot be judged", "not judged: another action that day or later could not be checked"]
+    assert checks([early, split(10.0, 2.0, today)], history(100, 100))[0] == ["still to come", "2.70% of the close before: F&O strikes are adjusted (2% rule)"]
+    assert checks([early, action("Dividend", today, amount=1)], history(100, 100), as_of="2026-11-30")[0][1].startswith("2.70%")
+
+
 def test_a_dividend_before_a_bonus_too_small_to_check_is_not_judged():
     """2.10 on a shown close of 100 is 2.1%; if the later 1:10 bonus is already in the history the real close was 110 and the share 1.9%. Which side of 2% it fell cannot be told, so nothing is claimed. A second dividend later on changes nothing."""
     early = action("Dividend", DAYS[5].date(), amount=2.1)
