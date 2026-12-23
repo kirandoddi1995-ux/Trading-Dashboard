@@ -12,9 +12,11 @@ Pure except `read` (one READ ONLY transaction). No network, no orders.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from collections.abc import Mapping
 from typing import Any
 
+LOGGER = logging.getLogger("share_codes")
 DAYS = 10
 ISSUER = 7          # country, "E" and the four-character issuer, plus its type letter: INE323A of INE323A01034
 PREFIX = "NSE_EQ|"
@@ -23,10 +25,14 @@ WHERE as_of_date >= %s AND starts_with(instrument_key, 'NSE_EQ|') ORDER BY tradi
 
 
 def read(repo: Any, today: dt.date) -> dict[str, str]:
-    """{stock: ISIN} of the scanner's newest stored key."""
-    with repo.connect() as conn:
-        conn.execute("SET TRANSACTION READ ONLY")
-        return {symbol: key.removeprefix(PREFIX) for symbol, key in conn.execute(CODES_SQL, (today - dt.timedelta(days=DAYS),)).fetchall()}
+    """{stock: ISIN} of the scanner's newest stored key; {} (and a log line) when it cannot be read, so nothing that only wants fresher codes ever stops for them."""
+    try:
+        with repo.connect() as conn:
+            conn.execute("SET TRANSACTION READ ONLY")
+            return {symbol: key.removeprefix(PREFIX) for symbol, key in conn.execute(CODES_SQL, (today - dt.timedelta(days=DAYS),)).fetchall()}
+    except Exception as exc:
+        LOGGER.warning("today's share codes could not be read (%s): the committed ones are used", type(exc).__name__)
+        return {}
 
 
 def current(members: Mapping[str, Mapping[str, str]], codes: Mapping[str, str]) -> dict[str, dict[str, str]]:
