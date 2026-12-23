@@ -1,0 +1,40 @@
+name: Intraday list (PREREG6, unproven)
+
+# intraday_list.py: one Upstox request for the full quotes of the F&O stocks at about 10:02 IST -> one row in quant_app.ranked_lists (lane 'intraday', insert-only). Started by Supabase Cron (supabase/market-data-cron.sql) at 10:01.
+# Research under a forward test: no orders, no advice, no result worked out. The script refuses quotes read outside 10:00-10:15 IST, so a late or repeated start stores nothing. No GitHub `schedule`: it starts runs here 1-8 h late.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intraday-list
+  cancel-in-progress: false
+
+jobs:
+  list:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read-only storage admission before any write
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python collector_storage_preflight.py --check
+      - name: Read, rank and store today's list
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python intraday_list.py
