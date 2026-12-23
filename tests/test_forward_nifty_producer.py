@@ -139,7 +139,7 @@ def test_frozen_config_rejects_missing_or_changed_evidence(config, field, value)
         validate_config(config, ROOT)
 
 
-@pytest.mark.parametrize('date', ['2026-10-02', '2026-10-04', '2024-03-02', '2027-01-04'])
+@pytest.mark.parametrize('date', ['2026-10-02', '2026-10-04', '2024-03-02', '2027-01-26', '2028-01-04'])
 def test_holiday_weekend_special_and_unreviewed_calendar_fail(date):
     with pytest.raises((IntegrityError, ValueError)):
         prepare_config(date, 25000, 'a' * 64, '2022-01-01T00:00:00+05:30')
