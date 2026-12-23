@@ -8,7 +8,7 @@ Failure model (written before the code):
 - The files state money in rupees. A filer who sent crores or lakhs as rupees would be wrong by 100,000 times or more: a quarter whose revenue is over 50 times away from the company's other quarters is refused, and so is one whose profit and EPS
   give an impossible number of shares (EPS is never in crores: that catches a company that is wrong in every quarter).
 - Many groups fill in the owners' share of the profit wrongly (0, or another line's figure; seen 23 Dec 2026 in 20 of 99 files). EPS times the number of shares says what it must be: of the figures the file offers the nearest is
-  taken, and when none is within a quarter of it the profit is left blank. Without EPS or a believable share count the figures are taken in the order of LINES, a 0 beside a real EPS excepted.
+  taken, and when none is within 15% of it the profit is left blank. Without EPS or a believable share count the figures are taken in the order of LINES, a 0 beside a real EPS excepted.
 - A company that reports consolidated figures now is read consolidated, else standalone: the two are never mixed in one row.
 - Two filings for one quarter: the newest speaks, even when it restores the figures of the first. A stopped run keeps what it stored.
 - NSE changes the form of its files: every file would be skipped one by one and nothing said. A run in which over half of the recent files are unusable ends red.
@@ -44,7 +44,7 @@ CRORE = 1e-7                             # the files are in rupees
 OUTLIER = 50.0
 RECENT = timedelta(days=30)              # an old unusable file is read again every run and says nothing about today's form
 MIN_JUDGED = 5
-PROFIT_FIT = 0.25                        # share issues, treasury shares and payments on perpetual bonds move profit / EPS by up to about an eighth
+PROFIT_FIT = 0.15                        # share issues, treasury shares and payments on perpetual bonds move profit / EPS by up to about an eighth
 SHARES = (2e6, 1e12)                     # profit / EPS must give a number of shares a listed company can have: the smallest count in the NIFTY 500 is about 4 million
 QUARTER_DAYS = (80, 100)
 # line -> elements, the first one present wins; the names differ between companies, banks, life and general insurers

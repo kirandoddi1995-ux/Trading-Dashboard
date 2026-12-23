@@ -75,7 +75,7 @@ def test_the_quarters_own_lines_are_read_in_crore():
 
 def test_the_profit_is_the_figure_that_fits_the_eps():
     """472 million shares of 10 rupees at an EPS of 12.5 mean 590 crore. The owners' line says 590: taken. It says 0, or 90: whole profit 600 less 10 for minorities, 590, is nearest. No minority line: the whole, 600.
-    A bank's own group line wins over its whole profit. Nothing within a quarter: no profit, the rest stays. Without a share count or with an EPS under 0.1 the owners' line is believed."""
+    A bank's own group line wins over its whole profit. Nothing within 15%: no profit, the rest stays. Without a share count or with an EPS under 0.1 the owners' line is believed."""
     capital = {"PaidUpValueOfEquityShareCapital": 4.72e9, "FaceValueOfEquityShareCapital": 10}
 
     def told(**changes):
@@ -84,12 +84,12 @@ def test_the_profit_is_the_figure_that_fits_the_eps():
         return q.quarter_lines(xml({k: v for k, v in facts.items() if v is not None}), END).get("net_profit")
     owners, minority, basic = "ProfitOrLossAttributableToOwnersOfParent", "ProfitOrLossAttributableToNonControllingInterests", "BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations"
     assert told() == 590.0 and told(**{owners: 0}) == 590.0 and told(**{owners: 9e8}) == 590.0 and told(**{owners: 0, minority: None}) == 600.0 and told(**{owners: None}) == 590.0
-    assert told(**{owners: 7.37e9, "ProfitLossForPeriod": None}) == 737.0 and told(**{owners: 7.38e9, "ProfitLossForPeriod": None}) is None          # 25% over 590 is 737.5
+    assert told(**{owners: 6.78e9, "ProfitLossForPeriod": None}) == 678.0 and told(**{owners: 6.79e9, "ProfitLossForPeriod": None}) is None          # 15% over 590 is 678.5
     assert told(**{owners: 9e8, "ProfitLossForPeriod": None}) is None          # far too small is as wrong as far too large
     crores = {k: v / 1e7 if k in q.LINES["revenue"] + q.LINES["net_profit"] + (minority,) else v for k, v in {**MAKER, **capital, minority: 1e8}.items()}
     assert q.quarter_lines(xml(crores), END) is None          # money in crore beside a share capital in rupees: the revenue is as wrong as the profit
-    small = q.quarter_lines(xml({**MAKER, "PaidUpValueOfEquityShareCapital": 2e7, "FaceValueOfEquityShareCapital": 10, owners: 2e7, "ProfitLossForPeriod": 2e7}), END)
-    assert small is not None and small["net_profit"] == 2.0          # 2 million shares, 20% under the EPS: confirmed, so the quarter stays
+    small = q.quarter_lines(xml({**MAKER, "PaidUpValueOfEquityShareCapital": 2e7, "FaceValueOfEquityShareCapital": 10, owners: 2.2e7, "ProfitLossForPeriod": 2.2e7}), END)
+    assert small is not None and small["net_profit"] == 2.2          # 2 million shares, 12% under the EPS: confirmed, so the quarter stays
     assert "'nse-xbrl/integrated-filing-v2#%'" in q.RESULTS_STATE          # rows of the first reading do not count as read
     assert told(**{owners: 9e8, "FaceValueOfEquityShareCapital": None}) == 90.0 and told(**{owners: 9e8, "PaidUpValueOfEquityShareCapital": 0}) == 90.0 and told(**{owners: 9e8, basic: 0.09, "BasicEarningsLossPerShareFromContinuingOperations": None}) == 90.0
     assert told(**{owners: 9e8, "PaidUpValueOfEquityShareCapital": 472}) == 90.0          # a share capital filed in crore says nothing about the shares
