@@ -22,6 +22,7 @@ import exchange_view as xv  # noqa: E402
 import fo_positioning as fop  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
 import intraday_list as ten  # noqa: E402
+import shortlist_alerts as alerts  # noqa: E402
 import intraday_view as iv  # noqa: E402
 import market_home as mh  # noqa: E402
 import momentum_paper as paper  # noqa: E402
@@ -116,6 +117,12 @@ def _fo_stocks(_repo: ProductionRepository, identity: str, today_iso: str) -> di
 def _ten_oclock(_repo: ProductionRepository, identity: str) -> dict | None:
     """The newest stored ten o'clock list, kept two minutes."""
     return ten.read_page(_repo)
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _alerts(_repo: ProductionRepository, identity: str, today_iso: str) -> tuple:
+    """Today's phone alerts and when the watch started, kept a minute."""
+    return alerts.read_page(_repo, dt.date.fromisoformat(today_iso))
 
 
 @st.cache_data(ttl=600, show_spinner=False, max_entries=3)
@@ -275,6 +282,7 @@ def _intraday() -> None:
     now = dt.datetime.now(IST)
     today = now.date()
     scores = _todays_list(now)          # first: it is stored, so it shows even when no price can be read
+    _todays_alerts(now)
     try:
         stored = _fo_stocks(_repository(url), identity, today.isoformat())
     except Exception as exc:
@@ -337,6 +345,24 @@ def _todays_list(now: dt.datetime) -> dict:
     return {s: score for s, score, _ in newest["universe"]}
 
 
+def _todays_alerts(now: dt.datetime) -> None:
+    """What was sent to the phone today, or why there is nothing."""
+    with st.expander("Phone alerts of today (Telegram; the lists are UNPROVEN)", expanded=True):
+        st.caption(f"{alerts.RULE} {alerts.NOTE}")
+        try:
+            sent, started = _alerts(_repository(url), identity, now.date().isoformat())
+        except Exception as exc:
+            LOGGER.exception("phone alerts read failed")
+            st.warning(f"The phone alerts could not be read ({type(exc).__name__}). See the server log.")
+            return
+        if started is None and sent.empty:
+            st.info(f"The lists are watched from {alerts.FROM:%H:%M} to {alerts.UNTIL:%H:%M} IST on trading days; no watch is on record for today" + (" yet." if now.time() < alerts.UNTIL else "."))
+        else:
+            st.write((f"Watched since {started:%H:%M} IST." if started else "Watched today; the start is not on record.") + f" Alerts: {len(sent)}.")
+        if not sent.empty:
+            st.dataframe(sent.round(2), hide_index=True, use_container_width=True)
+
+
 def _opening_ranges(picked: list, keys: dict, normal: dict, now: dt.datetime) -> None:
     """The first 15 minutes of the shown stocks, one request each, only on a click."""
     if now.time() < iv.OPENING_READY:
@@ -378,6 +404,7 @@ with intraday_tab:
         st.info("The database is not configured on this server.")
     elif not token:
         _todays_list(dt.datetime.now(IST))
+        _todays_alerts(dt.datetime.now(IST))
         st.warning("No Upstox token: prices are unavailable.")
     else:
         _intraday()
