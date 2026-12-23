@@ -569,6 +569,18 @@ def test_the_margin_estimate_is_shown_for_the_typed_legs(monkeypatch):
     assert any("no extreme loss margin rate is stored for YYY" in i.value for i in out.info)
 
 
+@pytest.mark.parametrize("close, shown", [(200.0, True), (300.0, False)])
+def test_no_margin_figure_for_strikes_of_another_underlying(monkeypatch, close, shown):
+    """The right price but the default strikes 100 and 105: fine at a close of 200, named and refused at 300."""
+    import datetime as dt
+    day = dt.date.today()
+    out = margin_page(monkeypatch, {"scan_day": day, "elm_day": day, "scan": {"NIFTY": [9.0, 4.0, close]}, "elm": {}})
+    next(n for n in out.number_input if n.label == "Price of the underlying now").set_value(close)
+    out = out.run()
+    assert not out.exception and any(m.label == "Margin to keep (estimate)" for m in out.metric) is shown
+    assert any("these strikes or traded prices: 100.00, 105.00" in w.value for w in out.warning) is not shown
+
+
 @pytest.mark.parametrize("stored, url, said", [({}, "postgresql://x", "not stored yet"), (OSError("x"), "postgresql://x", "could not be read (OSError)"), ({}, "", "not configured")])
 def test_no_margin_figure_without_the_exchange_files(monkeypatch, stored, url, said):
     """Nothing stored, a failed read, no database: a sentence instead of a number."""
