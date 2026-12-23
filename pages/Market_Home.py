@@ -26,6 +26,7 @@ import market_home as mh  # noqa: E402
 import momentum_paper as paper  # noqa: E402
 import nse_industry  # noqa: E402
 import opening_range as orb  # noqa: E402
+import page_stocks  # noqa: E402
 import ranked_lists as ranked  # noqa: E402
 import safety_filter as safety  # noqa: E402
 import scan_guard as guard  # noqa: E402
@@ -150,7 +151,7 @@ def _list_notes(stored_lists: dict, today: dt.date) -> dict:
             prices[m["symbol"]] = m["price"] or prices.get(m["symbol"])
     if not prices:
         return {}
-    known = nse_industry.members()
+    known = page_stocks.members(url)
     rows = [{"symbol": s, "key": f"NSE_EQ|{known[s]['isin']}" if s in known else "", "entry": p} for s, p in sorted(prices.items())]
     keys = tuple((r["symbol"], r["key"]) for r in rows if r["key"])
     notes: dict = {s: {} for s in prices}
@@ -184,7 +185,7 @@ def _scan(today_iso: str, _token_value: str) -> dict:
     today = dt.date.fromisoformat(today_iso)
     load = paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS)
     last = paper.nifty_sessions(load, today)[-1]
-    result = setups.radar(nse_industry.members(), load, last)
+    result = setups.radar(page_stocks.members(url), load, last)
     result["as_of"] = str(last.date())
     return result
 
@@ -272,8 +273,8 @@ def _intraday() -> None:
         LOGGER.exception("F&O stock list read failed")
         st.error(f"The stored F&O stocks could not be read ({type(exc).__name__}). See the server log.")
         return
-    known = nse_industry.members()
-    keys = {s: f"NSE_EQ|{known[s]['isin']}" for s in stored["stocks"] if s in known}
+    known = {**page_stocks.codes(url), **{s: row["isin"] for s, row in page_stocks.members(url).items()}}
+    keys = {s: f"NSE_EQ|{known[s]}" for s in stored["stocks"] if s in known}
     if not keys:
         st.info("No F&O stocks are stored yet.")
         return
