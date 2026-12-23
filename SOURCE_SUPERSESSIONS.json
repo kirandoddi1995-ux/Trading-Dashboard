@@ -21,6 +21,13 @@
         "successor_raw_sha256": "b3213be35626ffd8989b01f935eb2605076068fe94c0718732844d9db56f1374"
       }
     ],
+    "nifty_session_calendar.py": [
+      {
+        "predecessor_legacy_sha256": "b6274191ca3399d65314d238194589482ff88c7599e52bce2517c1c0212a935b",
+        "reason": "NSE_CALENDAR_2027_2026-12-23.md",
+        "successor_raw_sha256": "e573db2f602caa8e6e41376a813c9c7adbe135d6f90ab59c56882f5e75c4f9ae"
+      }
+    ],
     "scheduled_collector.py": [
       {
         "predecessor_legacy_sha256": "6be0f30152472309f3e83378f6053ed9f1a8b09e2c10be4aecef5343d7554dde",

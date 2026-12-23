@@ -227,7 +227,7 @@ def test_registration_equal_daily_freeze_is_permitted_and_optional_pin_enforced(
     assert assess(freeze([bundle], required_sessions=wrong_pin), [bundle])['code'] == 'COHORT_CONFIG_OR_SOURCE_GENERATION_CONFLICT'
 
 
-@pytest.mark.parametrize('day', ['2026-10-17', '2026-10-20', '2026-11-08', '2027-01-04'])
+@pytest.mark.parametrize('day', ['2026-10-17', '2026-10-20', '2026-11-08', '2027-10-29', '2028-01-04'])
 def test_calendar_independently_rejects_weekends_holidays_special_and_unreviewed_year(day: str) -> None:
     opening = datetime.fromisoformat(day + 'T09:15:00+05:30')
     with pytest.raises(cohort.CohortError, match='COHORT_.*CALENDAR'):

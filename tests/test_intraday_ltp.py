@@ -26,7 +26,9 @@ def answer(*keys, price=100.5, **extra):
     (datetime(2026, 12, 19, 10, 0, tzinfo=IST), (False, "weekend")),
     (datetime(2026, 12, 20, 10, 0, tzinfo=IST), (False, "weekend")),
     (datetime(2026, 12, 25, 10, 0, tzinfo=IST), (False, "NSE holiday")),
-    (datetime(2027, 1, 4, 10, 0, tzinfo=IST), (True, "calendar year not reviewed (not read as a holiday)")),
+    (datetime(2027, 1, 4, 10, 0, tzinfo=IST), (True, "ok")),
+    (datetime(2027, 1, 26, 10, 0, tzinfo=IST), (False, "NSE holiday")),
+    (datetime(2028, 1, 4, 10, 0, tzinfo=IST), (True, "calendar year not reviewed (not read as a holiday)")),
 ])
 def test_in_window(when, expected):
     """Weekday session hours run; weekends, listed holidays and off-hours skip; an unreviewed year is never read as a holiday."""
