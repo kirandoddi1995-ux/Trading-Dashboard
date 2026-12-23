@@ -7,7 +7,7 @@ import intraday_ltp as il
 
 ROOT = Path(__file__).resolve().parents[1]
 SQL = (ROOT / "supabase/market-data-cron.sql").read_text(encoding="utf-8")
-JOBS = {"intraday-ltp-open-ist": ("45-55/5 3 * * 1-5", "intraday-ltp"), "intraday-ltp-day-ist": ("*/5 4-9 * * 1-5", "intraday-ltp"), "intraday-ltp-close-ist": ("0 10 * * 1-5", "intraday-ltp"), "intraday-list-1001-ist": ("31 4 * * 1-5", "intraday-list"),
+JOBS = {"intraday-ltp-open-ist": ("45-55/5 3 * * 1-5", "intraday-ltp"), "intraday-ltp-day-ist": ("*/5 4-9 * * 1-5", "intraday-ltp"), "intraday-ltp-close-ist": ("0 10 * * 1-5", "intraday-ltp"), "intraday-list-1001-ist": ("31 4 * * 1-5", "intraday-list"), "shortlist-alerts-ist": ("50 3-8 * * 1-5", "shortlist-alerts"),
         "exchange-daily-1913-ist": ("43 13 * * 1-5", "exchange-daily"), "exchange-daily-2117-ist": ("47 15 * * 1-5", "exchange-daily")}
 
 
@@ -19,9 +19,9 @@ def _field(text, top):
 
 
 def test_jobs_have_the_exact_schedule_and_target_and_send_nothing_else():
-    """Six jobs; each body carries only a target and a label, never a workflow, an input or a secret value."""
+    """Seven jobs; each body carries only a target and a label, never a workflow, an input or a secret value."""
     blocks = re.findall(r"select cron\.schedule\(\s*'([^']+)',\s*'([^']+)',\s*\$job\$(.*?)\$job\$", SQL, re.S)
-    assert {name: (cron, re.search(r'"target":"([^"]+)"', body).group(1)) for name, cron, body in blocks} == JOBS and len(blocks) == 6
+    assert {name: (cron, re.search(r'"target":"([^"]+)"', body).group(1)) for name, cron, body in blocks} == JOBS and len(blocks) == 7
     for _, _, body in blocks:
         assert re.findall(r'"(\w+)":', body) == ["target", "schedule"] and "collector_dispatch_shared_secret" in body and "timeout_milliseconds := 10000" in body
 
@@ -41,6 +41,18 @@ def test_the_ten_oclock_list_starts_inside_its_own_window_and_only_from_main():
     assert start == 601 and lst.START.hour * 60 + lst.START.minute <= start and lst.END.hour * 60 + lst.END.minute - start >= 14
     text = (ROOT / ".github/workflows/intraday-list.yml").read_text(encoding="utf-8")
     assert "schedule:" not in text and "inputs:" not in text and "if: ${{ github.ref == 'refs/heads/main' }}" in text and text.index("collector_storage_preflight.py --check") < text.index("run: python intraday_list.py")
+
+
+def test_the_alerts_start_before_the_opening_range_is_known_and_stand_by_every_hour():
+    """9:20 to 14:20 IST: the first start leaves the runner 11 minutes, the last one still has time to watch; one run at a time, never cancelled, and the job may last from the first start to 15:00."""
+    import shortlist_alerts as sa
+    minute, hours = JOBS["shortlist-alerts-ist"][0].split()[:2]
+    starts = [h * 60 + int(minute) + 330 for h in _field(hours, 23)]
+    first, last = (t.hour * 60 + t.minute for t in (sa.FROM, sa.UNTIL))
+    text = (ROOT / ".github/workflows/shortlist-alerts.yml").read_text(encoding="utf-8")
+    assert starts == [560, 620, 680, 740, 800, 860] and starts[0] + 10 <= first and starts[-1] < last
+    assert "group: shortlist-alerts\n  cancel-in-progress: false" in text and last - starts[0] + 10 <= int(re.search(r"timeout-minutes: (\d+)", text).group(1)) <= 360
+    assert "schedule:" not in text and "inputs:" not in text and "if: ${{ github.ref == 'refs/heads/main' }}" in text and text.index("collector_storage_preflight.py --check") < text.index("run: python shortlist_alerts.py")
 
 
 def test_the_sql_checks_its_secrets_then_unschedules_exactly_its_own_jobs_before_scheduling():

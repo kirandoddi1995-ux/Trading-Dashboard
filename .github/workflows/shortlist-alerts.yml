@@ -1,0 +1,50 @@
+name: Shortlist alerts (Telegram, unproven lists)
+
+# shortlist_alerts.py: one Upstox request a minute from 9:31 to 15:00 IST for the stocks on the ten o'clock, swing and futures lists -> a Telegram message, and a row in quant_app.exchange_daily_facts (kind 'alert', insert-only), when one crosses VWAP or leaves its first 15 minutes on heavy volume.
+# No orders, no advice. Supabase Cron (supabase/market-data-cron.sql) starts it every hour from 9:20: one run watches the whole day, the next ones wait in the queue and take over when it breaks off, or find nothing left to do.
+# A run waiting in the queue is replaced by the next one: GitHub shows it as cancelled, which is normal. No GitHub `schedule`: it starts runs here 1-8 h late.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shortlist-alerts
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read-only storage admission before any write
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python collector_storage_preflight.py --check
+      - name: Watch until 15:00 IST
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python shortlist_alerts.py
+      - name: Phone alert when this run fails (no-op until the Telegram secrets exist)
+        if: failure() || cancelled()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+        run: python3 run_failure_alert.py --label shortlist-alerts
