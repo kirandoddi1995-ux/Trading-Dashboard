@@ -228,6 +228,15 @@ def day_result(lane: str, day: dt.date, members: Sequence[Mapping[str, Any]], un
     return None if plus is None or minus is None else plus - minus
 
 
+def interval(x: np.ndarray, blocks: Sequence[int], seed: int) -> tuple[float, float]:
+    """Circular block bootstrap of the mean of `x`: the lowest 0.5% point and the highest 99.5% point over all block lengths."""
+    ends = []
+    for block in blocks:
+        starts = np.random.default_rng(seed).integers(0, len(x), size=(DRAWS, math.ceil(len(x) / block)))
+        ends.append(np.percentile([x[(s[:, None] + np.arange(block)).ravel()[:len(x)] % len(x)].mean() for s in starts], [0.5, 99.5]))
+    return float(min(e[0] for e in ends)), float(max(e[1] for e in ends))
+
+
 def verdict(lane: str, results: Sequence[float]) -> dict[str, Any]:
     """The registered look on finished list days, oldest first. The interval is the widest of three block lengths. Lanes outside JUDGED are described, never judged. Before its first look a lane gives only a count: no average, so nobody can peek. Quality has one look, at 24 monthly lists, and only the mean of those."""
     look = max((n for n in LOOKS if len(results) >= n), default=None)
@@ -239,11 +248,7 @@ def verdict(lane: str, results: Sequence[float]) -> dict[str, Any]:
     net = x - COST_PCT[lane]
     if lane == "quality":          # lists that overlap for six months: an interval would claim more than they hold
         return {"status": "DESCRIBED", "days": look, "mean": float(net.mean())}
-    ends = []
-    for block in (2 * HELD[lane], *BLOCKS):
-        starts = np.random.default_rng(SEED).integers(0, look, size=(DRAWS, math.ceil(look / block)))
-        ends.append(np.percentile([net[(s[:, None] + np.arange(block)).ravel()[:look] % look].mean() for s in starts], [0.5, 99.5]))
-    low, high, mean = float(min(e[0] for e in ends)), float(max(e[1] for e in ends)), float(net.mean())
+    (low, high), mean = interval(net, (2 * HELD[lane], *BLOCKS), SEED), float(net.mean())
     status = "DESCRIBED" if lane not in JUDGED else "EDGE" if low > 0 and mean - COST_PCT[lane] > 0 else "REVERSED" if high < 0 else "NOT SHOWN"
     return {"status": status, "days": look, "mean": mean, "low": low, "high": high}
 
@@ -376,6 +381,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         import fundamentals_view as fv
         import momentum_paper as paper
         import nse_industry
+        import share_codes
         repo = fl.Db(url)
 
         reader: list[ed.Get] = []
@@ -395,7 +401,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cur = conn.execute(fv.FILINGS_SQL)
                 names = [d[0] for d in cur.description]
                 return fv.ratio_table([dict(zip(names, r)) for r in cur.fetchall()], "consolidated", as_of=now)[0]
-        out = build(repo, load=paper.upstox_loader(token, today=today, days=HISTORY_DAYS), get=get, members=nse_industry.members(), filings=filings, now=now)
+        members = share_codes.current(nse_industry.members(), share_codes.read(repo, today))
+        now = dt.datetime.now(dt.timezone.utc)          # again: the cutoff and the stored time include that read
+        out = build(repo, load=paper.upstox_loader(token, today=today, days=HISTORY_DAYS), get=get, members=members, filings=filings, now=now)
     except NoList as exc:          # the first evening run can come before NSE posts the F&O file: the second one makes the lists
         log.warning("no lists this run: %s", exc)
         return 0

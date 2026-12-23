@@ -1,21 +1,29 @@
-"""Throwaway: the corrected loader on real files (ratios only, no figures)."""
-import collections, statistics, urllib.parse
-import exchange_probe as ep, nse_fundamental_load as nfl, nse_industry, nse_quarterly_load as q
-get = nfl.make_get(ep.make_opener()); K = q.KINDS["results"]
-S = ["ADANIPORTS", "ATUL", "BALKRISIND", "TATAPOWER", "ICICIBANK", "MRF", "IRCTC"] + sorted(nse_industry.members())[3::11]
-t = collections.Counter()
-for s in S:
-    try: fs = K.listed(get(K.address + urllib.parse.quote(s, safe=""))[1])
-    except Exception as e: print("P", s, type(e).__name__); continue
-    got = []
-    for f in fs[:5]:
-        r = q.quarter_lines(get(f.url)[1], f.end)
-        k = "none" if r is None else "blank" if "net_profit" not in r else "profit"
-        t[k] += 1
-        if k == "profit" and abs(r.get("eps") or 0) >= 0.1: got.append((f.end, r["net_profit"] / r["eps"]))
-        elif k != "profit": print("P", s, f.end, k)
-    if len(got) > 2:
-        m = statistics.median(v for _, v in got)
-        for e, v in got:
-            if abs(v / m - 1) > 0.15: t["off"] += 1; print("P off", s, e, round(v / m, 3))
-print("P", len(S), t)
+"""Throwaway: how many alerts would the rule have given on real days (counts only: no names, no prices, no results)."""
+import collections, datetime as dt, os, time
+import fundamental_load as fl, intraday_view as iv, nse_industry, opening_range as orb, share_codes, shortlist_alerts as sa, run_failure_alert as phone
+repo = fl.Db(os.environ["DATABASE_URL"]); token = os.environ["UPSTOX_ANALYTICS_TOKEN"].strip()
+now = dt.datetime.now(iv.IST); today = dt.date(2026, 12, 23)
+keys = {s: "NSE_EQ|" + m["isin"] for s, m in share_codes.current(nse_industry.members(), share_codes.read(repo, today)).items()}
+lists = sa.read_lists(repo, today); wanted = sa.names(lists, today)
+print("P lists", {k: (str(d), len(m)) for k, (d, m) in lists.items()}, "stocks x direction", len(wanted), "with a code", sum(s in keys for s, _ in wanted))
+sample = None
+for day in (today, dt.date(2026, 12, 22), dt.date(2026, 12, 21), dt.date(2026, 12, 18)):
+    count, hours, bad = collections.Counter(), collections.Counter(), 0
+    for (symbol, side), where in wanted.items():
+        if symbol not in keys: continue
+        try:
+            bars = orb.fetch_minutes(None, token, keys[symbol], day, now=now); time.sleep(0.25)
+            edge = orb.replay(bars, 15)
+        except Exception as e: bad += 1; print("P bad", type(e).__name__); continue
+        st = sa.Stock(symbol, side, where, edge["high"] if side > 0 else edge["low"])
+        typical = (bars["High"] + bars["Low"] + bars["Close"]) / 3
+        vwap, vol = (typical * bars["Volume"]).cumsum() / bars["Volume"].cumsum(), bars["Volume"].cumsum()
+        for t in bars.index:
+            at = (t + dt.timedelta(minutes=1)).to_pydatetime().replace(tzinfo=iv.IST)
+            if not sa.FROM <= at.time() < sa.UNTIL: continue
+            for e in sa.step(st, {"last": float(bars.at[t, "Close"]), "vwap": float(vwap[t]), "volume": float(vol[t])}, at):
+                count[e["line"]] += 1; hours[e["at"].hour] += 1; sample = sample or e
+    print("P", day, dict(count), "by hour", dict(sorted(hours.items())), "bad", bad)
+if sample:
+    words = "TEST of the new shortlist alerts, made from today's prices after the close:\n\n" + sa.text(sample) + "\n\n" + sa.NOTE
+    print("P phone", phone.send_text(os.environ, words))

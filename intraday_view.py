@@ -100,21 +100,23 @@ def keep(rows: pd.DataFrame, *, gap: float = 0.0, side: str = "Either", busy: fl
     return picked[picked["busy"] >= busy] if busy > 0 else picked
 
 
-def opening(name: str, bars: pd.DataFrame, normal: float | None) -> dict[str, Any]:
-    """One stock's first 15 minutes and what came after: the range, the breakout if any, and the share of a normal day's rupees traded in those minutes. The entry, stop and out are `opening_range`'s rules."""
+def opening(name: str, bars: pd.DataFrame, normal: float | None, *, over: bool = False) -> dict[str, Any]:
+    """One stock's first 15 minutes and what came after: the range, the breakout if any, and the share of a normal day's rupees traded in those minutes (blank unless all of them and their volumes are there).
+    The entry, stop and out are `opening_range`'s rules. When the session is `over`, prices that stop early are "not known", never "still inside the range"."""
     row: dict[str, Any] = {"stock": name, "low": None, "high": None, "state": "", "since": None, "stop": None, "first 15 min, % of a normal day": None}
     try:
-        out = orb.replay(bars, OPENING_MINUTES)
+        out = orb.replay(bars, OPENING_MINUTES, over=over)
     except ValueError as exc:
         return row | {"state": f"not known: {exc}"}
     row |= {"low": out["low"], "high": out["high"]}
     if normal:
         first = bars[bars.index < bars.index[0].normalize() + pd.Timedelta(hours=orb.OPEN.hour, minutes=orb.OPEN.minute + OPENING_MINUTES)]
-        row["first 15 min, % of a normal day"] = float((first["Volume"] * first["Close"]).sum()) / normal * 100.0
+        if len(first) == OPENING_MINUTES and first["Volume"].notna().all():
+            row["first 15 min, % of a normal day"] = float((first["Volume"] * first["Close"]).sum()) / normal * 100.0
     if out["status"] in WORDS:
         return row | {"state": WORDS[out["status"]]}
     way = "up" if out["side"] == "long" else "down"
     since = f"{out['trigger_at']:%H:%M}"
     if "exit" not in out:
         return row | {"state": f"broke {way} just now", "since": since}
-    return row | {"state": f"broke {way}" + ("" if out["status"] == "OPEN" else f", over at {out['exit_at']:%H:%M} ({out['reason']})"), "since": since, "stop": out["stop"]}
+    return row | {"state": f"broke {way}" + ("" if out["status"] == "OPEN" else f", over at {out['exit_at']:%H:%M} ({out['reason']})") + (f"; {out['missing']} minutes missing" if out["missing"] else ""), "since": since, "stop": out["stop"]}
