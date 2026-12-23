@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 SCHEMA = "quant_app"
 SOURCE = "moneycontrol-com/equities/get_stock_financials"
 STATEMENTS = ("profit-loss", "balance-sheet", "cash-flow")
-HOLDING_KEYS = ("promoter", "fii", "dii", "public", "pledged")
+HOLDING_KEYS = ("promoter", "fii", "dii", "public", "pledged", "mutual_funds", "retail")
 
 # Provider line key -> ratio-input name, per statement. INR crore as published.
 DIRECT = {

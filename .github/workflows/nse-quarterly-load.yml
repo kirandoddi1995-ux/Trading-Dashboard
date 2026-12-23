@@ -1,0 +1,80 @@
+name: NSE quarterly results and ownership (research data)
+
+# nse_quarterly_load.py: NSE's integrated financial filings and shareholding patterns (list API + XBRL) -> quant_app.fundamental_filings (quarterly) and quant_app.shareholding_snapshots, insert-only. Free: no key, no credits.
+# Every Saturday it asks each NIFTY 500 company's two lists and reads only filings newer than the stored ones. GitHub may start a schedule hours late: harmless here. Manual runs are dry by default.
+# A pull request that changes the parser reads a few companies for real (no secret, writes nothing), so a format change fails before it merges. No orders, no app change.
+on:
+  schedule:
+    - cron: '23 4 * * 6'
+  workflow_dispatch:
+    inputs:
+      what:
+        description: Which filings to read
+        required: false
+        default: both
+        type: choice
+        options: [both, results, ownership]
+      symbols:
+        description: Optional comma-separated symbols (for example TCS,HDFCBANK)
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: Fetch and parse only, write nothing
+        required: false
+        default: true
+        type: boolean
+  pull_request:
+    paths:
+      - nse_quarterly_load.py
+      - nse_xbrl.py
+      - .github/workflows/nse-quarterly-load.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nse-quarterly-load-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      PYTHONUNBUFFERED: '1'
+      REAL_RUN: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
+      LOAD_SYMBOLS: ${{ github.event_name == 'pull_request' && 'TCS,HDFCBANK,BAJFINANCE,SBILIFE,ICICIGI,ABB' || inputs.symbols }}
+      WHAT: ${{ inputs.what || 'both' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read-only storage admission before any write
+        id: admission
+        if: ${{ env.REAL_RUN == 'true' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python collector_storage_preflight.py --check
+      - name: Results, dry run
+        if: ${{ env.REAL_RUN != 'true' && env.WHAT != 'ownership' }}
+        run: python nse_quarterly_load.py results --dry-run --symbols "$LOAD_SYMBOLS"
+      - name: Ownership, dry run
+        if: ${{ !cancelled() && env.REAL_RUN != 'true' && env.WHAT != 'results' }}
+        run: python nse_quarterly_load.py ownership --dry-run --symbols "$LOAD_SYMBOLS"
+      - name: Results
+        if: ${{ env.REAL_RUN == 'true' && env.WHAT != 'ownership' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python nse_quarterly_load.py results --symbols "$LOAD_SYMBOLS"
+      - name: Ownership
+        if: ${{ !cancelled() && env.REAL_RUN == 'true' && env.WHAT != 'results' && steps.admission.outcome == 'success' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python nse_quarterly_load.py ownership --symbols "$LOAD_SYMBOLS"

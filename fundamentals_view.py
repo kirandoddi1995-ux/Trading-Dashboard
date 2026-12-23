@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from datetime import date, datetime, time as clock, timedelta, timezone
-from typing import Any, Mapping, Sequence
+from typing import AbstractSet as Set, Any, Mapping, Sequence
 
 import pandas as pd
 
@@ -18,6 +18,7 @@ import fundamental_ratios as fr
 
 FILINGS_SQL = ("SELECT symbol, period_end, period_type, basis, statement, available_at, lines FROM quant_app.fundamental_filings "
                "WHERE period_type = 'annual' ORDER BY symbol, period_end")
+QUARTERLY_SQL = ("SELECT symbol, period_end, basis, available_at, lines FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' ORDER BY symbol, period_end, available_at")
 PLEDGE_SQL = ("SELECT symbol, quarter_end, available_at, observed_at, holding_pct FROM quant_app.shareholding_snapshots ORDER BY symbol, quarter_end, observed_at")
 ACTIONS_SQL = ("SELECT isin, action_type, ex_date, amount, ratio, raw->'event_details' AS details FROM quant_app.corporate_actions ORDER BY ex_date")
 EX_DATES_SQL = "SELECT symbol, trade_date AS ex_date, key AS purpose, observed_at FROM quant_app.exchange_daily_facts WHERE kind = 'ex_date' AND symbol <> '*' ORDER BY trade_date, observed_at"
@@ -64,6 +65,11 @@ def read_filings(repo: Any) -> list[dict[str, Any]]:
     return _read(repo, FILINGS_SQL)
 
 
+def read_quarters(repo: Any) -> list[dict[str, Any]]:
+    """All stored quarterly results, read exactly like `read_filings` (validated role, READ ONLY transaction)."""
+    return _read(repo, QUARTERLY_SQL)
+
+
 def read_pledges(repo: Any) -> list[dict[str, Any]]:
     """All stored shareholding snapshots, read exactly like `read_filings` (validated role, READ ONLY transaction)."""
     return _read(repo, PLEDGE_SQL)
@@ -96,6 +102,8 @@ def pledge_history(rows: Sequence[Mapping[str, Any]], as_of: datetime) -> pd.Dat
     seen: dict[tuple[str, str], tuple[datetime, float]] = {}
     for r in rows:
         key = (str(r["symbol"]), str(r["quarter_end"]))
+        if "promoter" in (r["holding_pct"] or {}) and "pledged" not in r["holding_pct"]:          # an ownership row says nothing about pledges
+            continue
         if r["available_at"] <= as_of and pd.Timestamp(key[1]).is_quarter_end and (key not in seen or r["observed_at"] >= seen[key][0]):
             value = _finite((r["holding_pct"] or {}).get("pledged"))
             seen[key] = (r["observed_at"], float("nan") if value is None else value)
@@ -104,6 +112,83 @@ def pledge_history(rows: Sequence[Mapping[str, Any]], as_of: datetime) -> pd.Dat
     table = pd.Series({k: v for k, (_, v) in seen.items()}).unstack()
     quarters = pd.date_range(min(table.columns), max(table.columns), freq="QE").strftime("%Y-%m-%d")
     return table.reindex(columns=list(quarters)).dropna(how="all")
+
+
+def _quarter(end: Any, back: int = 0) -> str:
+    """The quarter end `back` quarters before `end`, as ISO text."""
+    return str((pd.Timestamp(end) - pd.offsets.QuarterEnd(back)).date())
+
+
+def _latest_lines(rows: Sequence[Mapping[str, Any]], end: str, values: str, as_of: datetime) -> dict[str, dict[str, Mapping[str, Any]]]:
+    """{symbol: {quarter end: its values}} from rows public at `as_of`; of two filings for a quarter the later published one speaks."""
+    out: dict[str, dict[str, Mapping[str, Any]]] = {}
+    for r in sorted((r for r in rows if r["available_at"] <= as_of), key=lambda r: (r["available_at"], r.get("observed_at") or r["available_at"])):
+        out.setdefault(str(r["symbol"]), {})[str(r[end])] = r[values] or {}
+    return out
+
+
+def _growth(now: float | None, then: float | None) -> float:
+    """Change in %; blank when either is missing or the base is zero or a loss (a % of a loss means nothing)."""
+    return (now / then - 1.0) * 100.0 if now is not None and then is not None and then > 0 else float("nan")
+
+
+def quarter_history(rows: Sequence[Mapping[str, Any]], symbol: str, as_of: datetime, financial: bool = False) -> pd.DataFrame:
+    """One company's stored quarters (index: quarter end, newest first) in INR crore, with changes on the same quarter a year ago and on the quarter before. Only one basis is used: that of the newest quarter.
+    The operating margin (before other income, tax, interest and depreciation) is left blank for a `financial` company: interest is its business."""
+    mine = [r for r in rows if r["symbol"] == symbol and r["available_at"] <= as_of]
+    if not mine:
+        return pd.DataFrame()
+    basis = max(mine, key=lambda r: (r["period_end"], r["available_at"]))["basis"]
+    found = _latest_lines([r for r in mine if r["basis"] == basis], "period_end", "lines", as_of)[symbol]
+    table = {}
+    for end, lines in sorted(found.items(), reverse=True):
+        now, year, before = ({k: _finite(v) for k, v in source.items()} for source in (lines, found.get(_quarter(end, 4), {}), found.get(_quarter(end, 1), {})))
+        ebitda, revenue = (None if financial else now.get("ebitda")), now.get("revenue")
+        table[end] = {"revenue": revenue, "revenue vs year ago %": _growth(revenue, year.get("revenue")), "revenue vs last quarter %": _growth(revenue, before.get("revenue")),
+                      "net profit": now.get("net_profit"), "profit vs year ago %": _growth(now.get("net_profit"), year.get("net_profit")), "profit vs last quarter %": _growth(now.get("net_profit"), before.get("net_profit")),
+                      "turned": _turned(now.get("net_profit"), year.get("net_profit")), "operating margin %": ebitda / revenue * 100.0 if ebitda is not None and revenue and revenue > 0 else float("nan"), "eps": now.get("eps")}
+    return pd.DataFrame.from_dict(table, orient="index").assign(basis=basis)
+
+
+def _turned(now: float | None, then: float | None) -> str:
+    """What a % cannot say: a loss that became a profit, the other way round, or a loss both times."""
+    if now is None or then is None or (now > 0 and then > 0):
+        return ""
+    return "loss to profit" if now > 0 else "profit to loss" if then > 0 else "loss in both"
+
+
+def quarter_screen(rows: Sequence[Mapping[str, Any]], as_of: datetime, financial: Set[str] = frozenset()) -> pd.DataFrame:
+    """Every company's newest stored quarter, by name (index: symbol)."""
+    by: dict[str, list[Mapping[str, Any]]] = {}
+    for r in rows:
+        by.setdefault(str(r["symbol"]), []).append(r)
+    newest = {s: h.iloc[0].to_dict() | {"quarter": h.index[0]} for s in sorted(by) if not (h := quarter_history(by[s], s, as_of, s in financial)).empty}
+    table = pd.DataFrame.from_dict(newest, orient="index")
+    return table[["quarter", *(c for c in table.columns if c != "quarter")]] if len(table) else table
+
+
+OWNER_NAMES = {"promoter": "promoters", "fii": "foreign institutions", "dii": "domestic institutions", "mutual_funds": "of which mutual funds", "retail": "small shareholders"}
+
+
+def owner_history(rows: Sequence[Mapping[str, Any]], as_of: datetime) -> dict[str, pd.DataFrame]:
+    """{symbol: % of all shares by group (columns) and quarter end (index, newest first)} from the ownership rows; pledge-only rows are not ownership."""
+    found = _latest_lines([r for r in rows if "promoter" in (r["holding_pct"] or {})], "quarter_end", "holding_pct", as_of)
+    return {s: pd.DataFrame.from_dict({q: {label: _finite(held.get(key)) for key, label in OWNER_NAMES.items()} for q, held in sorted(quarters.items(), reverse=True)}, orient="index").astype(float) for s, quarters in found.items()}
+
+
+def owner_screen(history: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """Every company's newest quarter with each group's share and its change in percentage points on the quarter before and on a year ago, by name. A quarter that is not on file leaves its change blank."""
+    out = {}
+    for s, table in sorted(history.items()):
+        newest = table.index[0]
+        row: dict[str, Any] = {"quarter": newest}
+        for label in table.columns:
+            row[label] = table.at[newest, label]
+            for back, words in ((1, "vs last quarter"), (4, "vs year ago")):
+                then = _quarter(newest, back)
+                row[f"{label} {words}"] = table.at[newest, label] - table.at[then, label] if then in table.index else float("nan")
+        out[s] = row
+    return pd.DataFrame.from_dict(out, orient="index")
 
 
 def pledge_changes(history: pd.DataFrame) -> pd.DataFrame:

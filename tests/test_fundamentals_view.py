@@ -250,6 +250,86 @@ def pledge_row(symbol, quarter, value, *, public=None, seen=1):
 NOW = datetime(2026, 12, 22, tzinfo=timezone.utc)
 
 
+QUARTER_COLS = ["symbol", "period_end", "basis", "available_at", "lines"]
+
+
+def quarter_row(symbol, end, revenue=None, profit=None, *, basis="consolidated", public=NOW - timedelta(days=1), **lines):
+    """One stored quarterly result."""
+    from datetime import date
+    given = {"revenue": revenue, "net_profit": profit, **lines}
+    return {"symbol": symbol, "period_end": date.fromisoformat(end), "basis": basis, "available_at": public, "lines": {k: v for k, v in given.items() if v is not None}}
+
+
+def owner_row(symbol, quarter, *, seen=1, **held):
+    """One stored shareholding pattern."""
+    return {**pledge_row(symbol, quarter, None, seen=seen), "holding_pct": held}
+
+
+def test_quarters_compare_with_a_year_ago_and_with_the_quarter_before():
+    """By hand: revenue 120 on 100 a year ago is +20%, on 150 the quarter before -20%; profit 12 on 10 and on 8; margin 30 / 120. The oldest quarter has nothing to compare with. Newest first."""
+    rows = [quarter_row("A", "2025-09-30", 100.0, 10.0), quarter_row("A", "2026-06-30", 150.0, 8.0), quarter_row("A", "2026-09-30", 120.0, 12.0, ebitda=30.0, eps=3.5)]
+    h = fv.quarter_history(rows, "A", NOW)
+    top = h.iloc[0]
+    assert list(h.index) == ["2026-09-30", "2026-06-30", "2025-09-30"] and top["eps"] == 3.5 and top["basis"] == "consolidated"
+    assert [top[c] for c in ("revenue vs year ago %", "revenue vs last quarter %", "profit vs year ago %", "profit vs last quarter %", "operating margin %")] == pytest.approx([20.0, -20.0, 20.0, 50.0, 25.0])
+    assert h.loc["2025-09-30", ["revenue vs year ago %", "profit vs last quarter %", "operating margin %"]].isna().all()
+    assert pd.isna(fv.quarter_history(rows, "A", NOW, financial=True).iloc[0]["operating margin %"]) and fv.quarter_history(rows, "B", NOW).empty
+
+
+def test_a_change_on_a_loss_is_said_in_words():
+    """A loss a year ago has no %; so has a zero."""
+    for then, now, words in ((-5.0, 5.0, "loss to profit"), (5.0, -5.0, "profit to loss"), (-5.0, -1.0, "loss in both"), (5.0, 6.0, "")):
+        top = fv.quarter_history([quarter_row("A", "2025-09-30", 0.0, then), quarter_row("A", "2026-09-30", 10.0, now)], "A", NOW).iloc[0]
+        assert top["turned"] == words and pd.isna(top["profit vs year ago %"]) is (then < 0) and pd.isna(top["revenue vs year ago %"])
+    assert fv.quarter_history([quarter_row("A", "2026-09-30", 10.0, 1.0)], "A", NOW).iloc[0]["turned"] == ""
+
+
+def test_quarters_never_mix_bases_or_use_a_filing_before_it_was_public():
+    """The newest quarter is consolidated: an older standalone one is not compared with it. A restated quarter replaces the first, but not before it was filed."""
+    old = quarter_row("A", "2025-09-30", 50.0, 5.0, basis="standalone")
+    new = quarter_row("A", "2026-09-30", 100.0, 10.0)
+    assert list(fv.quarter_history([old, new], "A", NOW).index) == ["2026-09-30"]
+    late = quarter_row("A", "2026-09-30", 90.0, 9.0, public=NOW)
+    later = quarter_row("A", "2026-09-30", 80.0, 8.0, public=NOW + timedelta(seconds=1))
+    assert [fv.quarter_history(rows, "A", NOW).iloc[0]["revenue"] for rows in ([late, new, later], [new, late])] == [90.0, 90.0] and fv.quarter_history([later], "A", NOW).empty
+
+
+def test_the_quarter_screen_lists_companies_by_name():
+    """Each company's own newest quarter; one whose only filing is not public yet is left out."""
+    rows = [quarter_row("B", "2026-09-30", 10.0, 1.0, ebitda=5.0), quarter_row("A", "2026-06-30", 99.0, 1.0, ebitda=5.0), quarter_row("C", "2026-09-30", 1.0, 1.0, public=NOW + timedelta(days=1))]
+    table = fv.quarter_screen(rows, NOW, {"B"})
+    assert list(table.index) == ["A", "B"] and list(table["quarter"]) == ["2026-06-30", "2026-09-30"] and table.columns[0] == "quarter" and pd.isna(table.loc["B", "operating margin %"]) and table.loc["A", "operating margin %"] > 5
+    assert fv.quarter_screen([], NOW).empty
+
+
+def test_owners_show_their_change_on_the_quarter_before_and_on_a_year_ago():
+    """Promoters 50, 49, 47 at September 2025, June and September 2026: -2 on the quarter, -3 on the year. A group the older file did not name leaves the change blank; a pledge-only row neither replaces nor adds a quarter."""
+    rows = [owner_row("B", "2026-09-30", promoter=10.0, public=90.0), owner_row("A", "2025-09-30", promoter=50.0, public=50.0), owner_row("A", "2026-06-30", promoter=49.0, public=51.0, fii=10.0),
+            owner_row("A", "2026-09-30", promoter=47.0, public=53.0, fii=12.5), pledge_row("A", "2026-09-30", 5.0, seen=9), pledge_row("A", "2026-12-31", 5.0)]
+    history = fv.owner_history(rows, NOW)
+    assert list(history["A"].index) == ["2026-09-30", "2026-06-30", "2025-09-30"] and list(history["A"].columns) == list(fv.OWNER_NAMES.values())
+    table = fv.owner_screen(history)
+    a = table.loc["A"]
+    assert list(table.index) == ["A", "B"] and [a["promoters"], a["promoters vs last quarter"], a["promoters vs year ago"], a["foreign institutions vs last quarter"]] == [47.0, -2.0, -3.0, 2.5]
+    assert pd.isna(a["foreign institutions vs year ago"]) and pd.isna(table.loc["B", "promoters vs last quarter"]) and fv.owner_screen({}).empty
+    assert list(fv.owner_screen(dict(reversed(list(history.items())))).index) == ["A", "B"]
+    assert fv.owner_history([{**owner_row("A", "2026-09-30", promoter=1.0, public=99.0), "available_at": NOW + timedelta(seconds=1)}], NOW) == {}          # filed after `as_of`
+
+
+def test_an_ownership_row_does_not_blank_the_pledge_figure():
+    """Both kinds of row live in one table: the ownership row, observed later, says nothing about pledges."""
+    rows = [pledge_row("A", "2026-09-30", 7.0, seen=1), owner_row("A", "2026-09-30", seen=2, promoter=50.0, public=50.0)]
+    assert fv.pledge_history(rows, NOW).loc["A", "2026-09-30"] == 7.0
+    assert fv.pledge_history([rows[0], owner_row("A", "2026-09-30", seen=2, promoter=50.0, pledged=8.0)], NOW).loc["A", "2026-09-30"] == 8.0
+
+
+def test_read_quarters_is_read_only_and_checked_like_the_filings():
+    """Same path as the filings; the yearly rows are not in it."""
+    repo = _Repo()
+    fv.read_quarters(repo)
+    assert repo.conn.sql == ["SET TRANSACTION READ ONLY", fv.QUARTERLY_SQL] and "period_type = 'quarterly'" in fv.QUARTERLY_SQL and "period_type = 'annual'" in fv.FILINGS_SQL
+
+
 def test_pledge_history_is_point_in_time_and_keeps_missing_quarters_blank():
     """Quarters run oldest first; a snapshot public later than as_of is not used; a quarter with no filing stays NaN (never zero); a snapshot without a pledge figure is skipped."""
     rows = [pledge_row("AAA", "2026-06-30", 5.0), pledge_row("AAA", "2026-03-31", 0.0), pledge_row("BBB", "2026-06-30", 0.0),
@@ -402,6 +482,8 @@ class FakeRepo:
     """Stand-in for ProductionRepository: serves invented filings, or raises when `fail` is set."""
     rows: list = []
     pledges: list = []
+    quarters: list = []
+    quarters_fail: Exception | None = None
     pledge_fail: Exception | None = None
     fail: Exception | None = None
     schema_fail: Exception | None = None
@@ -432,6 +514,10 @@ class FakeRepo:
                     if FakeRepo.pledge_fail:
                         raise FakeRepo.pledge_fail
                     return FakeCursor([tuple(r[c] for c in PLEDGE_COLS) for r in FakeRepo.pledges], PLEDGE_COLS)
+                if sql == fv.QUARTERLY_SQL:
+                    if FakeRepo.quarters_fail:
+                        raise FakeRepo.quarters_fail
+                    return FakeCursor([tuple(r[c] for c in QUARTER_COLS) for r in FakeRepo.quarters], QUARTER_COLS)
                 return FakeCursor([tuple(r[c] for c in COLS) for r in FakeRepo.rows])
 
         @contextmanager
@@ -440,7 +526,7 @@ class FakeRepo:
         return cm()
 
 
-def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, window=lambda now: False, session=lambda now: False, pledges=(), pledge_fail=None):
+def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, window=lambda now: False, session=lambda now: False, pledges=(), pledge_fail=None, quarters=(), quarters_fail=None):
     """Run the page with a fake repository and a patched live-scan window (default: closed); returns the AppTest after the first run."""
     import streamlit as st
     from streamlit.testing.v1 import AppTest
@@ -450,6 +536,7 @@ def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="",
     st.cache_resource.clear()
     FakeRepo.rows, FakeRepo.fail, FakeRepo.schema_fail, FakeRepo.made_with, FakeRepo.events = list(rows), fail, schema_fail, [], []
     FakeRepo.pledges, FakeRepo.pledge_fail = list(pledges), pledge_fail
+    FakeRepo.quarters, FakeRepo.quarters_fail = list(quarters), quarters_fail
     monkeypatch.setattr(production_repository, "ProductionRepository", FakeRepo)
     monkeypatch.setattr(swing_setups, "in_scan_window", window)
     monkeypatch.setattr("fundamentals_view.in_nse_session", session)     # the real clock must not decide a test
@@ -505,14 +592,45 @@ def test_the_page_builds_the_repository_with_the_restricted_role_and_validated_s
     assert FakeRepo.made_with and FakeRepo.made_with[0][1] == {"schema_mode": "validate", "enforce_restricted_role": True}
 
 
+def test_the_page_shows_quarters_and_owners_beside_the_yearly_figures(monkeypatch):
+    """A maker and a bank with two quarters a year apart: the screen has both, the bank no operating margin, and the chosen company its own quarters. Ownership shows the change on a year ago. A pledge-only row is no ownership."""
+    import nse_industry
+    _, names = one_industry(5)
+    bank = sorted(s for s, m in nse_industry.members().items() if m["industry"] == "Financial Services")[0]
+    maker = next(s for s in names if s != bank)
+    quarters = [quarter_row(s, end, revenue, revenue / 10, ebitda=revenue / 5) for s in (maker, bank) for end, revenue in (("2025-09-30", 100.0), ("2026-09-30", 150.0))]
+    held = [owner_row(maker, "2025-09-30", promoter=50.0, public=50.0, fii=20.0), owner_row(maker, "2026-09-30", promoter=48.0, public=52.0, fii=23.0), pledge_row(bank, "2026-09-30", 1.0)]
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], quarters=quarters, pledges=held)
+    screen = next(d.value for d in out.dataframe if "revenue vs year ago %" in d.value.columns)
+    assert not out.exception and not out.error and sorted(screen.index) == sorted([maker, bank]) and (screen["revenue vs year ago %"] == 50.0).all()
+    assert screen.loc[maker, "operating margin %"] == 20.0 and pd.isna(screen.loc[bank, "operating margin %"])
+    owners = next(d.value for d in out.dataframe if "promoters vs year ago" in d.value.columns)
+    assert list(owners.index) == [maker] and owners.loc[maker, ["promoters vs year ago", "foreign institutions vs year ago"]].tolist() == [-2.0, 3.0]
+    box = next(b for b in out.selectbox if b.label == "Company (quarters)")
+    box.select(maker).run()
+    assert any("2026-09-30" in d.value.columns and "revenue" in d.value.index for d in out.dataframe) and any("Consolidated figures." in c.value for c in out.caption)
+
+
+def test_a_failed_quarterly_read_or_an_empty_store_leaves_the_page_up(monkeypatch):
+    """The error names its class only; the yearly tables and the pledge tab stay. With nothing stored both tabs say so."""
+    _, names = one_industry(5)
+    rows = [r for s in names for r in rows_for(s)]
+    out = run_page(monkeypatch, rows=rows, quarters_fail=RuntimeError("marker-db-host is down"))
+    text = " ".join(e.value for e in out.error)
+    assert not out.exception and "The quarterly results could not be read (RuntimeError)" in text and "marker-db-host" not in text and any("quality_composite" in d.value.columns for d in out.dataframe)
+    out = run_page(monkeypatch, rows=rows)
+    notes = " ".join(i.value for i in out.info)
+    assert "No quarterly results are stored yet." in notes and "No ownership figures are stored yet." in notes
+
+
 def test_signed_in_with_filings_shows_the_screen_and_the_peer_table(monkeypatch):
-    """Five same-industry companies: three tabs, the company count caption, and a peer table whose composite has numbers for a group of five."""
+    """Five same-industry companies: five tabs, the company count caption, and a peer table whose composite has numbers for a group of five."""
     industry, names = one_industry(5)
     rows = []
     for i, s in enumerate(names):
         rows += rows_for(s, total_debt=100 + 600 * i, interest_expense=30 + 40 * i)
     out = run_page(monkeypatch, rows=rows)
-    assert not out.exception and not out.error and len(out.tabs) == 3
+    assert not out.exception and not out.error and len(out.tabs) == 5
     assert any("5 companies with consolidated statements" in c.value for c in out.caption)
     peer_table = next(d.value for d in out.dataframe if "quality_composite" in d.value.columns)
     assert peer_table["quality_composite"].notna().all() and set(peer_table["group_size"]) == {5}
@@ -695,7 +813,7 @@ def test_a_schema_or_role_refusal_stops_the_page_before_any_filing_is_read(monke
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], schema_fail=RepositoryUnavailable("runtime role is privileged"))
     assert any("runtime role is privileged" in e.value for e in out.error) and FakeRepo.events == ["ensure_schema"] and not out.dataframe
     ok = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
-    assert FakeRepo.events == ["ensure_schema", "connect"] * 2 and not ok.error   # filings, then pledges
+    assert FakeRepo.events == ["ensure_schema", "connect"] * 3 and not ok.error   # filings, pledges, quarters
 
 
 def test_a_different_database_is_never_served_the_previous_ones_rows(monkeypatch):
