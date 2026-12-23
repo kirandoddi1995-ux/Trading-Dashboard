@@ -1,11 +1,12 @@
 """Logic behind the extra tables of the Risk Management page: market stress, forward range, alternative weights, exit-rule replay and the backtest check.
 
 Pure (no Streamlit, network or database). It only joins the numbers a person chose to the tested research modules (`stress_scenarios`, `monte_carlo`, `portfolio_opt`,
-`exit_engine`, `price_bands`, `overfitting`). Nothing here is scored, stored or sent as an order. Bad input raises ValueError with the reason.
+`exit_engine`, `price_bands`, `iv_surface`, `overfitting`). Nothing here is scored, stored or sent as an order. Bad input raises ValueError with the reason.
 """
 from __future__ import annotations
 
 import csv
+import datetime as dt
 import io
 import math
 from collections.abc import Mapping, Sequence
@@ -16,10 +17,12 @@ import pandas as pd
 import exit_engine
 import indicator_library as il
 import monte_carlo
+import nifty_session_calendar as sessions
 import overfitting
 import portfolio_opt
 import price_bands
 import stress_scenarios
+from iv_surface import black_scholes_price
 from risk_view import TRADING_DAYS, returns_frame
 
 BENCHMARK = "__benchmark__"
@@ -30,6 +33,10 @@ AVERAGE_DAYS, LOW_DAYS, LOW_BUFFER = 20, 20, 0.2
 OFF = 1e6                       # a trigger this many R (or ATRs) away is never reached: switches that rule off
 MIN_ROWS, MAX_VARIANTS, MAX_BLOCKS = 60, 50, 10
 LUCK_LINE = 0.95
+MIN_PREMIUM = 0.05              # one tick
+VOLATILITY_SHOCK = 0.2          # the share by which volatility moves against an option in the second result column
+LOSS_CAP, GAIN_ARMS = 0.25, 0.30          # conventions from the 20 Dec 2026 research list, not tested rules
+PREMIUM_RULE = "First stop, or premium down 25%, or half the gain given back after +30%"
 
 
 def betas(closes: Mapping[str, pd.Series], benchmark: pd.Series) -> dict[str, float]:
@@ -90,23 +97,22 @@ def weight_ideas(returns: pd.DataFrame, amounts: Mapping[str, float], view: tupl
     return table * 100.0, vol, notes
 
 
-def exit_variants(cost_pct: float, time_stop_bars: int) -> dict[str, exit_engine.ExitRules]:
+def exit_variants(cost_pct: float, time_stop_bars: int, short: bool = False) -> dict[str, exit_engine.ExitRules]:
     """The rule sets compared: the first stop only, a wide trail, the full ladder, the ladder with a time stop, an exit on the average, a stop that counts only at the close, and a quick profit."""
     never = {"breakeven_r": OFF, "lock_r": 2 * OFF, "tight_r": 3 * OFF, "partial_r": OFF}
     cost = cost_pct / 100.0
     return {"First stop only": exit_engine.ExitRules(chandelier_mult=OFF, cost_pct=cost, **never),
-            "Trail 3 ATR below the high": exit_engine.ExitRules(cost_pct=cost, **never),
+            f"Trail 3 ATR {'above the low' if short else 'below the high'}": exit_engine.ExitRules(cost_pct=cost, **never),
             "Full ladder (half at 2R, then trail)": exit_engine.ExitRules(cost_pct=cost),
             f"Full ladder + out after {time_stop_bars} flat bars": exit_engine.ExitRules(cost_pct=cost, time_stop_bars=int(time_stop_bars)),
-            f"Out below the {AVERAGE_DAYS}-day average after 1R": exit_engine.ExitRules(chandelier_mult=OFF, cost_pct=cost, average_exit=True, **{**never, "breakeven_r": 1.0}),
+            f"Out {'above' if short else 'below'} the {AVERAGE_DAYS}-day average after 1R": exit_engine.ExitRules(chandelier_mult=OFF, cost_pct=cost, average_exit=True, **{**never, "breakeven_r": 1.0}),
             "Stop counts at the close only (hard stop 1.5R)": exit_engine.ExitRules(cost_pct=cost, hard_mult=1.5),
-            "Sell all at 2R if reached within 3 days, else ladder": exit_engine.ExitRules(cost_pct=cost, fast_r=2.0, fast_bars=3)}
+            f"{'Buy back' if short else 'Sell'} all at 2R if reached within 3 days, else ladder": exit_engine.ExitRules(cost_pct=cost, fast_r=2.0, fast_bars=3)}
 
 
-def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, band_pct: float | None = None, cost_pct: float = 0.0, time_stop_bars: int = 10) -> dict:
-    """One long trade bought at the close of the last session on or before `entry_day`, replayed under every rule set. The first stop is `atr_multiple` ATRs below the entry, or (None) just under the lowest low of the last 20 sessions.
-    Returns {"entry_date", "entry", "stop", "entry_fill", "table"}; `entry_fill` is OK or the reason that buy could not have been filled. `sale_possible` covers every sale of the
-    trade, the half booked early included."""
+def _entered(bars: pd.DataFrame, entry_day, atr_multiple: float | None, short: bool) -> tuple[pd.DataFrame, int, float, float]:
+    """(the bars with their ATR and average, the entry bar's position, entry, first stop) of a trade entered at the close of the last session on or before `entry_day`.
+    The stop is `atr_multiple` ATRs against the trade, or (None) just past the extreme of the last 20 sessions: under the lowest low of a long trade, over the highest high of a short one."""
     if atr_multiple is not None and (not math.isfinite(atr_multiple) or atr_multiple <= 0):
         raise ValueError("the ATR multiple must be above zero")
     frame = bars[["Open", "High", "Low", "Close"] + (["Volume"] if "Volume" in bars else [])].copy()
@@ -115,29 +121,117 @@ def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, ba
     at = int(frame.index.searchsorted(pd.Timestamp(entry_day).normalize(), side="right")) - 1
     if at < 1 or not (math.isfinite(frame["ATR"].iloc[at]) and frame["ATR"].iloc[at] > 0):
         raise ValueError("there are too few bars before that day for a 14-day ATR")
-    held = frame.iloc[at + 1:]
-    if held.empty:
+    if at + 1 == len(frame):
         raise ValueError("no session after the entry day is in the price history yet")
-    entry = float(frame["Close"].iloc[at])
-    atr = float(frame["ATR"].iloc[at])
-    stop = float(frame["Low"].iloc[max(at + 1 - LOW_DAYS, 0):at + 1].min()) - LOW_BUFFER * atr if atr_multiple is None else entry - atr_multiple * atr
+    side = -1.0 if short else 1.0
+    entry, atr = float(frame["Close"].iloc[at]), float(frame["ATR"].iloc[at])
+    recent = frame.iloc[max(at + 1 - LOW_DAYS, 0):at + 1]
+    extreme = float(recent["High"].max() if short else recent["Low"].min())
+    stop = entry - side * atr_multiple * atr if atr_multiple is not None else extreme - side * LOW_BUFFER * atr
     if stop <= 0:
         raise ValueError("that puts the stop at or below zero")
+    return frame, at, entry, stop
+
+
+def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, short: bool = False, band_pct: float | None = None, cost_pct: float = 0.0, time_stop_bars: int = 10) -> dict:
+    """One trade entered at a close (see `_entered`), bought or, with `short`, sold short, replayed under every rule set.
+    Returns {"entry_date", "entry", "stop", "entry_fill", "table"}; `entry_fill` is OK or the reason that order could not have been filled. `exit_possible` covers every exit of the
+    trade, the half booked early included."""
+    frame, at, entry, stop = _entered(bars, entry_day, atr_multiple, short)
+    into, out_of = ("SELL", "BUY") if short else ("BUY", "SELL")
 
     def fill(side: str, position: int) -> str:
         """The band check of one bar against the close before it."""
         return price_bands.fill_check(side, frame.iloc[position].to_dict(), float(frame["Close"].iloc[position - 1]), band_pct)[1]
 
     rows = []
-    for name, out in exit_engine.compare(held, entry, stop, exit_variants(cost_pct, time_stop_bars)).items():
+    for name, out in exit_engine.compare(frame.iloc[at + 1:], entry, stop, exit_variants(cost_pct, time_stop_bars, short), short=short).items():
         open_trade = out["reason"] == "OPEN"
         last = at + out["bars_held"]
-        sales = ([at + out["partial_bar"]] if out["partial_booked"] else []) + ([] if open_trade else [last])
-        blocked = [reason for reason in (fill("SELL", position) for position in sales) if reason != "OK"]
-        rows.append({"rules": name, "result_R": out["r_multiple"] - cost_pct / 100.0 * entry / (entry - stop), "average_exit": out["exit_price"],
-                     "ended": "still open at the last bar" if open_trade else out["reason"].replace("_", " ").lower(), "sessions": out["bars_held"],
-                     "last_day": frame.index[last].date().isoformat(), "sale_possible": blocked[0] if blocked else "OK" if sales else "n/a"})
-    return {"entry_date": frame.index[at].date().isoformat(), "entry": entry, "stop": stop, "entry_fill": fill("BUY", at), "table": pd.DataFrame(rows)}
+        exits = ([at + out["partial_bar"]] if out["partial_booked"] else []) + ([] if open_trade else [last])
+        blocked = [reason for reason in (fill(out_of, position) for position in exits) if reason != "OK"]
+        rows.append({"rules": name, "result_R": out["r_multiple"] - cost_pct / 100.0 * entry / abs(entry - stop), "average_exit": out["exit_price"],
+                     "ended": _ended(out["reason"]), "sessions": out["bars_held"],
+                     "last_day": frame.index[last].date().isoformat(), "exit_possible": blocked[0] if blocked else "OK" if exits else "n/a"})
+    return {"entry_date": frame.index[at].date().isoformat(), "entry": entry, "stop": stop, "entry_fill": fill(into, at), "table": pd.DataFrame(rows)}
+
+
+def _ended(reason: str) -> str:
+    """The engine's reason in words."""
+    return "still open at the last bar" if reason == "OPEN" else reason.replace("_", " ").lower()
+
+
+def option_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, kind: str, sold: bool = False, strike: float | None = None, days: int, volatility_pct: float,
+                  cost_pct: float = 0.0, time_stop_bars: int = 10) -> dict:
+    """The same exits for ONE option. Stops and targets are judged on the share price, never on the premium; the option's worth at each exit is a Black-Scholes ESTIMATE at one volatility, so lost time is counted.
+    A bought call and a sold put need a rise, a bought put and a sold call a fall. `strike` None: the entry price. The option ends `days` calendar days after the entry, or at the last session before that when it is a holiday; a trade still on then is settled at that session's close.
+    A bought option also gets PREMIUM_RULE, judged once a day at the close. `result_pct` is in % of the premium after `cost_pct` (also % of the premium); `if_volatility_hurts_pct` is the same trade left with
+    volatility a fifth lower (bought) or higher (sold)."""
+    if kind not in ("CE", "PE"):
+        raise ValueError("the option must be a call (CE) or a put (PE)")
+    if not (days >= 1 and math.isfinite(volatility_pct) and volatility_pct > 0):
+        raise ValueError("days to expiry and volatility must be above zero")
+    short = (kind == "PE") != sold
+    frame, at, entry, stop = _entered(bars, entry_day, atr_multiple, short)
+    strike = entry if strike is None else float(strike)
+    if not entry / 2 <= strike <= entry * 2:
+        raise ValueError(f"a strike of {strike:,.2f} is far from the entry price of {entry:,.2f}: type a strike of this stock (its past prices are adjusted for later splits)")
+    bought_on = frame.index[at].date()
+    settles = _session_on_or_before(bought_on + dt.timedelta(days=int(days)))
+    held = frame.iloc[at + 1:][frame.index[at + 1:] <= pd.Timestamp(settles)]
+    if held.empty:
+        raise ValueError("no session between the entry and the expiry")
+    expired = held.index[-1].date() == settles
+    if not expired and at + 1 + len(held) < len(frame):
+        raise ValueError(f"the price history has no bar for the expiry day, {settles}: choose another number of days")
+
+    def worth(price: float, day: dt.date, volatility: float = volatility_pct) -> float:
+        """The option's estimated value; on its last day only what it is in the money by."""
+        left = (settles - day).days
+        return max(price - strike if kind == "CE" else strike - price, 0.0) if left <= 0 else black_scholes_price(price, strike, left / 365.0, volatility / 100.0, option_type=kind)
+
+    premium = worth(entry, bought_on)
+    if premium < MIN_PREMIUM:
+        raise ValueError("that option was worth almost nothing at the entry")
+    sign, hurt = (-1.0, 1.0 + VOLATILITY_SHOCK) if sold else (1.0, 1.0 - VOLATILITY_SHOCK)
+
+    def row(name: str, out: Mapping) -> dict:
+        """One rule set's line."""
+        exits = [(held.index[bar - 1].date(), part, price) for bar, part, price in out["fills"]]
+        value, hurt_value = (sum(part * worth(price, day, volatility_pct * by) for day, part, price in exits) for by in (1.0, hurt))
+        return {"rules": name, "result_pct": sign * (value / premium - 1.0) * 100.0 - cost_pct, "if_volatility_hurts_pct": sign * (hurt_value / premium - 1.0) * 100.0 - cost_pct,
+                "option_out": value, "share_result_R": out["r_multiple"], "ended": "expired" if expired and out["reason"] == "OPEN" else _ended(out["reason"]), "sessions": out["bars_held"], "last_day": exits[-1][0].isoformat()}
+
+    results = exit_engine.compare(held, entry, stop, exit_variants(0.0, time_stop_bars, short), short=short)
+    rows = [row(name, out) for name, out in results.items()]
+    if not sold:
+        rows.append(row(PREMIUM_RULE, _premium_exit(results["First stop only"], held, entry, stop, premium, worth, expired)))
+    return {"entry_date": bought_on.isoformat(), "entry": entry, "stop": stop, "strike": strike, "premium": premium, "settles": settles.isoformat(), "table": pd.DataFrame(rows)}
+
+
+def _session_on_or_before(day: dt.date) -> dt.date:
+    """The last regular NSE session on or before `day`: an expiry on a holiday moves back to it. In a year whose holidays are not loaded only weekends are known."""
+    while True:
+        try:
+            open_day = sessions.cash_session(day)["kind"] == "REGULAR"
+        except ValueError:
+            open_day = day.weekday() < 5
+        if open_day:
+            return day
+        day -= dt.timedelta(days=1)
+
+
+def _premium_exit(first: Mapping, held: pd.DataFrame, entry: float, stop: float, premium: float, worth, expired: bool) -> Mapping:
+    """PREMIUM_RULE: the first close at which the option has lost LOSS_CAP of its premium, or has given back half its best gain after being up GAIN_ARMS; else the first stop's own end (`first`). A stop hit during a day comes before that day's close."""
+    best = premium
+    judged = first["bars_held"] - (expired or first["reason"] != "OPEN")          # the last session's close is not judged when the trade ended during it or settles at it
+    for bar, (day, price) in enumerate(held["Close"].iloc[:judged].items(), start=1):
+        value = worth(float(price), day.date())
+        best = max(best, value)
+        reason = "PREMIUM_DOWN_25%" if value <= premium * (1.0 - LOSS_CAP) else "HALF_THE_GAIN_GIVEN_BACK" if best >= premium * (1.0 + GAIN_ARMS) and value <= (premium + best) / 2.0 else None
+        if reason:
+            return {"fills": [(bar, 1.0, float(price))], "r_multiple": (float(price) - entry) / (entry - stop), "reason": reason, "bars_held": bar}
+    return first
 
 
 def _drop_dates(frame: pd.DataFrame) -> pd.DataFrame:

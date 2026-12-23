@@ -314,19 +314,32 @@ with portfolio:
                 _extras(closes, rets, {s: amounts[s] for s in rets.columns}, horizon, max_loss, view)
 
 with exits:
-    st.write("Pick a past day and see how the same trade would have ended under seven sets of exit rules. The trade buys at that day's close.")
-    low_stop = st.radio("First stop", ["ATRs below the entry", f"Just under the {lab.LOW_DAYS}-day low"], horizontal=True, key="exit_stop_kind") != "ATRs below the entry"
+    st.write("Pick a past day and see how the same trade would have ended under different exit rules. The trade starts at that day's close.")
+    trade = st.radio("Trade", ["Buy the stock", "Short the stock", "Option"], horizontal=True, key="exit_trade")
+    option = trade == "Option"
+    low_stop = st.radio("First stop", ["ATRs from the entry", f"Just past the {lab.LOW_DAYS}-day low (high for a short)"], horizontal=True, key="exit_stop_kind") != "ATRs from the entry"
     f1, f2, f3 = st.columns(3)
     chosen = f1.selectbox("Stock", list(names), format_func=names.get, key="exit_symbol")
-    entry_day = f2.date_input("Bought on", value=now.date() - dt.timedelta(days=60), min_value=now.date() - dt.timedelta(days=HISTORY_DAYS - 60), max_value=now.date(), key="exit_day")
-    first_stop = f3.number_input("First stop (ATRs below the entry)", min_value=0.25, max_value=10.0, value=2.0, step=0.25, key="exit_atr", disabled=low_stop)
+    entry_day = f2.date_input("Entered on", value=now.date() - dt.timedelta(days=60), min_value=now.date() - dt.timedelta(days=HISTORY_DAYS - 60), max_value=now.date(), key="exit_day")
+    first_stop = f3.number_input("First stop (ATRs from the entry)", min_value=0.25, max_value=10.0, value=2.0, step=0.25, key="exit_atr", disabled=low_stop)
+    if option:
+        h1, h2, h3, h4 = st.columns(4)
+        kind = h1.selectbox("Option", ["Buy a call", "Buy a put", "Sell a call", "Sell a put"], key="exit_option")
+        strike = h2.number_input("Strike (0 = the entry price)", min_value=0.0, value=0.0, step=5.0, key="exit_strike")
+        days = int(h3.number_input("Days from entry to expiry", min_value=1, max_value=365, value=30, step=1, key="exit_days"))
+        vol_then = h4.number_input("Implied volatility then (%)", min_value=1.0, max_value=300.0, value=25.0, step=1.0, key="exit_vol")
     g1, g2, g3 = st.columns(3)
-    band = g1.selectbox("Circuit band", [None, 2, 5, 10, 20], format_func=lambda b: "None (F&O stock) or not known" if b is None else f"{b}%", key="exit_band")
-    trip_cost = g2.number_input("Round-trip cost (% of the entry)", min_value=0.0, max_value=5.0, value=0.3, step=0.05, key="exit_cost")
+    band = g1.selectbox("Circuit band", [None, 2, 5, 10, 20], format_func=lambda b: "None (F&O stock) or not known" if b is None else f"{b}%", key="exit_band", disabled=option)
+    trip_cost = g2.number_input(f"Round-trip cost (% of the {'premium' if option else 'entry'})", min_value=0.0, max_value=20.0 if option else 5.0, value=3.0 if option else 0.3, step=0.05, key="exit_option_cost" if option else "exit_cost")
     flat_bars = int(g3.number_input("Time stop (sessions without progress)", min_value=1, max_value=100, value=10, step=1, key="exit_time"))
     if st.button("Replay the trade") and _ready(token, now):
         try:
-            replay = lab.exit_replay(_bars("NSE_EQ|" + members[chosen]["isin"], today, token), entry_day, None if low_stop else float(first_stop), band_pct=band, cost_pct=float(trip_cost), time_stop_bars=flat_bars)
+            history, multiple = _bars("NSE_EQ|" + members[chosen]["isin"], today, token), None if low_stop else float(first_stop)
+            if option:
+                replay = lab.option_replay(history, entry_day, multiple, kind="CE" if kind.endswith("call") else "PE", sold=kind.startswith("Sell"), strike=float(strike) or None, days=days, volatility_pct=float(vol_then),
+                                           cost_pct=float(trip_cost), time_stop_bars=flat_bars)
+            else:
+                replay = lab.exit_replay(history, entry_day, multiple, short=trade == "Short the stock", band_pct=band, cost_pct=float(trip_cost), time_stop_bars=flat_bars)
         except guard.ScanWindowOpen:
             st.info("The live scan is about to start or running, so the read was stopped. Try again after it ends.")
         except PermissionError:
@@ -336,14 +349,24 @@ with exits:
         except Exception as exc:
             st.error(f"Daily bars could not be read for {chosen} ({type(exc).__name__}).")
         else:
-            st.write(f"Bought at {replay['entry']:,.2f} on {replay['entry_date']}, first stop {replay['stop']:,.2f}.")
-            if replay["entry_fill"] != "OK":
-                st.warning(f"That buy could not have been filled ({replay['entry_fill'].replace('_', ' ').lower()}), so the results below are not real.")
-            stuck = replay["table"].loc[~replay["table"]["sale_possible"].isin(["OK", "n/a"]), "rules"].tolist()
-            if stuck:
-                st.warning("The sale could not have been made on the exit day under: " + ", ".join(stuck) + ". The real exit would have been later and probably worse.")
-            st.dataframe(replay["table"].round(2), hide_index=True, width="stretch")
-            st.caption("Result in R: 1 R is the distance from the entry to the first stop, after the cost you typed. Daily bars only: when a bar touches both the stop and the target, the stop counts. "
+            opened = f"{replay['entry']:,.2f} on {replay['entry_date']}, first stop {replay['stop']:,.2f}"
+            if option:
+                st.write(f"{chosen} at {opened} (share price). {kind}, strike {replay['strike']:,.2f}, estimated premium {replay['premium']:,.2f}, last day {replay['settles']}.")
+                st.dataframe(replay["table"].round(2), hide_index=True, width="stretch")
+                st.caption("Stops and targets follow the share price, not the premium. Every option price here is an ESTIMATE from one typed volatility, not a price that traded: real spreads, strikes and volatility differ. "
+                           f"Results are in % of the premium after your cost; the second column shows the same trade if volatility had moved {lab.VOLATILITY_SHOCK:.0%} of its level against you."
+                           + (" A sold option can lose many times its premium and needs margin: see the Option strategy tab." if kind.startswith("Sell") else ""))
+            else:
+                st.write(f"{'Sold short' if trade == 'Short the stock' else 'Bought'} at {opened}.")
+                if replay["entry_fill"] != "OK":
+                    st.warning(f"That entry could not have been filled ({replay['entry_fill'].replace('_', ' ').lower()}), so the results below are not real.")
+                stuck = replay["table"].loc[~replay["table"]["exit_possible"].isin(["OK", "n/a"]), "rules"].tolist()
+                if stuck:
+                    st.warning("The exit could not have been made on its day under: " + ", ".join(stuck) + ". The real exit would have been later and probably worse.")
+                st.dataframe(replay["table"].round(2), hide_index=True, width="stretch")
+                if trade == "Short the stock":
+                    st.caption("Shares cannot be held short overnight in the cash market: this stands for selling the stock's future. Share prices are used, so the future's premium over the share and the cost of rolling it are left out.")
+            st.caption("R is the distance from the entry to the first stop" + ("" if option else "; results are after the cost you typed") + ". Daily bars only: when a bar touches both the stop and the target, the stop counts. "
                        "One trade proves nothing about a rule; choosing rules from replays like this one is how backtests get overfitted.")
 
 with options:
