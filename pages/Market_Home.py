@@ -355,10 +355,10 @@ def _todays_alerts(now: dt.datetime) -> None:
             LOGGER.exception("phone alerts read failed")
             st.warning(f"The phone alerts could not be read ({type(exc).__name__}). See the server log.")
             return
-        if started is None:
-            st.info(f"The lists are watched from {alerts.FROM:%H:%M} to {alerts.UNTIL:%H:%M} IST on trading days; nothing was watched today" + (" yet." if now.time() < alerts.UNTIL else "."))
+        if started is None and sent.empty:
+            st.info(f"The lists are watched from {alerts.FROM:%H:%M} to {alerts.UNTIL:%H:%M} IST on trading days; no watch is on record for today" + (" yet." if now.time() < alerts.UNTIL else "."))
         else:
-            st.write(f"Watched since {started:%H:%M} IST. Alerts: {len(sent)}.")
+            st.write((f"Watched since {started:%H:%M} IST." if started else "Watched today; the start is not on record.") + f" Alerts: {len(sent)}.")
         if not sent.empty:
             st.dataframe(sent.round(2), hide_index=True, use_container_width=True)
 
