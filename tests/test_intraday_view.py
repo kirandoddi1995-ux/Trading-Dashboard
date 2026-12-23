@@ -162,6 +162,20 @@ def test_the_opening_range_in_words():
     assert late["state"].startswith("not known: only") and late["low"] is None and set(late) == set(out)
 
 
+def test_opening_activity_needs_every_minute_and_volume_and_gaps_are_said():
+    """One of the 15 minutes or one volume missing: the range stays, the activity is blank. Two minutes missing while the trade is on are named."""
+    whole = with_volume(minutes({**above("10:02", "11:00"), **UP}, last="11:00"))
+    holed = whole.drop(whole.index[3])
+    silent = whole.copy()
+    silent.iloc[3, silent.columns.get_loc("Volume")] = float("nan")
+    for bars in (holed, silent):
+        out = iv.opening("A", bars, 1e6)
+        assert out["first 15 min, % of a normal day"] is None and out["high"] == 101.0 and out["state"] == "broke up"
+    gap = whole.drop([pd.Timestamp(f"{DAY} 10:20"), pd.Timestamp(f"{DAY} 10:21")])
+    assert iv.opening("A", gap, None)["state"] == "broke up; 2 minutes missing"
+    assert iv.opening("A", whole, None, over=True)["state"] == "not known: the day is over, but its prices stop at 11:00"
+
+
 def test_the_module_never_writes_or_orders():
     """No write statement, no order address, and only the listed imports."""
     text = Path(iv.__file__).read_text(encoding="utf-8")

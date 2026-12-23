@@ -412,7 +412,7 @@ def test_the_filings_tab_shows_each_part_and_names_an_empty_one(monkeypatch):
     assert not out.exception and any("filings and deals could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2
 
 
-def intraday(monkeypatch, *, answer=None, stored=None, minutes=None, ready=True, stocks=2):
+def intraday(monkeypatch, *, answer=None, stored=None, minutes=None, ready=True, stocks=2, over=False):
     """The page with an invented F&O list and quotes of today's session; returns it and the names used."""
     import datetime as dt
     import intraday_view as iv
@@ -434,6 +434,7 @@ def intraday(monkeypatch, *, answer=None, stored=None, minutes=None, ready=True,
     asked = []
     monkeypatch.setattr(iv, "fetch", lambda t, keys: asked.append(keys) or answer or {"read_at": 1.0, "quotes": {n: one(i) for i, n in enumerate(names)}})
     monkeypatch.setattr(iv, "OPENING_READY", dt.time(0) if ready else dt.time(23, 59, 59))
+    monkeypatch.setattr(orb, "CLOSE", dt.time(0) if over else dt.time.max)          # so the tests read the same at any hour
     monkeypatch.setattr(scan_guard, "blocked", lambda now: False)
     monkeypatch.setattr(orb, "fetch_minutes", minutes or (lambda *a, **kw: 1 / 0))
     return run_page(monkeypatch, token="T"), names, asked
@@ -464,8 +465,39 @@ def test_the_intraday_tab_says_why_it_is_empty(monkeypatch):
     assert not out.exception and any("F&O stocks could not be read (TimeoutError)" in e.value for e in out.error) and asked == []
     out, _, asked = intraday(monkeypatch, stored={"stocks": [], "normal": {}})
     assert not out.exception and any("No F&O stocks are stored yet" in i.value for i in out.info) and asked == []
-    out, _, _ = intraday(monkeypatch, answer={"read_at": 1.0, "quotes": {}})
-    assert not out.exception and any("has traded in today's session yet" in i.value for i in out.info)
+    old = {"last_trade_time": "1000"}
+    names = sorted(__import__("nse_industry").members())[:2]
+    out, _, _ = intraday(monkeypatch, answer={"read_at": 1.0, "quotes": {names[0]: old}})
+    assert not out.exception and any("has traded in today's session yet" in i.value and "(not traded: 1; no quote: 1)" in i.value for i in out.info)
+    for quotes, why in (({}, "(no quote: 2)"), ({names[0]: old, names[1]: {}}, "(not traded: 1; bad quote: 1)")):          # nothing usable came back: that is not "nobody traded"
+        out, _, _ = intraday(monkeypatch, answer={"read_at": 1.0, "quotes": quotes})
+        assert not out.exception and any("No usable price came back" in w.value and why in w.value for w in out.warning) and not any("has traded in today" in i.value for i in out.info)
+
+
+def test_a_page_left_open_asks_each_minute_in_the_session_and_every_ten_outside_it(monkeypatch):
+    """Four runs at 10:00, 10:01, 16:01 and 16:09: three requests, the last run reuses the one before."""
+    import datetime as dt
+    import fundamentals_view as fv
+    out, _, asked = intraday(monkeypatch)
+    real, times = fv.in_nse_session, iter([(10, 0), (10, 1), (16, 1), (16, 9)])
+    asked.clear()
+
+    class Clock(dt.datetime):
+        """A settable clock for the page."""
+        moment = (10, 0)
+
+        @classmethod
+        def now(cls, tz=None):
+            """A Wednesday at the set time."""
+            return cls(2026, 12, 23, *cls.moment, tzinfo=tz)
+
+    monkeypatch.setattr(dt, "datetime", Clock)
+    counts = []
+    for moment in times:
+        Clock.moment = moment
+        out.run()
+        counts.append(len(asked))
+    assert not out.exception and real(Clock.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))) is False and counts == [1, 2, 3, 3]
 
 
 def click_opening(out):
@@ -490,8 +522,20 @@ def test_opening_ranges_are_read_on_a_click_for_the_stocks_shown_only(monkeypatc
     shown = next(d.value for d in out.dataframe if "state" in d.value.columns)
     assert not out.exception and len(asked) == 2 and list(shown["stock"]) == [names[0]] and shown.iloc[0]["state"] == "broke up" and any("Could not be read: " + names[1] in w.value for w in out.warning)
     out.selectbox(key="intraday_side").set_value("Above").run()
+    assert any("of the 2 stocks shown at" in m.value for m in out.markdown)          # the earlier result says what it covers
     click_opening(out)
-    assert len(asked) == 3
+    assert any("of the 1 stocks shown at" in m.value for m in out.markdown) and len(asked) == 2          # read less than a minute ago: not asked again
+    out.number_input(key="intraday_gap").set_value(20.0).run()
+    assert any("of the 1 stocks shown at" in m.value for m in out.markdown) and any("filter to between 1 and 20" in c.value for c in out.caption)
+
+
+def test_after_the_close_prices_that_stop_early_are_not_known(monkeypatch):
+    """The same truncated minutes: 'broke up' while the session runs, not known once it is over."""
+    from tests.test_intraday_view import with_volume
+    from tests.test_opening_range import UP, day
+    out, _, _ = intraday(monkeypatch, minutes=lambda *a, **kw: with_volume(day(UP, last="10:01")), over=True)
+    click_opening(out)
+    assert not out.exception and all(s.startswith("not known: the day is over") for s in next(d.value for d in out.dataframe if "state" in d.value.columns)["state"])
 
 
 def test_opening_ranges_wait_for_the_time_a_short_list_and_a_good_token(monkeypatch):

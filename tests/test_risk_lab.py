@@ -1,5 +1,6 @@
 """Extra tables of the Risk page: invented numbers worked out by hand (no network)."""
 import ast
+import datetime as dt
 import math
 from pathlib import Path
 
@@ -274,6 +275,20 @@ def test_a_stop_before_the_expiry_keeps_its_name_and_the_last_close_is_the_expir
     flat = trade_bars([(100.0, 100.5, 99.5, 100.0)] * 3)
     t = lab.option_replay(flat, flat.index[29], 2.0, kind="CE", days=(flat.index[30] - flat.index[29]).days, volatility_pct=25.0)["table"].set_index("rules")
     assert t.loc[lab.PREMIUM_RULE, "ended"] == "expired" and t.loc[lab.PREMIUM_RULE, "result_pct"] == pytest.approx(-100.0)
+
+
+def test_the_expiry_comes_from_the_calendar_not_from_where_the_prices_end():
+    """An expiry on Sunday is Friday's, whether or not Monday's bar is there yet: same premium, same result. 20 Oct 2026 is a holiday: the 19th. A missing expiry-day bar is refused, and an unloaded year knows weekends."""
+    b = trade_bars([(100.0, 100.5, 99.5, 100.0)] * 8)
+    friday = next(i for i in range(31, 36) if b.index[i].weekday() == 4)
+    kw = {"kind": "CE", "days": (b.index[friday] - b.index[29]).days + 2, "volatility_pct": 25.0}
+    before, after = (lab.option_replay(b.iloc[:friday + n], b.index[29], 2.0, **kw) for n in (1, 2))
+    assert before["settles"] == after["settles"] == b.index[friday].date().isoformat() and before["premium"] == after["premium"]
+    pd.testing.assert_frame_equal(before["table"], after["table"])
+    assert before["table"].set_index("rules").loc["First stop only", "ended"] == "expired"
+    assert lab._session_on_or_before(dt.date(2026, 10, 20)) == dt.date(2026, 10, 19) and lab._session_on_or_before(dt.date(2031, 6, 1)) == dt.date(2031, 5, 30)
+    with pytest.raises(ValueError, match="no bar for the expiry day"):
+        lab.option_replay(b.drop(b.index[friday]), b.index[29], 2.0, **kw)
 
 
 def test_the_premium_rule_sells_on_lost_time_and_keeps_half_a_gain():
