@@ -116,18 +116,18 @@ def listed_owners(body: bytes) -> list[Filing]:
     return _newest([Filing(end, "", r["xbrl"], seen) for r in json.loads(body) if (end := _day(r.get("date"))) and (seen := _seen(r.get("broadcastDate"))) and ep.nse_url(r.get("xbrl"))], OWNERS_SINCE)
 
 
-def _profit(inst: nx.Instance, first: float, eps: float | None, quarter: Callable[..., bool]) -> float | None:
-    """The owners' profit in crore: `first` (the first figure in the order of LINES) unless the file's own EPS and share count point to another one; None when they fit none of the figures."""
+def _profit(inst: nx.Instance, first: float, eps: float | None, quarter: Callable[..., bool]) -> tuple[float, bool | None]:
+    """The owners' profit in crore and whether the file's own EPS and share count confirm it. They confirm the nearest figure offered (True) or none (False, with that figure); None: they cannot say, `first` (in the order of LINES) stands."""
     paid, face, minority = (nx._pick(inst, name, quarter) for name in ("PaidUpValueOfEquityShareCapital", "FaceValueOfEquityShareCapital", "ProfitOrLossAttributableToNonControllingInterests"))
     whole, shares = nx._first(inst, LINES["net_profit"][2:], quarter), paid / face if paid and face else 0.0
     if not (eps and abs(eps) >= 0.1 and SHARES[0] <= shares <= SHARES[1]):
-        return whole * CRORE if first == 0 and eps and whole is not None else first          # an owners' share left at 0 beside a real EPS
+        return (whole * CRORE if first == 0 and eps and whole is not None else first), None          # an owners' share left at 0 beside a real EPS
     offered = [v for name in LINES["net_profit"] if (v := nx._pick(inst, name, quarter)) is not None]
     if whole is not None and minority is not None:
         offered.append(whole - minority)
     wanted = eps * shares
     best = min(offered, key=lambda v: abs(v - wanted))
-    return best * CRORE if abs(best / wanted - 1.0) <= PROFIT_FIT else None
+    return best * CRORE, abs(best / wanted - 1.0) <= PROFIT_FIT
 
 
 def quarter_lines(xml: bytes, end: date) -> dict[str, float] | None:
@@ -143,13 +143,13 @@ def quarter_lines(xml: bytes, end: date) -> dict[str, float] | None:
     eps = nx._first(inst, EPS, quarter)
     if "revenue" not in out or "net_profit" not in out:
         return None
-    out["net_profit"] = _profit(inst, out["net_profit"], eps, quarter)
-    if out["net_profit"] is None:
-        del out["net_profit"]
+    out["net_profit"], fits = _profit(inst, out["net_profit"], eps, quarter)
     if nx._pick(inst, "RevenueFromOperations", quarter) is not None and {"pbt", "interest_expense", "depreciation"} <= out.keys():
         out["ebitda"] = out["pbt"] + out["interest_expense"] - out.get("other_income", 0.0) + out["depreciation"]
-    if eps and abs(eps) >= 0.1 and out.get("net_profit") and not SHARES[0] <= abs(out["net_profit"] / CRORE / eps) <= SHARES[1]:          # a tiny EPS is too coarsely rounded to judge by
+    if not fits and eps and abs(eps) >= 0.1 and out["net_profit"] and not SHARES[0] <= abs(out["net_profit"] / CRORE / eps) <= SHARES[1]:          # a wrong unit, so every line is wrong; a tiny EPS is too coarsely rounded to judge by
         return None
+    if fits is False:
+        del out["net_profit"]
     return {k: round(v, 4) for k, v in (out | ({} if eps is None else {"eps": eps})).items()}
 
 
