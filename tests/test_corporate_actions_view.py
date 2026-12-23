@@ -175,7 +175,8 @@ def test_one_action_told_by_two_sources_counts_once_and_nse_wins():
         assert words(cav.combine([row], [listed])) == ["Bonus 1:1"], row
     for row in (action("Bonus", EX + dt.timedelta(days=8), ratio="1:1"), action("Bonus", EX + dt.timedelta(days=1), ratio="2:1"), action("Dividend", amount=2)):
         assert len(cav.combine([row], [listed])) == 2, row
-    assert words(cav.combine([action("Rights", ratio="1:4")], [nse("Rights 1:4 @ Premium Rs 5/-")])) == ["Rights 1:4 @ Premium Rs 5/-"]          # neither can be read: same day is enough
+    assert words(cav.combine([action("Rights", ratio="1:4")], [nse("Rights 1:4 @ Premium Rs 5/-")])) == ["Rights 1:4 @ Premium Rs 5/-"]          # neither can be read: same day and same first word
+    assert len(cav.combine([action("Rights", ratio="1:4")], [nse("Demerger")])) == 2          # two different things on one day
     assert len(cav.combine([action("Rights", EX + dt.timedelta(days=1))], [nse("Demerger")])) == 2
     assert cav.combine([action("Bonus", ratio="1:1")], []) == [action("Bonus", ratio="1:1")]
 
@@ -185,7 +186,7 @@ def test_a_corrected_bonus_replaces_the_first_and_a_buy_back_is_left_out():
     assert words(cav.combine([], [nse("Bonus 2:1", seen=2), nse("Bonus 1:1")])) == ["Bonus 2:1"]
     split_words = "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"
     assert words(cav.combine([], [nse("Bonus 3:1"), nse(split_words)])) == ["Bonus 3:1", split_words]
-    assert len(cav.combine([], [nse("Dividend - Rs 1 Per Share"), nse("Special Dividend - Rs 2 Per Share")])) == 2 and cav.combine([], [nse("Buy Back"), nse("Buyback")]) == []
+    assert len(cav.combine([], [nse("Dividend - Rs 1 Per Share"), nse("Special Dividend - Rs 2 Per Share")])) == 2 and cav.combine([], [nse("Buy Back"), nse("Buyback")]) == [] and cav.combine([action("Buy Back"), action("BuyBack")], []) == []
 
 
 def test_a_bonus_and_a_split_on_one_day_are_judged_together():

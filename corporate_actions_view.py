@@ -46,7 +46,7 @@ def purpose(row: Mapping[str, Any]) -> str:
 
 def combine(stored: Iterable[Mapping[str, Any]], listed: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """The provider's per-stock actions and NSE's market-wide ones as one list, each action once: counting a split twice would correct the prices twice.
-    NSE's row wins. A provider row is dropped when NSE has the same kind that day, or the very same action within SAME_DAYS. Of two NSE splits (or bonuses) on one day the one seen last is the corrected one.
+    NSE's row wins. A provider row is dropped when NSE has the same kind that day (its first word when the text cannot be read), or the very same action within SAME_DAYS. Of two NSE splits (or bonuses) on one day the one seen last is the corrected one.
     A buy-back is left out: it moves no price basis."""
     kept: dict[tuple, Mapping[str, Any]] = {}
     for r in sorted(listed, key=lambda r: r["observed_at"]):
@@ -54,13 +54,18 @@ def combine(stored: Iterable[Mapping[str, Any]], listed: Iterable[Mapping[str, A
             continue
         parsed = ex.parse_purpose(r["purpose"])
         kept[(r["ex_date"], parsed["kind"] if parsed and parsed["kind"] != "DIVIDEND" else r["purpose"])] = r
-    known = [(pd.Timestamp(r["ex_date"]), ex.parse_purpose(r["purpose"])) for r in kept.values()]
+
+    def what(text: str) -> tuple[dict | None, str]:
+        """(the action read from the text, its kind or else its first word)."""
+        parsed = ex.parse_purpose(text)
+        return parsed, parsed["kind"] if parsed else text.split(" ")[0]
+    known = [(pd.Timestamp(r["ex_date"]), *what(r["purpose"])) for r in kept.values()]
 
     def told(row: Mapping[str, Any]) -> bool:
         """Whether NSE's list already holds this provider row."""
-        day, parsed = pd.Timestamp(row["ex_date"]), ex.parse_purpose(purpose(row))
-        return any((when == day and (p or {}).get("kind") == (parsed or {}).get("kind")) or (parsed is not None and p == parsed and abs((when - day).days) <= SAME_DAYS) for when, p in known)
-    return [*kept.values(), *(r for r in stored if not told(r))]
+        day, (parsed, kind) = pd.Timestamp(row["ex_date"]), what(purpose(row))
+        return any((when == day and k == kind) or (parsed is not None and p == parsed and abs((when - day).days) <= SAME_DAYS) for when, p, k in known)
+    return [*kept.values(), *(r for r in stored if not BUY_BACK.search(purpose(r)) and not told(r))]
 
 
 def _factor(parsed: Mapping[str, Any] | None) -> float | None:
