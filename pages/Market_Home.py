@@ -531,7 +531,7 @@ with filings_tab:
                     ("Bulk and block deals", deals, "As printed by the exchange: the newest day with bulk deals and the newest with block deals, which can differ (see 'day')."),
                     ("NIFTY 500 changes", changes, f"Seen in the last {xv.DAYS_BACK} days. Index funds must buy what joins and sell what leaves."),
                     ("Short sales, lending and opening auction", per_stock, "; ".join(f"{name}: {day}" for name, day in list_days.items()) + ". None means the exchange's list does not name the stock."),
-                    ("Rupee, crude and yield", macro, "From the US Federal Reserve's free service, which posts them days (the yield: months) late.")):
+                    ("Rupee, crude, yields, S&P 500 and the dollar", macro, "Background, not a morning signal: from the US Federal Reserve's free service, which posts them days (India's yield: months) late.")):
                 st.subheader(title)
                 if part.empty:
                     st.info("Nothing is stored yet.")

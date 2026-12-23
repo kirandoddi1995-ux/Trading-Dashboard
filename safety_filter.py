@@ -38,10 +38,13 @@ LOOKBACK_DAYS = 45
 RESULTS_AHEAD = 7               # calendar days
 NARROW_BAND = 5                 # a circuit band this narrow or narrower can lock a stop out
 LIMIT_WARNING = 85.0            # % of the market-wide position limit; the ban starts at 95
+LAST_SESSIONS = 4               # before a stock contract expires: the exchange raises the delivery margin over these days
+PIN_PCT = 1.0                   # last close this near a strike with the most open options
 WATCHLISTS = {"GSM": "GSM", "LTASM": "long-term ASM", "STASM": "short-term ASM", "ESM": "ESM", "INSOLVENCY": "insolvency"}
 
 FACTS_SQL = """SELECT kind, symbol, trade_date, key, value, qty, detail FROM quant_app.exchange_daily_facts
-WHERE trade_date >= %s AND ((kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop') AND symbol = ANY(%s)) OR kind IN ('fo_ban', 'fo_ban_file')) ORDER BY trade_date, observed_at"""
+WHERE trade_date >= %s AND ((symbol = ANY(%s) AND (kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop')
+OR (kind = 'fo_chain' AND trade_date = (SELECT max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain')))) OR kind IN ('fo_ban', 'fo_ban_file')) ORDER BY trade_date, observed_at"""
 # The results and ex-date calendars are stored once per reading: their key (the time) is dropped, so only the newest reading comes back.
 LISTS_SQL = """SELECT DISTINCT ON (kind, name) kind, name AS key, detail FROM (SELECT *, CASE WHEN kind IN ('results_date', 'ex_date') THEN '' ELSE key END AS name FROM quant_app.exchange_daily_facts
 WHERE kind IN ('surveillance', 'price_band', 'mwpl', 'results_date', 'ex_date') AND symbol = '*' AND trade_date >= %s) f ORDER BY kind, name, trade_date DESC, observed_at DESC"""
@@ -175,6 +178,37 @@ def owners(facts: Iterable[Mapping[str, Any]], symbol: str, today: dt.date) -> l
     return notes
 
 
+def _sessions_left(today: dt.date, expiry: dt.date) -> int | None:
+    """NSE sessions from today up to and including `expiry`; None in a year whose holidays are not loaded."""
+    from nifty_session_calendar import cash_session
+    try:
+        return sum(cash_session(today + dt.timedelta(days=i))["kind"] != "CLOSED" for i in range((expiry - today).days + 1))
+    except ValueError:
+        return None
+
+
+def near_expiry(facts: Iterable[Mapping[str, Any]], symbol: str, today: dt.date) -> list[str]:
+    """Notes for the last sessions before the stock's own contracts expire: delivery, and a price that sat on a heavily held strike. Empty for a stock without contracts or when the stored figures are old."""
+    newest = [r for r in facts if r["kind"] == "fo_chain" and r["symbol"] == symbol and (today - r["trade_date"]).days <= FRESH_DAYS]
+    detail = (newest[-1].get("detail") if newest else None) or {}
+    soon = {}
+    for kind in ("option", "future"):          # the two can expire in different months
+        day = detail.get(f"{kind}_expiry")
+        if day and today <= (expiry := dt.date.fromisoformat(day)) and (left := _sessions_left(today, expiry)) is not None and left <= LAST_SESSIONS:
+            soon[kind] = expiry
+    if not soon:
+        return []
+    what = "futures and options" if len(set(soon.values())) == 1 and len(soon) == 2 else " and ".join(f"{k}s" for k in soon)
+    notes = [f"its {what} expire {min(soon.values()):%d %b}: settled in shares, so the margin rises before it"]
+    spot = _num(detail.get("spot"))
+    near = {name: strike for name in ("call_wall", "put_wall", "max_pain") if spot and (strike := _num(detail.get(name))) and round(abs(strike / spot - 1.0) * 100.0, 6) <= PIN_PCT} if "option" in soon else {}
+    walls = [strike for name, strike in near.items() if name != "max_pain"]
+    if near:
+        spoken = f"the heavy {min(walls, key=lambda s: abs(s - spot)):,.0f} strike" if walls else f"the {near['max_pain']:,.0f} strike where open options lose the most (max pain)"
+        notes.append(f"last close within {PIN_PCT:.0f}% of {spoken}: the price can stick there until expiry")
+    return notes
+
+
 def _banned(symbol: str, facts: Sequence[Mapping[str, Any]], fresh: dt.date) -> bool | None:
     """Whether the newest ban file names the stock; None when there is no recent file."""
     files = [r["trade_date"] for r in facts if r["kind"] == "fo_ban_file"]
@@ -201,6 +235,7 @@ def check(row: Mapping[str, Any], stored: Mapping[str, Sequence[Mapping[str, Any
         notes.append("F&O ban: no new futures or options")
     notes += seen or []
     notes += owners(facts, symbol, today)
+    notes += near_expiry(facts, symbol, today)
     if round_trips(r for r in facts if r["kind"] == "bulk_deal" and r["symbol"] == symbol and r["trade_date"] >= today - dt.timedelta(days=BULK_DAYS)):
         notes.append("one client bought and sold in bulk")
     if "ex-dates" in gaps and "|" in key:          # no fresh exchange calendar: name what the older per-stock table knows, still marked not checked

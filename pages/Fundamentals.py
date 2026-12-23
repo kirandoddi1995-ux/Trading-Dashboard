@@ -60,6 +60,57 @@ def _pledges(_repo: ProductionRepository, identity: str) -> list:
     return fv.read_pledges(_repo)
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _quarters(_repo: ProductionRepository, identity: str) -> tuple:
+    """(the screen of newest quarters, all stored rows): worked out once for every viewer."""
+    rows = fv.read_quarters(_repo)
+    return fv.quarter_screen(rows, dt.datetime.now(dt.timezone.utc), _financial()), rows
+
+
+def _financial() -> set:
+    """Banks, lenders and insurers: their interest is business, so an operating margin says nothing."""
+    return {s for s, m in nse_industry.members().items() if m["industry"] == "Financial Services"}
+
+
+def _named(symbol: str) -> str:
+    """A company as the choice boxes show it."""
+    return f"{symbol}: {nse_industry.members().get(symbol, {}).get('name', '')}".rstrip(": ")
+
+
+def _show_quarters() -> None:
+    """Every company's newest quarter, then one company's stored quarters. A failed read is said here and takes nothing else down."""
+    try:
+        table, stored = _quarters(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
+    except Exception as exc:
+        LOGGER.exception("quarterly read failed")
+        st.error(f"The quarterly results could not be read ({type(exc).__name__}). See the server log.")
+        return
+    if table.empty:
+        st.info("No quarterly results are stored yet.")
+        return
+    st.caption(f"The newest quarter on file of {len(table)} companies, by name, in INR crore: a description, not a ranking. From NSE's filings, consolidated where the company files it. 'revenue' is a bank's total income and an insurer's net premium. "
+               "A change on a loss has no %: 'turned' says what happened. Profit can hold one-off items.")
+    st.dataframe(table.round(2), width="stretch")
+    pick = st.selectbox("Company (quarters)", list(table.index), format_func=_named)
+    history = fv.quarter_history(stored, pick, dt.datetime.now(dt.timezone.utc), pick in _financial())
+    st.bar_chart(history[["revenue", "net profit"]].iloc[::-1], stack=False)
+    st.dataframe(history.drop(columns="basis").T, width="stretch")
+    st.caption(f"{history['basis'].iloc[0].capitalize()} figures. The filings read here begin with the quarter to March 2025, so changes on a year ago begin with March 2026.")
+
+
+def _show_owners(history: dict) -> None:
+    """Who owns each company now and what changed, then one company by quarter."""
+    if not history:
+        st.info("No ownership figures are stored yet.")
+        return
+    st.caption(f"% of all shares at the newest quarter end on file for {len(history)} companies, by name, with the change in percentage points. From the filed shareholding patterns, about three weeks after the quarter ends. "
+               "The groups do not add up to 100: companies, trusts, larger private holders and governments are not shown. 'small shareholders' hold up to 2 lakh rupees of face value each.")
+    st.dataframe(fv.owner_screen(history).round(2), width="stretch")
+    pick = st.selectbox("Company (ownership)", sorted(history), format_func=_named)
+    st.line_chart(history[pick].iloc[::-1])
+    st.dataframe(history[pick].T.round(2), width="stretch")
+
+
 def _show_pledges(history: pd.DataFrame, note: str) -> None:
     """The pledge table with its caption, or `note` when there is nothing to show."""
     if history.empty:
@@ -148,16 +199,28 @@ except Exception as exc:
     LOGGER.exception("fundamentals read failed")
     st.error(f"The stored filings could not be read ({type(exc).__name__}). See the server log.")
     st.stop()
-if not rows:
-    st.info("No annual filings are stored yet.")
-    st.stop()
-
-pledges, pledge_note = pd.DataFrame(), "No pledge figures are stored yet."
+pledges, pledge_note, owned = pd.DataFrame(), "No pledge figures are stored yet.", {}
 try:
-    pledges = fv.pledge_history(_pledges(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]), dt.datetime.now(dt.timezone.utc))
+    holdings = _pledges(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
+    pledges, owned = fv.pledge_history(holdings, dt.datetime.now(dt.timezone.utc)), fv.owner_history(holdings, dt.datetime.now(dt.timezone.utc))
 except Exception as exc:     # an extra table: its failure must not take the statements down with it
     LOGGER.exception("pledge read failed")
     pledge_note = f"The pledge figures could not be read ({type(exc).__name__}). See the server log."
+
+def _without_annual() -> None:
+    """The tables that need no annual statement: pledges, quarters and ownership."""
+    st.subheader("Promoter pledge")
+    _show_pledges(pledges, pledge_note)
+    st.subheader("Quarterly results")
+    _show_quarters()
+    st.subheader("Ownership")
+    _show_owners(owned)
+
+
+if not rows:
+    st.info("No annual filings are stored yet.")
+    _without_annual()
+    st.stop()
 
 basis = st.radio("Statements", ["consolidated", "standalone"], horizontal=True)
 members = nse_industry.members()
@@ -189,8 +252,7 @@ for label, names in (("No NIFTY 500 instrument key for", closes["missing"]), ("N
 table, skipped = fv.ratio_table(rows, basis, {s: v["price"] for s, v in closes["prices"].items()})
 if table.empty:
     st.info(f"No {basis} annual statements are stored.")
-    st.subheader("Promoter pledge")   # the pledge figures do not depend on the statement basis
-    _show_pledges(pledges, pledge_note)
+    _without_annual()
     st.stop()
 table = fv.altman_manufacturers_only(table, members)
 peer = fv.peers(table, members)
@@ -198,7 +260,7 @@ st.caption(f"{len(table)} companies with {basis} statements" + (f"; none stored 
            + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
            + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}." if closes["prices"] else ""))
 
-screen, company, pledge = st.tabs(["Screen", "One company", "Promoter pledge"])
+screen, company, quarterly, owners, pledge = st.tabs(["Screen", "One company", "Quarterly results", "Ownership", "Promoter pledge"])
 with screen:
     group = st.selectbox("Ratios", list(fv.GROUPS))
     cols = [c for c in fv.GROUPS[group] if c in table.columns]
@@ -244,7 +306,10 @@ with company:
     st.dataframe(hist.drop(columns=trend).T.round(2), width="stretch")
     st.caption("Yearly ratios use that year and the two before it and carry no price, so price-based rows (P/E, P/B, EV/EBITDA, yields) stay blank here. A ratio that cannot be defined "
                "(missing line, zero or negative denominator) is blank, never guessed. Share count is implied (net profit / EPS), not filed.")
+with quarterly:
+    _show_quarters()
+with owners:
+    _show_owners(owned)
 with pledge:
     _show_pledges(pledges, pledge_note)
-st.caption("Source: the provider's published annual statements and shareholding patterns, stored insert-only (a restatement is a new row, never an overwrite). Not loaded yet: quarterly "
-           "results and the promoter, FII and DII holding split.")
+st.caption("Source: the provider's published annual statements and shareholding patterns, stored insert-only (a restatement is a new row, never an overwrite), and NSE's own quarterly filings.")

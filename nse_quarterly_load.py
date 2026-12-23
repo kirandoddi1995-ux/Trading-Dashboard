@@ -1,0 +1,292 @@
+"""Quarterly results and quarterly ownership of the NIFTY 500 from NSE's own filings (list API + XBRL files) into `quant_app.fundamental_filings` and `quant_app.shareholding_snapshots`. Free: no key, no credits.
+
+Results: NSE's integrated filings, which begin with the quarter ended March 2025. Every kind of company is read (banks, lenders and insurers too): `revenue` is revenue from operations, for a bank its total income, for an insurer its net premium.
+Ownership: promoters, foreign institutions, domestic institutions (mutual funds also on their own) and small shareholders, in % of all shares.
+Insert-only and resumable: only a filing newer than the stored one of its quarter is downloaded, so a weekly run costs one list per company plus the new files. No orders, no app change.
+Failure model (written before the code):
+- A filing that is unreadable, lacks its own quarter or whose shares do not add up is skipped and logged, never guessed; a download that may succeed later fails the company, which is tried again next run.
+- The files state money in rupees. A filer who sent crores or lakhs as rupees would be wrong by 100,000 times or more: a quarter whose revenue is over 50 times away from the company's other quarters is refused, and so is one whose profit and EPS
+  give an impossible number of shares (EPS is never in crores: that catches a company that is wrong in every quarter).
+- A company that reports consolidated figures now is read consolidated, else standalone: the two are never mixed in one row.
+- Two filings for one quarter: the newest speaks, even when it restores the figures of the first. A stopped run keeps what it stored.
+- NSE changes the form of its files: every file would be skipped one by one and nothing said. A run in which over half of the recent files are unusable ends red.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import statistics
+import sys
+import time
+import urllib.parse
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+import exchange_probe as ep
+import fundamental_ingest as fi
+import fundamental_load as fl
+import nse_fundamental_load as nfl
+import nse_industry
+import nse_xbrl as nx
+
+log = logging.getLogger("nse_quarterly_load")
+API = "https://www.nseindia.in/api/"
+SOURCE = "nse-xbrl/integrated-filing"
+QUARTERS = 9                             # a year of year-on-year changes and one more quarter
+RESULTS_SINCE, OWNERS_SINCE = date(2025, 3, 31), date(2025, 6, 30)          # the first quarters filed in the forms read here; older ownership files name their tables differently
+CRORE = 1e-7                             # the files are in rupees
+OUTLIER = 50.0
+RECENT = timedelta(days=30)              # an old unusable file is read again every run and says nothing about today's form
+MIN_JUDGED = 5
+SHARES = (2e6, 1e12)                     # profit / EPS must give a number of shares a listed company can have: the smallest count in the NIFTY 500 is about 4 million
+QUARTER_DAYS = (80, 100)
+# line -> elements, the first one present wins; the names differ between companies, banks, life and general insurers
+LINES = {"revenue": ("RevenueFromOperations", "NetPremiumIncome", "PremiumEarned", "Income"), "other_income": ("OtherIncome",), "interest_expense": ("FinanceCosts", "InterestExpended"),
+         "depreciation": ("DepreciationDepletionAndAmortisationExpense",), "pbt": ("ProfitBeforeTax", "ProfitLossFromOrdinaryActivitiesBeforeTax", "ProfitLossBeforeTax"),
+         "net_profit": ("ProfitOrLossAttributableToOwnersOfParent", "ProfitLossAfterTaxesMinorityInterestAndShareOfProfitLossOfAssociates", "ProfitLossForPeriod", "ProfitLossForThePeriod",
+                        "ProfitLossAfterTaxAndExtraordinaryItems", "ProfitLossAfterTax")}
+EPS = ("BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations", "BasicEarningsLossPerShareFromContinuingOperations", "BasicEarningsPerShareAfterExtraordinaryItems")
+SHARE = "ShareholdingAsAPercentageOfTotalNumberOfShares"
+OWNERS = {"promoter": "ShareholdingOfPromoterAndPromoterGroup", "public": "PublicShareholding", "fii": "InstitutionsForeign", "dii": "InstitutionsDomestic", "mutual_funds": "MutualFundsOrUTI",
+          "retail": "ResidentIndividualShareholdersHoldingNominalShareCapitalUpToRsTwoLakh"}
+WHOLE = "ShareholdingPattern"
+
+RESULTS_STATE = f"SELECT symbol, period_end, basis, max(available_at), (array_agg((lines->>'revenue')::float8 ORDER BY available_at DESC))[1] FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' AND source LIKE '{SOURCE}#%' GROUP BY 1, 2, 3"
+OWNERS_STATE = "SELECT symbol, quarter_end, '', max(available_at), NULL FROM quant_app.shareholding_snapshots WHERE holding_pct ? 'promoter' GROUP BY 1, 2"
+
+
+@dataclass(frozen=True)
+class Filing:
+    """One filing NSE lists: the quarter's last day, its basis ('' for ownership), the file and when it became public."""
+    end: date
+    basis: str
+    url: str
+    seen: datetime
+
+
+State = Mapping[tuple[str, date, str], tuple[datetime, "float | None"]]
+
+
+def _day(text: Any) -> date | None:
+    """30-SEP-2026 as a date when it is a quarter's last day, else None."""
+    try:
+        day = datetime.strptime(str(text), "%d-%b-%Y").date()
+    except ValueError:
+        return None
+    return day if (day.month, day.day) in ((3, 31), (6, 30), (9, 30), (12, 31)) else None
+
+
+def _seen(text: Any) -> datetime | None:
+    """NSE's IST broadcast time as UTC."""
+    try:
+        return datetime.strptime(str(text), "%d-%b-%Y %H:%M:%S").replace(tzinfo=nfl.IST).astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def _newest(found: Sequence[Filing], since: date) -> list[Filing]:
+    """The newest filing of each quarter from `since` on, newest quarter first, QUARTERS quarters at most."""
+    best: dict[tuple[date, str], Filing] = {}
+    for f in sorted((f for f in found if f.end >= since), key=lambda f: f.seen):
+        best[(f.end, f.basis)] = f
+    return sorted(best.values(), key=lambda f: f.end, reverse=True)[:QUARTERS]
+
+
+def listed_results(body: bytes) -> list[Filing]:
+    """The financial filings to read, on one basis: consolidated when the newest quarter has it, else standalone."""
+    records = json.loads(body).get("data") or []
+    found = [Filing(end, basis, r["xbrl"], seen) for r in records if "Financials" in str(r.get("type")) and (end := _day(r.get("qe_Date"))) and (seen := _seen(r.get("broadcast_Date")))
+             and (basis := str(r.get("consolidated")).lower()) in ("consolidated", "standalone") and ep.nse_url(r.get("xbrl"))]
+    if not found:
+        return []
+    newest = max(f.end for f in found)
+    basis = "consolidated" if any(f.end == newest and f.basis == "consolidated" for f in found) else "standalone"
+    return _newest([f for f in found if f.basis == basis], RESULTS_SINCE)
+
+
+def listed_owners(body: bytes) -> list[Filing]:
+    """The shareholding patterns to read."""
+    return _newest([Filing(end, "", r["xbrl"], seen) for r in json.loads(body) if (end := _day(r.get("date"))) and (seen := _seen(r.get("broadcastDate"))) and ep.nse_url(r.get("xbrl"))], OWNERS_SINCE)
+
+
+def quarter_lines(xml: bytes, end: date) -> dict[str, float] | None:
+    """The quarter's own lines in INR crore (EPS in rupees), None without revenue and net profit. `ebitda` = profit before tax + finance costs - other income + depreciation, only where revenue comes from operations."""
+    inst = nx.parse_instance(xml)
+    if inst is None:
+        return None
+
+    def quarter(start: date | None, stop: date | None, _instant: date | None) -> bool:
+        """The three months ending on `end`."""
+        return stop == end and start is not None and QUARTER_DAYS[0] <= (stop - start).days <= QUARTER_DAYS[1]
+    out = {line: value * CRORE for line, elements in LINES.items() if (value := nx._first(inst, elements, quarter)) is not None}
+    eps = nx._first(inst, EPS, quarter)
+    if "net_profit" not in out or (out["net_profit"] == 0 and eps):          # some groups leave the owners' share at 0 beside a real EPS: the whole profit then
+        whole = nx._first(inst, LINES["net_profit"][2:], quarter)
+        out |= {"net_profit": whole * CRORE} if whole is not None else {}
+    if "revenue" not in out or "net_profit" not in out:
+        return None
+    if nx._pick(inst, "RevenueFromOperations", quarter) is not None and {"pbt", "interest_expense", "depreciation"} <= out.keys():
+        out["ebitda"] = out["pbt"] + out["interest_expense"] - out.get("other_income", 0.0) + out["depreciation"]
+    if eps and abs(eps) >= 0.1 and out["net_profit"] and not SHARES[0] <= abs(out["net_profit"] / CRORE / eps) <= SHARES[1]:          # a tiny EPS is too coarsely rounded to judge by
+        return None
+    return {k: round(v, 4) for k, v in (out | ({} if eps is None else {"eps": eps})).items()}
+
+
+def owners(xml: bytes) -> dict[str, float] | None:
+    """Each group's % of all shares, None when the file is unreadable or promoters and public exceed the whole. A group the file does not name holds nothing that was reported: it is left out, not zero, except promoters."""
+    inst = nx.parse_instance(xml)
+    if inst is None:
+        return None
+    held = {ctx.rsplit("_ContextI", 1)[0]: value for name, ctx, value in inst.facts if name == SHARE}          # single holders sit in ..._Context15 and the like
+    whole = held.get(WHOLE)
+    if not whole or "PublicShareholding" not in held:
+        return None
+    out = {group: round(held[name] / whole * 100.0, 4) for group, name in OWNERS.items() if name in held}
+    out.setdefault("promoter", 0.0)          # a company without a promoter files no promoter table
+    parts = out["promoter"] + out["public"]
+    return out if all(0.0 <= v <= 100.0 for v in out.values()) and 85.0 <= parts <= 100.5 and out.get("fii", 0.0) + out.get("dii", 0.0) <= out["public"] + 0.5 else None          # the rest: shares under depositary receipts and employee trusts
+
+
+def odd(revenue: float, others: Sequence[float]) -> bool:
+    """Whether a quarter's revenue is OUTLIER times away from the middle of the company's other quarters."""
+    usual = statistics.median(others) if others else 0.0
+    return usual > 0 and not usual / OUTLIER <= revenue <= usual * OUTLIER
+
+
+def result_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], stored: Mapping[date, float], now: datetime) -> list[dict[str, Any]]:
+    """The rows of one company's newly read results; `stored` = revenue of its quarters already on file, on the same basis."""
+    found = {f: lines for f, xml in read if (lines := quarter_lines(xml, f.end))}
+    for f, _ in read:
+        if f not in found:
+            log.warning("%s %s %s: no usable quarter in the file, skipped", symbol, f.end, f.basis)
+    revenue = {**stored, **{f.end: lines["revenue"] for f, lines in found.items()}}
+    rows = []
+    for f, lines in found.items():
+        if odd(lines["revenue"], [v for end, v in revenue.items() if end != f.end]):
+            log.warning("%s %s %s: revenue is out of line with its other quarters (wrong unit?), skipped", symbol, f.end, f.basis)
+            continue
+        rows.append(fi.filing_row(symbol, f.end, f.basis, "profit-loss", lines, observed_at=now, available_at=f.seen, period_type="quarterly", source=f"{SOURCE}#{f.seen:%Y%m%dT%H%M%S}"))
+    return rows
+
+
+def owner_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], _stored: Mapping[date, float], now: datetime) -> list[dict[str, Any]]:
+    """The rows of one company's newly read shareholding patterns."""
+    rows = []
+    for f, xml in read:
+        held = owners(xml)
+        if held is None:
+            log.warning("%s %s: the shareholding pattern is unreadable or does not add up, skipped", symbol, f.end)
+            continue
+        rows.append(fi.shareholding_row(symbol, f.end, held, observed_at=now, available_at=f.seen, origin=f"{f.seen:%Y%m%dT%H%M%S}|"))
+    return rows
+
+
+@dataclass(frozen=True)
+class Kind:
+    """What differs between results and ownership."""
+    address: str
+    listed: Callable[[bytes], list[Filing]]
+    rows: Callable[..., list[dict[str, Any]]]
+    state: str
+    insert: str
+
+
+KINDS = {"results": Kind(API + "integrated-filing-results?type=Integrated%20Filing-%20Financials&page=1&size=60&symbol=", listed_results, result_rows, RESULTS_STATE, fi.FILINGS_SQL),
+         "ownership": Kind(API + "corporate-share-holdings-master?index=equities&symbol=", listed_owners, owner_rows, OWNERS_STATE, fi.HOLDINGS_SQL)}
+
+
+def load_company(kind: Kind, symbol: str, get: nfl.Get, state: State, now: datetime) -> tuple[list[dict[str, Any]], list[Filing]]:
+    """(the new rows of one company, the filings they were read from). RuntimeError for an answer that may be different next time."""
+    status, body = get(kind.address + urllib.parse.quote(symbol, safe=""))
+    if status != 200:
+        raise RuntimeError(f"the list answered {status}")
+    filings, read = kind.listed(body), []
+    for f in filings:
+        known = state.get((symbol, f.end, f.basis))
+        if known and known[0] >= f.seen:
+            continue
+        status, xml = get(f.url)
+        if status == 200:
+            read.append((f, xml))
+        elif nfl.RETRYABLE(status):
+            raise RuntimeError(f"the filing of {f.end} answered {status}")
+        else:
+            log.warning("%s %s: the filing answered %s, skipped", symbol, f.end, status)
+    basis = filings[0].basis if filings else ""
+    return kind.rows(symbol, read, {end: v[1] for (s, end, b), v in state.items() if s == symbol and b == basis and v[1] is not None}, now) if read else [], [f for f, _ in read]
+
+
+def run(kind: Kind, symbols: Sequence[str], *, get: nfl.Get, repo: Any | None, dry_run: bool, now: datetime, deadline: float, clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+    """Every company once, those with nothing stored first. Counts only. One company's failure is logged and the run goes on; a database refusal or NSE refusing altogether stops it."""
+    state: dict[tuple[str, date, str], tuple[datetime, float | None]] = {}
+    if repo is not None:
+        with repo.connect() as conn, conn.cursor() as cur:
+            cur.execute(kind.state)
+            state = {(s, end, basis): (seen, revenue) for s, end, basis, seen, revenue in cur.fetchall()}
+    have = {s for s, _, _ in state}
+    out: dict[str, Any] = {"companies": len(symbols), "done": 0, "with_new_rows": 0, "failed": 0, "rows_offered": 0, "rows_new": 0, "judged": 0, "judged_unusable": 0, "dry_run": dry_run, "by_quarter": {}}
+    for symbol in sorted(symbols, key=lambda s: (s in have, s)):
+        if clock() >= deadline:
+            out["stopped_at_deadline"] = True
+            break
+        try:
+            rows, read = load_company(kind, symbol, get, state, now)
+        except nfl.NseBlocked as exc:
+            log.error("%s: %s; run stopped", symbol, exc)
+            out["stopped_by_nse"] = True
+            break
+        except Exception as exc:          # one company must not cost the others
+            log.error("%s: %s", symbol, exc if isinstance(exc, RuntimeError) else type(exc).__name__)
+            out["failed"] += 1
+            continue
+        out["done"] += 1
+        good = {r["available_at"] for r in rows}
+        judged = [f for f in read if dry_run or now - f.seen <= RECENT]
+        out["judged"] += len(judged)
+        out["judged_unusable"] += sum(f.seen not in good for f in judged)
+        out["with_new_rows"] += bool(rows)
+        out["rows_offered"] += len(rows)
+        for r in rows:
+            end = str(r.get("period_end") or r.get("quarter_end"))
+            out["by_quarter"][end] = out["by_quarter"].get(end, 0) + 1
+        if rows and not dry_run:
+            out["rows_new"] += fi.insert_rows(repo, kind.insert, rows)
+    return out
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI: `results` or `ownership`, `--symbols A,B`, `--max-minutes`, `--dry-run`. A real run needs DATABASE_URL. Exit 1 when NSE stopped it, the database refused a row, over a tenth of the companies failed, or over half of the judged files were unusable."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("what", choices=sorted(KINDS))
+    parser.add_argument("--symbols", default="")
+    parser.add_argument("--max-minutes", type=int, default=140)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.getLogger("fundamental_ingest").setLevel(logging.WARNING)
+    url = os.environ.get("DATABASE_URL", "")
+    if not (url or args.dry_run):
+        log.error("DATABASE_URL is required for a real run")
+        return 2
+    wanted = [s.strip().upper() for s in args.symbols.split(",") if s.strip()] or sorted(nse_industry.members())
+    try:
+        out = run(KINDS[args.what], wanted, get=nfl.make_get(ep.make_opener()), repo=None if args.dry_run else fl.Db(url), dry_run=args.dry_run, now=datetime.now(timezone.utc), deadline=time.monotonic() + args.max_minutes * 60)
+    except nfl.NseBlocked as exc:
+        log.error("%s", exc)
+        return 1
+    except Exception as exc:          # a database failure: its text could carry the address
+        log.error("run stopped: %s", type(exc).__name__)
+        return 1
+    print(json.dumps(out, sort_keys=True))
+    if out["judged"] >= MIN_JUDGED and out["judged_unusable"] * 2 > out["judged"]:
+        log.error("%d of %d files could not be used: has NSE changed their form?", out["judged_unusable"], out["judged"])
+        return 1
+    return 1 if out.get("stopped_by_nse") or out["failed"] > 0.1 * max(1, out["done"] + out["failed"]) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

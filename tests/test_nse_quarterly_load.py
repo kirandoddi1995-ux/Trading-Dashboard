@@ -1,0 +1,290 @@
+"""The quarterly loader on invented filings: choosing, reading, refusing, resuming (no network, no database)."""
+import json
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+import fundamental_ingest as fi
+import nse_fundamental_load as nfl
+import nse_quarterly_load as q
+
+END = date(2026, 9, 30)
+NOW = datetime(2026, 12, 23, tzinfo=timezone.utc)
+SEEN = datetime(2026, 10, 8, 16, 37, 33, tzinfo=timezone.utc)
+ALL = date(2025, 3, 31)
+
+
+def result(quarter="30-SEP-2026", basis="Consolidated", at="08-Oct-2026 22:07:33", kind="Integrated Filing- Financials", name=None):
+    """One record of the results list."""
+    return {"type": kind, "qe_Date": quarter, "consolidated": basis, "broadcast_Date": at, "xbrl": f"https://nsearchives.nseindia.in/x/{name or quarter + basis}.xml"}
+
+
+def body(*records):
+    """The results answer."""
+    return json.dumps({"data": list(records)}).encode()
+
+
+def pattern(quarter="30-SEP-2026", at="19-OCT-2026 18:37:52"):
+    """One record of the ownership list."""
+    return {"date": quarter, "broadcastDate": at, "xbrl": f"https://nsearchives.nseindia.in/s/{quarter}{at[:2]}.xml"}
+
+
+def filing(end=END, basis="consolidated", seen=SEEN):
+    """One listed filing."""
+    return q.Filing(end, basis, f"https://nsearchives.nseindia.in/{end}.xml", seen)
+
+
+def xml(facts, end="2026-09-30", start="2026-07-01"):
+    """A file with the quarter (OneD), a longer period (FourD) and a segment of the quarter; the last two hold other numbers."""
+    def ctx(name, first, extra=""):
+        """One context."""
+        return f'<c:context id="{name}"><c:period><c:startDate>{first}</c:startDate><c:endDate>{end}</c:endDate></c:period>{extra}</c:context>'
+    out = "".join(f'<b:{k} contextRef="FourD">{v * 2}</b:{k}><b:{k} contextRef="Seg">{v * 3}</b:{k}><b:{k} contextRef="OneD">{v}</b:{k}>' for k, v in facts.items())
+    return f'<x xmlns:c="c" xmlns:b="b">{ctx("FourD", "2025-10-01")}{ctx("Seg", start, "<c:scenario/>")}{ctx("OneD", start)}{out}</x>'.encode()
+
+
+MAKER = {"RevenueFromOperations": 5e10, "Income": 5.1e10, "OtherIncome": 1e9, "FinanceCosts": 2e9, "DepreciationDepletionAndAmortisationExpense": 3e9, "ProfitBeforeTax": 8e9, "ProfitLossForPeriod": 6e9,
+         "ProfitOrLossAttributableToOwnersOfParent": 5.9e9, "BasicEarningsLossPerShareFromContinuingOperations": 11.0, "BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations": 12.5}
+
+
+def test_a_company_that_reports_consolidated_is_read_consolidated_and_the_newest_filing_speaks():
+    """Governance filings, odd quarter ends, other hosts and unreadable times are left out. A revision replaces the original wherever it stands in the list."""
+    found = q.listed_results(body(result(name="old", at="08-Oct-2026 22:07:33"), result(name="new", at="09-Oct-2026 10:00:00"), result(name="older", at="07-Oct-2026 10:00:00"), result(basis="Standalone"),
+                                  result("30-JUN-2026"), result("31-MAY-2026"), result("31-DEC-2024"), result("31-MAR-2026", kind="Integrated Filing- Governance"), result("31-DEC-2025", at="-"), {**result("30-SEP-2025"), "xbrl": "https://example.com/a.xml"}))
+    assert [(f.end, f.basis, f.url.rsplit("/", 1)[1]) for f in found] == [(END, "consolidated", "new.xml"), (date(2026, 6, 30), "consolidated", "30-JUN-2026Consolidated.xml")]
+    assert found[0].seen == datetime(2026, 10, 9, 4, 30, tzinfo=timezone.utc)
+    alone = q.listed_results(body(result(basis="Standalone"), result("30-JUN-2026", basis="Consolidated"), result("30-JUN-2026", basis="Standalone")))
+    assert [(str(f.end), f.basis) for f in alone] == [("2026-09-30", "standalone"), ("2026-06-30", "standalone")] and q.listed_results(b'{"data": null}') == []
+
+
+def test_at_most_nine_quarters_and_ownership_begins_in_june_2025():
+    """Eleven quarters listed: the newest nine. An ownership form of March 2025 has other table names and is not asked for."""
+    ends = [f"{d}-{y}" for y in (2026, 2027, 2028) for d in ("31-MAR", "30-JUN", "30-SEP", "31-DEC")][:11]
+    found = q.listed_results(body(*(result(e) for e in ends)))
+    assert len(found) == 9 and found[0].end == date(2028, 9, 30) and found[-1].end == date(2026, 9, 30)
+    owners = q.listed_owners(json.dumps([pattern("31-MAR-2025"), pattern("30-JUN-2025"), pattern("22-OCT-2025"), pattern(), pattern(at="25-OCT-2026 10:00:00")]).encode())
+    assert [str(f.end) for f in owners] == ["2026-09-30", "2025-06-30"] and owners[0].url.endswith("202625.xml") and owners[0].basis == ""
+
+
+def test_the_quarters_own_lines_are_read_in_crore():
+    """Rupees to crore, the quarter and not the half year or a segment, the owners' share of the profit, the EPS of all operations unscaled. EBITDA by hand: 800 + 200 - 100 + 300 = 1,200."""
+    assert q.quarter_lines(xml(MAKER), END) == {"revenue": 5000.0, "other_income": 100.0, "interest_expense": 200.0, "depreciation": 300.0, "pbt": 800.0, "net_profit": 590.0, "ebitda": 1200.0, "eps": 12.5}
+    assert q.quarter_lines(xml({**MAKER, "ProfitOrLossAttributableToOwnersOfParent": 0}), END)["net_profit"] == 600.0          # left at 0 by the filer: the EPS is not 0
+    assert q.quarter_lines(xml({k: v for k, v in {**MAKER, "ProfitOrLossAttributableToOwnersOfParent": 0}.items() if not k.startswith("Basic")}), END)["net_profit"] == 0.0          # nothing contradicts the 0
+    assert "ebitda" not in q.quarter_lines(xml({k: v for k, v in MAKER.items() if k != "FinanceCosts"}), END)
+
+
+def test_a_company_that_files_every_quarter_in_the_wrong_unit_is_refused_by_its_eps():
+    """590 crore at an EPS of 12.5 is 472 million shares. The same file in lakhs would mean 4,720 shares, 100,000 times too large 47 trillion: refused. Exactly two million shares pass; an EPS under 0.1 says nothing."""
+    def scaled(by, eps=12.5):
+        """The file with every amount, but not the EPS, multiplied."""
+        return q.quarter_lines(xml({k: eps if k.startswith("Basic") else v * by for k, v in MAKER.items()}), END)
+    assert scaled(1) and scaled(1e-5) is None and scaled(1e5) is None and scaled(1e-5, eps=0.09) and scaled(1e-5, eps=0) and scaled(1e-5, eps=-0.1) is None
+    exact = {**MAKER, "ProfitOrLossAttributableToOwnersOfParent": 2.5e7}
+    assert q.quarter_lines(xml(exact), END) and q.quarter_lines(xml({**exact, "ProfitOrLossAttributableToOwnersOfParent": 2.49e7}), END) is None
+
+
+def test_banks_and_insurers_have_their_own_names_for_revenue_and_profit():
+    """A bank's total income, a life insurer's net premium, a general insurer's earned premium; none gets an operating figure."""
+    bank = q.quarter_lines(xml({"InterestEarned": 7e11, "Income": 9e11, "OtherIncome": 2e11, "InterestExpended": 4e11, "DepreciationDepletionAndAmortisationExpense": 1e9, "ProfitLossFromOrdinaryActivitiesBeforeTax": 2.4e11, "ProfitLossForThePeriod": 1.9e11,
+                                "ProfitLossAfterTaxesMinorityInterestAndShareOfProfitLossOfAssociates": 1.8e11, "BasicEarningsPerShareAfterExtraordinaryItems": 11.0}), END)
+    assert bank == {"revenue": 90000.0, "other_income": 20000.0, "interest_expense": 40000.0, "depreciation": 100.0, "pbt": 24000.0, "net_profit": 18000.0, "eps": 11.0}
+    assert q.quarter_lines(xml({"NetPremiumIncome": 2e11, "Income": 3e11, "ProfitLossAfterTaxAndExtraordinaryItems": 5e9}), END) == {"revenue": 20000.0, "net_profit": 500.0}
+    assert q.quarter_lines(xml({"PremiumEarned": 5e10, "ProfitLossAfterTax": 7e9}), END) == {"revenue": 5000.0, "net_profit": 700.0}
+
+
+def test_a_file_without_its_quarter_is_refused():
+    """Another quarter's file, a period of 79 or 101 days, no revenue, no profit, and text that is no XML."""
+    assert q.quarter_lines(xml(MAKER), date(2026, 6, 30)) is None and q.quarter_lines(b"<html>", END) is None
+    for start, good in (("2026-07-13", False), ("2026-07-12", True), ("2026-06-22", True), ("2026-06-21", False)):
+        assert (q.quarter_lines(xml(MAKER, start=start), END) is not None) is good, start
+    for missing in ({"RevenueFromOperations", "Income"}, {"ProfitLossForPeriod", "ProfitOrLossAttributableToOwnersOfParent"}):
+        assert q.quarter_lines(xml({k: v for k, v in MAKER.items() if k not in missing}), END) is None
+
+
+def shares(whole=100.0, **held):
+    """An ownership file; every group sits in its own context."""
+    names = {**{q.OWNERS[k]: v for k, v in held.items()}, q.WHOLE: whole}
+    ctx = "".join(f'<c:context id="{n}_ContextI"><c:period><c:instant>2026-09-30</c:instant></c:period><c:scenario/></c:context>' for n in names)
+    facts = "".join(f'<b:NumberOfShares contextRef="{n}_ContextI">7</b:NumberOfShares><b:{q.SHARE} contextRef="{n}_ContextI">{v}</b:{q.SHARE}>' for n, v in names.items())
+    single = f'<c:context id="MutualFundsOrUTI_Context15"/><b:{q.SHARE} contextRef="MutualFundsOrUTI_Context15">1.5</b:{q.SHARE}>'
+    return f'<x xmlns:c="c" xmlns:b="b">{ctx}{facts}{single}</x>'.encode()
+
+
+def test_ownership_is_read_as_percent_of_all_shares():
+    """A file that counts in fractions gives the same as one in percent. One fund's own holding is not the funds' total. A company without promoters has 0; a group that is not in the file is left out."""
+    whole = {"promoter": 71.77, "public": 28.23, "fii": 10.5, "dii": 12.0, "mutual_funds": 5.0, "retail": 4.25}
+    assert q.owners(shares(**whole)) == whole and q.owners(shares(1.0, **{k: v / 100 for k, v in whole.items()})) == pytest.approx(whole)
+    assert q.owners(shares(public=100.0, fii=50.0)) == {"promoter": 0.0, "public": 100.0, "fii": 50.0}
+
+
+def test_an_ownership_file_that_does_not_add_up_is_refused():
+    """Promoters and public together between 85 and 100.5; institutions within the public; no total, no public or no XML: refused."""
+    for good in ({"promoter": 60.0, "public": 40.5}, {"promoter": 45.0, "public": 40.0}, {"promoter": 60.0, "public": 40.0, "fii": 20.5, "dii": 20.0}):
+        assert q.owners(shares(**good)), good
+    for bad in ({"promoter": 60.0, "public": 40.6}, {"promoter": 45.0, "public": 39.9}, {"promoter": 60.0, "public": 40.0, "fii": 20.6, "dii": 20.0}, {"promoter": 100.0}, {"promoter": -1.0, "public": 100.0}):
+        assert q.owners(shares(**bad)) is None, bad
+    assert q.owners(shares(0, promoter=60.0, public=40.0)) is None and q.owners(b"x") is None
+
+
+def test_a_quarter_in_the_wrong_unit_is_refused():
+    """Fifty times the middle of the others is allowed, more is not, either way. The only quarter has nothing to compare with."""
+    assert [q.odd(v, [100.0, 90.0, 110.0]) for v in (5000.0, 5001.0, 2.0, 1.99)] == [False, True, False, True] and not q.odd(1.0, []) and not q.odd(1.0, [0.0])
+    now, year = filing(), filing(date(2026, 6, 30))
+    lakhs = xml({k: v / 1e5 for k, v in MAKER.items()})
+    rows = q.result_rows("AAA", [(now, lakhs), (year, xml(MAKER, end="2026-06-30", start="2026-04-01"))], {date(2026, 3, 31): 4800.0, date(2025, 12, 31): 4700.0}, NOW)
+    assert [r["period_end"] for r in rows] == [date(2026, 6, 30)]
+    r, = rows
+    assert q.result_rows("AAA", [(now, lakhs), (year, xml(MAKER, end="2026-06-30", start="2026-04-01"))], {}, NOW) == []          # two quarters that disagree: which one is wrong is not known
+    assert (r["symbol"], r["period_type"], r["basis"], r["statement"], r["source"], r["available_at"], r["observed_at"]) == ("AAA", "quarterly", "consolidated", "profit-loss", q.SOURCE + "#20261008T163733", SEEN, NOW) and json.loads(r["lines"])["revenue"] == 5000.0
+
+
+class Repo:
+    """Serves the state query and counts what is inserted."""
+
+    def __init__(self, state=()):
+        """`state`: rows of the state query."""
+        self.state, self.rows, self.rowcount = list(state), [], 1
+
+    @contextmanager
+    def connect(self):
+        """One connection."""
+        yield self
+
+    cursor = connect
+
+    def execute(self, sql, params=None):
+        """Keep inserts."""
+        if params:
+            self.rows.append((sql, params))
+
+    def fetchall(self):
+        """The stored state."""
+        return self.state
+
+    def commit(self):
+        """Nothing to do."""
+
+
+def world(asked, lists, files):
+    """A `get` over prepared answers: {symbol: (status, body)} and {part of the file name: (status, body)}."""
+    def get(url):
+        """Serve one address."""
+        asked.append(url)
+        if "symbol=" in url:
+            return lists[url.rsplit("symbol=", 1)[1]]
+        return next(v for k, v in files.items() if k in url)
+    return get
+
+
+def go(lists, files, *, state=(), kind="results", dry=False, symbols=None, **kw):
+    """One run; returns (summary, what was stored, what was asked)."""
+    asked, repo = [], Repo(state)
+    out = q.run(q.KINDS[kind], symbols or list(lists), get=world(asked, lists, files), repo=None if dry else repo, dry_run=dry, now=NOW, deadline=kw.get("deadline", 1e18), clock=kw.get("clock", lambda: 0.0))
+    return out, repo.rows, asked
+
+
+def test_a_run_reads_only_what_is_newer_than_the_store():
+    """Two quarters listed, one stored from the same filing: one file is asked for. The same quarter filed again later is read again. A symbol with & is escaped."""
+    lists = {"M%26M": (200, body(result(), result("30-JUN-2026", at="10-Jul-2026 10:00:00")))}
+    files = {"30-SEP": (200, xml(MAKER)), "30-JUN": (200, xml(MAKER, end="2026-06-30", start="2026-04-01"))}
+    june = ("M&M", date(2026, 6, 30), "consolidated", datetime(2026, 7, 10, 4, 30, tzinfo=timezone.utc), 4900.0)
+    out, rows, asked = go(lists, files, state=[june], symbols=["M&M"])
+    assert len(asked) == 2 and "30-SEP" in asked[1] and len(rows) == 1 and rows[0][0] == fi.FILINGS_SQL and rows[0][1]["symbol"] == "M&M"
+    assert out == {"companies": 1, "done": 1, "with_new_rows": 1, "failed": 0, "rows_offered": 1, "rows_new": 1, "judged": 0, "judged_unusable": 0, "dry_run": False, "by_quarter": {"2026-09-30": 1}}
+    earlier = (*june[:3], june[3] - timedelta(seconds=1), 4900.0)
+    assert len(go(lists, files, state=[earlier], symbols=["M&M"])[2]) == 3
+    every = [june, ("M&M", END, "consolidated", SEEN, 5000.0)]
+    out, rows, asked = go(lists, files, state=every, symbols=["M&M"])
+    assert len(asked) == 1 and rows == [] and out["done"] == 1 and out["with_new_rows"] == 0
+
+
+def test_a_changed_form_is_seen_from_the_recent_files():
+    """A dry run judges every file it read, a real run only those filed in the last 30 days: an old unusable one, read again every week, does not count."""
+    lists = {"A": (200, body(result(at="23-Nov-2026 10:00:00"), result("30-JUN-2026", at="23-Nov-2026 05:00:00")))}
+    files = {"30-SEP": (200, b"<html>"), "30-JUN": (200, xml(MAKER, end="2026-06-30", start="2026-04-01"))}
+    out, _, _ = go(lists, files, dry=True)
+    assert (out["judged"], out["judged_unusable"]) == (2, 1)
+    assert [go(lists, files)[0][k] for k in ("judged", "judged_unusable", "rows_new")] == [1, 1, 1]          # 30 days before NOW is 05:30 IST on 23 November
+
+
+def test_a_filing_that_restores_the_first_figures_is_a_new_row():
+    """A, then B, then A again: three keys, so the last one is stored and speaks. The same filing read twice is one key. Keys of other sources are as before."""
+    def key(seen, facts):
+        """The row's key."""
+        return q.result_rows("A", [(filing(seen=seen), xml(facts))], {}, NOW)[0]["filing_id"]
+    other = {**MAKER, "RevenueFromOperations": 4e10}
+    keys = [key(SEEN, MAKER), key(SEEN + timedelta(days=1), other), key(SEEN + timedelta(days=2), MAKER)]
+    assert len(set(keys)) == 3 and key(SEEN, MAKER) == keys[0]
+    held = {"promoter": 60.0, "public": 40.0}
+    rows = [q.owner_rows("A", [(filing(basis="", seen=s), shares(**held))], {}, NOW)[0]["snapshot_id"] for s in (SEEN, SEEN + timedelta(days=1), SEEN)]
+    assert rows[0] == rows[2] != rows[1]
+    plain = fi.shareholding_row("A", END, {"pledged": 1.0}, observed_at=NOW)["snapshot_id"]
+    import hashlib
+    assert plain == hashlib.sha256(b'A|2026-09-30|{"pledged":1.0}').hexdigest()
+
+
+def test_one_company_never_costs_another_and_new_ones_go_first():
+    """A list that is no JSON, a list that answers 500 and a file that answers 503 fail their company; a 404 file is skipped. Companies with nothing stored are asked first. A dry run stores nothing."""
+    ok = (200, body(result(name="ok")))
+    lists = {"A": ok, "B": (200, b"<html>"), "C": (500, b""), "D": (200, body(result(name="busy"))), "E": (200, body(result(name="gone")))}
+    files = {"ok": (200, xml(MAKER)), "busy": (503, b""), "gone": (404, b"")}
+    out, rows, asked = go(lists, files, state=[("A", date(2026, 6, 30), "consolidated", SEEN, 5000.0)])
+    assert (out["done"], out["failed"], out["rows_new"]) == (2, 3, 1) and [u[-1] for u in asked if "symbol=" in u] == ["B", "C", "D", "E", "A"]
+    out, rows, _ = go({"A": ok}, files, dry=True)
+    assert out["rows_offered"] == 1 and out["rows_new"] == 0 and rows == []
+
+
+def test_the_deadline_and_a_refusal_by_nse_stop_the_run():
+    """No company is started after the deadline. When NSE refuses altogether, nothing more is asked."""
+    ticks = iter([0.0, 10.0])
+    ok = (200, body(result(name="ok")))
+    out, _, asked = go({"A": ok, "B": ok}, {"ok": (200, xml(MAKER))}, deadline=10.0, clock=lambda: next(ticks))
+    assert out["done"] == 1 and out["stopped_at_deadline"] is True
+
+    def refuse(url):
+        """NSE says no."""
+        raise nfl.NseBlocked("no")
+    out = q.run(q.KINDS["results"], ["A", "B"], get=refuse, repo=None, dry_run=True, now=NOW, deadline=1.0, clock=lambda: 0.0)
+    assert out["stopped_by_nse"] is True and out["failed"] == 0
+
+
+def test_ownership_rows_go_to_their_own_table():
+    """One quarter: the snapshot with its own publication time; an unusable file is skipped."""
+    lists = {"A": (200, json.dumps([pattern(), pattern("30-JUN-2026")]).encode())}
+    files = {"30-SEP": (200, shares(promoter=60.0, public=40.0)), "30-JUN": (200, shares(promoter=60.0, public=60.0))}
+    out, rows, _ = go(lists, files, kind="ownership")
+    (sql, row), = rows
+    assert sql == fi.HOLDINGS_SQL and json.loads(row["holding_pct"]) == {"promoter": 60.0, "public": 40.0} and row["quarter_end"] == END and row["available_at"] == datetime(2026, 10, 19, 13, 7, 52, tzinfo=timezone.utc) and out["by_quarter"] == {"2026-09-30": 1}
+
+
+def test_the_command_reports_failure_and_hides_the_address(monkeypatch, caplog, capsys):
+    """No database for a real run: 2. NSE refusing the first page, or a database error: 1 without the address. Over a tenth failed: 1, a tenth: 0. Three of five files unusable: 1; half of them, or four files in all: 0."""
+    fine = {"done": 9, "failed": 0, "judged": 0, "judged_unusable": 0}
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert q.main(["results"]) == 2
+    monkeypatch.setattr(nfl, "make_get", lambda opener: "get")
+    seen = {}
+
+    def answer(result):
+        """The exit code when `run` gives or raises `result`."""
+        def run(kind, symbols, **kw):
+            """Remember the call."""
+            seen.update(kw, kind=kind, symbols=symbols)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        monkeypatch.setattr(q, "run", run)
+        return q.main(["ownership", "--dry-run", "--symbols", "tcs, itc"])
+    assert [answer(r) for r in ({**fine, "failed": 1}, {**fine, "done": 8, "failed": 1}, {**fine, "stopped_by_nse": True}, {**fine, "judged": 5, "judged_unusable": 3}, {**fine, "judged": 6, "judged_unusable": 3}, {**fine, "judged": 4, "judged_unusable": 4}, RuntimeError("postgresql://hidden"), nfl.NseBlocked("no"))] == [0, 1, 1, 1, 0, 0, 1, 1]
+    assert seen["symbols"] == ["TCS", "ITC"] and seen["kind"] is q.KINDS["ownership"] and seen["repo"] is None and seen["dry_run"] and "hidden" not in caplog.text + capsys.readouterr().out
+
+
+def test_the_workflow_reads_for_real_only_when_asked():
+    """The schedule and a manual run with dry_run off write, after the storage check; a pull request reads six companies without the secret."""
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1] / ".github/workflows/nse-quarterly-load.yml").read_text(encoding="utf-8")
+    assert "REAL_RUN: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}" in text and text.index("--check") < text.index("run: python nse_quarterly_load.py results --symbols")
+    dry = text[text.index("- name: Results, dry run"):text.index("- name: Results\n")]
+    assert "secrets." not in dry and dry.count("--dry-run") == 2 and "steps.admission.outcome == 'success'" in text and "'TCS,HDFCBANK,BAJFINANCE,SBILIFE,ICICIGI,ABB'" in text
