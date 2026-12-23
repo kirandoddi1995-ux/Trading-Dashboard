@@ -17,8 +17,8 @@ import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
-import nse_industry  # noqa: E402
 import option_strategy as strategy  # noqa: E402
+import page_stocks  # noqa: E402
 import risk_lab as lab  # noqa: E402
 import risk_view as rv  # noqa: E402
 import scan_guard as guard  # noqa: E402
@@ -164,7 +164,7 @@ def _extras(closes: dict, rets: pd.DataFrame, held: dict, horizon: int, max_loss
                        + (" " + "; ".join(notes) + "." if notes else ""))
 
 
-members = nse_industry.members()
+members = page_stocks.members(_secret("DATABASE_URL"))
 token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 now = dt.datetime.now(IST)
 today = now.date().isoformat()
