@@ -457,6 +457,46 @@ def test_the_intraday_tab_lists_by_name_filters_and_names_what_is_missing(monkey
     assert list(intraday_table(out)["stock"]) == [names[2]]
 
 
+def ten_oclock(monkeypatch, day, names, **kw):
+    """The intraday tab with a stored ten o'clock list of `day`, read at 10:02 that day."""
+    import datetime as dt
+    import intraday_list as ten
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    row = (day, [{"symbol": names[0], "side": "long", "rank": 1, "score": 91.25, "price": 104.0}, {"symbol": names[1], "side": "short", "rank": 1, "score": 8.5, "price": 102.0}],
+           [[names[0], 91.25, 2.0], [names[1], 8.5, 1.5]], dt.datetime.combine(day, dt.time(10, 2), ist).astimezone(dt.timezone.utc), 3)
+    monkeypatch.setattr(ten, "read_page", lambda repo: dict(zip(("list_date", "members", "universe", "observed_at", "days"), row)))
+    return intraday(monkeypatch, **kw)[0]
+
+
+def test_the_ten_oclock_list_and_its_scores_are_shown_as_unproven(monkeypatch):
+    """Today's list: both sides with their safety notes, the minute of its prices, and each stock's stored score in the table by name; a stock without one is blank. No result is shown."""
+    import datetime as dt
+    import nse_industry
+    names = sorted(nse_industry.members())[:3]
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+    out = ten_oclock(monkeypatch, today, names, stocks=3)
+    listed = next(d.value for d in out.dataframe if "price that day" in d.value.columns and "side" in d.value.columns and "buy side" in list(d.value["side"]))
+    assert not out.exception and list(listed["name"]) == names[:2] and list(listed["side"]) == ["buy side", "sell side"] and list(listed["score"]) == [91.25, 8.5] and "not checked" in listed.columns
+    assert any("UNPROVEN" in e.label for e in out.expander) and any("Prices of 10:02:00 IST, 2 stocks ranked. Days stored: 3." in m.value for m in out.markdown)
+    scores = intraday_table(out).set_index("stock")["score at 10"]
+    assert scores[names[0]] == 91.25 and scores[names[1]] == 8.5 and scores.isna()[names[2]]
+
+
+def test_an_older_ten_oclock_list_is_not_shown_as_todays(monkeypatch):
+    """Yesterday's list: its date is named, neither its names nor its scores are shown. A failed read says so and leaves the table."""
+    import datetime as dt
+    import intraday_list as ten
+    import nse_industry
+    names = sorted(nse_industry.members())[:2]
+    before = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date() - dt.timedelta(days=1)
+    out = ten_oclock(monkeypatch, before, names)
+    assert not out.exception and any("There is no list for today" in i.value and f"The last one is of {before}." in i.value for i in out.info)
+    assert "score at 10" not in intraday_table(out).columns and not any("price that day" in d.value.columns for d in out.dataframe)
+    monkeypatch.setattr(ten, "read_page", lambda repo: 1 / 0)
+    out = intraday(monkeypatch)[0]
+    assert not out.exception and any("could not be read (ZeroDivisionError)" in w.value for w in out.warning) and len(intraday_table(out)) == 2
+
+
 def test_the_intraday_tab_uses_todays_share_codes(monkeypatch):
     """A split stock is asked for under its new code, and a stock outside the NIFTY 500 is covered once the scanner knows it."""
     import nse_industry
