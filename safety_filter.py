@@ -6,6 +6,7 @@ Failure model (written before the code):
 - A fact row with a missing or non-finite number is skipped and never read as zero.
 - A ranked name stored without a price is checked on everything but its price; its turnover then needs the exchange's own figure.
 - A failed read raises to the caller, which shows the candidates without notes and says so.
+- The last quarter's result or the ownership of a stock is not on file, or the newest quarter ended over RESULT_DAYS ago: named under 'not checked'; a change on a year ago or a quarter ago that cannot be worked out says nothing.
 - The market-wide lists (surveillance, series, circuit bands, F&O limits, results dates, ex-dates) cover every NSE share; a list that is missing or old is named under 'not checked'.
 Pure except `read_facts`, which uses one READ ONLY transaction. No network, no orders.
 """
@@ -17,6 +18,7 @@ import statistics
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+import fundamentals_view as fv
 import momentum_paper as paper
 
 CRORE = 1e7
@@ -40,6 +42,9 @@ NARROW_BAND = 5                 # a circuit band this narrow or narrower can loc
 LIMIT_WARNING = 85.0            # % of the market-wide position limit; the ban starts at 95
 LAST_SESSIONS = 4               # before a stock contract expires: the exchange raises the delivery margin over these days
 PIN_PCT = 1.0                   # last close this near a strike with the most open options
+RESULT_DAYS = 200               # a newest quarter that ended longer ago says nothing about now
+PROFIT_FELL = -50.0             # % on a year ago
+PROMOTER_CUT = -1.0             # percentage points on the quarter before
 WATCHLISTS = {"GSM": "GSM", "LTASM": "long-term ASM", "STASM": "short-term ASM", "ESM": "ESM", "INSOLVENCY": "insolvency"}
 
 FACTS_SQL = """SELECT kind, symbol, trade_date, key, value, qty, detail FROM quant_app.exchange_daily_facts
@@ -49,6 +54,8 @@ OR (kind = 'fo_chain' AND trade_date = (SELECT max(trade_date) FROM quant_app.ex
 LISTS_SQL = """SELECT DISTINCT ON (kind, name) kind, name AS key, detail FROM (SELECT *, CASE WHEN kind IN ('results_date', 'ex_date') THEN '' ELSE key END AS name FROM quant_app.exchange_daily_facts
 WHERE kind IN ('surveillance', 'price_band', 'mwpl', 'results_date', 'ex_date') AND symbol = '*' AND trade_date >= %s) f ORDER BY kind, name, trade_date DESC, observed_at DESC"""
 VOLUME_SQL = "SELECT instrument_key, trade_date, max_captured_volume FROM quant_app.market_daily_volumes WHERE instrument_key = ANY(%s) AND trade_date >= %s ORDER BY trade_date"
+QUARTERS_SQL = "SELECT symbol, period_end, basis, available_at, observed_at, lines FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' AND symbol = ANY(%s) AND period_end >= %s"
+HOLDERS_SQL = "SELECT symbol, quarter_end, available_at, observed_at, holding_pct FROM quant_app.shareholding_snapshots WHERE symbol = ANY(%s) AND quarter_end >= %s"
 ACTIONS_SQL = "SELECT isin, action_type, ex_date FROM quant_app.corporate_actions WHERE isin = ANY(%s) AND ex_date BETWEEN %s AND %s ORDER BY ex_date"
 
 
@@ -64,12 +71,13 @@ def _num(value: Any) -> float | None:
 
 
 def read_facts(repo: Any, symbols: Sequence[str], keys: Sequence[str], today: dt.date) -> dict[str, list[dict[str, Any]]]:
-    """{"facts", "volumes", "actions", "lists"}: the stored rows the checks need for these stocks, in one READ ONLY transaction after the repository's role and schema checks."""
+    """{"facts", "volumes", "actions", "lists", "quarters", "holders"}: the stored rows the checks need for these stocks, in one READ ONLY transaction after the repository's role and schema checks."""
     since = today - dt.timedelta(days=LOOKBACK_DAYS)
     isins = [k.split("|", 1)[1] for k in keys if "|" in k]
     queries = {"facts": (FACTS_SQL, (since, list(symbols))), "volumes": (VOLUME_SQL, (list(keys), since)),
                "actions": (ACTIONS_SQL, (isins, today - dt.timedelta(days=EX_AFTER), today + dt.timedelta(days=EX_BEFORE))),
-               "lists": (LISTS_SQL, (today - dt.timedelta(days=FRESH_DAYS),))}
+               "lists": (LISTS_SQL, (today - dt.timedelta(days=FRESH_DAYS),)),
+               "quarters": (QUARTERS_SQL, (list(symbols), today - dt.timedelta(days=RESULT_DAYS + 380))), "holders": (HOLDERS_SQL, (list(symbols), today - dt.timedelta(days=RESULT_DAYS + 100)))}
     repo.ensure_schema()
     out = {}
     with repo.connect() as conn:
@@ -178,6 +186,37 @@ def owners(facts: Iterable[Mapping[str, Any]], symbol: str, today: dt.date) -> l
     return notes
 
 
+def _finite(value: Any) -> bool:
+    """A usable number, losses included."""
+    return value is not None and math.isfinite(value)
+
+
+def last_quarter(symbol: str, stored: Mapping[str, Sequence[Mapping[str, Any]]], today: dt.date) -> tuple[list[str], list[str]]:
+    """(notes, gaps) from the newest quarterly result and the newest ownership table."""
+    now, notes, gaps = dt.datetime.combine(today + dt.timedelta(days=1), dt.time(), dt.timezone.utc), [], []
+
+    def recent(table: Any) -> bool:
+        """Whether the first row is a quarter that still speaks."""
+        return table is not None and len(table) > 0 and (today - dt.date.fromisoformat(str(table.index[0]))).days <= RESULT_DAYS
+    results = fv.quarter_history(stored["quarters"], symbol, now)
+    if recent(results) and _finite(results["net profit"].iloc[0]):          # a quarter kept without its profit was not checked
+        profit, change = results["net profit"].iloc[0], results["profit vs year ago %"].iloc[0]
+        if profit < 0:
+            notes.append(f"made a loss in the quarter to {dt.date.fromisoformat(results.index[0]):%b %Y}")
+        elif round(change, 6) <= PROFIT_FELL:
+            notes.append(f"profit of the quarter to {dt.date.fromisoformat(results.index[0]):%b %Y} fell {-change:.0f}% on a year ago")
+    else:
+        gaps.append("last results")
+    held = fv.owner_history([r for r in stored["holders"] if r["symbol"] == symbol], now).get(symbol)
+    if recent(held):
+        cut = fv.owner_screen({symbol: held})["promoters vs last quarter"].iloc[0]
+        if round(cut, 6) <= PROMOTER_CUT:          # 63.1 less 64.1 is a hair above -1 in floats
+            notes.append(f"promoters hold {-cut:.1f} points less than a quarter before")
+    else:
+        gaps.append("ownership")
+    return notes, gaps
+
+
 def _sessions_left(today: dt.date, expiry: dt.date) -> int | None:
     """NSE sessions from today up to and including `expiry`; None in a year whose holidays are not loaded."""
     from nifty_session_calendar import cash_session
@@ -236,6 +275,9 @@ def check(row: Mapping[str, Any], stored: Mapping[str, Sequence[Mapping[str, Any
     notes += seen or []
     notes += owners(facts, symbol, today)
     notes += near_expiry(facts, symbol, today)
+    if "quarters" in stored:
+        said, missing = last_quarter(symbol, stored, today)
+        notes, gaps = notes + said, gaps + missing
     if round_trips(r for r in facts if r["kind"] == "bulk_deal" and r["symbol"] == symbol and r["trade_date"] >= today - dt.timedelta(days=BULK_DAYS)):
         notes.append("one client bought and sold in bulk")
     if "ex-dates" in gaps and "|" in key:          # no fresh exchange calendar: name what the older per-stock table knows, still marked not checked
