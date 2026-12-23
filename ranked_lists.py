@@ -340,9 +340,9 @@ def build(repo: Any, *, load: Callable[[str], pd.DataFrame], get: ed.Get, member
     return {"day": day.isoformat(), "stored": stored, "no_list": why}
 
 
-def table(members: Sequence[Mapping[str, Any]]) -> pd.DataFrame:
-    """A list as shown: side, rank, name, score, price that day."""
-    return pd.DataFrame([{"side": SIDES[r["side"]], "rank": r["rank"], "name": r["symbol"], "score": round(r["score"], 3), "price that day": r["price"]} for r in members])
+def table(members: Sequence[Mapping[str, Any]], notes: Mapping[str, Mapping[str, str]] | None = None) -> pd.DataFrame:
+    """A list as shown: side, rank, name, that name's `notes` (column -> text) beside it, score, price that day. Notes never remove or reorder a name."""
+    return pd.DataFrame([{"side": SIDES[r["side"]], "rank": r["rank"], "name": r["symbol"], **(notes or {}).get(r["symbol"], {}), "score": round(r["score"], 3), "price that day": r["price"]} for r in members])
 
 
 def read_page(repo: Any) -> dict[str, dict[str, Any]]:

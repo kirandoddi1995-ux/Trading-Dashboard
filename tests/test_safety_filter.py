@@ -255,3 +255,46 @@ def test_the_reader_checks_the_role_then_reads_only_with_bound_values():
                             (sf.ACTIONS_SQL, (["INE1"], dt.date(2026, 12, 21), dt.date(2026, 12, 26))),
                             (sf.LISTS_SQL, (dt.date(2026, 12, 17),))]
     assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL, sf.LISTS_SQL)) and "'results_date'" in sf.LISTS_SQL
+
+
+def owner(kind, value=None, days=1, promoter=True, symbol="AAA", mode="Open Market"):
+    """One filing or index change `days` before TODAY."""
+    return {"kind": kind, "symbol": symbol, "trade_date": TODAY - dt.timedelta(days=days), "key": f"{kind}{days}{value}", "value": value, "qty": None, "detail": {"promoter": promoter, "mode": mode}}
+
+
+@pytest.mark.parametrize("facts, said", [
+    ([owner("holder_filing", -0.5)], "a promoter filed a sale of 0.5% of the company (21 Dec)"),
+    ([owner("holder_filing", -0.49)], ""),
+    ([owner("holder_filing", Decimal("-1"), 3), owner("holder_filing", -2.0, 30), owner("holder_filing", 5.0)], "a promoter filed a sale of 2.0% of the company (22 Nov)"),
+    ([owner("holder_filing", -2.0, 31)], ""),
+    ([owner("holder_filing", -4.23, mode="Inter-se transfer")], ""),
+    ([owner("holder_filing", -2.0, mode=None)], "a promoter filed a sale of 2.0% of the company (21 Dec)"),
+    ([owner("holder_filing", -2.0, promoter=False)], ""),
+    ([owner("holder_filing", -2.0, symbol="BBB"), owner("index_drop", symbol="BBB")], ""),
+    ([owner("holder_filing", None)], ""),
+    ([owner("index_drop", days=4)], "left the NIFTY 500 (18 Dec): index funds sell"),
+    ([owner("index_add", days=2), owner("index_drop", days=4)], ""),
+    ([owner("index_drop", days=2), owner("index_add", days=4)], "left the NIFTY 500 (20 Dec): index funds sell")])
+def test_owners_who_left_are_named(facts, said):
+    """The largest promoter sale of 30 days, from 0.5%, never a sum; transfers between promoters, other holders and other stocks do not count; only the newest index change speaks."""
+    assert "; ".join(sf.owners(facts, "AAA", TODAY)) == said
+    assert run([*delivery(last=BIG), *ban_file(), *facts])[0].endswith(said)
+
+
+def test_the_reader_asks_for_the_owner_rows_too():
+    """Filings and index changes come with the delivery rows, for the asked stocks only."""
+    assert "kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop') AND symbol = ANY" in sf.FACTS_SQL
+
+
+def test_a_ranked_name_without_a_price_is_still_checked():
+    """No price: no price note, and the volume history alone cannot give a turnover; the lists still speak."""
+    volumes = [{"instrument_key": "NSE_EQ|INE1", "trade_date": TODAY - dt.timedelta(days=i), "max_captured_volume": 10} for i in range(6, -1, -1)]
+    notes, gaps = run(volumes=volumes, entry=None, listed=lists(limit={"AAA": 91.6}))
+    assert notes == "92% of the F&O limit used: ban risk" and "turnover" in gaps
+    assert "turnover" not in run(volumes=volumes, entry=100.0)[1]
+
+
+@pytest.mark.parametrize("change, said", [(4.5, "+4.5% from the last close: too far to chase, look for news"), (-4.5, "-4.5% from the last close: too far to chase, look for news"), (4.49, ""), (-4.49, ""), (0.0, ""), (None, "no live price")])
+def test_only_a_large_move_is_spoken_of(change, said):
+    """From 4.5% either way; a smaller move is not told, a missing price is."""
+    assert sf.move_note({"change_pct": change}) == said and sf.move_note(None) == "no live price"
