@@ -298,6 +298,8 @@ def test_one_filing_read_twice_speaks_as_it_was_read_last():
     """The same publication read again by a corrected parser: the later reading wins, whatever the order of the rows. A later publication beats both."""
     first, again = quarter_row("A", "2026-09-30", 100.0, 1.0, seen=1), quarter_row("A", "2026-09-30", 100.0, 60.0, seen=2)
     assert [fv.quarter_history(rows, "A", NOW).iloc[0]["net profit"] for rows in ([first, again], [again, first])] == [60.0, 60.0]
+    blank = fv.quarter_history([first, quarter_row("A", "2026-09-30", 100.0, None, seen=2)], "A", NOW).iloc[0]["net profit"]
+    assert blank is None or blank != blank          # the later reading left the profit out: the earlier one is not shown in its place
     assert fv.quarter_history([again, quarter_row("A", "2026-09-30", 100.0, 70.0, public=NOW, seen=1)], "A", NOW).iloc[0]["net profit"] == 70.0 and "observed_at" in fv.QUARTERLY_SQL
 
 
