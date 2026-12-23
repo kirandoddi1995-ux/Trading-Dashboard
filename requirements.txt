@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-23 (#203): Streamlit Cloud keeps imported modules in memory; change this line in every release that edits an existing module, so the app restarts.
+# deploy-restart 2026-12-23 (#205): weak-quarter and promoter notes, growth speed, one-night exit
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

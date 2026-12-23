@@ -96,7 +96,7 @@ def _show_quarters() -> None:
     history = fv.quarter_history(stored, pick, dt.datetime.now(dt.timezone.utc), pick in _financial())
     st.bar_chart(history[["revenue", "net profit"]].iloc[::-1], stack=False)
     st.dataframe(history.drop(columns="basis").T, width="stretch")
-    st.caption(f"{history['basis'].iloc[0].capitalize()} figures. The filings read here begin with the quarter to March 2025, so changes on a year ago begin with March 2026.")
+    st.caption(f"{history['basis'].iloc[0].capitalize()} figures. The filings read here begin with the quarter to March 2025, so changes on a year ago begin with March 2026. 'growth faster by' is this quarter's growth on the year less the growth a quarter earlier, in points: it says nothing about what the market expected.")
 
 
 def _show_banks(filed: list) -> None:
