@@ -191,14 +191,21 @@ def near_expiry(facts: Iterable[Mapping[str, Any]], symbol: str, today: dt.date)
     """Notes for the last sessions before the stock's own contracts expire: delivery, and a price that sat on a heavily held strike. Empty for a stock without contracts or when the stored figures are old."""
     newest = [r for r in facts if r["kind"] == "fo_chain" and r["symbol"] == symbol and (today - r["trade_date"]).days <= FRESH_DAYS]
     detail = (newest[-1].get("detail") if newest else None) or {}
-    day = detail.get("option_expiry") or detail.get("future_expiry")
-    if not day or not today <= (expiry := dt.date.fromisoformat(day)) or (left := _sessions_left(today, expiry)) is None or left > LAST_SESSIONS:
+    soon = {}
+    for kind in ("option", "future"):          # the two can expire in different months
+        day = detail.get(f"{kind}_expiry")
+        if day and today <= (expiry := dt.date.fromisoformat(day)) and (left := _sessions_left(today, expiry)) is not None and left <= LAST_SESSIONS:
+            soon[kind] = expiry
+    if not soon:
         return []
-    notes = [f"its futures and options expire {expiry:%d %b}: settled in shares, so the margin rises before it"]
+    what = "futures and options" if len(set(soon.values())) == 1 and len(soon) == 2 else " and ".join(f"{k}s" for k in soon)
+    notes = [f"its {what} expire {min(soon.values()):%d %b}: settled in shares, so the margin rises before it"]
     spot = _num(detail.get("spot"))
-    near = [(abs(strike / spot - 1.0) * 100.0, strike) for name in ("call_wall", "put_wall", "max_pain") if spot and (strike := _num(detail.get(name)))]
-    if near and round(min(near)[0], 6) <= PIN_PCT:
-        notes.append(f"last close within {PIN_PCT:.0f}% of the heavy {min(near)[1]:,.0f} strike: the price can stick there until expiry")
+    near = {name: strike for name in ("call_wall", "put_wall", "max_pain") if spot and (strike := _num(detail.get(name))) and round(abs(strike / spot - 1.0) * 100.0, 6) <= PIN_PCT} if "option" in soon else {}
+    walls = [strike for name, strike in near.items() if name != "max_pain"]
+    if near:
+        spoken = f"the heavy {min(walls, key=lambda s: abs(s - spot)):,.0f} strike" if walls else f"the {near['max_pain']:,.0f} strike where open options lose the most (max pain)"
+        notes.append(f"last close within {PIN_PCT:.0f}% of {spoken}: the price can stick there until expiry")
     return notes
 
 

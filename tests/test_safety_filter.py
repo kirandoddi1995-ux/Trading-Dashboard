@@ -269,7 +269,7 @@ def test_the_reader_checks_the_role_then_reads_only_with_bound_values():
 
 def chain(day=TODAY, symbol="AAA", **detail):
     """One stored day of F&O figures: contracts expire Tuesday 29 Dec, strikes far away unless given."""
-    return {"kind": "fo_chain", "symbol": symbol, "trade_date": day, "key": "", "value": None, "qty": None, "detail": {"spot": 1000.0, "option_expiry": "2026-12-29", "call_wall": 1200, "put_wall": 800, "max_pain": 1100, **detail}}
+    return {"kind": "fo_chain", "symbol": symbol, "trade_date": day, "key": "", "value": None, "qty": None, "detail": {"spot": 1000.0, "option_expiry": "2026-12-29", "future_expiry": "2026-12-29", "call_wall": 1200, "put_wall": 800, "max_pain": 1100, **detail}}
 
 
 def test_the_last_four_sessions_before_expiry_are_named():
@@ -278,14 +278,17 @@ def test_the_last_four_sessions_before_expiry_are_named():
     days = {dt.date(2026, 12, 22): [], dt.date(2026, 12, 23): [note], dt.date(2026, 12, 29): [note], dt.date(2026, 12, 30): []}
     for today, said in days.items():
         assert sf.near_expiry([chain(today - dt.timedelta(days=1))], "AAA", today) == said, today
-    assert sf.near_expiry([chain(dt.date(2026, 12, 24), option_expiry=None, future_expiry="2026-12-29")], "AAA", dt.date(2026, 12, 28)) == [note]
+    assert sf.near_expiry([chain(dt.date(2026, 12, 24), option_expiry=None, call_wall=1000)], "AAA", dt.date(2026, 12, 28)) == [note.replace("futures and options", "futures")]
+    split = chain(dt.date(2026, 12, 24), option_expiry="2027-01-25", call_wall=1000)          # only the future ends now: no word on strikes
+    assert sf.near_expiry([split], "AAA", dt.date(2026, 12, 28)) == [note.replace("futures and options", "futures")]
+    assert sf.near_expiry([chain(dt.date(2026, 12, 24), future_expiry="2027-01-25")], "AAA", dt.date(2026, 12, 28)) == [note.replace("futures and options", "options")]
 
 
 def test_a_price_on_a_heavy_strike_is_named_in_those_sessions_only():
-    """1,010 against a last close of 1,000 is exactly 1%; 1,011 is not near. The nearest of the three strikes is named. A week earlier it is not said."""
+    """1,010 against a last close of 1,000 is exactly 1%; 1,011 is not near. The nearer of two heavy strikes is named; max pain is no heavy strike and has its own words. A week earlier it is not said."""
     late, early = dt.date(2026, 12, 24), dt.date(2026, 12, 21)
     assert sf.near_expiry([chain(call_wall=1010)], "AAA", late)[1] == "last close within 1% of the heavy 1,010 strike: the price can stick there until expiry"
-    assert "1,005" in sf.near_expiry([chain(call_wall=1010, max_pain=1005)], "AAA", late)[1] and "995" in sf.near_expiry([chain(put_wall=995)], "AAA", late)[1]
+    assert "heavy 995" in sf.near_expiry([chain(call_wall=1010, put_wall=995, max_pain=1000)], "AAA", late)[1] and "the 1,005 strike where open options lose the most (max pain)" in sf.near_expiry([chain(max_pain=1005)], "AAA", late)[1] and "995" in sf.near_expiry([chain(put_wall=995)], "AAA", late)[1]
     assert len(sf.near_expiry([chain(call_wall=1011)], "AAA", late)) == 1 and len(sf.near_expiry([chain(call_wall=1010, spot=None)], "AAA", late)) == 1
     assert sf.near_expiry([chain(early, call_wall=1000)], "AAA", early) == []
 

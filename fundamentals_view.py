@@ -152,9 +152,9 @@ def quarter_history(rows: Sequence[Mapping[str, Any]], symbol: str, as_of: datet
 
 def _turned(now: float | None, then: float | None) -> str:
     """What a % cannot say: a loss that became a profit, the other way round, or a loss both times."""
-    if now is None or then is None or (now > 0 and then > 0):
+    if now is None or then is None:
         return ""
-    return "loss to profit" if now > 0 else "profit to loss" if then > 0 else "loss in both"
+    return "loss in both" if now < 0 and then < 0 else "loss to profit" if then < 0 < now else "profit to loss" if now < 0 < then else ""
 
 
 def quarter_screen(rows: Sequence[Mapping[str, Any]], as_of: datetime, financial: Set[str] = frozenset()) -> pd.DataFrame:
@@ -171,8 +171,8 @@ OWNER_NAMES = {"promoter": "promoters", "fii": "foreign institutions", "dii": "d
 
 
 def owner_history(rows: Sequence[Mapping[str, Any]], as_of: datetime) -> dict[str, pd.DataFrame]:
-    """{symbol: % of all shares by group (columns) and quarter end (index, newest first)} from the ownership rows; pledge-only rows are not ownership."""
-    found = _latest_lines([r for r in rows if "promoter" in (r["holding_pct"] or {})], "quarter_end", "holding_pct", as_of)
+    """{symbol: % of all shares by group (columns) and quarter end (index, newest first)} from the ownership rows; pledge-only rows are not ownership, and a listing-day filing is not a quarter."""
+    found = _latest_lines([r for r in rows if "promoter" in (r["holding_pct"] or {}) and pd.Timestamp(r["quarter_end"]).is_quarter_end], "quarter_end", "holding_pct", as_of)
     return {s: pd.DataFrame.from_dict({q: {label: _finite(held.get(key)) for key, label in OWNER_NAMES.items()} for q, held in sorted(quarters.items(), reverse=True)}, orient="index").astype(float) for s, quarters in found.items()}
 
 
