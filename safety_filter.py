@@ -41,7 +41,7 @@ LIMIT_WARNING = 85.0            # % of the market-wide position limit; the ban s
 WATCHLISTS = {"GSM": "GSM", "LTASM": "long-term ASM", "STASM": "short-term ASM", "ESM": "ESM", "INSOLVENCY": "insolvency"}
 
 FACTS_SQL = """SELECT kind, symbol, trade_date, key, value, qty, detail FROM quant_app.exchange_daily_facts
-WHERE trade_date >= %s AND ((kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop') AND symbol = ANY(%s)) OR kind IN ('fo_ban', 'fo_ban_file')) ORDER BY trade_date"""
+WHERE trade_date >= %s AND ((kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop') AND symbol = ANY(%s)) OR kind IN ('fo_ban', 'fo_ban_file')) ORDER BY trade_date, observed_at"""
 # The results calendar is stored once per reading: its key (the time) is dropped, so only the newest reading comes back.
 LISTS_SQL = """SELECT DISTINCT ON (kind, name) kind, name AS key, detail FROM (SELECT *, CASE WHEN kind = 'results_date' THEN '' ELSE key END AS name FROM quant_app.exchange_daily_facts
 WHERE kind IN ('surveillance', 'price_band', 'mwpl', 'results_date') AND symbol = '*' AND trade_date >= %s) f ORDER BY kind, name, trade_date DESC, observed_at DESC"""
@@ -166,7 +166,7 @@ def owners(facts: Iterable[Mapping[str, Any]], symbol: str, today: dt.date) -> l
     notes = []
     if sales and (largest := min(sales, key=lambda r: float(r["value"])))["value"] <= -HOLDER_PCT:
         notes.append(f"a promoter filed a sale of {-float(largest['value']):.1f}% of the company ({largest['trade_date']:%d %b})")
-    moves = sorted((r for r in rows if r["kind"] in ("index_add", "index_drop")), key=lambda r: r["trade_date"])
+    moves = sorted((r for r in rows if r["kind"] in ("index_add", "index_drop")), key=lambda r: r["trade_date"])          # same day: the order read, which is by time seen
     if moves and moves[-1]["kind"] == "index_drop":
         notes.append(f"left the NIFTY 500 ({moves[-1]['trade_date']:%d %b}): index funds sell")
     return notes
@@ -227,6 +227,21 @@ def live_note(row: Mapping[str, Any], quote: Mapping[str, Any] | None) -> str:
         return "at or above the target: this move is done"
     gap = round((last / row["entry"] - 1.0) * 100.0, 6)          # so exactly 4.5% is not lost to binary rounding
     return f"{gap:+.1f}% from the entry" + (": too far to chase" if gap >= MOVED_PCT else "")
+
+
+def moves_speak(now: dt.datetime) -> bool:
+    """True from 09:08 to 15:30 IST on an NSE session day. Outside it the provider still compares with an earlier close (seen 23 Dec 2026 at 08:24), so yesterday's move would pass for today's."""
+    local = now.astimezone(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    return dt.time(9, 8) <= local.time() < dt.time(15, 30) and _session_day(local.date())
+
+
+def _session_day(day: dt.date) -> bool:
+    """Whether NSE holds its regular session that day; a year whose holiday list is not loaded counts as no: nothing is flagged on a guess."""
+    from nifty_session_calendar import cash_session
+    try:
+        return cash_session(day)["kind"] == "REGULAR"
+    except ValueError:
+        return False
 
 
 def move_note(quote: Mapping[str, Any] | None) -> str:

@@ -37,11 +37,10 @@ def test_index_changes_name_the_direction():
 
 
 def test_deals_show_shares_price_and_crore():
-    """2 million shares at 50 are 10 crore. A deal without a price or size is left out. No deals: no day."""
-    t, day = xv.deals_table([fact("block_deal", value=Decimal("50"), qty=2_000_000, detail={"side": "BUY", "client": "FUND X"}), fact("bulk_deal", "BBB", value=10, qty=None), fact("bulk_deal", "CCC", value=None, qty=5), fact("bulk_deal", "DDD", value=1, qty=5)])
-    assert day == D2 and t.values.tolist() == [["AAA", "block", "BUY", "FUND X", 2_000_000, 50.0, 10.0], ["DDD", "bulk", "", "", 5, 1.0, 0.0]]
-    empty, none = xv.deals_table([])
-    assert empty.empty and none is None
+    """2 million shares at 50 are 10 crore. A deal without a price or size is left out. Each kind keeps its own newest day."""
+    t = xv.deals_table([fact("block_deal", value=Decimal("50"), qty=2_000_000, detail={"side": "BUY", "client": "FUND X"}), fact("bulk_deal", "BBB", value=10, qty=None), fact("bulk_deal", "CCC", value=None, qty=5), fact("bulk_deal", "DDD", D1, value=1, qty=5)])
+    assert t.values.tolist() == [["AAA", D2, "block", "BUY", "FUND X", 2_000_000, 50.0, 10.0], ["DDD", D1, "bulk", "", "", 5, 1.0, 0.0]]
+    assert xv.deals_table([]).empty and "GROUP BY kind" in xv.DEALS_SQL
 
 
 def test_stock_lists_join_by_name_and_a_missing_stock_is_blank_not_zero():
