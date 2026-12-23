@@ -187,7 +187,7 @@ class Watch:
         self.count: Counter[str] = Counter()
         self.lanes: set[str] = set()
         self.settled = False             # no more list can come
-        self.takeover = False            # an earlier run watched today
+        self.takeover = False            # the first pass of a run that follows an earlier one today
         self.late: list[dict[str, Any]] = []
         self.day = clock().date()
 
@@ -231,7 +231,8 @@ class Watch:
             for s in mine:
                 s.edge = found["high"] if s.side > 0 else found["low"]
                 missed = replay(s, bars)
-                self.late += [e for e in missed if self.takeover and self.clock() - e["at"] <= CATCH]
+                since = ten.START if s.lists == (LANES[ten.LANE],) else FROM          # not on any list before
+                self.late += [e for e in missed if self.takeover and self.clock() - e["at"] <= CATCH and e["at"].time() >= since]
 
     def store(self, rows: Sequence[Mapping[str, Any]]) -> list[bool]:
         """For each row whether it is new; a row that could not be stored counts as new."""
@@ -280,10 +281,10 @@ class Watch:
             if not self.settled:
                 self.look_for_lists()
             if self.stocks:
-                if not begun:
-                    self.takeover = not self.store([ed.row(KIND, self.day, "*", key="start", qty=len(self.stocks), source=SOURCE, observed_at=now)])[0]
+                first = not begun and self.store([ed.row(KIND, self.day, "*", key="start", qty=len(self.stocks), source=SOURCE, observed_at=now)])[0]
+                self.takeover = not begun and (not first or self.count["not_stored"] > 0)          # not known: a late message is cheaper than none
                 self.read_edges()
-                if not begun and not self.takeover:
+                if first:
                     self.tell(f"Watching {len({s.symbol for s in self.stocks.values()})} listed stocks from {now:%H:%M} until {UNTIL:%H:%M}. {'' if ten.LANE in self.lanes else TEN_LATER}{NOTE}")
                 begun = True
                 failed = 0 if self.round() else failed + 1
