@@ -55,6 +55,14 @@ def test_the_alerts_start_before_the_opening_range_is_known_and_stand_by_every_h
     assert "schedule:" not in text and "inputs:" not in text and "if: ${{ github.ref == 'refs/heads/main' }}" in text and text.index("collector_storage_preflight.py --check") < text.index("run: python shortlist_alerts.py")
 
 
+def test_every_workflow_that_reports_its_failure_by_phone_has_a_name_and_a_label_the_sender_takes():
+    """The sender refuses a name with a comma, a colon or the like without a word: the message would never come."""
+    import run_failure_alert as phone
+    texts = [t for t in (p.read_text(encoding="utf-8") for p in (ROOT / ".github/workflows").glob("*.yml")) if "run_failure_alert.py --label" in t]
+    assert len(texts) >= 5 and all(phone.WORKFLOW_PATTERN.fullmatch(re.search(r"^name: (.+)$", t, re.M).group(1).strip("'\"")) for t in texts)
+    assert all(phone.LABEL_PATTERN.fullmatch(label) for t in texts for label in re.findall(r"run_failure_alert\.py --label ([^\s\"$]+)", t))
+
+
 def test_the_sql_checks_its_secrets_then_unschedules_exactly_its_own_jobs_before_scheduling():
     """A missing Vault secret stops the script before any change, and a re-run never leaves two copies of a job."""
     names = re.search(r"where jobname in \(([^)]*)\);", SQL).group(1)

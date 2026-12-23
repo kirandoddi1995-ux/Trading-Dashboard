@@ -1,4 +1,4 @@
-name: Shortlist alerts (Telegram, unproven lists)
+name: Shortlist alerts (Telegram)
 
 # shortlist_alerts.py: one Upstox request a minute from 9:31 to 15:00 IST for the stocks on the ten o'clock, swing and futures lists -> a Telegram message, and a row in quant_app.exchange_daily_facts (kind 'alert', insert-only), when one crosses VWAP or leaves its first 15 minutes on heavy volume.
 # No orders, no advice. Supabase Cron (supabase/market-data-cron.sql) starts it every hour from 9:20: one run watches the whole day, the next ones wait in the queue and take over when it breaks off, or find nothing left to do.

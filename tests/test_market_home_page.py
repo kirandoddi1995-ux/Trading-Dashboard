@@ -510,7 +510,7 @@ def test_an_older_ten_oclock_list_is_not_shown_as_todays(monkeypatch):
 
 
 def test_the_phone_alerts_of_the_day_are_shown(monkeypatch):
-    """Not watched yet, watched without an alert, one alert, and a failed read that leaves the rest of the tab; without a token they show too."""
+    """Not watched yet, an alert without a start on record, watched without an alert, one alert, and a failed read that leaves the rest of the tab; without a token they show too."""
     import datetime as dt
     import pandas as pd
     import shortlist_alerts as sa
@@ -518,7 +518,7 @@ def test_the_phone_alerts_of_the_day_are_shown(monkeypatch):
     none = pd.DataFrame(columns=["time", "stock", "what", "price then", "line", "volume x pace", "on"])
     one = pd.DataFrame([{"time": "11:02", "stock": "ABB", "what": "above VWAP", "price then": 101.0, "line": 100.0, "volume x pace": 2.5, "on": "swing list of 23 Dec"}])
     started = dt.datetime(2026, 12, 24, 9, 31, tzinfo=ist)
-    for answer, words, rows in (((none, None), "nothing was watched today", 0), ((none, started), "Watched since 09:31 IST. Alerts: 0.", 0), ((one, started), "Watched since 09:31 IST. Alerts: 1.", 1)):
+    for answer, words, rows in (((none, None), "no watch is on record for today", 0), ((one, None), "the start is not on record. Alerts: 1.", 1), ((none, started), "Watched since 09:31 IST. Alerts: 0.", 0), ((one, started), "Watched since 09:31 IST. Alerts: 1.", 1)):
         monkeypatch.setattr(sa, "read_page", lambda repo, day, answer=answer: answer)
         out = intraday(monkeypatch)[0]
         assert not out.exception and any(words in x.value for x in [*out.info, *out.markdown]) and sum("price then" in d.value.columns for d in out.dataframe) == rows and any("Phone alerts of today" in e.label for e in out.expander)
