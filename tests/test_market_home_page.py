@@ -274,7 +274,7 @@ def test_the_notes_label_the_candidates_and_never_drop_or_reorder_one(monkeypatc
     facts = [tuple(r[c] for c in FACT_COLS) for r in ban_file(today, "AAA")]
     t = top_table(run_page(monkeypatch, rows=TWO, extra={sf.FACTS_SQL: (FACT_COLS, facts)}))
     assert list(t.index) == ["AAA", "BBB"] and t.loc["AAA", "look twice"].startswith("F&O ban") and t.loc["BBB", "look twice"] == "price under 50"
-    assert t.loc["AAA", "not checked"] == "surveillance, circuit band, F&O limit, results date, turnover, delivery" and list(t.columns)[:2] == ["look twice", "not checked"] and "key" not in t.columns and 0 < t.loc["AAA", "after_costs"] < t.loc["AAA", "reward_risk"]
+    assert t.loc["AAA", "not checked"] == "surveillance, circuit band, F&O limit, results date, ex-dates, turnover, delivery" and list(t.columns)[:2] == ["look twice", "not checked"] and "key" not in t.columns and 0 < t.loc["AAA", "after_costs"] < t.loc["AAA", "reward_risk"]
 
 
 def test_failed_notes_leave_the_candidates_and_say_nothing_was_checked(monkeypatch):
@@ -385,7 +385,7 @@ def test_ranked_names_carry_their_notes_and_a_large_move_and_keep_their_order(mo
     swing, sector, quality = [d.value for d in out.dataframe if "price that day" in d.value.columns]
     assert not out.exception and swing["name"].tolist() == ["ZZZ", "AAA", "OLD"] and swing["look twice"].tolist() == ["F&O ban: no new futures or options", "", "price under 50"]
     assert any("From about 9:10 until 9:15 that is the opening auction" in c.value for c in out.caption)
-    assert swing["today"].tolist() == ["+6.0% from the last close: too far to chase, look for news", "", "no live price"] and "ex-dates" in swing["not checked"][2] and "ex-dates" not in swing["not checked"][0]
+    assert swing["today"].tolist() == ["+6.0% from the last close: too far to chase, look for news", "", "no live price"] and all("ex-dates" in t for t in swing["not checked"])
     assert list(sector.columns) == ["side", "rank", "name", "score", "price that day"] and quality["look twice"].tolist() == swing["look twice"].tolist()          # the price stored with one list serves the other
 
 
@@ -489,10 +489,12 @@ def test_the_intraday_tab_says_why_it_is_empty(monkeypatch):
 def test_a_page_left_open_asks_each_minute_in_the_session_and_every_ten_outside_it(monkeypatch):
     """Four runs at 10:00, 10:01, 16:01 and 16:09: three requests, the last run reuses the one before."""
     import datetime as dt
+    import streamlit as st
     import fundamentals_view as fv
     out, _, asked = intraday(monkeypatch)
     real, times = fv.in_nse_session, iter([(10, 0), (10, 1), (16, 1), (16, 9)])
     asked.clear()
+    st.cache_data.clear()          # the first run used the real clock: run at 16:05 it had already filled one of these slots
 
     class Clock(dt.datetime):
         """A settable clock for the page."""

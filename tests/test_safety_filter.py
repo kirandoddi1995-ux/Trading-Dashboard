@@ -34,9 +34,9 @@ def bulk(client, side, day=TODAY, symbol="AAA"):
 
 
 def lists(**named):
-    """Every market-wide list, empty unless named (GSM, LTASM, STASM, ESM, INSOLVENCY, SERIES, band, limit, results)."""
+    """Every market-wide list, empty unless named (GSM, LTASM, STASM, ESM, INSOLVENCY, SERIES, band, limit, results, ex_dates)."""
     return ([{"kind": "surveillance", "key": k, "detail": named.get(k)} for k in (*sf.WATCHLISTS, "SERIES")]
-            + [{"kind": "price_band", "key": "", "detail": named.get("band")}, {"kind": "mwpl", "key": "", "detail": named.get("limit")}, {"kind": "results_date", "key": "", "detail": named.get("results")}])
+            + [{"kind": "price_band", "key": "", "detail": named.get("band")}, {"kind": "mwpl", "key": "", "detail": named.get("limit")}, {"kind": "results_date", "key": "", "detail": named.get("results")}, {"kind": "ex_date", "key": "", "detail": named.get("ex_dates")}])
 
 
 def run(facts=(), volumes=(), actions=(), entry=100.0, symbol="AAA", key="NSE_EQ|INE1", today=TODAY, listed=None):
@@ -55,7 +55,7 @@ def test_a_normal_liquid_stock_has_nothing_to_say():
 
 def test_a_stock_outside_the_delivery_file_is_not_checked_never_clean():
     """No delivery row, no volumes, no ban file, no instrument key: each gap is named and nothing is called clean."""
-    assert run(key="") == ("", "turnover, F&O ban, delivery, ex-dates")
+    assert run(key="") == ("", "turnover, F&O ban, delivery")
     assert run(delivery(symbol="BBB", **BIG) + ban_file()) == ("", "turnover, delivery")
 
 
@@ -172,16 +172,25 @@ def test_every_market_wide_list_speaks_for_its_own_stock():
 
 
 def test_a_missing_list_is_a_gap_not_a_pass():
-    """No lists and no results calendar: all four are named as not checked; one missing surveillance list is enough."""
+    """No lists and no results calendar: all five are named as not checked; one missing surveillance list is enough."""
     base = delivery(**BIG) + ban_file()
-    assert run(base, listed=[]) == ("", "surveillance, circuit band, F&O limit, results date")
+    assert run(base, listed=[]) == ("", "surveillance, circuit band, F&O limit, results date, ex-dates")
     assert run(base, listed=[r for r in lists() if r["key"] != "ESM"])[1] == "surveillance"
 
 
-def test_an_ex_date_is_named_for_its_own_stock_only():
-    """The stock's bonus ex-date is written out; another ISIN's is not."""
+def test_ex_dates_come_from_the_exchange_calendar_for_the_days_that_matter():
+    """Yesterday to four days ahead, in the exchange's words, cut at 60 characters; another stock's is not named; the older per-stock table is not read twice."""
+    days = {"AAA": [["2026-12-20", "Early"], ["2026-12-21", "Demerger"], ["2026-12-26", "Bonus 1:1 " + "x" * 80], ["2026-12-27", "Late"]], "BBB": [["2026-12-22", "Other"]]}
+    acts = [{"isin": "INE1", "action_type": "Bonus", "ex_date": dt.date(2026, 12, 26)}]
+    assert run(delivery(**BIG) + ban_file(), actions=acts, listed=lists(ex_dates=days)) == ("ex-date 21 Dec: Demerger; ex-date 26 Dec: Bonus 1:1 " + "x" * 50, "")
+
+
+def test_without_a_fresh_calendar_ex_dates_are_not_checked_but_a_known_one_is_still_named():
+    """The per-stock table reads few stocks: its row is shown, silence is never clean. Another ISIN's is not shown."""
     acts = [{"isin": "INE1", "action_type": "Bonus", "ex_date": dt.date(2026, 12, 24)}, {"isin": "INE2", "action_type": "Split", "ex_date": dt.date(2026, 12, 23)}]
-    assert run(delivery(**BIG) + ban_file(), actions=acts)[0] == "bonus ex-date 24 Dec"
+    without = [r for r in lists() if r["kind"] != "ex_date"]
+    assert run(delivery(**BIG) + ban_file(), actions=acts, listed=without) == ("bonus ex-date 24 Dec", "ex-dates")
+    assert run(delivery(**BIG) + ban_file(), actions=acts, listed=without, key="") == ("", "ex-dates")
 
 
 def test_numbers_from_the_database_may_be_decimal():
