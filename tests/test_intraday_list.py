@@ -254,6 +254,17 @@ def test_a_morning_stores_one_row_with_every_score(morning):
     assert run(repo=again)[0]["stored"] is False
 
 
+def test_the_stored_row_gives_back_the_same_busiest_third(morning):
+    """Two stocks whose activity differs in the sixth decimal sit on either side of the cut: read back from the row, the third is still the one the list was made from."""
+    run, _, _ = morning
+    close = {n: quote(i, volume=2000 if i < 53 else 1000) for i, n in enumerate(NAMES)} | {"S100": quote(100, volume=1000.01)}
+    _, repo = run([{"read_at": AT.timestamp(), "quotes": close}])
+    universe = json.loads(repo.sql[-1][1][4])
+    rows = ranked(close)
+    third = il.pool({s: busy for s, _, busy in universe})
+    assert third == il.pool(rows["busy"].to_dict()) and third[-1] == "S100" and len(third) == 54
+
+
 def test_a_failed_request_is_repeated_and_a_rejected_token_is_not(morning):
     """Two failures, then an answer: a list. Four failures: none. A rejected token: one request only."""
     run, asked, _ = morning

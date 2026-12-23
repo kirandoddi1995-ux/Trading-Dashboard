@@ -182,7 +182,8 @@ def build(repo: Any, *, fetch: Callable[[Mapping[str, str]], dict[str, Any]], me
     keys = {s: "NSE_EQ|" + members_now[s]["isin"] for s in stored["stocks"] if s in members_now}
     quotes, at = quotes_in_window(lambda: fetch(keys), pause=pause)
     rows = ranked(list(keys), quotes, stored["normal"], found[0][0] or {}, at)
-    universe = [[s, round(float(r["score"]), 4), round(float(r["busy"]), 4)] for s, r in rows.iterrows()]
+    # `busy` is stored as it was: a rounded one could tie and give another busiest third than the list was made from
+    universe = [[s, round(float(r["score"]), 4), float(r["busy"])] for s, r in rows.iterrows()]
     with repo.connect() as conn:
         with conn.cursor() as cur:
             cur.execute(rl.INSERT_SQL, (LANE, VERSION, today, json.dumps(members(rows)), json.dumps(universe), at))

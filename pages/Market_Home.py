@@ -274,6 +274,7 @@ def _intraday() -> None:
     """Re-runs alone each minute; the other tabs do not reload. Prices are asked for once a minute in the session and once in ten minutes outside it, so a page left open neither misses the open nor keeps asking after the close."""
     now = dt.datetime.now(IST)
     today = now.date()
+    scores = _todays_list(now)          # first: it is stored, so it shows even when no price can be read
     try:
         stored = _fo_stocks(_repository(url), identity, today.isoformat())
     except Exception as exc:
@@ -304,7 +305,6 @@ def _intraday() -> None:
     busy = c3.number_input("At least this busy", min_value=0.0, max_value=20.0, value=0.0, step=0.5, key="intraday_busy", help="1 = as busy for this time of day as the middle F&O stock is right now, each against its own normal day.")
     shown = iv.keep(rows, gap=float(gap), side=side, busy=float(busy))
     st.write(f"{len(shown)} of {len(rows)} stocks, read at {dt.datetime.fromtimestamp(live['read_at'], IST):%H:%M:%S} IST" + ("." if now.time() < orb.CLOSE else ": the session is over."))
-    scores = _todays_list(now)
     if scores:
         shown = shown.assign(**{"score at 10": shown["stock"].map(scores)})
     st.dataframe(shown.round(2), hide_index=True, use_container_width=True)
@@ -377,6 +377,7 @@ with intraday_tab:
     if not db_ok:
         st.info("The database is not configured on this server.")
     elif not token:
+        _todays_list(dt.datetime.now(IST))
         st.warning("No Upstox token: prices are unavailable.")
     else:
         _intraday()
