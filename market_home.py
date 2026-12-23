@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 import requests
 
@@ -70,24 +70,28 @@ def parse_ltp(payload: Any, keys: Mapping[str, str] = INDEX_KEYS) -> dict[str, d
 
 def fetch_index_strip(token: str, *, session: Any = None, now: float | None = None, keys: Mapping[str, str] = INDEX_KEYS) -> dict[str, Any]:
     """One LTP request for `keys` ({label: instrument key}, the four indices unless given). {"read_at": epoch, "quotes": parse_ltp(...)} or {"read_at", "error": code}. The token goes only in the header; no provider text is returned."""
+    read_at, payload, error = quote_request(LTP_URL, token, keys.values(), session=session, now=now)
+    return {"read_at": read_at, "error": error} if error else {"read_at": read_at, "quotes": parse_ltp(payload, keys)}
+
+
+def quote_request(url: str, token: str, instrument_keys: Iterable[str], *, session: Any = None, now: float | None = None) -> tuple[float, Any, str | None]:
+    """(time of the read, decoded body, None) or (time, None, error code) from one Upstox quote request."""
     read_at = time.time() if now is None else now
     if not isinstance(token, str) or not token.strip():
-        return {"read_at": read_at, "error": "NO_TOKEN"}
-    client = session or requests
+        return read_at, None, "NO_TOKEN"
     try:
-        response = client.get(LTP_URL, headers={"Accept": "application/json", "Authorization": "Bearer " + token},
-                              params={"instrument_key": ",".join(keys.values())}, timeout=(3, 8), allow_redirects=False)
+        response = (session or requests).get(url, headers={"Accept": "application/json", "Authorization": "Bearer " + token},
+                                             params={"instrument_key": ",".join(instrument_keys)}, timeout=(3, 8), allow_redirects=False)
     except Exception as exc:  # network, TLS or timeout: classify by type only
-        return {"read_at": read_at, "error": type(exc).__name__}
+        return read_at, None, type(exc).__name__
     if response.status_code in (401, 403):
-        return {"read_at": read_at, "error": "AUTH_REQUIRED"}
+        return read_at, None, "AUTH_REQUIRED"
     if response.status_code != 200:
-        return {"read_at": read_at, "error": f"HTTP_{response.status_code}"}
+        return read_at, None, f"HTTP_{response.status_code}"
     try:
-        payload = response.json()
+        return read_at, response.json(), None
     except ValueError:
-        return {"read_at": read_at, "error": "BAD_JSON"}
-    return {"read_at": read_at, "quotes": parse_ltp(payload, keys)}
+        return read_at, None, "BAD_JSON"
 
 
 def is_stale(read_at: float, now: float | None = None) -> bool:

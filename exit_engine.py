@@ -1,4 +1,4 @@
-"""Long-only exit rules replayed on bars (research and replay only: nothing here places an order or feeds a score).
+"""Exit rules for a long or a short trade, replayed on bars (research and replay only: nothing here places an order or feeds a score).
 
 Rules (from the 20 Dec 2026 gap list; every number is a named constant of `ExitRules`, not tuned on outcomes):
   * initial stop given by the caller; the stop only ever RATCHETS UP (max of every candidate and the previous stop)
@@ -10,9 +10,10 @@ Rules (from the 20 Dec 2026 gap list; every number is a named constant of `ExitR
   * closing stop (`hard_mult` set): the stop counts only when a bar CLOSES at or below it, sold at that close; a hard stop sits (`hard_mult` - 1) x the initial risk lower for a crash inside the day
   * average exit (`average_exit`): once +`breakeven_r` R has been reached, a close below the bar's `AVERAGE` column ends the trade at that close
   * time stop: after `time_stop_bars` bars with the best profit under `time_stop_min_r` R, exit at the close
+A short trade is the same trade in a mirror: its prices are negated, so highs become lows and every rule above works the other way round (`simulate_short`).
 No look-ahead: the stop used on bar t is the one set after bar t-1 closed. A bar that gaps through the stop fills at its OPEN, not at the stop.
 A bar that touches both stop and target counts as the stop (worst case). A bar with bad numbers raises ValueError: nothing is skipped silently.
-Limit (stated): long only, one position, bar-close information only; intraday order of High and Low inside a bar is unknown.
+Limit (stated): one position, bar-close information only; intraday order of High and Low inside a bar is unknown.
 """
 from __future__ import annotations
 
@@ -66,7 +67,7 @@ class ExitRules:
             raise ValueError("time_stop_min_r must be finite")
 
 
-def _check(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules) -> None:
+def _check(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules, side: float = 1.0) -> None:
     """Refuse anything that could make a replay quietly wrong."""
     needed = NEEDED + (("AVERAGE",) if rules.average_exit else ())
     if not isinstance(bars, pd.DataFrame) or bars.empty:
@@ -77,8 +78,8 @@ def _check(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules) -> N
     for value, name in ((entry, "entry"), (stop, "stop")):
         if not math.isfinite(value) or value <= 0:
             raise ValueError(f"{name} must be a positive finite number")
-    if stop >= entry:
-        raise ValueError("stop must be below entry (long only)")
+    if (entry - stop) * side <= 0:
+        raise ValueError("stop must be below entry for a long trade and above it for a short one")
     frame = bars[list(needed)].apply(pd.to_numeric, errors="coerce")
     if not (frame.notna().all().all() and (frame > 0).all().all() and np.isfinite(frame).all().all()):
         raise ValueError(f"bars hold a missing, non-finite or non-positive {'/'.join(needed)}")
@@ -88,11 +89,28 @@ def _check(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules) -> N
 
 def simulate_long(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules | None = None) -> dict:
     """Replay one long position through `bars` (the first bar is the first one held). Returns the average exit price, `r_multiple` (average
-    exit minus entry, in units of the initial risk, before costs), the reason, bars held, whether the partial was booked and on which bar (1 = the first held, None when not)."""
+    exit minus entry, in units of the initial risk, before costs), the reason, bars held, whether the partial was booked and on which bar (1 = the first held, None when not),
+    and `fills`: (bar, fraction of the position, price) of every exit, the mark at the last close of an open trade included."""
     rules = rules or ExitRules()
     _check(bars, entry, stop, rules)
+    return _run(bars, entry, stop, rules, 1.0)
+
+
+def simulate_short(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules | None = None) -> dict:
+    """The same for a short position (stop above the entry): the trail follows the lowest low down, profits are bought back lower, and `r_multiple` is still positive for a gain."""
+    rules = rules or ExitRules()
+    _check(bars, entry, stop, rules, -1.0)
+    mirror = pd.DataFrame({"Open": -bars["Open"], "High": -bars["Low"], "Low": -bars["High"], "Close": -bars["Close"], "ATR": bars["ATR"]})
+    if rules.average_exit:
+        mirror["AVERAGE"] = -bars["AVERAGE"]
+    out = _run(mirror, -entry, -stop, rules, -1.0)
+    return out | {"exit_price": -out["exit_price"], "reason": out["reason"].replace("BELOW", "ABOVE"), "fills": [(bar, part, -price) for bar, part, price in out["fills"]]}
+
+
+def _run(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules, side: float) -> dict:
+    """The replay itself, on checked prices: as they are for a long trade (`side` 1), negated for a short one (-1)."""
     risk = entry - stop
-    current, highest, remaining, booked, partial = float(stop), float(entry), 1.0, 0.0, None
+    current, highest, booked = float(stop), float(entry), []
     target = entry + rules.partial_r * risk
     slack = 0.0 if rules.hard_mult is None else (rules.hard_mult - 1.0) * risk
     averages = bars["AVERAGE"].astype(float).to_numpy() if rules.average_exit else None
@@ -100,28 +118,28 @@ def simulate_long(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRule
     for held, (o, h, l, c, a) in enumerate(bars[list(NEEDED)].astype(float).itertuples(index=False, name=None), start=1):
         if l <= current - slack:
             fill = min(o, current - slack)
-            return _done(entry, risk, booked + remaining * fill, "GAP_STOP" if o < current - slack else "STOP", held, partial)
+            return _done(entry, risk, booked, fill, "GAP_STOP" if o < current - slack else "STOP", held)
         if rules.fast_r is not None and held <= rules.fast_bars and h >= entry + rules.fast_r * risk:
-            return _done(entry, risk, booked + remaining * max(o, entry + rules.fast_r * risk), "QUICK_PROFIT", held, partial)
-        if partial is None and h >= target:
-            booked, remaining, partial = booked + rules.partial_frac * max(o, target), remaining - rules.partial_frac, held
+            return _done(entry, risk, booked, max(o, entry + rules.fast_r * risk), "QUICK_PROFIT", held)
+        if not booked and h >= target:
+            booked = [(held, rules.partial_frac, max(o, target))]
         if slack and c <= current:
-            return _done(entry, risk, booked + remaining * c, "CLOSED_BELOW_STOP", held, partial)
+            return _done(entry, risk, booked, c, "CLOSED_BELOW_STOP", held)
         highest = max(highest, h)
         gain = (highest - entry) / risk
         if averages is not None and gain >= rules.breakeven_r and c < averages[held - 1]:
-            return _done(entry, risk, booked + remaining * c, "CLOSED_BELOW_AVERAGE", held, partial)
-        current = _next_stop(current, highest, gain, entry, risk, a, rules)
+            return _done(entry, risk, booked, c, "CLOSED_BELOW_AVERAGE", held)
+        current = _next_stop(current, highest, gain, entry, risk, a, rules, side)
         if rules.time_stop_bars is not None and held >= rules.time_stop_bars and gain < rules.time_stop_min_r:
-            return _done(entry, risk, booked + remaining * c, "TIME", held, partial)
-    return _done(entry, risk, booked + remaining * float(bars["Close"].iloc[-1]), "OPEN", held, partial)
+            return _done(entry, risk, booked, c, "TIME", held)
+    return _done(entry, risk, booked, float(bars["Close"].iloc[-1]), "OPEN", held)
 
 
-def _next_stop(current: float, highest: float, gain: float, entry: float, risk: float, atr: float, rules: ExitRules) -> float:
+def _next_stop(current: float, highest: float, gain: float, entry: float, risk: float, atr: float, rules: ExitRules, side: float) -> float:
     """The stop after a bar closes: the highest of every candidate, so it can only rise."""
     candidates = [current, highest - rules.chandelier_mult * atr]
     if gain >= rules.breakeven_r:
-        candidates.append(entry * (1 + rules.cost_pct))
+        candidates.append(entry * (1 + side * rules.cost_pct))
     if gain >= rules.lock_r:
         candidates.append(entry + risk)
     if gain >= rules.tight_r:
@@ -129,12 +147,14 @@ def _next_stop(current: float, highest: float, gain: float, entry: float, risk: 
     return max(candidates)
 
 
-def _done(entry: float, risk: float, average_exit: float, reason: str, held: int, partial: int | None) -> dict:
-    """The result row of `simulate_long`."""
-    return {"exit_price": average_exit, "r_multiple": (average_exit - entry) / risk, "reason": reason, "bars_held": held, "partial_booked": partial is not None, "partial_bar": partial}
+def _done(entry: float, risk: float, booked: list, price: float, reason: str, held: int) -> dict:
+    """The result row: what is still held leaves at `price` on bar `held`."""
+    fills = booked + [(held, 1.0 - sum(part for _, part, _ in booked), price)]
+    average_exit = sum(part * at for _, part, at in fills)
+    return {"exit_price": average_exit, "r_multiple": (average_exit - entry) / risk, "reason": reason, "bars_held": held, "partial_booked": bool(booked), "partial_bar": booked[0][0] if booked else None, "fills": fills}
 
 
-def compare(bars: pd.DataFrame, entry: float, stop: float, variants: dict[str, ExitRules]) -> dict[str, dict]:
+def compare(bars: pd.DataFrame, entry: float, stop: float, variants: dict[str, ExitRules], *, short: bool = False) -> dict[str, dict]:
     """The same trade under several rule sets (for a pre-registered exit comparison); names are the caller's."""
-    return {name: simulate_long(bars, entry, stop, rules) for name, rules in variants.items()}
-
+    replay = simulate_short if short else simulate_long
+    return {name: replay(bars, entry, stop, rules) for name, rules in variants.items()}

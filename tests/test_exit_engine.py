@@ -193,3 +193,69 @@ def test_impossible_new_rules_are_refused():
     for bad in (dict(fast_r=0), dict(fast_r=float("nan")), dict(fast_bars=0), dict(fast_bars=True), dict(fast_bars=1.5), dict(hard_mult=1.0), dict(hard_mult=float("inf"))):
         with pytest.raises(ValueError):
             ee.ExitRules(**bad)
+
+
+def flipped(frame, about=200.0):
+    """The same path upside down: every price p becomes about - p, highs and lows swapped."""
+    out = pd.DataFrame({"Open": about - frame["Open"], "High": about - frame["Low"], "Low": about - frame["High"], "Close": about - frame["Close"], "ATR": frame["ATR"]})
+    return out.assign(AVERAGE=about - frame["AVERAGE"]) if "AVERAGE" in frame else out
+
+
+def test_a_short_trade_by_hand():
+    """Short at 100, stop 105. Falls to 90 (+2R): half bought back at 90, the stop comes down to 95 and the rest leaves there on the bounce: 92.5, +1.5R."""
+    out = ee.simulate_short(bars((100, 100.5, 90, 91, 5), (92, 96, 91, 95.5, 5)), 100, 105)
+    assert out["exit_price"] == pytest.approx(92.5) and out["r_multiple"] == pytest.approx(1.5) and out["reason"] == "STOP" and out["partial_bar"] == 1
+    assert out["fills"] == [(1, 0.5, 90.0), (2, 0.5, 95.0)]
+    gap = ee.simulate_short(bars((110, 111, 108, 109, 5)), 100, 105)
+    assert (gap["exit_price"], gap["r_multiple"], gap["reason"]) == (110, -2.0, "GAP_STOP")
+
+
+def test_a_short_break_even_stop_sits_under_the_entry_by_the_cost():
+    """After +1R the stop is 99 with a 1% cost: buying back there pays the cost."""
+    out = ee.simulate_short(bars((100, 100, 94, 95, 4), (96, 99.5, 96, 97, 4)), 100, 105, ee.ExitRules(cost_pct=0.01))
+    assert out["exit_price"] == pytest.approx(99.0) and out["reason"] == "STOP"
+
+
+@pytest.mark.parametrize("rules", [ee.ExitRules(), ee.ExitRules(time_stop_bars=3), ee.ExitRules(hard_mult=1.5), ee.ExitRules(fast_r=2.0, fast_bars=3), ee.ExitRules(average_exit=True, breakeven_r=0.5)])
+def test_every_rule_treats_a_short_as_the_mirror_of_a_long(rules):
+    """60 random paths (no cost, which is a share of the entry): same R, same day, mirrored price, for each rule."""
+    import numpy as np
+    rng = np.random.default_rng(7)
+    seen = set()
+    for _ in range(60):
+        close = 100 + np.cumsum(rng.normal(0, 2, 12))
+        opens = close + rng.normal(0, 1, 12)
+        frame = pd.DataFrame({"Open": opens, "High": np.maximum(opens, close) + 1, "Low": np.minimum(opens, close) - 1, "Close": close, "ATR": 2.0, "AVERAGE": close + rng.normal(0, 2, 12)})
+        long, short = ee.simulate_long(frame, 100, 95, rules), ee.simulate_short(flipped(frame), 100, 105, rules)
+        assert short["r_multiple"] == pytest.approx(long["r_multiple"]) and short["bars_held"] == long["bars_held"] and short["exit_price"] == pytest.approx(200 - long["exit_price"])
+        assert short["reason"] == long["reason"].replace("BELOW", "ABOVE") and short["partial_bar"] == long["partial_bar"]
+        seen.add(short["reason"])
+    assert len(seen) >= 2 and not any("BELOW" in r for r in seen)
+
+
+def test_a_stop_on_the_wrong_side_is_refused_either_way():
+    """A long stop above, a short stop below, and a stop at the entry."""
+    b = bars((100, 101, 99, 100, 1))
+    for run, stop in ((ee.simulate_long, 105), (ee.simulate_short, 95), (ee.simulate_long, 100), (ee.simulate_short, 100)):
+        with pytest.raises(ValueError, match="stop must be below entry for a long trade and above it"):
+            run(b, 100, stop)
+
+
+def test_the_fills_add_up_to_the_average_exit():
+    """Fractions sum to one and an open trade is marked at the last close."""
+    out = ee.simulate_long(bars((100, 111, 100, 109, 5), (108, 109, 107, 108, 5)), 100, 95)
+    assert out["fills"] == [(1, 0.5, 110.0), (2, 0.5, 108.0)] and out["exit_price"] == pytest.approx(109.0) and out["reason"] == "OPEN"
+
+
+def test_compare_can_replay_shorts():
+    """The same call with `short`."""
+    b = bars((100, 106, 99, 105, 2))
+    assert ee.compare(b, 100, 105, {"a": ee.ExitRules()}, short=True)["a"]["r_multiple"] == -1.0
+
+
+def test_the_half_is_booked_on_the_first_day_that_reaches_it():
+    """Two days above the 2R target: the half stays with the first day and its price, for a long and a short."""
+    out = ee.simulate_long(bars((100, 111, 100, 109, 5), (112, 113, 109, 112, 5)), 100, 95)
+    assert out["fills"][0] == (1, 0.5, 110.0) and out["partial_bar"] == 1
+    out = ee.simulate_short(bars((100, 100, 89, 91, 5), (88, 91, 87, 88, 5)), 100, 105)
+    assert out["fills"][0] == (1, 0.5, 90.0)
