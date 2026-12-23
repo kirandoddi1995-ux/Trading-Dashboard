@@ -250,7 +250,7 @@ def day_bars(end, cross="11:00", heavy=4000.0):
 
 
 def test_bars_give_the_crosses_a_reader_would_have_seen():
-    """The cross of 11:00 is known at the close of its second heavy minute; before 9:31 nothing is told. Bars without a trade are passed over and the lines stay open."""
+    """The cross of 11:00 is known at the close of its second heavy minute; before 9:31 nothing is told. The lines stay open, and bars without a trade say nothing."""
     one = stock(1, edge=100.0)
     found = sa.replay(one, day_bars("11:10"))
     assert {e["line"] for e in found} == {"vwap", "range"} and [f"{e['at']:%H:%M}" for e in found] == ["11:02", "11:02"] and one.replayed and not any(x.done for x in one.lines.values())
@@ -298,6 +298,23 @@ def test_a_name_is_not_told_for_the_time_before_it_was_listed():
         m.minutes = bars(m)
         m.watch().run()
         assert sum(words.count("ABB ") for _, words in m.sent) == told
+
+
+def test_a_missed_cross_survives_a_failed_first_request():
+    """The takeover's first request for ABB's minutes fails: the next round's answer still tells the crosses."""
+    m = Market(start=dt.time(11, 6), cross=dt.time(23, 0), lists={"swing": (dt.time(0), DAY - dt.timedelta(days=1), [member("ABB")])})
+    m.repo.rows["alert", DAY.isoformat(), "*", "start"] = {"trade_date": DAY.isoformat()}
+    tries = []
+
+    def minutes(symbol):
+        """Fails once."""
+        tries.append(symbol)
+        if len(tries) == 1:
+            raise OSError("no answer")
+        return day_bars("11:06")
+    m.minutes = minutes
+    m.watch().run()
+    assert len(tries) == 2 and sum(words.count("at 11:02.") for _, words in m.sent) == 2
 
 
 def test_a_start_that_cannot_be_stored_still_tells_what_may_have_been_missed():

@@ -269,6 +269,32 @@ def ratio_table(rows: Sequence[Mapping[str, Any]], basis: str = "consolidated", 
     return pd.DataFrame.from_dict(records, orient="index"), skipped
 
 
+BANK_KINDS = {0.0: "bank", 1.0: "lender", 2.0: "other finance"}
+BANK_COLUMNS = {"bank_roe": "return on equity %", "bank_roa": "return on assets %", "net_interest_margin": "interest margin %", "cost_to_income": "costs of income %", "credit_cost": "bad-loan cost %", "gross_npa_pct": "bad loans % (gross)",
+                "net_npa_pct": "bad loans % (net)", "provision_coverage": "bad loans covered %", "credit_deposit_ratio": "loans of deposits %", "cet1": "core capital %", "profit_growth": "profit growth %", "revenue_growth": "income growth %", "pb": "P/B", "pe": "P/E"}
+
+
+def bank_table(rows: Sequence[Mapping[str, Any]], prices: Mapping[str, float] | None = None, as_of: datetime | None = None) -> pd.DataFrame:
+    """One row per bank, lender or other finance company, by kind and name: its latest year, size in INR crore, assets over equity and `fundamental_ratios.bank_ratios`. Interest figures of a company that is neither bank nor lender are blank."""
+    out = {}
+    for symbol, rs in sorted(_by_symbol([r for r in rows if r["statement"] == "bank"]).items()):
+        bases = {r["basis"] for r in rs if as_of is None or r["available_at"] <= as_of}
+        if not bases:
+            continue
+        years = fi.ratio_years(rs, "consolidated" if "consolidated" in bases else "standalone", as_of, bank=True)
+        cur = years[0][1]
+        kind = BANK_KINDS[cur["kind"]]
+        found = fr.bank_ratios(cur, years[1][1] if len(years) > 1 else None, price=_finite((prices or {}).get(symbol)), shares=implied_shares(cur))
+        if kind == "other finance":
+            found |= dict.fromkeys(("net_interest_margin", "credit_cost", "credit_deposit_ratio", "cost_to_income"))
+        elif kind == "lender":
+            found["credit_deposit_ratio"] = None          # it lends what it borrows
+        out[symbol] = {"kind": kind, "year": years[0][0].isoformat(), "assets": cur["total_assets"], "net profit": _finite(cur.get("net_profit")), "assets / equity": cur["total_assets"] / cur["equity"] if cur["equity"] > 0 else None,
+                       **{words: _finite(found[key]) for key, words in BANK_COLUMNS.items()}}
+    table = pd.DataFrame.from_dict(out, orient="index")
+    return table.sort_values("kind", key=lambda k: k.map({v: n for n, v in BANK_KINDS.items()}), kind="stable") if len(table) else table
+
+
 def history(rows: Sequence[Mapping[str, Any]], symbol: str, basis: str = "consolidated", as_of: datetime | None = None) -> pd.DataFrame:
     """One symbol's yearly ratios and key lines, oldest year first (index = fiscal year end). Ratios use only that year and the two before it; there is no price, so valuation columns are blank."""
     years = fi.ratio_years([r for r in rows if str(r["symbol"]) == symbol], basis, as_of)
