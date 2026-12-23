@@ -18,6 +18,7 @@ Ties: symbol order. Funds: no list. Only 15 direct growth plans have a matched e
 
 ## Data checks (a stock that fails is left out and counted, never guessed)
 - 252 closes: the 251 sessions before D and D itself (wording corrected 23 Dec 2026, before any result; the code always did this). The close of the session before D within 1% of the F&O file's own price for that day (another basis means an unhandled bonus or split).
+- Prices are read under a stock's current share code (ISIN), taken from the live scanner's newest stored key when a split has changed it (added 23 Dec 2026, before any result; no rule changed).
 - No one-day move beyond +35% / -26% in those closes.
 - futures: the F&O file of D minus 5 sessions exists and names the same nearest futures expiry (no list when a monthly expiry falls inside the window, because open interest then moves for calendar reasons). options: 7 or more calendar days to the option expiry.
 - quality: not a financial company (NSE industry Financial Services), financial year end at most 18 months before D and all three ratios present.

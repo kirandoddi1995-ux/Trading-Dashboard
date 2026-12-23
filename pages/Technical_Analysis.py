@@ -20,6 +20,7 @@ import pandas as pd  # noqa: E402
 import corporate_actions_view as cav  # noqa: E402
 import nse_industry  # noqa: E402
 import opening_range as orb  # noqa: E402
+import page_stocks  # noqa: E402
 import research_labels as rl  # noqa: E402
 import scan_guard as guard  # noqa: E402
 import swing_setups as setups  # noqa: E402
@@ -90,7 +91,7 @@ def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
 st.title("Technical analysis (research)")
 st.caption("Conventional indicator readings on daily bars. Descriptive only: no orders, no Buy / Sell label, and nothing here is validated or a signal.")
 
-members = nse_industry.members()
+members = page_stocks.members(_secret("DATABASE_URL"))
 token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 now = dt.datetime.now(IST)
 today = now.date().isoformat()
@@ -133,7 +134,7 @@ if choice != INDEX_LABEL:
         actions_note = "The database is not configured on this server, so stored corporate actions cannot be checked."
     else:
         try:
-            stored = [r for r in _actions(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]) if r["isin"] == members[choice]["isin"]]
+            stored = [r for r in _actions(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]) if r["isin"] in (members[choice]["isin"], nse_industry.members()[choice]["isin"])]          # a split may be stored under the old code
             actions, missed = cav.review(stored, bars, today)
             bars = cav.correct(bars, missed, today)
             if missed:

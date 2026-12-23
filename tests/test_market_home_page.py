@@ -457,6 +457,18 @@ def test_the_intraday_tab_lists_by_name_filters_and_names_what_is_missing(monkey
     assert list(intraday_table(out)["stock"]) == [names[2]]
 
 
+def test_the_intraday_tab_uses_todays_share_codes(monkeypatch):
+    """A split stock is asked for under its new code, and a stock outside the NIFTY 500 is covered once the scanner knows it."""
+    import nse_industry
+    import page_stocks
+    first = sorted(nse_industry.members())[0]
+    new = nse_industry.members()[first]["isin"][:7] + "09999"
+    monkeypatch.setattr(page_stocks, "codes", lambda url: {first: new, "NOTLISTED": "INE551W01018"})
+    out, names, asked = intraday(monkeypatch)
+    assert not out.exception and asked[0] == {names[0]: "NSE_EQ|" + new, names[1]: "NSE_EQ|" + nse_industry.members()[names[1]]["isin"], "NOTLISTED": "NSE_EQ|INE551W01018"}
+    assert not any("Not covered" in c.value for c in out.caption)
+
+
 def test_the_intraday_tab_says_why_it_is_empty(monkeypatch):
     """A failed price read, a failed database read, nothing stored, and no trade yet today: four different sentences, never an empty table."""
     out, _, _ = intraday(monkeypatch, answer={"read_at": 1.0, "error": "HTTP_500"})
