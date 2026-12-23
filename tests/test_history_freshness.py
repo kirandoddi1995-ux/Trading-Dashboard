@@ -46,6 +46,7 @@ def test_expected_completed_nse_session(now, expected):
 
 
 def test_unknown_year_or_special_hours_never_guessed():
+    """A year without a holiday list, or a session with no announced hours, gives no expected day."""
     fn = functions('_expected_latest_completed_session_date')['_expected_latest_completed_session_date']
     assert fn(dt.datetime(2028, 1, 4, 16, tzinfo=IST), 'NSE_EQ|TEST') is None
     assert fn(dt.datetime(2026, 11, 8, 23, tzinfo=IST), 'NSE_EQ|TEST') is None
@@ -106,6 +107,7 @@ def test_today_sync_does_not_hide_after_close_refresh(now, fetches):
     ('2028-01-04T16:00:00+05:30', '2028-01-04', False),
 ])
 def test_persisted_freshness_marker_requires_reviewed_calendar_and_real_last_bar(tmp_path, now, last, marked):
+    """A stored freshness marker counts only on a reviewed session day whose last bar is really there."""
     observed = dt.datetime.fromisoformat(now)
     class Clock(dt.datetime):
         @classmethod
