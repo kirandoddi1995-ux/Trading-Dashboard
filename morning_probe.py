@@ -1,29 +1,23 @@
-"""Throwaway: how many alerts would the rule have given on real days (counts only: no names, no prices, no results)."""
-import collections, datetime as dt, os, time
-import fundamental_load as fl, intraday_view as iv, nse_industry, opening_range as orb, share_codes, shortlist_alerts as sa, run_failure_alert as phone
-repo = fl.Db(os.environ["DATABASE_URL"]); token = os.environ["UPSTOX_ANALYTICS_TOKEN"].strip()
-now = dt.datetime.now(iv.IST); today = dt.date(2026, 12, 23)
-keys = {s: "NSE_EQ|" + m["isin"] for s, m in share_codes.current(nse_industry.members(), share_codes.read(repo, today)).items()}
-lists = sa.read_lists(repo, today); wanted = sa.names(lists, today)
-print("P lists", {k: (str(d), len(m)) for k, (d, m) in lists.items()}, "stocks x direction", len(wanted), "with a code", sum(s in keys for s, _ in wanted))
-sample = None
-for day in (today, dt.date(2026, 12, 22), dt.date(2026, 12, 21), dt.date(2026, 12, 18)):
-    count, hours, bad = collections.Counter(), collections.Counter(), 0
-    for (symbol, side), where in wanted.items():
-        if symbol not in keys: continue
-        try:
-            bars = orb.fetch_minutes(None, token, keys[symbol], day, now=now); time.sleep(0.25)
-            edge = orb.replay(bars, 15)
-        except Exception as e: bad += 1; print("P bad", type(e).__name__); continue
-        st = sa.Stock(symbol, side, where, edge["high"] if side > 0 else edge["low"])
-        typical = (bars["High"] + bars["Low"] + bars["Close"]) / 3
-        vwap, vol = (typical * bars["Volume"]).cumsum() / bars["Volume"].cumsum(), bars["Volume"].cumsum()
-        for t in bars.index:
-            at = (t + dt.timedelta(minutes=1)).to_pydatetime().replace(tzinfo=iv.IST)
-            if not sa.FROM <= at.time() < sa.UNTIL: continue
-            for e in sa.step(st, {"last": float(bars.at[t, "Close"]), "vwap": float(vwap[t]), "volume": float(vol[t])}, at):
-                count[e["line"]] += 1; hours[e["at"].hour] += 1; sample = sample or e
-    print("P", day, dict(count), "by hour", dict(sorted(hours.items())), "bad", bad)
-if sample:
-    words = "TEST of the new shortlist alerts, made from today's prices after the close:\n\n" + sa.text(sample) + "\n\n" + sa.NOTE
-    print("P phone", phone.send_text(os.environ, words))
+"""Throwaway: which facts March filings hold for the year (names and presence only, no figures)."""
+import collections, datetime as dt, urllib.parse
+import exchange_probe as ep, nse_fundamental_load as nfl, nse_industry, nse_quarterly_load as q, nse_xbrl as nx
+get = nfl.make_get(ep.make_opener()); K = q.KINDS["results"]; M = nse_industry.members()
+fin = sorted(s for s in M if M[s]["industry"] == "Financial Services")
+S = fin[::6] + sorted(set(M) - set(fin))[5::20]
+names = {}; per = collections.Counter()
+for s in S:
+    try: fs = [f for f in K.listed(get(K.address + urllib.parse.quote(s, safe=""))[1]) if f.end.month == 3]
+    except Exception as e: print("P", s, type(e).__name__); continue
+    for f in fs[:1]:
+        i = nx.parse_instance(get(f.url)[1])
+        if i is None: print("P unreadable", s); continue
+        year = {n for n, c, v in i.facts if (x := i.contexts.get(c)) and not x[3] and x[1] == f.end and x[0] and 355 <= (x[1]-x[0]).days <= 370}
+        at = {n for n, c, v in i.facts if (x := i.contexts.get(c)) and not x[3] and x[2] == f.end}
+        kind = "bank" if "InterestEarned" in year else "insurer" if any("Premium" in n for n in year) else "nbfc" if s in fin else "company"
+        per[kind] += 1; names.setdefault(kind, (collections.Counter(), collections.Counter()))
+        names[kind][0].update(year); names[kind][1].update(at)
+        a, e = nx._pick(i, "Assets", lambda x, y, z: z == f.end), nx._pick(i, "EquityAndLiabilities", lambda x, y, z: z == f.end)
+        print("P", s, kind, f.end, f.basis[:4], len(year), len(at), "bal", None if not a or not e else round(a/e, 4), "own basis files", len(fs))
+print("P", per)
+for k, (y, a) in names.items():
+    print("P YEAR", k, [f"{n}:{c}" for n, c in y.most_common(75)]); print("P AT", k, [f"{n}:{c}" for n, c in a.most_common(70)])
