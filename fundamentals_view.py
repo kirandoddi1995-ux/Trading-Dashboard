@@ -282,7 +282,7 @@ OWN_FILE = ("gross_npa_pct", "net_npa_pct", "provision_coverage", "cet1")
 
 def bank_table(rows: Sequence[Mapping[str, Any]], prices: Mapping[str, float] | None = None, as_of: datetime | None = None) -> pd.DataFrame:
     """One row per bank, lender or other finance company, by kind and name: its latest year, size in INR crore, assets over equity and `fundamental_ratios.bank_ratios`. Interest figures of a company that is neither bank nor lender are blank.
-    Bad loans and core capital that the group's figures leave out come from the bank's own file of the same year ('bank alone' names it)."""
+    Bad loans and core capital that the group's figures leave out come from the bank's own file of the same year ('from the bank alone' names them)."""
     out = {}
     for symbol, rs in sorted(_by_symbol([r for r in rows if r["statement"] == "bank"]).items()):
         bases = {r["basis"] for r in rs if as_of is None or r["available_at"] <= as_of}
@@ -292,17 +292,17 @@ def bank_table(rows: Sequence[Mapping[str, Any]], prices: Mapping[str, float] | 
         cur = years[0][1]
         kind = BANK_KINDS[cur["kind"]]
         found = fr.bank_ratios(cur, years[1][1] if len(years) > 1 else None, price=_finite((prices or {}).get(symbol)), shares=implied_shares(cur))
-        filled = False
+        filled: dict[str, float] = {}
         if kind == "bank" and "consolidated" in bases and (own := dict(fi.ratio_years(rs, "standalone", as_of, bank=True)).get(years[0][0])):
             alone = fr.bank_ratios(own, None)
-            missing = {k: alone[k] for k in OWN_FILE if _finite(found[k]) is None and _finite(alone[k]) is not None}
-            found, filled = found | missing, bool(missing)
+            filled = {k: alone[k] for k in OWN_FILE if _finite(found[k]) is None and _finite(alone[k]) is not None}
+            found |= filled
         if kind == "other finance":
             found |= dict.fromkeys(("net_interest_margin", "credit_cost", "credit_deposit_ratio", "cost_to_income"))
         elif kind == "lender":
             found["credit_deposit_ratio"] = None          # it lends what it borrows
         out[symbol] = {"kind": kind, "year": years[0][0].isoformat(), "assets": cur["total_assets"], "net profit": _finite(cur.get("net_profit")), "assets / equity": cur["total_assets"] / cur["equity"] if cur["equity"] > 0 else None,
-                       **{words: _finite(found[key]) for key, words in BANK_COLUMNS.items()}, "bad loans, capital": "bank alone" if filled else ""}
+                       **{words: _finite(found[key]) for key, words in BANK_COLUMNS.items()}, "from the bank alone": ", ".join(words for keys, words in ((OWN_FILE[:3], "bad loans"), (OWN_FILE[3:], "core capital")) if set(keys) & set(filled))}
     table = pd.DataFrame.from_dict(out, orient="index")
     return table.sort_values("kind", key=lambda k: k.map({v: n for n, v in BANK_KINDS.items()}), kind="stable") if len(table) else table
 

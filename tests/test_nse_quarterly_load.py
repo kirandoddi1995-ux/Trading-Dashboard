@@ -387,6 +387,10 @@ def test_a_year_in_the_wrong_unit_is_refused_by_the_companys_other_years():
         state = [("MAKER", date(year, 3, 31), "consolidated", None, sales * times, None) for year in (2024, 2025)] + [("MAKER", MARCH, "consolidated", None, sales, None)]
         assert len(go(lists, files, kind="annual", state=state)[1]) == stored
     assert go(lists, files, kind="annual", state=[("MAKER", date(2025, 3, 31), "consolidated", None, sales * 60, None)])[1] == []          # one other year, 60 times: the file's own year must not soften that
+    banks = ({"BANK": (200, body(*(result("31-MAR-2026", b, at="08-May-2026 10:00:00", name=b[0]) for b in ("Consolidated", "Standalone"))))}, {"C": (200, year_xml({**BANK_YEAR, "CET1Ratio": 0}, BANK_DAY)), "S": (200, year_xml(BANK_YEAR, BANK_DAY))})
+    for wrong in ("consolidated", "standalone"):          # a bank is judged by its income of 11,000, its own file by its own years
+        state = [("BANK", date(2025, 3, 31), b, None, 11000.0 * (100 if b == wrong else 1), None) for b in ("consolidated", "standalone")]
+        assert [r["basis"] for _, r in go(*banks, kind="annual", state=state)[1]] == ([] if wrong == "consolidated" else ["consolidated"])
     two = {name: (200, body(result("31-MAR-2026", at="08-May-2026 10:00:00"))) for name in ("A", "B")}
     asked = go(two, files, kind="annual", state=[("A", MARCH, "consolidated", SEEN, None, None), ("B", MARCH, "consolidated", None, sales, None)])[2]
     assert [u[-1] for u in asked if "symbol=" in u] == ["B", "A"]          # B is known from another source only: it goes first

@@ -349,6 +349,7 @@ def _todays_alerts(now: dt.datetime) -> None:
     """What was sent to the phone today, or why there is nothing."""
     with st.expander("Phone alerts of today (Telegram; the lists are UNPROVEN)", expanded=True):
         st.caption(f"{alerts.RULE} {alerts.NOTE}")
+        st.warning(alerts.TESTED)
         try:
             sent, started = _alerts(_repository(url), identity, now.date().isoformat())
         except Exception as exc:

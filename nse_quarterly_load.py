@@ -67,7 +67,7 @@ RESULTS_STATE = f"SELECT symbol, period_end, basis, max(available_at), (array_ag
 ANNUAL = "nse-xbrl/integrated-annual-v2"          # v2: see `_profit`; the readers leave v1 out
 NEVER = datetime(2000, 1, 1, tzinfo=timezone.utc)          # when this source has no filing of that year yet
 # one row a year: when NSE's filing was seen, the revenue any source states (the scale check), and 1 for a bank whose group year leaves figures out
-ANNUAL_STATE = (f"SELECT symbol, period_end, basis, max(available_at) FILTER (WHERE source LIKE '{ANNUAL}#%'), (array_agg((lines->>'revenue')::float8 ORDER BY available_at DESC) FILTER (WHERE lines ? 'revenue'))[1], "
+ANNUAL_STATE = (f"SELECT symbol, period_end, basis, max(available_at) FILTER (WHERE source LIKE '{ANNUAL}#%'), (array_agg(coalesce((lines->>'revenue')::float8, (lines->>'interest_earned')::float8 + (lines->>'other_income')::float8) ORDER BY available_at DESC) FILTER (WHERE lines ? 'revenue' OR statement = 'bank'))[1], "
                 f"max(CASE WHEN source LIKE '{ANNUAL}#%' AND statement = 'bank' AND (lines->>'kind')::float8 = 0 AND NOT lines ?& ARRAY['gnpa', 'cet1'] THEN 1 END) "
                 "FROM quant_app.fundamental_filings WHERE period_type = 'annual' AND source NOT LIKE 'nse-xbrl/integrated-annual-v1#%' GROUP BY 1, 2, 3")
 YEAR_DAYS = (350, 380)
@@ -301,15 +301,21 @@ def _silent(row: Mapping[str, Any]) -> bool:
     return row["basis"] == "consolidated" and row["statement"] == "bank" and (lines := json.loads(row["lines"]))["kind"] == BANK and not {"gnpa", "cet1"} <= set(lines)
 
 
+def _sales(found: Mapping[str, Mapping[str, float]] | None) -> float | None:
+    """The year's revenue, for a bank or lender its income: what the scale of a file is judged by."""
+    bank = (found or {}).get("bank")
+    return bank["interest_earned"] + bank["other_income"] if bank else (found or {}).get("profit-loss", {}).get("revenue")
+
+
 def year_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], stored: Mapping[date, float], now: datetime) -> list[dict[str, Any]]:
     """The rows of one company's newly read years, one a statement; `stored` = revenue of its years on file, from any source, on the same basis."""
     years = {f: year_statements(xml, f.end) for f, xml in read}
-    revenue = {**stored, **{f.end: sales for f, found in years.items() if (sales := (found or {}).get("profit-loss", {}).get("revenue"))}}
+    revenue = {**stored, **{f.end: sales for f, found in years.items() if (sales := _sales(found))}}
     rows = []
     for f, found in years.items():
         if found is None:
             log.warning("%s %s %s: no usable year in the file, skipped", symbol, f.end, f.basis)
-        elif (sales := found.get("profit-loss", {}).get("revenue")) and odd(sales, [v for end, v in revenue.items() if end != f.end]):
+        elif (sales := _sales(found)) and odd(sales, [v for end, v in revenue.items() if end != f.end]):
             log.warning("%s %s %s: revenue is out of line with its other years (wrong unit?), skipped", symbol, f.end, f.basis)
             continue
         rows += [fi.filing_row(symbol, f.end, f.basis, statement, lines, observed_at=now, available_at=f.seen, source=f"{ANNUAL}#{f.seen:%Y%m%dT%H%M%S}") for statement, lines in (found or {}).items() if lines]
@@ -367,11 +373,15 @@ def load_company(kind: Kind, symbol: str, get: nfl.Get, state: State, now: datet
         return read
     filings = kind.listed(body)
     read, basis = fetch(filings), filings[0].basis if filings else ""
-    rows = kind.rows(symbol, read, {end: v[1] for (s, end, b), v in state.items() if s == symbol and b == basis and v[1] is not None}, now) if read else []
+
+    def sales(basis: str) -> dict[date, float]:
+        """The stored revenue of the company's periods on this basis."""
+        return {end: v[1] for (s, end, b), v in state.items() if s == symbol and b == basis and v[1] is not None}
+    rows = kind.rows(symbol, read, sales(basis), now) if read else []
     if kind.own:
         silent = {end for (s, end, b), v in state.items() if s == symbol and b == "consolidated" and v[2:] == (1,)} | {r["period_end"] for r in rows if _silent(r)}
         more = fetch([f for f in kind.own(body) if f.end in silent])
-        rows, read = rows + kind.rows(symbol, more, {}, now), read + more
+        rows, read = rows + kind.rows(symbol, more, sales("standalone"), now), read + more
     return rows, [f for f, _ in read]
 
 

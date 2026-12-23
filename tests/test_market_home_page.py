@@ -521,7 +521,7 @@ def test_the_phone_alerts_of_the_day_are_shown(monkeypatch):
     for answer, words, rows in (((none, None), "no watch is on record for today", 0), ((one, None), "the start is not on record. Alerts: 1.", 1), ((none, started), "Watched since 09:31 IST. Alerts: 0.", 0), ((one, started), "Watched since 09:31 IST. Alerts: 1.", 1)):
         monkeypatch.setattr(sa, "read_page", lambda repo, day, answer=answer: answer)
         out = intraday(monkeypatch)[0]
-        assert not out.exception and any(words in x.value for x in [*out.info, *out.markdown]) and sum("price then" in d.value.columns for d in out.dataframe) == rows and any("Phone alerts of today" in e.label for e in out.expander)
+        assert not out.exception and any(words in x.value for x in [*out.info, *out.markdown]) and sum("price then" in d.value.columns for d in out.dataframe) == rows and any("Phone alerts of today" in e.label for e in out.expander) and any("AGAINST the cross" in w.value for w in out.warning)
     out = run_page(monkeypatch)
     assert not out.exception and any("price then" in d.value.columns for d in out.dataframe)
     monkeypatch.setattr(sa, "read_page", lambda repo, day: 1 / 0)
