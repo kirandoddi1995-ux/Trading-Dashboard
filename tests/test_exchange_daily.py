@@ -33,6 +33,14 @@ def test_delivery_parses_universe_eq_rows_and_skips_dashes_other_series_and_outs
     assert {r["kind"] for r in rows} == {"delivery"} and rows[0]["trade_date"] == DAY and rows[0]["key"] == "" and rows[0]["source"] == ed.SOURCE_DELIVERY
 
 
+def test_a_file_cut_inside_a_quoted_cell_is_refused():
+    """The last cell lost its closing quote: 4 would pass for 40. A complete quoted cell is fine."""
+    whole = b'A,B\n1,2\n3,"40"\n'
+    assert ed._table(whole, ("A", "B"), "file") == [{"A": "1", "B": "2"}, {"A": "3", "B": "40"}]
+    with pytest.raises(ed.FactError, match="file"):
+        ed._table(whole[:-3], ("A", "B"), "file")
+
+
 def test_delivery_without_a_universe_keeps_every_eq_row():
     """No universe: all reported EQ rows (used for a dry look at a file)."""
     assert [r["symbol"] for r in ed.parse_delivery(raw(line("A"), line("B"), line("C", series="GS")), DAY, None, observed_at=NOW)] == ["A", "B"]
@@ -191,7 +199,7 @@ class FakeDb:
     """Records inserted rows and serves stored index events."""
 
     def __init__(self, events=()):
-        self.events, self.rows = list(events), []
+        self.events, self.rows, self.inserts = list(events), [], 0
 
     def connect(self):
         """Context manager like the real repository."""
@@ -220,12 +228,14 @@ class FakeDb:
                 return False
 
             def execute(self_cur, sql, params=None):
-                """Record the insert and report one new row unless the key was already stored."""
+                """Record the rows of one insert whose key is not stored yet, and report how many there were."""
                 if params is not None:
-                    key = (params["kind"], params["trade_date"], params["symbol"], params["key"])
-                    self_cur.rowcount = 0 if key in {(r["kind"], r["trade_date"], r["symbol"], r["key"]) for r in outer.rows} else 1
-                    if self_cur.rowcount:
-                        outer.rows.append(params)
+                    outer.inserts += 1
+                    held = {(r["kind"], r["trade_date"], r["symbol"], r["key"]) for r in outer.rows}
+                    rows = [{**r, "trade_date": date.fromisoformat(r["trade_date"]), "observed_at": datetime.fromisoformat(r["observed_at"])} for r in json.loads(params[0])]
+                    new = [r for r in rows if (r["kind"], r["trade_date"], r["symbol"], r["key"]) not in held]
+                    outer.rows += new
+                    self_cur.rowcount = len(new)
                 self_cur.last = sql
 
             def fetchall(self_cur):
@@ -307,6 +317,7 @@ def test_run_inserts_once_and_a_rerun_adds_nothing():
     db = FakeDb()
     first = ed.run([DAY], get=files(DAY), repo=db, universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
     assert first["rows_new"] == first["rows_offered"] == len(db.rows) and {r["kind"] for r in db.rows} >= {"delivery", "fo_ban", "index_add"}
+    assert db.inserts == 2          # one statement for the day, one for the index list: never one per row
     events = [(r["kind"], r["symbol"], r["trade_date"], r["observed_at"]) for r in db.rows if r["kind"].startswith("index_")]
     again = ed.run([DAY], get=files(DAY), repo=FakeDb(events), universe=MEMBERS, dry_run=False, now=NOW, today=DAY)
     assert again["index_changes"] == 0
@@ -369,9 +380,12 @@ def test_workflow_is_weekday_read_only_with_preflight_before_any_write():
     assert "DATABASE_URL" not in dry and "--dry-run" in dry
     load = text.split("- name: Load")[1]
     assert "--dry-run" not in load and "secrets.DATABASE_URL" in load
-    assert text.index("collector_storage_preflight.py --check") < text.index("- name: Load")
+    assert text.index("collector_storage_preflight.py --check") < text.index("- name: Load") < text.index("- name: Extras load") < text.index("- name: Macro load")
+    extras = text.split("- name: Extras load")[1].split("- name: Macro load")[0]
+    assert "steps.admission.outcome == 'success'" in extras and "!cancelled()" in extras and "--dry-run" not in extras
+    assert "DATABASE_URL" not in text.split("- name: Extras dry run")[1].split("- name: Macro dry run")[0]
     assert all("${{" not in line for line in text.splitlines() if line.strip().startswith("run:"))
-    assert text.count("inputs.days_back || '3'") == 2          # a scheduled run re-reads three weekdays, so a file posted late is caught next day (inserts are idempotent)
+    assert text.count("inputs.days_back || '3'") == 4          # the first load and the extras, dry and real: a scheduled run re-reads three weekdays, so a file posted late is caught next day (inserts are idempotent)
 
 
 def test_delivery_dash_for_a_universe_stock_is_missing_not_zero():

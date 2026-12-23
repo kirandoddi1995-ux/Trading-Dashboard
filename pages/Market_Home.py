@@ -18,10 +18,14 @@ import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
+import exchange_view as xv  # noqa: E402
+import fo_positioning as fop  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
 import market_home as mh  # noqa: E402
 import momentum_paper as paper  # noqa: E402
 import nse_industry  # noqa: E402
+import ranked_lists as ranked  # noqa: E402
+import safety_filter as safety  # noqa: E402
 import swing_setups as setups  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
 
@@ -59,6 +63,93 @@ def _strip_cache() -> mh.StripCache:
 @st.cache_data(ttl=300, show_spinner=False)
 def _candidates(_repo: ProductionRepository, identity: str) -> tuple:
     return mh.read_candidates(_repo)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _facts(_repo: ProductionRepository, identity: str, symbols: tuple, keys: tuple, today_iso: str) -> dict:
+    """The stored exchange facts behind the safety notes, kept 15 minutes."""
+    return safety.read_facts(_repo, symbols, keys, dt.date.fromisoformat(today_iso))
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _positions(_repo: ProductionRepository, identity: str, today_iso: str) -> list:
+    """The stored participant positions, kept 15 minutes."""
+    return fop.read_rows(_repo, dt.date.fromisoformat(today_iso))
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _chain(_repo: ProductionRepository, identity: str, today_iso: str) -> dict:
+    """The stored F&O figures and cash flows, kept 15 minutes."""
+    return fop.read_chain(_repo, dt.date.fromisoformat(today_iso))
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _lists(_repo: ProductionRepository, identity: str) -> dict:
+    """The newest stored ranked list of every segment, kept 15 minutes."""
+    return ranked.read_page(_repo)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _exchange(_repo: ProductionRepository, identity: str, today_iso: str) -> dict:
+    """The stored filings, deals, stock lists and macro series, kept 15 minutes."""
+    return xv.read(_repo, dt.date.fromisoformat(today_iso))
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _live(keys: tuple, _token_value: str) -> dict:
+    """One live read of the shown stocks, kept a minute (failures too, so an outage is not hammered)."""
+    return mh.fetch_index_strip(_token_value, keys=dict(keys))
+
+
+def _with_notes(rows: list, today: dt.date) -> list:
+    """The candidates in the same order with safety notes, reward to risk after costs and where the live price stands. A part that fails is said and left out; no candidate is ever dropped."""
+    out = [{**r, "after_costs": round(safety.after_costs(r["entry"], r["stop"], r["target"]), 2)} for r in rows]
+    try:
+        stored = _facts(_repository(url), identity, tuple(sorted(r["symbol"] for r in rows)), tuple(sorted(r["key"] for r in rows if r["key"])), today.isoformat())
+        out = [{**r, **safety.check(r, stored, today)} for r in out]
+    except Exception as exc:
+        LOGGER.exception("safety notes failed")
+        st.warning(f"The safety notes could not be made ({type(exc).__name__}): nothing below has been checked. See the server log.")
+    keys = tuple(sorted((r["symbol"], r["key"]) for r in rows if r["key"]))
+    if token and keys:
+        live = _live(keys, token)
+        if "error" in live:
+            st.caption(f"Live prices for these stocks could not be read ({live['error']}).")
+        else:
+            out = [{**r, "live": safety.live_note(r, live["quotes"].get(r["symbol"]))} for r in out]
+            st.caption(f"Live prices read at {dt.datetime.fromtimestamp(live['read_at'], IST):%H:%M:%S} IST.")
+    return out
+
+
+def _list_notes(stored_lists: dict, today: dt.date) -> dict:
+    """{stock: its safety notes and, with a token, a flag for a large move today} for every stock on a ranked list. A part that fails is said and left out."""
+    prices: dict = {}
+    for lane, newest in stored_lists.items():
+        for m in newest["members"] if lane != "sectors" else ():
+            prices[m["symbol"]] = m["price"] or prices.get(m["symbol"])
+    if not prices:
+        return {}
+    known = nse_industry.members()
+    rows = [{"symbol": s, "key": f"NSE_EQ|{known[s]['isin']}" if s in known else "", "entry": p} for s, p in sorted(prices.items())]
+    keys = tuple((r["symbol"], r["key"]) for r in rows if r["key"])
+    notes: dict = {s: {} for s in prices}
+    try:
+        stored = _facts(_repository(url), identity, tuple(sorted(prices)), tuple(sorted(k for _, k in keys)), today.isoformat())
+        notes = {r["symbol"]: safety.check(r, stored, today) for r in rows}
+    except Exception as exc:
+        LOGGER.exception("safety notes for the lists failed")
+        st.warning(f"The safety notes for the lists could not be made ({type(exc).__name__}): no name below has been checked. See the server log.")
+    if token and keys and safety.moves_speak(dt.datetime.now(IST)):
+        live = _live(keys, token)
+        if "error" in live:
+            st.caption(f"Live prices for the listed stocks could not be read ({live['error']}): large moves are not flagged.")
+        else:
+            notes = {s: {"today": safety.move_note(live["quotes"].get(s)), **n} for s, n in notes.items()}
+            st.caption(f"'today' speaks only when a stock is {safety.MOVED_PCT}% or more from its last close; read at {dt.datetime.fromtimestamp(live['read_at'], IST):%H:%M:%S} IST. "
+                       "From about 9:10 until 9:15 that is the opening auction's price.")          # checked 23 Dec 2026: Upstox carried NSE's auction price for 199 of 199 stocks from 9:10:30, for none at 9:08:45
+    elif token:
+        st.caption(f"Moves of {safety.MOVED_PCT}% or more are flagged here from about 9:10 to 15:30 IST on trading days.")
+    return notes
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -111,7 +202,11 @@ def _live_strip() -> None:
 
 _live_strip()
 
-today_tab, swing_tab, long_tab, other_tab = st.tabs(["Today", "Swing (days)", "Long term", "Options / Futures / Funds / Indices"])
+expiry = safety.expiry_note(dt.datetime.now(IST).date())
+if expiry:
+    st.info(expiry)
+
+today_tab, ranked_tab, swing_tab, long_tab, chain_tab, positions_tab, filings_tab, other_tab = st.tabs(["Today", "Ranked lists", "Swing (days)", "Long term", "F&O figures", "Who holds what (F&O)", "Filings and deals", "Options / Futures / Funds / Indices"])
 
 with today_tab:
     st.caption("Top 5 from the scanner's latest stored Stage-2 run, ordered by the engine's own score (setup strength). " + UNVALIDATED)
@@ -131,11 +226,45 @@ with today_tab:
             if dt.date.fromisoformat(scan_date) < dt.datetime.now(IST).date() - dt.timedelta(days=4):
                 st.warning(f"The latest stored scan is from {scan_date}: the scanner has not run since, so these are old.")
             st.caption(f"Scan date {scan_date}: {len(rows)} candidates" + (f"; {dropped} dropped for unusable levels" if dropped else "") + ".")
-            st.dataframe(pd.DataFrame(mh.rounded(mh.top_n(rows, 5, by="score"))), hide_index=True, use_container_width=True)
+            rows = _with_notes(mh.top_n(rows, len(rows), by="score"), dt.datetime.now(IST).date())
+            shown = pd.DataFrame(mh.rounded(rows)).drop(columns=["key"])
+            first = [c for c in ("symbol", "look twice", "not checked", "live") if c in shown]          # the warnings sit beside the name, not off the right edge of a phone
+            shown = shown[first + [c for c in shown if c not in first]]
+            st.dataframe(shown.head(5), hide_index=True, use_container_width=True)
+            st.caption("'look twice' lists reasons to be careful; it never removes or reorders a stock. An empty box with something under 'not checked' does not mean safe: delivery is stored for NIFTY 500 stocks only. "
+                       "Results dates are the ones companies have announced so far. 'after_costs' is reward to risk once charges, tax and slippage on an order of about 1 lakh are taken off.")
             st.caption("'wide stop' means the stop is more than 10% below entry: the position size would have to be small. "
                        "Entry, stop and target are the engine's stored levels.")
             with st.expander("All candidates"):
-                st.dataframe(pd.DataFrame(mh.rounded(rows)), hide_index=True, use_container_width=True)
+                st.dataframe(shown, hide_index=True, use_container_width=True)
+
+with ranked_tab:
+    st.caption("One fixed rule per segment, stored each evening before the next session opens and never changed afterwards. UNPROVEN: these lists are under a forward test. "
+               f"The first verdict comes after {ranked.LOOKS[0]} list days with a finished holding period; until then no average result is worked out, here or anywhere.")
+    if not db_ok:
+        st.info("The database is not configured on this server.")
+    else:
+        try:
+            stored_lists = _lists(_repository(url), identity)
+        except Exception as exc:
+            LOGGER.exception("ranked lists read failed")
+            st.error(f"Stored ranked lists could not be read ({type(exc).__name__}). See the server log.")
+        else:
+            list_notes = _list_notes(stored_lists, dt.datetime.now(IST).date())
+            if list_notes:
+                st.caption("'look twice' lists reasons to be careful; it never removes or reorders a name. An empty box with something under 'not checked' does not mean safe.")
+            for lane, (title, rule) in ranked.TITLES.items():
+                st.subheader(title)
+                st.caption(rule)
+                newest = stored_lists.get(lane)
+                if newest is None:
+                    st.info("No list is stored yet.")
+                    continue
+                if lane != "quality" and newest["list_date"] < dt.datetime.now(IST).date() - dt.timedelta(days=4):
+                    st.warning(f"The newest list is from {newest['list_date']}: it is old.")
+                st.write(f"List of {newest['list_date']}, from {newest['ranked']} ranked. List days stored: {newest['days']}.")
+                st.dataframe(ranked.table(newest["members"], list_notes), hide_index=True, use_container_width=True)
+            st.caption("Funds have no list: too few funds have a matched expense ratio to rank them fairly.")
 
 with swing_tab:
     st.caption("VCP tightening setups (the market-lab swing setup). " + UNVALIDATED + " Shown nearest its trigger first, not by score.")
@@ -189,6 +318,82 @@ with long_tab:
             cols = [c for c in ("industry", "fy_end", "roce", "debt_to_equity", "revenue_growth", "profit_growth", "cash_conversion_cfo_to_profit") if c in passed.columns]
             st.caption(f"{len(passed)} of {len(table)} stocks pass.")
             st.dataframe(passed[cols].sort_values(["industry"], kind="stable", na_position="last").round(2), use_container_width=True)
+
+with chain_tab:
+    st.caption("One row per F&O underlying from the exchange's end-of-day file, nearest live expiry for options. A description, not a signal or a ranking.")
+    if not db_ok:
+        st.info("The database is not configured on this server.")
+    else:
+        try:
+            stored_chain = _chain(_repository(url), identity, dt.datetime.now(IST).date().isoformat())
+            figures, chain_day = fop.chain_table(stored_chain)
+            cash = fop.cash_table(stored_chain)
+        except Exception as exc:
+            LOGGER.exception("F&O figures read failed")
+            st.error(f"Stored F&O figures could not be read ({type(exc).__name__}). See the server log.")
+        else:
+            if chain_day is None:
+                st.info("No F&O figures are stored yet.")
+            else:
+                if chain_day < dt.datetime.now(IST).date() - dt.timedelta(days=4):
+                    st.warning(f"The newest stored file is from {chain_day}: these figures are old.")
+                st.write(f"{len(figures)} underlyings at the close of {chain_day}.")
+                st.dataframe(figures.round(2), hide_index=True, use_container_width=True)
+                st.caption("Max pain is the price at which all open options would be worth least at expiry. Dealer gamma assumes dealers hold the calls and are short the puts: nobody publishes who holds what, so its sign can be wrong. "
+                           f"Volatility rank is the share of stored earlier days with a lower reading; it stays blank until {fop.MIN_IV_DAYS} days are stored.")
+            if not cash.empty:
+                st.write("FII and DII net buying in the cash market (crore)")
+                st.dataframe(cash.sort_index(ascending=False), use_container_width=True)
+
+with positions_tab:
+    st.caption("Open futures and options contracts by group, from the exchange's daily file. A description, not a signal: every long has a short on the other side. Counts of contracts, not rupees.")
+    if not db_ok:
+        st.info("The database is not configured on this server.")
+    else:
+        try:
+            positions = fop.net(_positions(_repository(url), identity, dt.datetime.now(IST).date().isoformat()))
+            table, day, before = fop.latest(positions)
+        except Exception as exc:
+            LOGGER.exception("positions read failed")
+            st.error(f"Stored positions could not be read ({type(exc).__name__}). See the server log.")
+        else:
+            if day is None:
+                st.info("No participant positions are stored yet.")
+            else:
+                if day < dt.datetime.now(IST).date() - dt.timedelta(days=4):
+                    st.warning(f"The newest stored file is from {day}: these positions are old.")
+                st.write(f"Net contracts (long minus short) on {day}" + (f", and the change since {before}." if before else "."))
+                st.dataframe(table, hide_index=True, use_container_width=True)
+                share = fop.index_long_share(positions)
+                if len(share) > 1:
+                    st.write("Index futures: share of each group's contracts that are long (%)")
+                    st.line_chart(share)
+
+with filings_tab:
+    st.caption("What the exchange published and companies filed. A description, not a signal: stocks are listed by name, click a column to sort it.")
+    if not db_ok:
+        st.info("The database is not configured on this server.")
+    else:
+        try:
+            published = _exchange(_repository(url), identity, dt.datetime.now(IST).date().isoformat())
+            holders, changes, deals = xv.holder_table(published["rows"]), xv.index_table(published["rows"]), xv.deals_table(published["deals"])
+            (per_stock, list_days), macro = xv.stock_table(published["lists"]), xv.macro_table(published["macro"])
+        except Exception as exc:
+            LOGGER.exception("filings and deals read failed")
+            st.error(f"Stored filings and deals could not be read ({type(exc).__name__}). See the server log.")
+        else:
+            for title, part, about in (
+                    ("Large holders", holders, f"Filings by holders of 5% or more in the last {xv.DAYS_BACK} days, in % of the company's shares; a sale is negative. Off-market transfers count too: see 'how'."),
+                    ("Bulk and block deals", deals, "As printed by the exchange: the newest day with bulk deals and the newest with block deals, which can differ (see 'day')."),
+                    ("NIFTY 500 changes", changes, f"Seen in the last {xv.DAYS_BACK} days. Index funds must buy what joins and sell what leaves."),
+                    ("Short sales, lending and opening auction", per_stock, "; ".join(f"{name}: {day}" for name, day in list_days.items()) + ". Blank means the exchange's list does not name the stock."),
+                    ("Rupee, crude and yield", macro, "From the US Federal Reserve's free service, which posts them days (the yield: months) late.")):
+                st.subheader(title)
+                if part.empty:
+                    st.info("Nothing is stored yet.")
+                else:
+                    st.caption(about)
+                    st.dataframe(part, hide_index=True, use_container_width=True)
 
 with other_tab:
     st.caption("These segments need live option chains or fund data that the main Terminal already shows. Top-5 tables for them arrive when each has a stored candidate source.")

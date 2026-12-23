@@ -6,7 +6,8 @@ Rules that keep this source from corrupting the Moneycontrol rows already stored
   * operating EBIT: `ebit = pbt + finance costs - other income` (the project rule). When the filing gives no other income, `pbt` is not stored at all, because the read-time EBIT
     (`fundamental_ingest._operating`) would otherwise silently include other income; those ratios stay undefined rather than wrong;
   * only full years: a period needs an empty quarter and either no start date (annual-report rows) or a start about a year before the period end; a quarter, half-year or any other
-    length is dropped whole, balance sheet included, so an interim balance sheet is never stored as an annual one;
+    length is dropped whole, balance sheet included, so an interim balance sheet is never stored as an annual one. A company that moved its year end files figures for 15 or 18 months under a
+    twelve-month label (seen: IGIL and SIEMENS, FY2026): the provider says so in `covers_period`, and such a period is dropped too;
   * `available_at` = period end + 90 days. The compact result carries no filing date, and 90 days is a conservative bound on the 60-day results deadline: never earlier than the real
     filing, so a back-test cannot look ahead (the exact filing date can be added later);
   * EPS (basic, rupees per share, as filed, unrounded) goes into the `ratios` statement undivided, only beside profit-and-loss lines: the page implies shares = net profit / EPS, so without it P/E, P/B, EV and the yields stay blank;
@@ -130,6 +131,8 @@ def rows_from_screen(results: Mapping[str, Any], *, observed_at: datetime, eps_o
         end = date.fromisoformat(str(raw[at["period_end"]]))
         if not is_year(raw[at["period_start"]], end, raw[at["quarter"]] if "quarter" in at else None):
             continue   # an interim balance sheet would be stored as annual and could outrank the annual one at read time (ratio_years takes the newest period)
+        if "covers_period" in at and raw[at["covers_period"]]:
+            continue   # figures for another length than the dates say
         get = {n: raw[at[n]] for n in LINE_NAMES if n in at}
         available = datetime.combine(end + timedelta(days=LAG_DAYS), time(0), tzinfo=timezone.utc)
         source = f"{SOURCE}#doc={raw[at['document_id']]}"

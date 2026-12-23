@@ -26,7 +26,7 @@ MAX_RISK_PCT = 10.0          # a stop further than this from entry is flagged "w
 STAGE2_VERSION = "equity-stage2-scheduled-shadow-v1"
 LATEST_RUN_SQL = """SELECT as_of_date, feature_json->>'scan_run_id' FROM quant_app.scanner_observations
 WHERE strategy_version = %s ORDER BY observed_at DESC LIMIT 1"""
-CANDIDATE_SQL = """SELECT trading_symbol, score, entry, stop, target FROM quant_app.scanner_observations
+CANDIDATE_SQL = """SELECT trading_symbol, score, entry, stop, target, instrument_key FROM quant_app.scanner_observations
 WHERE strategy_version = %s AND as_of_date = %s AND feature_json->>'scan_run_id' IS NOT DISTINCT FROM %s::text AND stage2_pass
 ORDER BY score DESC NULLS LAST, trading_symbol"""
 STRIP_GAP_IN_SESSION = 4.0       # seconds between Upstox reads while the NSE session is open
@@ -68,15 +68,15 @@ def parse_ltp(payload: Any, keys: Mapping[str, str] = INDEX_KEYS) -> dict[str, d
     return out
 
 
-def fetch_index_strip(token: str, *, session: Any = None, now: float | None = None) -> dict[str, Any]:
-    """{"read_at": epoch, "quotes": parse_ltp(...)} or {"read_at", "error": code}. The token goes only in the header; no provider text is returned."""
+def fetch_index_strip(token: str, *, session: Any = None, now: float | None = None, keys: Mapping[str, str] = INDEX_KEYS) -> dict[str, Any]:
+    """One LTP request for `keys` ({label: instrument key}, the four indices unless given). {"read_at": epoch, "quotes": parse_ltp(...)} or {"read_at", "error": code}. The token goes only in the header; no provider text is returned."""
     read_at = time.time() if now is None else now
     if not isinstance(token, str) or not token.strip():
         return {"read_at": read_at, "error": "NO_TOKEN"}
     client = session or requests
     try:
         response = client.get(LTP_URL, headers={"Accept": "application/json", "Authorization": "Bearer " + token},
-                              params={"instrument_key": ",".join(INDEX_KEYS.values())}, timeout=(3, 8), allow_redirects=False)
+                              params={"instrument_key": ",".join(keys.values())}, timeout=(3, 8), allow_redirects=False)
     except Exception as exc:  # network, TLS or timeout: classify by type only
         return {"read_at": read_at, "error": type(exc).__name__}
     if response.status_code in (401, 403):
@@ -87,7 +87,7 @@ def fetch_index_strip(token: str, *, session: Any = None, now: float | None = No
         payload = response.json()
     except ValueError:
         return {"read_at": read_at, "error": "BAD_JSON"}
-    return {"read_at": read_at, "quotes": parse_ltp(payload)}
+    return {"read_at": read_at, "quotes": parse_ltp(payload, keys)}
 
 
 def is_stale(read_at: float, now: float | None = None) -> bool:
@@ -107,7 +107,7 @@ def clean_candidates(rows: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, 
             dropped += 1
             continue
         risk_pct = (entry - stop) / entry * 100
-        kept.append({"symbol": symbol, "score": _finite(row.get("score")), "entry": entry, "stop": stop, "target": target,
+        kept.append({"symbol": symbol, "key": row.get("instrument_key") if isinstance(row.get("instrument_key"), str) else "", "score": _finite(row.get("score")), "entry": entry, "stop": stop, "target": target,
                      "risk_pct": round(risk_pct, 1), "reward_risk": round((target - entry) / (entry - stop), 2),
                      "note": "wide stop" if risk_pct > MAX_RISK_PCT else ""})
     return kept, dropped

@@ -67,6 +67,12 @@ def test_unbalanced_unreadable_or_wrong_year_files_return_none():
     assert nx.statements(xbrl(), date(2023, 3, 31)) is None
 
 
+def test_an_eps_of_discontinued_operations_alone_is_never_used():
+    """A file whose only basic EPS is that of discontinued operations has no EPS."""
+    body = xbrl().replace(b"BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations", b"BasicEarningsLossPerShareFromDiscontinuedOperations").replace(b"BasicEarningsLossPerShareFromContinuingOperations", b"Other").replace(b"BasicEarningsLossPerShareBeforeSomething", b"Other")
+    assert b"BasicEarningsLossPerShareFromDiscontinuedOperations" in body and "eps" not in nx.statements(body, END)["profit-loss"]
+
+
 def test_eps_falls_back_to_continuing_and_missing_lines_are_left_out():
     """Without the continuing-and-discontinued EPS the continuing one is used; lines the file lacks are simply absent (no zeros invented)."""
     body = xbrl().replace(b"BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations", b"SomethingElse").replace(b"BasicEarningsLossPerShareBeforeSomething", b"Other")
@@ -78,10 +84,13 @@ def test_eps_falls_back_to_continuing_and_missing_lines_are_left_out():
     assert "total_debt" not in got["balance-sheet"] and "long_term_debt" not in got["balance-sheet"]
 
 
-def test_liabilities_total_is_used_when_the_file_has_one_and_ebit_needs_pbt_and_finance_costs():
-    """A reported Liabilities total beats the derived one; without finance costs there is no ebit or ebitda."""
+def test_liabilities_mean_the_same_in_every_source_and_ebit_needs_pbt_and_finance_costs():
+    """Assets minus the owners' equity also when the file reports a total (it leaves out minority interest); the reported total only without an equity line. Without finance costs there is no ebit or ebitda."""
     got = nx.statements(xbrl(extra='<in-bse-fin:Liabilities contextRef="I1">410</in-bse-fin:Liabilities>'), END)
-    assert got["balance-sheet"]["total_liabilities"] == 4.1
+    assert got["balance-sheet"]["total_liabilities"] == 4.2
+    body = xbrl(extra='<in-bse-fin:Liabilities contextRef="I1">410</in-bse-fin:Liabilities>').replace(b"EquityAttributableToOwnersOfParent", b"Other").replace(b"in-bse-fin:Equity ", b"in-bse-fin:Other ").replace(b"in-bse-fin:Equity>", b"in-bse-fin:Other>")
+    got = nx.statements(body, END)["balance-sheet"]
+    assert "equity" not in got and got["total_liabilities"] == 4.1
     got = nx.statements(xbrl().replace(b"FinanceCosts", b"Other"), END)
     assert "ebit" not in got["profit-loss"] and "ebitda" not in got["profit-loss"]
     got = nx.statements(xbrl().replace(b"DepreciationDepletionAndAmortisationExpense", b"Other"), END)

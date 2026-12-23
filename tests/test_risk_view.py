@@ -265,13 +265,13 @@ def two_symbols():
     return sorted(nse_industry.members())[:2]
 
 
-def test_the_page_signs_in_first_and_has_no_order_or_database_code():
-    """Gate order as on every page; no app import, orders, database or HTTP client in the page."""
+def test_the_page_signs_in_first_and_has_no_order_or_write_code():
+    """Gate order as on every page; no app import, orders, database driver or HTTP client in the page (the margin parameters are read through the restricted repository)."""
     text = PAGE.read_text(encoding="utf-8")
     body = [n for n in ast.parse(text).body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
     assert ast.unparse(body[0]) == "import streamlit as st" and ast.unparse(body[1]).startswith("st.set_page_config(")
     assert ast.unparse(body[2]) == "from deployment_security import require_streamlit_auth" and ast.unparse(body[3]) == "require_streamlit_auth(st)"
-    assert all(bad not in text for bad in ("import app\n", "place_order", "order/place", "psycopg", "DATABASE_URL", "import requests"))
+    assert all(bad not in text for bad in ("import app\n", "place_order", "order/place", "psycopg", "INSERT", "UPDATE ", "DELETE", "import requests"))
 
 
 def test_signed_out_shows_the_sign_in_error_and_nothing_else(monkeypatch):
@@ -281,9 +281,9 @@ def test_signed_out_shows_the_sign_in_error_and_nothing_else(monkeypatch):
 
 
 def test_the_default_trade_is_sized_at_two_thousand_shares(monkeypatch):
-    """Defaults 1,000,000 / 1% / 20% / entry 100 / stop 95 / 2R: 2000 shares, 10,000 at risk, 200,000 in the position, target 110; four tabs and no price read."""
+    """Defaults 1,000,000 / 1% / 20% / entry 100 / stop 95 / 2R: 2000 shares, 10,000 at risk, 200,000 in the position, target 110; six tabs and no price read."""
     out = run_page(monkeypatch, loader=lambda k: stock_bars())
-    assert not out.exception and not out.error and len(out.tabs) == 3 and out.calls == []
+    assert not out.exception and not out.error and len(out.tabs) == 6 and out.calls == []
     values = {m.label: m.value for m in out.metric}
     assert values["Quantity (lots)"] == "2,000" and values["Rupees at risk"] == "10,000" and values["Position value"] == "200,000" and values["Target"] == "110.00"
     assert any("Size the trade at 2,000" in s.value for s in out.success)
@@ -368,7 +368,7 @@ def test_two_stocks_give_volatility_var_drawdown_and_a_correlation_warning(monke
     assert any("common sessions to" in c.value for c in out.caption) and any("Highly correlated pairs" in w.value and f"{a}-{b}" in w.value for w in out.warning)
     weights = next(d.value for d in out.dataframe if "weight_pct" in d.value.columns)
     assert weights["weight_pct"].sum() == pytest.approx(100.0, abs=0.2) and set(weights.index) == {a, b}
-    assert set(out.calls) == {"NSE_EQ|" + nse_industry.members()[s]["isin"] for s in (a, b)}
+    assert set(out.calls) == {"NSE_EQ|" + nse_industry.members()[s]["isin"] for s in (a, b)} | {"NSE_INDEX|Nifty 50"}     # NIFTY is read for the betas of the stress table
 
 
 def test_one_unreadable_stock_is_named_and_the_rest_still_compute(monkeypatch):
@@ -528,3 +528,61 @@ def test_trailing_missing_closes_do_not_hide_a_stale_last_real_bar(monkeypatch):
     out = run_page(monkeypatch, loader=loader)
     pick_two(out)
     assert not out.exception and any("Stale last bar" in w.value for w in out.warning) and any(m.label == "Volatility (annual)" for m in out.metric)
+
+
+def margin_page(monkeypatch, stored, url="postgresql://x"):
+    """The Option strategy tab with the margin box ticked; `stored` is what the database answers, or an error to raise."""
+    import production_repository
+    import span_margin
+    import streamlit as st
+
+    def read(repo, today):
+        """The stored parameters."""
+        if isinstance(stored, Exception):
+            raise stored
+        return stored
+    monkeypatch.setattr(production_repository, "ProductionRepository", lambda *a, **k: object())
+    monkeypatch.setattr(span_margin, "read", read)
+    monkeypatch.setenv("DATABASE_URL", url)
+    st.cache_resource.clear()
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    assert not any(m.label == "SPAN margin" for m in out.metric)          # nothing is read until asked
+    next(c for c in out.checkbox if c.key == "opt_margin").check()
+    return out.run()
+
+
+def test_the_margin_estimate_is_shown_for_the_typed_legs(monkeypatch):
+    """The default call spread on an index listed first; a price far from the stored close gives the day of that close and no figure; a stock without a rate gives the reason. The expiry-day charge is asked for on an index only."""
+    import datetime as dt
+    day = dt.date.today()
+    out = margin_page(monkeypatch, {"scan_day": day, "elm_day": day - dt.timedelta(days=1), "scan": {"AAA": [30.0, 10.0, 100.0], "NIFTY": [9.0, 4.0, 100.0], "ZZZ": [30.0, 10.0, 500.0], "YYY": [30.0, 10.0, 100.0]}, "elm": {"AAA": [3.5, 5.25], "ZZZ": [3.5, 5.25]}})
+    values = {m.label: m.value for m in out.metric}
+    pick = next(s for s in out.selectbox if s.key == "opt_margin_symbol")
+    assert not out.exception and pick.options[0] == "NIFTY" and values["Extreme loss margin"] == "200" and values["Margin to keep (estimate)"] and not any("closed at" in w.value for w in out.warning)
+    assert any(f"files of {day} (extreme loss rates of {day - dt.timedelta(days=1)})" in c.value for c in out.caption)
+    out = next(c for c in out.checkbox if c.key == "opt_margin_expiry").check().run()
+    assert {m.label: m.value for m in out.metric}["Extreme loss margin"] == "400"
+    out = next(s for s in out.selectbox if s.key == "opt_margin_symbol").set_value("ZZZ").run()
+    assert not any(c.key == "opt_margin_expiry" for c in out.checkbox)
+    assert not out.exception and any(f"closed at 500.00 on {day}" in w.value for w in out.warning) and not any(m.label == "SPAN margin" for m in out.metric)
+    out = next(s for s in out.selectbox if s.key == "opt_margin_symbol").set_value("YYY").run()
+    assert any("no extreme loss margin rate is stored for YYY" in i.value for i in out.info)
+
+
+@pytest.mark.parametrize("close, shown", [(200.0, True), (300.0, False)])
+def test_no_margin_figure_for_strikes_of_another_underlying(monkeypatch, close, shown):
+    """The right price but the default strikes 100 and 105: fine at a close of 200, named and refused at 300."""
+    import datetime as dt
+    day = dt.date.today()
+    out = margin_page(monkeypatch, {"scan_day": day, "elm_day": day, "scan": {"NIFTY": [9.0, 4.0, close]}, "elm": {}})
+    next(n for n in out.number_input if n.label == "Price of the underlying now").set_value(close)
+    out = out.run()
+    assert not out.exception and any(m.label == "Margin to keep (estimate)" for m in out.metric) is shown
+    assert any("these strikes or traded prices: 100.00, 105.00" in w.value for w in out.warning) is not shown
+
+
+@pytest.mark.parametrize("stored, url, said", [({}, "postgresql://x", "not stored yet"), (OSError("x"), "postgresql://x", "could not be read (OSError)"), ({}, "", "not configured")])
+def test_no_margin_figure_without_the_exchange_files(monkeypatch, stored, url, said):
+    """Nothing stored, a failed read, no database: a sentence instead of a number."""
+    out = margin_page(monkeypatch, stored, url)
+    assert not out.exception and any(said in x.value for x in [*out.info, *out.warning]) and not any(m.label == "SPAN margin" for m in out.metric)

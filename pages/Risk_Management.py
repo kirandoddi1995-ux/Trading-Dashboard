@@ -1,5 +1,6 @@
-"""Risk management page: position size from a stop, open-risk heat, and portfolio volatility / VaR / drawdown for chosen holdings.
-Calculators only: nothing here places an order, reads an account or scores a stock. Every number comes from what is typed or from daily closes read from Upstox on request.
+"""Risk management page: position size from a stop, open-risk heat, portfolio volatility / VaR / drawdown with market stress and alternative weights, an exit-rule replay, an option strategy calculator and a backtest luck check.
+Calculators only: nothing here places an order, reads an account or scores a stock. Every number comes from what is typed, from daily closes read from Upstox on request, or, for the margin estimate,
+from the exchange's stored daily parameters, read through the app's restricted role in a READ ONLY transaction.
 
 Security: Streamlit runs each page as its own script, so this page signs the user in itself, with the app's own gate, before reading anything (a page without it would be open to anyone with the link)."""
 import streamlit as st
@@ -11,23 +12,30 @@ from deployment_security import require_streamlit_auth  # noqa: E402
 require_streamlit_auth(st)
 
 import datetime as dt  # noqa: E402
+import hashlib  # noqa: E402
 import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
 import nse_industry  # noqa: E402
+import option_strategy as strategy  # noqa: E402
+import risk_lab as lab  # noqa: E402
 import risk_view as rv  # noqa: E402
 import scan_guard as guard  # noqa: E402
+import span_margin as margin  # noqa: E402
+from daily_candles import NIFTY_KEY  # noqa: E402
+from production_repository import ProductionRepository  # noqa: E402
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 HISTORY_DAYS = 900                      # about 3.5 years of sessions for the volatility, VaR and drawdown
 MAX_STOCKS = 15
 STALE_DAYS = 10
+MAX_BYTES = 5_000_000
 
 
-def _token() -> str:
-    """The app's server-side Upstox token (same order as app.py); never shown or put in a widget."""
-    for name in ("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
+def _secret(*names: str) -> str:
+    """The first configured server-side value (same order as app.py); never shown or put in a widget."""
+    for name in names:
         value = os.environ.get(name)
         if not value:
             try:
@@ -46,6 +54,61 @@ def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
     return guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1), key)
 
 
+@st.cache_resource(show_spinner=False)
+def _repository(url: str) -> ProductionRepository:
+    return ProductionRepository(url, schema_mode="validate", enforce_restricted_role=True)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _parameters(_url: str, identity: str, today_iso: str) -> dict:
+    """The exchange's stored margin parameters, kept 15 minutes."""
+    return margin.read(_repository(_url), dt.date.fromisoformat(today_iso))
+
+
+def _margin(legs: list, spot: float, days: float, volatility: float) -> None:
+    """The margin estimate under the position, or why there is none."""
+    url = _secret("DATABASE_URL")
+    if not url.startswith(("postgresql://", "postgres://")):
+        st.info("No margin estimate: the research database is not configured on the server.")
+        return
+    try:
+        stored = _parameters(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], today)
+    except Exception as exc:
+        st.warning(f"No margin estimate: the exchange's parameters could not be read ({type(exc).__name__}).")
+        return
+    if not stored:
+        st.info("No margin estimate: the exchange's parameters of the last week are not stored yet (they load each weekday evening).")
+        return
+    symbols = sorted(stored["scan"], key=lambda s: (s not in margin.INDICES, s))
+    symbol = st.selectbox("Underlying", symbols, key="opt_margin_symbol")
+    scan = stored["scan"][symbol]
+    expires_today = symbol in margin.INDICES and st.checkbox("It expires today", key="opt_margin_expiry", help="The exchange adds 2% on sold index options on their expiry day.")
+    if abs(spot / scan[2] - 1.0) > 0.2:
+        st.warning(f"{symbol} closed at {scan[2]:,.2f} on {stored['scan_day']}, far from the price of {spot:,.2f} typed above. No margin estimate: a figure would mix the two. Type the legs and the price of {symbol}.")
+        return
+    if far := margin.far_strikes(legs, scan[2]):
+        st.warning(f"{symbol} closed at {scan[2]:,.2f} on {stored['scan_day']}, far from these strikes or traded prices: {', '.join(f'{k:,.2f}' for k in far)}. No margin estimate: type the legs of {symbol}.")
+        return
+    try:
+        need = margin.estimate(legs, symbol=symbol, spot=spot, days=days, volatility_pct=volatility, scan=scan, elm=stored["elm"].get(symbol), expires_today=expires_today)
+    except ValueError as exc:
+        st.info(f"No margin estimate: {exc}.")
+        return
+    m1, m2, m3 = st.columns(3)
+    m1.metric("SPAN margin", f"{need['span']:,.0f}")
+    m2.metric("Extreme loss margin", f"{need['extreme']:,.0f}")
+    m3.metric("Margin to keep (estimate)", f"{need['total']:,.0f}")
+    days_read = f"{stored['scan_day']}" + ("" if stored["elm_day"] == stored["scan_day"] else f" (extreme loss rates of {stored['elm_day']})")
+    st.caption(f"From the exchange's files of {days_read}: {symbol}'s own range is a {scan[0]:.1f}% move each way. The premium of bought options is paid on top. For sold options the figure includes the cost of buying them back; the premium you receive is credited to you. An estimate only: your broker's figure decides. "
+               "It uses one volatility for all legs, and leaves out extra margins on very volatile or concentrated stocks, the higher margin near a stock contract's expiry, and the broker's own add-ons.")
+
+
+@st.cache_data(ttl=900, show_spinner=False, max_entries=5)
+def _verdict(content: bytes, tried: int) -> dict:
+    """The backtest check of one uploaded file, kept 15 minutes so another widget on the page does not repeat it; a refused file raises and is never kept."""
+    return lab.check_backtest(lab.parse_variants(content.decode("utf-8-sig", errors="replace")), tried)
+
+
 def _ready(token: str, now: dt.datetime) -> bool:
     """True when prices may be read now; otherwise says why on the page (no token, or the live scan holds the shared Upstox quota)."""
     if not token:
@@ -57,15 +120,59 @@ def _ready(token: str, now: dt.datetime) -> bool:
     return True
 
 
+def _extras(closes: dict, rets: pd.DataFrame, held: dict, horizon: int, max_loss: float, view: tuple | None) -> None:
+    """Stress, forward range and alternative weights under the main portfolio numbers. Each part fails on its own, with the reason shown."""
+    st.subheader("If the market falls")
+    try:
+        gone = lab.missing_sectors(list(rets.columns), {s: members[s]["industry"] for s in rets.columns})
+        if gone:
+            raise ValueError("no industry on file for " + ", ".join(gone))
+        market = pd.to_numeric(_bars(NIFTY_KEY, today, token)["Close"], errors="coerce").dropna()
+        table = lab.stress_table(lab.betas({s: closes[s] for s in rets.columns}, market), {s: members[s]["industry"] for s in rets.columns}, held, max_loss)
+    except guard.ScanWindowOpen:
+        st.info("The live scan started, so NIFTY was not read and the stress table is not shown.")
+    except ValueError as exc:
+        st.info(f"The stress table is not shown: {exc}.")
+    except Exception as exc:
+        st.info(f"The stress table is not shown: NIFTY could not be read ({type(exc).__name__}).")
+    else:
+        hit = int(table["above_limit"].sum())
+        if hit:
+            st.warning(f"{hit} of {len(table)} scenarios lose more than your {max_loss:g}% limit.")
+        st.dataframe(table.round({"change_pct": 1, "change_inr": 0}), hide_index=True, width="stretch")
+        st.caption("Round-number assumptions, not forecasts: each stock moves by its own beta to NIFTY 50 over this history. Shares only; option losses are not linear and are not covered.")
+    st.subheader(f"Range over the next {horizon} sessions")
+    ahead = lab.forward_range(lab.book_returns(rets, held), horizon)
+    if ahead["status"] != "OK":
+        st.info(f"No range: {ahead['status'].replace('_', ' ').lower()} (at least 120 common sessions are needed).")
+    else:
+        a1, a2, a3, a4 = st.columns(4)
+        a1.metric("Bad case (1 in 20)", f"{ahead['terminal']['0.05'] * 100:+.1f}%")
+        a2.metric("Middle", f"{ahead['terminal']['0.5'] * 100:+.1f}%")
+        a3.metric("Good case (1 in 20)", f"{ahead['terminal']['0.95'] * 100:+.1f}%")
+        a4.metric("Chance of a loss", f"{ahead['probability_of_loss']:.0%}")
+        st.caption(f"{ahead['paths']:,} paths that reshuffle blocks of this book's own past days. It knows nothing about events that are not in that history and does not forecast.")
+    if rets.shape[1] > 1:
+        st.subheader("Same stocks, other weights (%)")
+        try:
+            weights, vols, notes = lab.weight_ideas(rets, held, view if view and view[0] in rets.columns else None)
+        except ValueError as exc:
+            st.info(f"Other weights are not shown: {exc}.")
+        else:
+            st.dataframe(weights.round(1), width="stretch")
+            st.caption("Yearly volatility: " + "; ".join(f"{k} {v:.1f}%" for k, v in vols.items()) + f". No stock above {lab.weight_cap(rets.shape[1]):.0%}. Weights that only steady the ride; they say nothing about return, except 'With your view', which leans on the opinion you typed."
+                       + (" " + "; ".join(notes) + "." if notes else ""))
+
+
 members = nse_industry.members()
-token = _token()
+token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 now = dt.datetime.now(IST)
 today = now.date().isoformat()
 names = {s: f"{s}: {row['name']}" for s, row in sorted(members.items())}
 
 st.title("Risk management (calculators)")
 st.caption("Arithmetic on the numbers you enter and on the closes you choose to read. No orders, no account access, no signal. Limits such as 1% risk or 6% heat are common conventions, not validated rules.")
-sizing, openrisk, portfolio = st.tabs(["Position size", "Open risk (heat)", "Portfolio risk"])
+sizing, openrisk, portfolio, exits, options, luck = st.tabs(["Position size", "Open risk (heat)", "Portfolio risk", "Exit rules", "Option strategy", "Backtest check"])
 
 with sizing:
     c1, c2, c3 = st.columns(3)
@@ -149,6 +256,14 @@ with openrisk:
 with portfolio:
     st.write(f"Pick 1 to {MAX_STOCKS} stocks and what you hold in each (INR). Daily closes are read from Upstox when you press the button, and the portfolio is treated as long-only with these weights held fixed.")
     picks = st.multiselect("Stocks", list(names), format_func=names.get, max_selections=MAX_STOCKS)
+    x1, x2 = st.columns(2)
+    horizon = int(x1.number_input("Look ahead (sessions)", min_value=5, max_value=250, value=20, step=5, key="mc_horizon"))
+    max_loss = float(x2.number_input("Loss you could accept in a bad market (% of the book)", min_value=1.0, max_value=100.0, value=10.0, step=1.0, key="stress_limit"))
+    view = None
+    if len(picks) > 1 and st.checkbox("Add my own view on one stock to the weights (optional)", key="view_on"):
+        w1, w2, w3 = st.columns(3)
+        view = (w1.selectbox("Stock", picks, key="view_stock"), float(w2.number_input("I expect this return in a year (%)", min_value=-90.0, max_value=300.0, value=15.0, step=1.0, key="view_return")),
+                float(w3.number_input("How sure am I (%)", min_value=5.0, max_value=95.0, value=30.0, step=5.0, key="view_sure")))
     amounts = {s: st.number_input(f"Value held in {s} (INR)", min_value=1.0, value=100_000.0, step=10_000.0, key=f"value_{s}") for s in picks}
     if picks and st.button(f"Read daily closes for {len(picks)} stock(s) and compute") and _ready(token, now):
         closes, failed, denied, stopped = {}, [], False, False
@@ -196,3 +311,90 @@ with portfolio:
                 if pairs:
                     st.warning("Highly correlated pairs (0.8 or more): " + "; ".join(f"{a}-{b} {c:.2f}" for a, b, c in pairs) + ".")
                 st.dataframe(out["correlation"].round(2), width="stretch")
+                _extras(closes, rets, {s: amounts[s] for s in rets.columns}, horizon, max_loss, view)
+
+with exits:
+    st.write("Pick a past day and see how the same trade would have ended under seven sets of exit rules. The trade buys at that day's close.")
+    low_stop = st.radio("First stop", ["ATRs below the entry", f"Just under the {lab.LOW_DAYS}-day low"], horizontal=True, key="exit_stop_kind") != "ATRs below the entry"
+    f1, f2, f3 = st.columns(3)
+    chosen = f1.selectbox("Stock", list(names), format_func=names.get, key="exit_symbol")
+    entry_day = f2.date_input("Bought on", value=now.date() - dt.timedelta(days=60), min_value=now.date() - dt.timedelta(days=HISTORY_DAYS - 60), max_value=now.date(), key="exit_day")
+    first_stop = f3.number_input("First stop (ATRs below the entry)", min_value=0.25, max_value=10.0, value=2.0, step=0.25, key="exit_atr", disabled=low_stop)
+    g1, g2, g3 = st.columns(3)
+    band = g1.selectbox("Circuit band", [None, 2, 5, 10, 20], format_func=lambda b: "None (F&O stock) or not known" if b is None else f"{b}%", key="exit_band")
+    trip_cost = g2.number_input("Round-trip cost (% of the entry)", min_value=0.0, max_value=5.0, value=0.3, step=0.05, key="exit_cost")
+    flat_bars = int(g3.number_input("Time stop (sessions without progress)", min_value=1, max_value=100, value=10, step=1, key="exit_time"))
+    if st.button("Replay the trade") and _ready(token, now):
+        try:
+            replay = lab.exit_replay(_bars("NSE_EQ|" + members[chosen]["isin"], today, token), entry_day, None if low_stop else float(first_stop), band_pct=band, cost_pct=float(trip_cost), time_stop_bars=flat_bars)
+        except guard.ScanWindowOpen:
+            st.info("The live scan is about to start or running, so the read was stopped. Try again after it ends.")
+        except PermissionError:
+            st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception as exc:
+            st.error(f"Daily bars could not be read for {chosen} ({type(exc).__name__}).")
+        else:
+            st.write(f"Bought at {replay['entry']:,.2f} on {replay['entry_date']}, first stop {replay['stop']:,.2f}.")
+            if replay["entry_fill"] != "OK":
+                st.warning(f"That buy could not have been filled ({replay['entry_fill'].replace('_', ' ').lower()}), so the results below are not real.")
+            stuck = replay["table"].loc[~replay["table"]["sale_possible"].isin(["OK", "n/a"]), "rules"].tolist()
+            if stuck:
+                st.warning("The sale could not have been made on the exit day under: " + ", ".join(stuck) + ". The real exit would have been later and probably worse.")
+            st.dataframe(replay["table"].round(2), hide_index=True, width="stretch")
+            st.caption("Result in R: 1 R is the distance from the entry to the first stop, after the cost you typed. Daily bars only: when a bar touches both the stop and the target, the stop counts. "
+                       "One trade proves nothing about a rule; choosing rules from replays like this one is how backtests get overfitted.")
+
+with options:
+    st.write("List the legs of one position. The result is before charges and assumes every leg is held to expiry.")
+    o1, o2, o3 = st.columns(3)
+    spot = float(o1.number_input("Price of the underlying now", min_value=0.05, value=100.0, step=1.0, key="opt_spot"))
+    days_left = float(o2.number_input("Days to expiry", min_value=1, max_value=1000, value=15, step=1, key="opt_days"))
+    vol = float(o3.number_input("Implied volatility (%)", min_value=1.0, max_value=300.0, value=15.0, step=0.5, key="opt_vol"))
+    first_legs = pd.DataFrame({"kind": ["CE", "CE"], "side": ["BUY", "SELL"], "strike": [100.0, 105.0], "premium": [3.0, 1.0], "units": [100.0, 100.0]})
+    typed = st.data_editor(first_legs, num_rows="dynamic", width="stretch", key="opt_legs", column_config={
+        "kind": st.column_config.SelectboxColumn("Type", options=list(strategy.KINDS)), "side": st.column_config.SelectboxColumn("Side", options=["BUY", "SELL"]),
+        "strike": st.column_config.NumberColumn("Strike (for FUT: traded price)"), "premium": st.column_config.NumberColumn("Premium"), "units": st.column_config.NumberColumn("Units (lots x lot size)")})
+    try:
+        legs = strategy.clean(typed.to_dict("records"))
+        facts, sensitivity = strategy.summary(legs), strategy.greeks(legs, spot, days_left, vol)
+    except ValueError as exc:
+        st.error(f"The position could not be worked out: {exc}.")
+    else:
+        q1, q2, q3, q4 = st.columns(4)
+        q1.metric("Premium paid" if facts["net_premium"] >= 0 else "Premium received", f"{abs(facts['net_premium']):,.0f}")
+        q2.metric("Most it can make", "no limit" if facts["max_profit"] is None else f"{facts['max_profit']:,.0f}")
+        q3.metric("Most it can lose", "no limit" if facts["max_loss"] is None else f"{facts['max_loss']:,.0f}")
+        q4.metric("Breaks even at", ", ".join(f"{b:,.2f}" for b in facts["breakevens"]) or "nowhere")
+        if facts["max_loss"] is None:
+            st.warning("This position can lose without limit if the price rises.")
+        st.line_chart(pd.DataFrame(strategy.curve(legs, spot), columns=["price at expiry", "profit"]).set_index("price at expiry"))
+        st.dataframe(pd.DataFrame([{"moves like this many units": sensitivity["delta"], "change in that per rupee": sensitivity["gamma"], "rupees per volatility point": sensitivity["vega"], "rupees per day of waiting": sensitivity["theta"]}]).round(2),
+                     hide_index=True, width="stretch")
+        st.caption("One volatility is used for every leg, though real strikes trade at different ones. "
+                   "Stock options and futures held to expiry are settled in shares, so an in-the-money leg can need the full value of the shares, or the shares themselves.")
+        if st.checkbox("Estimate the margin", key="opt_margin"):
+            _margin(legs, spot, days_left, vol)
+
+with luck:
+    st.write("Upload the daily returns of every rule you tried (one column per rule, one row per day). This asks whether the best one is better than luck.")
+    tried = int(st.number_input("Rules tried in total, including ones not in the file", min_value=2, max_value=100_000, value=2, step=1, key="luck_tried"))
+    sheet = st.file_uploader("Daily returns (CSV)", type=["csv"], key="luck_file")
+    if sheet:
+        try:
+            if sheet.size > MAX_BYTES:
+                raise ValueError("the file is over 5 MB")
+            verdict = _verdict(sheet.getvalue(), tried)
+        except ValueError as exc:
+            st.error(f"The file could not be checked: {exc}.")
+        else:
+            v1, v2, v3 = st.columns(3)
+            v1.metric(f"Best rule: {verdict['best']}", f"Sharpe {verdict['sharpe_annual']:.2f}", f"{verdict['days']} days", delta_color="off")
+            v2.metric("Chance it beats luck", f"{verdict['dsr']:.0%}", f"after {verdict['trials']} tries", delta_color="off")
+            v3.metric("Chance the pick was overfitted", f"{verdict['pbo']:.0%}")
+            if verdict["passes"]:
+                st.success("The best rule clears both checks on this data. That is a reason to test it forward, not proof that it works.")
+            else:
+                st.warning("The best rule is not clearly better than luck: it needs at least 95% on the first check and under 50% on the second.")
+            st.caption("Deflated Sharpe ratio and probability of backtest overfitting. The file is read in memory and not stored. Costs must already be inside the returns.")

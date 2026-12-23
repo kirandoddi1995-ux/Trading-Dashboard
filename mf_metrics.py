@@ -146,10 +146,10 @@ def rolling_summary(s: pd.Series, years: int) -> dict[str, Any] | None:
 
 
 def risk(s: pd.Series, rf_pct: float = 0.0) -> dict[str, Any]:
-    """Annualised volatility %, Sharpe (arithmetic mean excess over `rf_pct`, per-observation returns scaled by the observed frequency) and maximum drawdown % with its peak and trough dates. Values are None under 30 returns; Sharpe is None at zero volatility."""
+    """Annualised volatility %, Sharpe (arithmetic mean excess over `rf_pct`, per-observation returns scaled by the observed frequency) and maximum drawdown % with its peak and trough dates. Values are None under 30 returns; Sharpe is None at zero volatility. Sortino divides by the below-`rf_pct` part of the volatility only (None when no return fell short)."""
     ppy = obs_per_year(s)
     r = s.pct_change().dropna()
-    out: dict[str, Any] = {"obs_per_year": None if ppy is None else round(ppy, 1), "volatility_pct": None, "sharpe": None, "max_drawdown_pct": None, "drawdown_peak": None, "drawdown_trough": None}
+    out: dict[str, Any] = {"obs_per_year": None if ppy is None else round(ppy, 1), "volatility_pct": None, "sharpe": None, "sortino": None, "max_drawdown_pct": None, "drawdown_peak": None, "drawdown_trough": None}
     if ppy is None or len(r) < MIN_RETURNS:
         return out
     vol = float(r.std(ddof=1)) * math.sqrt(ppy)
@@ -158,6 +158,10 @@ def risk(s: pd.Series, rf_pct: float = 0.0) -> dict[str, Any]:
     out["volatility_pct"] = round(100 * vol, 2)
     if vol > 1e-12:
         out["sharpe"] = round((float(r.mean()) * ppy - rf_pct / 100) / vol, 2)
+    short = (r - rf_pct / 100 / ppy).clip(upper=0.0)
+    down = math.sqrt(float((short ** 2).mean()) * ppy)
+    if down > 1e-12:
+        out["sortino"] = round((float(r.mean()) * ppy - rf_pct / 100) / down, 2)
     peak = s.cummax()
     dd = s / peak - 1
     out["max_drawdown_pct"] = round(100 * float(dd.min()), 2) + 0.0
@@ -169,7 +173,7 @@ def risk(s: pd.Series, rf_pct: float = 0.0) -> dict[str, Any]:
 
 
 def vs_benchmark(fund: pd.Series, bench: pd.Series, rf_pct: float = 0.0) -> dict[str, Any] | None:
-    """Beta, annualised Jensen alpha %, tracking error %, and up/down capture (ratio of mean fund to mean benchmark return on benchmark-up/down observations) over the dates both series share. None under 60 shared dates; capture is None without up or down observations. Capture is the simple ratio of means, not the geometric form some vendors use."""
+    """Beta, annualised Jensen alpha %, tracking error %, information ratio (mean yearly lead over the benchmark per unit of tracking error), and up/down capture (ratio of mean fund to mean benchmark return on benchmark-up/down observations) over the dates both series share. None under 60 shared dates; capture is None without up or down observations. Capture is the simple ratio of means, not the geometric form some vendors use."""
     both = pd.concat([fund, bench], axis=1, join="inner").dropna()
     if len(both) < MIN_ALIGNED:
         return None
@@ -189,6 +193,7 @@ def vs_benchmark(fund: pd.Series, bench: pd.Series, rf_pct: float = 0.0) -> dict
     return {"aligned_points": len(both), "beta": None if beta is None else round(beta, 3),
             "alpha_pct": None if beta is None or not ppy else round(float(100 * ppy * ((f.mean() - rf_obs) - beta * (b.mean() - rf_obs))), 2) + 0.0,
             "tracking_error_pct": round(100 * float((f - b).std(ddof=1)) * math.sqrt(ppy), 2) if ppy else None,
+            "information_ratio": round(float((f - b).mean() / (f - b).std(ddof=1)) * math.sqrt(ppy), 2) if ppy and float((f - b).std(ddof=1)) > 1e-12 else None,
             "up_capture": capture(up), "down_capture": capture(down)}
 
 

@@ -11,6 +11,7 @@ from typing import Any
 import pandas as pd
 
 import indicator_library as il
+import regime_hmm
 
 MIN_BARS = 60
 SETUP_MIN_BARS = 253   # swing_setups.setup_state returns None below this (one year of sessions plus one); a test keeps the two in step
@@ -133,7 +134,7 @@ def readings(wide: pd.DataFrame) -> pd.DataFrame:
 
 
 def levels(bars: pd.DataFrame, wide: pd.DataFrame) -> pd.DataFrame:
-    """Reference prices around the last close, nearest first: moving averages, 20-day channel, 52-week range, pivots of the last bar, the 60-bar Fibonacci grid and the latest swing points.
+    """Reference prices around the last close, nearest first: moving averages, 20-day channel, 52-week range, average price paid since each end of it, pivots of the last bar, the 60-bar Fibonacci grid and the latest swing points.
     Columns: level, price, distance_pct (from the close, negative = below), side (above / below / at the close)."""
     last, close = wide.iloc[-1], _num(bars["Close"].iloc[-1])
     if close is None:
@@ -149,9 +150,17 @@ def levels(bars: pd.DataFrame, wide: pd.DataFrame) -> pd.DataFrame:
     year = bars.tail(252)
     if len(year) >= 252:
         rows["52-week high"], rows["52-week low"] = _num(year["High"].max()), _num(year["Low"].min())
+        rows["VWAP since the 52-week high"], rows["VWAP since the 52-week low"] = anchored_vwap(year, year["High"].idxmax()), anchored_vwap(year, year["Low"].idxmin())
     out = [{"level": n, "price": p, "distance_pct": (p / close - 1.0) * 100.0, "side": "above" if p > close else "below" if p < close else "at"} for n, p in rows.items() if p is not None and p > 0]
     frame = pd.DataFrame(out, columns=["level", "price", "distance_pct", "side"])
     return frame.reindex(frame["distance_pct"].abs().sort_values().index).reset_index(drop=True)
+
+
+def anchored_vwap(bars: pd.DataFrame, anchor) -> float | None:
+    """Average price paid since the `anchor` day, weighted by volume, from daily bars (each day counted at its (high + low + close) / 3). None without volume. An approximation: the true figure needs every trade."""
+    part = bars[bars.index >= anchor]
+    volume = pd.to_numeric(part["Volume"], errors="coerce").fillna(0.0)
+    return _num(((part["High"] + part["Low"] + part["Close"]) / 3 * volume).sum() / volume.sum()) if volume.sum() > 0 else None
 
 
 def candle_patterns(wide: pd.DataFrame, bars_back: int = PATTERN_BARS) -> pd.DataFrame:
@@ -194,6 +203,21 @@ def alignment(mtf: pd.DataFrame) -> dict[str, int]:
     rsi = mtf["rsi14"].dropna()
     return {"above_sma20": int((above > 0).sum()), "of": int(len(above)), "macd_positive": int((macd > 0).sum()), "macd_of": int(len(macd)),
             "rsi_above_50": int((rsi > 50).sum()), "rsi_of": int(len(rsi))}
+
+
+def regime(close: pd.Series) -> dict[str, Any]:
+    """Two-state calm / stress reading of the daily returns (`regime_hmm`): {"status", "regime", "probability", "stress_days_60", "usual_run"}.
+    The probability of a day uses only returns up to that day, but the model itself is fitted on the whole history shown, so past days are a description, not a test."""
+    returns = close.pct_change().dropna()
+    model = regime_hmm.fit_hmm(returns.to_numpy())
+    now = regime_hmm.current_regime(returns.to_numpy(), model)
+    if now["status"] != "OK":
+        return {"status": now["status"], "regime": None, "probability": None, "stress_days_60": None, "usual_run": None}
+    path = regime_hmm.filter_probabilities(returns.to_numpy(), model).argmax(axis=1)
+    state = model["names"].index(now["regime"])
+    stay = model["stay_probability"][state]
+    return {"status": "OK", "regime": now["regime"], "probability": max(now["probabilities"]), "stress_days_60": int((path[-60:] == 1).sum()),
+            "usual_run": 1.0 / (1.0 - stay) if stay < 1.0 else None}
 
 
 def figure(wide: pd.DataFrame, last_n: int = 250):

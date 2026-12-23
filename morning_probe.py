@@ -1,40 +1,26 @@
-"""Throwaway: does Upstox's last price carry NSE's 9:08 auction price before 9:15? Prints times, counts and differences only."""
-import datetime as dt, json, os, statistics, sys, time
-import exchange_probe as ep, nse_fundamental_load as nfl, nse_industry
-import requests
-IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
-members = nse_industry.members()
-def sample(get):
-    now = dt.datetime.now(IST)
-    code, body = get("https://www.nseindia.in/api/market-data-pre-open?key=FO")
-    gaps, stamp, extra = {}, None, {}
-    if code == 200:
-        a = json.loads(body); stamp = a.get("timestamp")
-        for r in a.get("data", []):
-            m = r["metadata"]
-            if m.get("iep") and m.get("previousClose") and m["symbol"] in members:
-                gaps[m["symbol"]] = (float(m["iep"]) / float(m["previousClose"]) - 1) * 100
-        extra = {"n": len(a.get("data", [])), "no_iep": sum(not r["metadata"].get("iep") for r in a.get("data", []))}
-    names = sorted(gaps)[:200]
-    keys = {f"NSE_EQ|{members[s]['isin']}": s for s in names}
-    r = requests.get("https://api.upstox.com/v3/market-quote/ltp", headers={"Accept": "application/json", "Authorization": "Bearer " + os.environ["UPSTOX_ANALYTICS_TOKEN"]}, params={"instrument_key": ",".join(keys)}, timeout=15)
-    got = {}
-    if r.status_code == 200:
-        for v in r.json()["data"].values():
-            s = keys.get(str(v.get("instrument_token")).replace(":", "|"))
-            if s: got[s] = v
-    diff = [abs((v["last_price"] / v["cp"] - 1) * 100 - gaps[s]) for s, v in got.items() if v.get("cp")]
-    print(json.dumps({"ist": f"{now:%H:%M:%S}", "nse": code, "nse_stamp": stamp, **extra, "upstox": r.status_code, "compared": len(diff),
-        "median_diff_pct": round(statistics.median(diff), 3) if diff else None, "within_0.05": sum(d <= 0.05 for d in diff),
-        "ltp_equals_cp": sum(v["last_price"] == v.get("cp") for v in got.values()), "volume_positive": sum((v.get("volume") or 0) > 0 for v in got.values()),
-        "nse_median_abs_gap": round(statistics.median(map(abs, gaps.values())), 3) if gaps else None, "fields": sorted(next(iter(got.values()), {}))}), flush=True)
-get = nfl.make_get(ep.make_opener())
-sample(get)
-if len(sys.argv) > 1:
-    for t in ("09:01:00", "09:05:00", "09:07:30", "09:08:15", "09:08:45", "09:09:30", "09:10:30", "09:12:00", "09:14:00", "09:14:50", "09:16:00"):
-        h, m, s = map(int, t.split(":"))
-        due = dt.datetime.now(IST).replace(hour=h, minute=m, second=s, microsecond=0)
-        wait = (due - dt.datetime.now(IST)).total_seconds()
-        if wait > 0: time.sleep(wait)
-        try: sample(get)
-        except Exception as e: print(t, type(e).__name__, flush=True)
+"""Throwaway: what the full quote and the 30-minute candle say in the session. Prints field names, counts and differences only."""
+import datetime as dt, json, os, statistics, time
+import nse_industry, requests
+import pandas as pd
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30)); H = {"Accept": "application/json", "Authorization": "Bearer " + os.environ["UPSTOX_ANALYTICS_TOKEN"]}
+m = nse_industry.members(); names = sorted(m)[:220]; keys = {f"NSE_EQ|{m[s]['isin']}": s for s in names}
+def get(path, **p):
+    t = time.time(); r = requests.get("https://api.upstox.com" + path, headers=H, params=p, timeout=20)
+    print(path[:45], r.status_code, len(r.content), round(time.time() - t, 2), "s", flush=True); return r.json() if r.status_code == 200 else (print(r.text[:300]) or {})
+now = dt.datetime.now(IST); print(now)
+q = get("/v2/market-quote/quotes", instrument_key=",".join(keys)).get("data", {})
+l = get("/v3/market-quote/ltp", instrument_key=",".join(keys)).get("data", {})
+Q = {keys.get(v.get("instrument_token")): v for v in q.values()}; L = {keys.get(v.get("instrument_token")): v for v in l.values()}
+one = next(iter(Q.values()), {}); print("quote fields", sorted(one), "ohlc", sorted(one.get("ohlc") or {}), "stamp", one.get("timestamp"), "ltt", one.get("last_trade_time"), "types", {k: type(v).__name__ for k, v in one.items()})
+print("n", len(Q), len(L), "matched", len(set(Q) & set(L)), "None keys", None in Q)
+d = [abs(((v["last_price"] - v["net_change"]) / L[s]["cp"] - 1) * 100) for s, v in Q.items() if s in L and L[s].get("cp") and v.get("net_change") is not None]
+print("prev close: last-net_change vs cp max diff %", max(d, default=None)); print("ohlc.close==last", sum(v["ohlc"]["close"] == v["last_price"] for v in Q.values()), "ohlc.close==cp", sum(v["ohlc"]["close"] == L[s]["cp"] for s, v in Q.items() if s in L))
+print("average_price within day range", sum(v["ohlc"]["low"] <= (v.get("average_price") or 0) <= v["ohlc"]["high"] for v in Q.values()), "volume same as ltp feed within 5%", sum(abs(v["volume"] / L[s]["volume"] - 1) < .05 for s, v in Q.items() if s in L and L[s]["volume"]))
+o = get("/v3/market-quote/ohlc", instrument_key=",".join(keys), interval="I30").get("data", {})
+x = next(iter(o.values()), {}); print("ohlc v3", sorted(x), {k: (dt.datetime.fromtimestamp(x[k]["ts"] / 1000, IST).strftime("%H:%M") if x.get(k) else None) for k in ("live_ohlc", "prev_ohlc")})
+import opening_range as orb
+diffs, times = [], []
+for s in names[:6]:
+    t = time.time(); b = orb.fetch_minutes(None, os.environ["UPSTOX_ANALYTICS_TOKEN"], f"NSE_EQ|{m[s]['isin']}", now.date(), now=now); times.append(round(time.time() - t, 2))
+    vwap = ((b.High + b.Low + b.Close) / 3 * b.Volume).sum() / b.Volume.sum(); diffs.append(round((Q[s]["average_price"] / vwap - 1) * 100, 3)); print("minutes", len(b), "first", b.index[0].strftime("%H:%M"), "vol ratio", round(b.Volume.sum() / Q[s]["volume"], 3))
+print("average_price vs own VWAP %", diffs, "secs", times)

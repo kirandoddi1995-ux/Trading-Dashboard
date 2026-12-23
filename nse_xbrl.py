@@ -140,8 +140,8 @@ def _first(inst: Instance, elements: tuple[str, ...], want: Any) -> float | None
 
 
 def _eps(inst: Instance, want: Any) -> float | None:
-    """Basic EPS for the year: the continuing-and-discontinued figure when the file has one, else the first other basic-EPS element."""
-    names = sorted({n for n, _, _ in inst.facts if n.startswith(EPS_PREFIX)}, key=lambda n: ("ContinuingAndDiscontinued" not in n, n))
+    """Basic EPS for the year: the continuing-and-discontinued figure when the file has one, else the first other basic-EPS element. One of discontinued operations alone is never used."""
+    names = sorted({n for n, _, _ in inst.facts if n.startswith(EPS_PREFIX) and ("Discontinued" not in n or "ContinuingAndDiscontinued" in n)}, key=lambda n: ("ContinuingAndDiscontinued" not in n, n))
     return next((v for v in (_pick(inst, n, want) for n in names) if v is not None), None)
 
 
@@ -158,7 +158,7 @@ def _derive(inst: Instance, out: dict[str, dict[str, float]], scale: float, at: 
     borrowing = [b for b in (_pick(inst, e, at) for e in ("BorrowingsNoncurrent", "BorrowingsCurrent")) if b is not None]
     if borrowing:
         bs["total_debt"] = sum(borrowing) * scale
-    if "total_liabilities" not in bs and "total_assets" in bs and "equity" in bs:
+    if "total_assets" in bs and "equity" in bs:          # also over a reported total, which leaves out minority interest: one meaning for every source
         bs["total_liabilities"] = bs["total_assets"] - bs["equity"]
     if "dividends_paid" in out["cash-flow"]:
         out["cash-flow"]["dividends_paid"] = -abs(out["cash-flow"]["dividends_paid"])   # stored negative, as the Moneycontrol rows do; filers differ in the sign they report
@@ -168,7 +168,7 @@ def statements(body: bytes, period_end: date) -> dict[str, dict[str, float]] | N
     """{statement: {line: INR crore}} for the fiscal year ending `period_end`, or None when the file is unreadable, its rounding level unknown, nothing maps, or the balance sheet does not balance.
 
     Derived lines: ebit = pbt + finance costs - other income (operating, so other income never lifts EBITDA); ebitda = ebit + depreciation; total_debt = non-current + current borrowings;
-    total_liabilities = assets - equity when the file has no liabilities total. eps is the basic EPS of continuing and discontinued operations, else of continuing operations."""
+    total_liabilities = assets - equity of the parent's owners, as in the other loaders (minority interest counts as a liability); the reported total only when one of the two is missing. eps is the basic EPS of continuing and discontinued operations, else of continuing operations."""
     inst = parse_instance(body)
     if inst is None:
         return None
