@@ -17,6 +17,7 @@ import pandas as pd
 import exit_engine
 import indicator_library as il
 import monte_carlo
+import nifty_session_calendar as sessions
 import overfitting
 import portfolio_opt
 import price_bands
@@ -163,7 +164,7 @@ def _ended(reason: str) -> str:
 def option_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, kind: str, sold: bool = False, strike: float | None = None, days: int, volatility_pct: float,
                   cost_pct: float = 0.0, time_stop_bars: int = 10) -> dict:
     """The same exits for ONE option. Stops and targets are judged on the share price, never on the premium; the option's worth at each exit is a Black-Scholes ESTIMATE at one volatility, so lost time is counted.
-    A bought call and a sold put need a rise, a bought put and a sold call a fall. `strike` None: the entry price. The option ends `days` calendar days after the entry; a trade still on then is settled at that session's close.
+    A bought call and a sold put need a rise, a bought put and a sold call a fall. `strike` None: the entry price. The option ends `days` calendar days after the entry, or at the last session before that when it is a holiday; a trade still on then is settled at that session's close.
     A bought option also gets PREMIUM_RULE, judged once a day at the close. `result_pct` is in % of the premium after `cost_pct` (also % of the premium); `if_volatility_hurts_pct` is the same trade left with
     volatility a fifth lower (bought) or higher (sold)."""
     if kind not in ("CE", "PE"):
@@ -176,12 +177,13 @@ def option_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, 
     if not entry / 2 <= strike <= entry * 2:
         raise ValueError(f"a strike of {strike:,.2f} is far from the entry price of {entry:,.2f}: type a strike of this stock (its past prices are adjusted for later splits)")
     bought_on = frame.index[at].date()
-    expiry = bought_on + dt.timedelta(days=int(days))
-    held = frame.iloc[at + 1:][frame.index[at + 1:] <= pd.Timestamp(expiry)]
+    settles = _session_on_or_before(bought_on + dt.timedelta(days=int(days)))
+    held = frame.iloc[at + 1:][frame.index[at + 1:] <= pd.Timestamp(settles)]
     if held.empty:
         raise ValueError("no session between the entry and the expiry")
-    expired = at + 1 + len(held) < len(frame) or held.index[-1].date() == expiry
-    settles = held.index[-1].date() if expired else expiry          # an expiry on a holiday moves to the session before it
+    expired = held.index[-1].date() == settles
+    if not expired and at + 1 + len(held) < len(frame):
+        raise ValueError(f"the price history has no bar for the expiry day, {settles}: choose another number of days")
 
     def worth(price: float, day: dt.date, volatility: float = volatility_pct) -> float:
         """The option's estimated value; on its last day only what it is in the money by."""
@@ -205,6 +207,18 @@ def option_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, 
     if not sold:
         rows.append(row(PREMIUM_RULE, _premium_exit(results["First stop only"], held, entry, stop, premium, worth, expired)))
     return {"entry_date": bought_on.isoformat(), "entry": entry, "stop": stop, "strike": strike, "premium": premium, "settles": settles.isoformat(), "table": pd.DataFrame(rows)}
+
+
+def _session_on_or_before(day: dt.date) -> dt.date:
+    """The last regular NSE session on or before `day`: an expiry on a holiday moves back to it. In a year whose holidays are not loaded only weekends are known."""
+    while True:
+        try:
+            open_day = sessions.cash_session(day)["kind"] == "REGULAR"
+        except ValueError:
+            open_day = day.weekday() < 5
+        if open_day:
+            return day
+        day -= dt.timedelta(days=1)
 
 
 def _premium_exit(first: Mapping, held: pd.DataFrame, entry: float, stop: float, premium: float, worth, expired: bool) -> Mapping:

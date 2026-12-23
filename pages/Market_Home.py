@@ -110,10 +110,16 @@ def _fo_stocks(_repo: ProductionRepository, identity: str, today_iso: str) -> di
     return iv.read_stored(_repo, dt.date.fromisoformat(today_iso))
 
 
-@st.cache_data(ttl=55, show_spinner=False)
-def _quotes(keys: tuple, _token_value: str) -> dict:
-    """One full-quote read of the F&O stocks, kept just under a minute for every viewer (failures too)."""
+@st.cache_data(ttl=600, show_spinner=False, max_entries=3)
+def _quotes(keys: tuple, slot: str, _token_value: str) -> dict:
+    """One full-quote read of the F&O stocks for every viewer in this `slot` of the clock (failures too)."""
     return iv.fetch(_token_value, dict(keys))
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
+    """One stock's minute bars of today, kept a minute for every viewer; read only outside the live scans."""
+    return guard.guarded(lambda k: orb.fetch_minutes(None, _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key, attempts=1)
 
 
 def _with_notes(rows: list, today: dt.date) -> list:
@@ -255,9 +261,9 @@ with today_tab:
 
 
 
-@st.fragment(run_every=60 if dt.datetime.now(IST).time() < orb.CLOSE and dt.datetime.now(IST).weekday() < 5 else None)
+@st.fragment(run_every=60)
 def _intraday() -> None:
-    """Re-runs alone each minute of the session; the other tabs do not reload."""
+    """Re-runs alone each minute; the other tabs do not reload. Prices are asked for once a minute in the session and once in ten minutes outside it, so a page left open neither misses the open nor keeps asking after the close."""
     now = dt.datetime.now(IST)
     today = now.date()
     try:
@@ -271,13 +277,18 @@ def _intraday() -> None:
     if not keys:
         st.info("No F&O stocks are stored yet.")
         return
-    live = _quotes(tuple(sorted(keys.items())), token)
+    clock = now.strftime("%H:%M")
+    live = _quotes(tuple(sorted(keys.items())), clock if fv.in_nse_session(now) else f"{clock[:-1]}x", token)
     if "error" in live:
         st.error(f"Prices could not be read ({live['error']}).")
         return
     rows, left_out = iv.table(live["quotes"], list(keys), stored["normal"], today)
     if rows.empty:
-        st.info("No F&O stock has traded in today's session yet: this fills from 9:15 IST on trading days.")
+        counts = "; ".join(f"{why}: {len(names)}" for why, names in left_out.items())
+        if "not traded" in left_out and set(left_out) <= {"not traded", "no quote"}:
+            st.info(f"No F&O stock has traded in today's session yet: this fills from 9:15 IST on trading days ({counts}).")
+        else:
+            st.warning(f"No usable price came back for any F&O stock ({counts}).")
         return
     c1, c2, c3 = st.columns(3)
     gap = c1.number_input("Gap at the open of at least (%, either way)", min_value=0.0, max_value=20.0, value=0.0, step=0.5, key="intraday_gap")
@@ -302,13 +313,12 @@ def _opening_ranges(picked: list, keys: dict, normal: dict, now: dt.datetime) ->
         return
     if not 0 < len(picked) <= iv.MAX_OPENING:
         st.caption(f"To check opening ranges, filter to between 1 and {iv.MAX_OPENING} stocks.")
-        return
-    if st.button("Check the first 15 minutes of the stocks shown", key="intraday_opening"):
+    elif st.button("Check the first 15 minutes of the stocks shown", key="intraday_opening"):
         st.session_state.pop("intraday_ranges", None)
         found, failed = [], []
         for name in picked:
             try:
-                bars = guard.guarded(lambda k: orb.fetch_minutes(None, token, k, now.date(), now=now), keys[name], attempts=1)
+                bars = _minutes(keys[name], now.date().isoformat(), token)
             except guard.ScanWindowOpen:
                 st.info("The live scan is about to start or running and shares the Upstox quota: try again after it.")
                 return
@@ -319,11 +329,11 @@ def _opening_ranges(picked: list, keys: dict, normal: dict, now: dt.datetime) ->
                 LOGGER.warning("minute bars failed for %s (%s)", name, type(exc).__name__)
                 failed.append(name)
                 continue
-            found.append(iv.opening(name, bars, normal.get(name)))
+            found.append(iv.opening(name, bars, normal.get(name), over=now.time() >= orb.CLOSE))
         st.session_state["intraday_ranges"] = (now, found, failed)
     kept = st.session_state.get("intraday_ranges")
     if kept and kept[0].date() == now.date():          # stays while the table above refreshes; says when it was read
-        st.write(f"First 15 minutes and after, read at {kept[0]:%H:%M:%S} IST.")
+        st.write(f"First 15 minutes and after, of the {len(kept[1]) + len(kept[2])} stocks shown at {kept[0]:%H:%M:%S} IST; the table above may have changed since.")
         if kept[1]:
             st.dataframe(pd.DataFrame(kept[1]).round(2), hide_index=True, use_container_width=True)
         if kept[2]:
