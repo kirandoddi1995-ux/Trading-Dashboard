@@ -3,6 +3,7 @@
 Descriptive replay of ONE day, not a test of the rule and not a signal: no list of days, no average.
 Rules: the range is the high and low of the first `minutes`. The first later minute that CLOSES outside it triggers; the trade is entered at the next minute's open, stopped at the other side of the range,
 and otherwise closed at the 15:10 open, before brokers square off intraday positions.
+`exits` replays the same trade under other same-day exits; `gap_wait` asks what waiting for the first 15 minutes would have done on a day that opened past an overnight stop.
 Failure model (written before the code):
 - Missing minutes: over MAX_MISSING of the range, or any missing first minute, refuses the day; every minute missing between the breakout and the exit is counted and shown, a late entry or exit included.
 - A minute that opens past the stop exits at that open, never at the better stop price.
@@ -118,3 +119,84 @@ def _replay(bars: pd.DataFrame, minutes: int) -> dict[str, Any]:
     since_breakout = int((exit_at - trigger).total_seconds() // 60)
     return out | {"status": "OPEN" if reason == "still open" else "TRADE", "exit_at": exit_at, "exit": price, "reason": reason, "result_pct": gain / entry * 100.0, "result_R": gain / abs(entry - stop),
                   "missing": since_breakout - int((held.index <= exit_at).sum())}
+
+
+# same-day exits compared: (name, stop to the entry at +1R, line the price must close beyond, target in R)
+EXITS = (("Stop or 15:10 only", False, None, None), ("Stop to the entry at 1R", True, None, None), ("1R reached, then out on a 5-minute close past VWAP", True, "vwap", None),
+         ("1R reached, then out on a 5-minute close past the 9-bar average", True, "ema", None), ("All out at 1R", False, None, 1.0), ("All out at 2R", False, None, 2.0))
+BLOCK, AVERAGE_BLOCKS = 5, 9
+GAP_MINUTES, SAME_BASIS = 15, 0.01
+
+
+def _lines(bars: pd.DataFrame) -> dict[str, pd.Series]:
+    """The two lines at every minute, from what was known when it closed: VWAP (only when every volume is there) and the 9-bar average of 5-minute closes."""
+    closes = bars["Close"].astype(float)
+    last_of_block = closes[[t.minute % BLOCK == BLOCK - 1 for t in bars.index]]
+    out = {"ema": last_of_block.ewm(span=AVERAGE_BLOCKS, adjust=False).mean()}
+    if "Volume" in bars and bars["Volume"].notna().all() and bars["Volume"].iloc[0] > 0:
+        typical = (bars["High"] + bars["Low"] + bars["Close"]) / 3.0
+        out["vwap"] = (typical * bars["Volume"]).cumsum() / bars["Volume"].cumsum()
+    return out
+
+
+def exits(bars: pd.DataFrame, trade: Mapping[str, Any]) -> pd.DataFrame:
+    """The trade that `replay` found, from its entry on, under each of EXITS: how it ended, when, and the result before costs. The first row is `replay`'s own exit.
+    A line only counts at the close of a 5-minute block, and the trade then leaves at the next minute's open. A minute that touches both stop and target counts as the stop. A stop moved in a minute works from the next one."""
+    side, entry, first_stop = 1.0 if trade["side"] == "long" else -1.0, trade["entry"], trade["stop"]
+    risk = abs(entry - first_stop)
+    held, lines = bars[bars.index >= trade["entry_at"]], _lines(bars)
+
+    def run(secure: bool, line: str | None, target: float | None) -> tuple[pd.Timestamp, float, str]:
+        """(when, price, why) under one rule."""
+        stop, armed, leave = first_stop, False, False
+        for at, bar in held.iterrows():
+            opened, best, worst = float(bar["Open"]), *((float(bar["High"]), float(bar["Low"])) if side > 0 else (float(bar["Low"]), float(bar["High"])))
+            if (opened - stop) * side <= 0:
+                return at, opened, "opened past the stop"
+            if leave:
+                return at, opened, "closed past the line"
+            if at.time() >= OUT:
+                return at, opened, "15:10 exit"
+            if (worst - stop) * side <= 0:
+                return at, stop, "stop at the entry" if armed and secure else "stop"
+            if target is not None and (best - entry) * side >= target * risk:
+                return at, max(opened * side, (entry + side * target * risk) * side) * side, "target"
+            if (best - entry) * side >= risk:
+                armed = True
+                stop = entry if secure else stop
+            if armed and line and at in lines[line].index and at.minute % BLOCK == BLOCK - 1:
+                leave = (float(bar["Close"]) - float(lines[line][at])) * side < 0
+        return held.index[-1], float(held["Close"].iloc[-1]), "still open"
+    rows = []
+    for name, secure, line, target in EXITS:
+        if line is None or line in lines:
+            at, price, why = run(secure, line, target)
+            gain = (price - entry) * side
+            rows.append({"exit": name, "out at": f"{at:%H:%M}", "price": price, "why": why, "result %": gain / entry * 100.0, "result R": gain / risk})
+    return pd.DataFrame(rows)
+
+
+def gap_wait(bars: pd.DataFrame, stop: float, opened: float, *, short: bool = False) -> dict[str, Any]:
+    """A day that opened past an overnight stop: selling at that open against waiting. The wait: no order for 15 minutes; if the price is back on the right side of the stop at 9:30 the trade goes on ("kept", worth that day's last close here);
+    otherwise it leaves once the price trades past the extreme of those 15 minutes, or at the last close when it never does. {"what", "at", "price", "better_pct"}: better_pct is the gain over the open, in % of it.
+    ValueError when the minutes are not there or stand on another price basis than `opened`, the daily bar's open."""
+    side = -1.0 if short else 1.0
+    if bars.empty:
+        raise ValueError("no minute prices for that day")
+    start = bars.index[0].normalize() + pd.Timedelta(hours=OPEN.hour, minutes=OPEN.minute)
+    ends = start + pd.Timedelta(minutes=GAP_MINUTES)
+    first, later = bars[bars.index < ends], bars[bars.index >= ends]
+    if bars.index[0] != start or len(first) < (1 - MAX_MISSING) * GAP_MINUTES or later.empty:
+        raise ValueError("the first 15 minutes of that day are not complete")
+    if abs(float(first["Open"].iloc[0]) / opened - 1.0) > SAME_BASIS:
+        raise ValueError("its minute prices stand on another basis than the daily ones (a later split or bonus)")
+    extreme = float(first["Low"].min() if side > 0 else first["High"].max())
+    what, at, price = "never traded past the first 15 minutes: out at the close", later.index[-1], float(later["Close"].iloc[-1])
+    if (float(first["Close"].iloc[-1]) - stop) * side > 0:
+        what = "back past the stop by 9:30: the trade goes on (that day's close shown)"
+    else:
+        past = later[(later["Low"] < extreme) if side > 0 else (later["High"] > extreme)]
+        if not past.empty:
+            at, begun = past.index[0], float(past["Open"].iloc[0])
+            what, price = "out past the first 15 minutes", min(extreme * side, begun * side) * side
+    return {"what": what, "at": f"{at:%H:%M}", "price": price, "better_pct": (price - opened) * side / opened * 100.0}
