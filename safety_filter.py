@@ -186,6 +186,11 @@ def owners(facts: Iterable[Mapping[str, Any]], symbol: str, today: dt.date) -> l
     return notes
 
 
+def _finite(value: Any) -> bool:
+    """A usable number, losses included."""
+    return value is not None and math.isfinite(value)
+
+
 def last_quarter(symbol: str, stored: Mapping[str, Sequence[Mapping[str, Any]]], today: dt.date) -> tuple[list[str], list[str]]:
     """(notes, gaps) from the newest quarterly result and the newest ownership table."""
     now, notes, gaps = dt.datetime.combine(today + dt.timedelta(days=1), dt.time(), dt.timezone.utc), [], []
@@ -194,18 +199,18 @@ def last_quarter(symbol: str, stored: Mapping[str, Sequence[Mapping[str, Any]]],
         """Whether the first row is a quarter that still speaks."""
         return table is not None and len(table) > 0 and (today - dt.date.fromisoformat(str(table.index[0]))).days <= RESULT_DAYS
     results = fv.quarter_history(stored["quarters"], symbol, now)
-    if recent(results):
+    if recent(results) and _finite(results["net profit"].iloc[0]):          # a quarter kept without its profit was not checked
         profit, change = results["net profit"].iloc[0], results["profit vs year ago %"].iloc[0]
-        if profit is not None and profit < 0:
+        if profit < 0:
             notes.append(f"made a loss in the quarter to {dt.date.fromisoformat(results.index[0]):%b %Y}")
-        elif change <= PROFIT_FELL:
+        elif round(change, 6) <= PROFIT_FELL:
             notes.append(f"profit of the quarter to {dt.date.fromisoformat(results.index[0]):%b %Y} fell {-change:.0f}% on a year ago")
     else:
         gaps.append("last results")
-    held = fv.owner_history(stored["holders"], now).get(symbol)
+    held = fv.owner_history([r for r in stored["holders"] if r["symbol"] == symbol], now).get(symbol)
     if recent(held):
         cut = fv.owner_screen({symbol: held})["promoters vs last quarter"].iloc[0]
-        if cut <= PROMOTER_CUT:
+        if round(cut, 6) <= PROMOTER_CUT:          # 63.1 less 64.1 is a hair above -1 in floats
             notes.append(f"promoters hold {-cut:.1f} points less than a quarter before")
     else:
         gaps.append("ownership")
