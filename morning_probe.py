@@ -1,22 +1,19 @@
-"""Throwaway: names of the facts banks, lenders and insurers file for the year (names and checks only)."""
-import urllib.parse, collections
-import exchange_probe as ep, nse_fundamental_load as nfl, nse_quarterly_load as q, nse_xbrl as nx
-get = nfl.make_get(ep.make_opener()); K = q.KINDS["results"]
-G = {"BANK": ["HDFCBANK", "SBIN", "AUBANK", "FEDERALBNK", "CENTRALBK"], "LENDER": ["BAJFINANCE", "RECLTD", "LICHSGFIN", "CHOLAFIN", "360ONE"], "GENERAL": ["STARHEALTH", "ICICIGI"], "LIFE": ["SBILIFE", "HDFCLIFE", "LICI"]}
-for g, S in G.items():
-    y, a = collections.Counter(), collections.Counter()
-    for s in S:
-        for f in [f for f in K.listed(get(K.address + urllib.parse.quote(s, safe=""))[1]) if f.end.month == 3][:1]:
-            i = nx.parse_instance(get(f.url)[1])
-            if i is None: print("P unreadable", s); continue
-            yr = lambda b, e, x: e == f.end and b is not None and 350 <= (e - b).days <= 380
-            at = lambda b, e, x: x == f.end
-            p = lambda n, w: nx._pick(i, n, w)
-            y.update({n for n, c, v in i.facts if (x := i.contexts.get(c)) and not x[3] and yr(*x[:3]) and "Classified" not in n and "Adjustments" not in n})
-            a.update({n for n, c, v in i.facts if (x := i.contexts.get(c)) and not x[3] and at(*x[:3])})
-            A = p("Assets", at); r = lambda n, w: None if not A or p(n, w) is None else round(p(n, w) / A, 4)
-            print("P", g, s, f.basis[:4], {n: r(n, at) for n in ("CapitalAndLiabilities", "EquityAndLiabilities", "Advances", "Loans", "Deposits", "ReservesAndSurplus", "Capital", "Equity", "SourcesOfFunds")}, {n: r(n, yr) for n in ("Income", "InterestEarned", "InterestExpended", "OtherIncome", "OperatingExpenses", "FinanceCosts")},
-                  "raw ratios", {n: p(n, yr) for n in ("PercentageOfGrossNpa", "PercentageOfNpa", "CET1Ratio", "ReturnOnAssets")}, {n: p(n, at) for n in ("PercentageOfGrossNpa", "PercentageOfNpa", "CET1Ratio")})
-    for t, c in (("YEAR", y), ("AT", a)):
-        w = [f"{n}:{k}" for n, k in c.most_common()]
-        for j in range(0, len(w), 25): print("P", g, t, w[j:j+25])
+"""Throwaway: the annual reader on real March files (ratios and counts only)."""
+import collections, urllib.parse
+import exchange_probe as ep, nse_fundamental_load as nfl, nse_industry, nse_quarterly_load as q
+get = nfl.make_get(ep.make_opener()); K = q.KINDS["annual"]; M = nse_industry.members(); fin = sorted(s for s in M if M[s]["industry"] == "Financial Services")
+S = ["BALKRISIND", "DIXON", "HDFCBANK", "SBIN", "AUBANK", "FEDERALBNK", "BAJFINANCE", "CHOLAFIN", "RECLTD", "BSE", "ICICIAMC"] + fin[1::5] + sorted(set(M) - set(fin))[2::14]
+t = collections.Counter()
+for s in dict.fromkeys(S):
+    try: fs = K.listed(get(K.address + urllib.parse.quote(s, safe=""))[1])
+    except Exception as e: print("P", s, type(e).__name__); continue
+    for f in fs:
+        o = q.year_statements(get(f.url)[1], f.end)
+        if o is None: t["none"] += 1; print("P none", s, f.end, f.basis); continue
+        if not o: t["insurer"] += 1; continue
+        m = o.get("bank") or o["profit-loss"]; k = "company" if "bank" not in o else {0: "bank", 1: "lender", 2: "other"}[m["kind"]]
+        t[k] += 1; t[k + (" checked" if "net_profit_checked" in m else " unchecked" if "net_profit" in m else " NO PROFIT")] += 1
+        if k != "company":
+            a = m["total_assets"]; nii = m["interest_earned"] - m["interest_expended"]
+            print("P", s, f.end.year, k, "nim", round(100*nii/a, 2), "c/i", round(100*m["opex"]/(nii+m["other_income"]), 1), "roe", round(100*m.get("net_profit", 0)/m["equity"], 1), "lev", round(a/m["equity"], 1), "gnpa%", round(100*m["gnpa"]/m["gross_advances"], 2) if "gnpa" in m else None, "cet1", m.get("cet1"))
+print("P", t)
