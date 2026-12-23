@@ -274,6 +274,8 @@ def owner(kind, value=None, days=1, promoter=True, symbol="AAA", mode="Open Mark
     ([owner("holder_filing", None)], ""),
     ([owner("index_drop", days=4)], "left the NIFTY 500 (18 Dec): index funds sell"),
     ([owner("index_add", days=2), owner("index_drop", days=4)], ""),
+    ([owner("index_drop"), owner("index_add")], ""),
+    ([owner("index_add"), owner("index_drop")], "left the NIFTY 500 (21 Dec): index funds sell"),
     ([owner("index_drop", days=2), owner("index_add", days=4)], "left the NIFTY 500 (20 Dec): index funds sell")])
 def test_owners_who_left_are_named(facts, said):
     """The largest promoter sale of 30 days, from 0.5%, never a sum; transfers between promoters, other holders and other stocks do not count; only the newest index change speaks."""
@@ -283,7 +285,7 @@ def test_owners_who_left_are_named(facts, said):
 
 def test_the_reader_asks_for_the_owner_rows_too():
     """Filings and index changes come with the delivery rows, for the asked stocks only."""
-    assert "kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop') AND symbol = ANY" in sf.FACTS_SQL
+    assert "kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop') AND symbol = ANY" in sf.FACTS_SQL and sf.FACTS_SQL.endswith("ORDER BY trade_date, observed_at")
 
 
 def test_a_ranked_name_without_a_price_is_still_checked():
@@ -292,6 +294,12 @@ def test_a_ranked_name_without_a_price_is_still_checked():
     notes, gaps = run(volumes=volumes, entry=None, listed=lists(limit={"AAA": 91.6}))
     assert notes == "92% of the F&O limit used: ban risk" and "turnover" in gaps
     assert "turnover" not in run(volumes=volumes, entry=100.0)[1]
+
+
+@pytest.mark.parametrize("when, speaks", [("2026-12-23T03:37:59", False), ("2026-12-23T03:38:00", True), ("2026-12-23T09:59:59", True), ("2026-12-23T10:00:00", False), ("2026-12-26T05:00:00", False), ("2026-12-25T05:00:00", False), ("2031-01-02T05:00:00", False)])
+def test_moves_are_flagged_only_while_the_day_trades(when, speaks):
+    """UTC times: 09:08 to 15:30 IST on a session day; not on a Saturday, on Christmas or in a year without a holiday list."""
+    assert sf.moves_speak(dt.datetime.fromisoformat(when + "+00:00")) is speaks
 
 
 @pytest.mark.parametrize("change, said", [(4.5, "+4.5% from the last close: too far to chase, look for news"), (-4.5, "-4.5% from the last close: too far to chase, look for news"), (4.49, ""), (-4.49, ""), (0.0, ""), (None, "no live price")])

@@ -139,14 +139,16 @@ def _list_notes(stored_lists: dict, today: dt.date) -> dict:
     except Exception as exc:
         LOGGER.exception("safety notes for the lists failed")
         st.warning(f"The safety notes for the lists could not be made ({type(exc).__name__}): no name below has been checked. See the server log.")
-    if token and keys:
+    if token and keys and safety.moves_speak(dt.datetime.now(IST)):
         live = _live(keys, token)
         if "error" in live:
             st.caption(f"Live prices for the listed stocks could not be read ({live['error']}): large moves are not flagged.")
         else:
             notes = {s: {"today": safety.move_note(live["quotes"].get(s)), **n} for s, n in notes.items()}
             st.caption(f"'today' speaks only when a stock is {safety.MOVED_PCT}% or more from its last close; read at {dt.datetime.fromtimestamp(live['read_at'], IST):%H:%M:%S} IST. "
-                       "From about 9:10 until 9:15 that is the opening auction's price; earlier in the morning it is still the last close, so nothing is flagged.")          # checked 23 Dec 2026: Upstox carried NSE's auction price for 199 of 199 stocks from 9:10:30, for none at 9:08:45
+                       "From about 9:10 until 9:15 that is the opening auction's price.")          # checked 23 Dec 2026: Upstox carried NSE's auction price for 199 of 199 stocks from 9:10:30, for none at 9:08:45
+    elif token:
+        st.caption(f"Moves of {safety.MOVED_PCT}% or more are flagged here from about 9:10 to 15:30 IST on trading days.")
     return notes
 
 
@@ -374,7 +376,7 @@ with filings_tab:
     else:
         try:
             published = _exchange(_repository(url), identity, dt.datetime.now(IST).date().isoformat())
-            holders, changes, (deals, deals_day) = xv.holder_table(published["rows"]), xv.index_table(published["rows"]), xv.deals_table(published["deals"])
+            holders, changes, deals = xv.holder_table(published["rows"]), xv.index_table(published["rows"]), xv.deals_table(published["deals"])
             (per_stock, list_days), macro = xv.stock_table(published["lists"]), xv.macro_table(published["macro"])
         except Exception as exc:
             LOGGER.exception("filings and deals read failed")
@@ -382,7 +384,7 @@ with filings_tab:
         else:
             for title, part, about in (
                     ("Large holders", holders, f"Filings by holders of 5% or more in the last {xv.DAYS_BACK} days, in % of the company's shares; a sale is negative. Off-market transfers count too: see 'how'."),
-                    ("Bulk and block deals", deals, f"Deals of {deals_day}, as printed by the exchange."),
+                    ("Bulk and block deals", deals, "As printed by the exchange: the newest day with bulk deals and the newest with block deals, which can differ (see 'day')."),
                     ("NIFTY 500 changes", changes, f"Seen in the last {xv.DAYS_BACK} days. Index funds must buy what joins and sell what leaves."),
                     ("Short sales, lending and opening auction", per_stock, "; ".join(f"{name}: {day}" for name, day in list_days.items()) + ". Blank means the exchange's list does not name the stock."),
                     ("Rupee, crude and yield", macro, "From the US Federal Reserve's free service, which posts them days (the yield: months) late.")):

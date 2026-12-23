@@ -354,9 +354,23 @@ def ranked_rows(*members):
     return {"SELECT * FROM (" + rl.PAGE_SQL + ") q WHERE newest = 1": (("lane", "list_date", "members", "ranked", "days"), [("swing", today, named, 180, 3), ("quality", today, [{**m, "price": None} for m in named], 180, 3), ("sectors", today, sector, 13, 3)])}
 
 
+def test_outside_the_session_no_prices_are_asked_for_the_lists(monkeypatch):
+    """At night: notes but no 'today' column, one line that says when it speaks, and only the index strip is read."""
+    monkeypatch.setattr(sf, "moves_speak", lambda now: False)
+
+    def strip(token, *, keys=None):
+        """Only the strip may ask."""
+        assert keys is None
+        return {"read_at": 1.0, "error": "X"}
+    out = run_page(monkeypatch, token="T", strip=strip, extra=ranked_rows(("INFY", 100.0)))
+    swing = next(d.value for d in out.dataframe if "price that day" in d.value.columns)
+    assert not out.exception and "today" not in swing.columns and "look twice" in swing.columns and any("flagged here from about 9:10 to 15:30" in c.value for c in out.caption)
+
+
 def test_ranked_names_carry_their_notes_and_a_large_move_and_keep_their_order(monkeypatch):
     """ZZZ is in today's ban file and 6% up, AAA has no price stored and moved 1%: the order stays, the small move is not told, sectors get no notes, prices are asked for known shares only."""
     import nse_industry
+    monkeypatch.setattr(sf, "moves_speak", lambda now: True)
     monkeypatch.setattr(nse_industry, "members", lambda: {"ZZZ": {"isin": "INE9", "industry": "X", "name": "Z"}, "AAA": {"isin": "INE1", "industry": "X", "name": "A"}})
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
     facts = [tuple(r[c] for c in FACT_COLS) for r in ban_file(today, "ZZZ")]
@@ -377,6 +391,7 @@ def test_ranked_names_carry_their_notes_and_a_large_move_and_keep_their_order(mo
 
 def test_failed_list_notes_leave_the_lists_and_are_said(monkeypatch):
     """The facts read fails and the prices answer with an error: both are said, the list stays, with no column that could look like a clean result."""
+    monkeypatch.setattr(sf, "moves_speak", lambda now: True)
     out = run_page(monkeypatch, token="T", strip=lambda token, **kw: {"read_at": 1.0, "error": "HTTP_500"}, extra={**ranked_rows(("INFY", 100.0)), sf.FACTS_SQL: RuntimeError("secret detail")})
     swing = next(d.value for d in out.dataframe if "price that day" in d.value.columns)
     assert not out.exception and swing["name"].tolist() == ["INFY"] and not {"look twice", "not checked", "today"} & set(swing.columns)

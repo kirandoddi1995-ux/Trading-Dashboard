@@ -26,7 +26,7 @@ MACRO = {"DEXINUS": "Rupees per US dollar", "DCOILBRENTEU": "Brent crude (US dol
 ROWS_SQL = """SELECT kind, symbol, trade_date, value, qty, detail FROM quant_app.exchange_daily_facts
 WHERE trade_date >= %s AND (kind = 'holder_filing' OR (kind IN ('index_add', 'index_drop') AND key <> 'base')) ORDER BY trade_date DESC, symbol"""
 DEALS_SQL = """SELECT kind, symbol, trade_date, value, qty, detail FROM quant_app.exchange_daily_facts WHERE kind IN ('bulk_deal', 'block_deal')
-AND trade_date = (SELECT max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind IN ('bulk_deal', 'block_deal')) ORDER BY symbol, kind"""
+AND (kind, trade_date) IN (SELECT kind, max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind IN ('bulk_deal', 'block_deal') GROUP BY kind) ORDER BY symbol, kind"""
 LISTS_SQL = """SELECT DISTINCT ON (kind) kind, trade_date, detail FROM quant_app.exchange_daily_facts
 WHERE kind IN ('short_sale', 'lending', 'pre_open') AND symbol = '*' ORDER BY kind, trade_date DESC"""
 MACRO_SQL = "SELECT series_id, obs_date, value FROM quant_app.macro_series WHERE obs_date >= %s ORDER BY obs_date"
@@ -50,12 +50,11 @@ def index_table(rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
     return pd.DataFrame([{"seen on": r["trade_date"], "stock": r["symbol"], "change": "joined" if r["kind"] == "index_add" else "left"} for r in rows if r["kind"] in ("index_add", "index_drop")])
 
 
-def deals_table(rows: Iterable[Mapping[str, Any]]) -> tuple[pd.DataFrame, dt.date | None]:
-    """(bulk and block deals of the newest stored day by stock, that day)."""
+def deals_table(rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
+    """Bulk deals of their newest stored day and block deals of theirs (often an earlier one), by stock."""
     kept = [r for r in rows if r["value"] is not None and r["qty"] is not None]
-    table = pd.DataFrame([{"stock": r["symbol"], "type": r["kind"].removesuffix("_deal"), "side": (r["detail"] or {}).get("side", ""), "client": (r["detail"] or {}).get("client", ""),
+    return pd.DataFrame([{"stock": r["symbol"], "day": r["trade_date"], "type": r["kind"].removesuffix("_deal"), "side": (r["detail"] or {}).get("side", ""), "client": (r["detail"] or {}).get("client", ""),
                            "shares": int(r["qty"]), "price": float(r["value"]), "crore": round(float(r["qty"]) * float(r["value"]) / CRORE, 2)} for r in kept])
-    return table, kept[0]["trade_date"] if kept else None
 
 
 def stock_table(rows: Iterable[Mapping[str, Any]]) -> tuple[pd.DataFrame, dict[str, dt.date]]:
