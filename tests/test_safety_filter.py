@@ -376,6 +376,8 @@ HELD = [holding("2026-09-30", 50.0), holding("2026-06-30", 50.0)]
     ([quarter("2026-09-30", 50.0), quarter("2026-06-30", 500.0)], HELD, [], []),          # no year ago on file
     ([quarter("2026-09-30", 50.0)], [holding("2026-09-30", 49.0), HELD[1]], ["promoters hold 1.0 points less than a quarter before"], []),
     ([quarter("2026-09-30", 50.0)], [holding("2026-09-30", 49.1), HELD[1]], [], []),
+    ([quarter("2026-09-30", 50.0)], [holding("2026-09-30", 63.1), holding("2026-06-30", 64.1)], ["promoters hold 1.0 points less than a quarter before"], []),
+    ([quarter("2026-09-30", None), quarter("2025-09-30", 100.0)], HELD, [], ["last results"]),
     ([quarter("2026-09-30", 50.0)], [holding("2026-09-30", 40.0), holding("2026-03-31", 50.0)], [], []),          # the quarter before is missing
     ([quarter("2026-09-30", -5.0, "BBB")], [holding("2026-09-30", 10.0, "BBB"), holding("2026-06-30", 60.0, "BBB")], [], ["last results", "ownership"]),
     ([quarter("2026-06-05", -5.0)], [holding("2026-03-31", 40.0), holding("2025-12-31", 60.0)], [], ["ownership"]),

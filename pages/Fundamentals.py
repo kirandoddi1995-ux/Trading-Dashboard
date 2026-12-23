@@ -90,13 +90,13 @@ def _show_quarters() -> None:
         st.info("No quarterly results are stored yet.")
         return
     st.caption(f"The newest quarter on file of {len(table)} companies, by name, in INR crore: a description, not a ranking. From NSE's filings, consolidated where the company files it. 'revenue' is a bank's total income and an insurer's net premium. "
-               "A change on a loss has no %: 'turned' says what happened. Profit can hold one-off items.")
+               "A change on a loss has no %: 'turned' says what happened. Profit can hold one-off items. 'growth faster by' is this quarter's growth on the year less the growth a quarter earlier, in points: it says nothing about what the market expected.")
     st.dataframe(table.round(2), width="stretch")
     pick = st.selectbox("Company (quarters)", list(table.index), format_func=_named)
     history = fv.quarter_history(stored, pick, dt.datetime.now(dt.timezone.utc), pick in _financial())
     st.bar_chart(history[["revenue", "net profit"]].iloc[::-1], stack=False)
     st.dataframe(history.drop(columns="basis").T, width="stretch")
-    st.caption(f"{history['basis'].iloc[0].capitalize()} figures. The filings read here begin with the quarter to March 2025, so changes on a year ago begin with March 2026. 'growth faster by' is this quarter's growth on the year less the growth a quarter earlier, in points: it says nothing about what the market expected.")
+    st.caption(f"{history['basis'].iloc[0].capitalize()} figures. The filings read here begin with the quarter to March 2025, so changes on a year ago begin with March 2026.")
 
 
 def _show_banks(filed: list) -> None:

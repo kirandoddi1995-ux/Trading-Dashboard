@@ -467,7 +467,7 @@ def press(out, label):
 
 
 def test_the_exit_tab_replays_a_trade_and_explains_a_bad_one(monkeypatch):
-    """A click gives the eight-row table; a stop 10 ATRs wide on a 20% daily range is refused in words, not a traceback."""
+    """A click gives the nine-row table; a stop 10 ATRs wide on a 20% daily range is refused in words, not a traceback."""
     out = run_page(monkeypatch, loader=lambda k: with_open(stock_bars()))
     press(out, "Replay the trade")
     assert not out.exception and not out.error and len(next(d.value for d in out.dataframe if "result_R" in d.value.columns)) == 9
