@@ -18,7 +18,7 @@ import fundamental_ratios as fr
 
 FILINGS_SQL = ("SELECT symbol, period_end, period_type, basis, statement, available_at, lines FROM quant_app.fundamental_filings "
                "WHERE period_type = 'annual' ORDER BY symbol, period_end")
-QUARTERLY_SQL = ("SELECT symbol, period_end, basis, available_at, lines FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' ORDER BY symbol, period_end, available_at")
+QUARTERLY_SQL = ("SELECT symbol, period_end, basis, available_at, observed_at, lines FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' ORDER BY symbol, period_end, available_at")
 PLEDGE_SQL = ("SELECT symbol, quarter_end, available_at, observed_at, holding_pct FROM quant_app.shareholding_snapshots ORDER BY symbol, quarter_end, observed_at")
 ACTIONS_SQL = ("SELECT isin, action_type, ex_date, amount, ratio, raw->'event_details' AS details FROM quant_app.corporate_actions ORDER BY ex_date")
 EX_DATES_SQL = "SELECT symbol, trade_date AS ex_date, key AS purpose, observed_at FROM quant_app.exchange_daily_facts WHERE kind = 'ex_date' AND symbol <> '*' ORDER BY trade_date, observed_at"
@@ -120,7 +120,7 @@ def _quarter(end: Any, back: int = 0) -> str:
 
 
 def _latest_lines(rows: Sequence[Mapping[str, Any]], end: str, values: str, as_of: datetime) -> dict[str, dict[str, Mapping[str, Any]]]:
-    """{symbol: {quarter end: its values}} from rows public at `as_of`; of two filings for a quarter the later published one speaks."""
+    """{symbol: {quarter end: its values}} from rows public at `as_of`; of two filings for a quarter the later published one speaks, of two readings of one filing the later reading."""
     out: dict[str, dict[str, Mapping[str, Any]]] = {}
     for r in sorted((r for r in rows if r["available_at"] <= as_of), key=lambda r: (r["available_at"], r.get("observed_at") or r["available_at"])):
         out.setdefault(str(r["symbol"]), {})[str(r[end])] = r[values] or {}

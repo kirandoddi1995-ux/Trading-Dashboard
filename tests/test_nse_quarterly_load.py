@@ -70,9 +70,31 @@ def test_at_most_nine_quarters_and_ownership_begins_in_june_2025():
 def test_the_quarters_own_lines_are_read_in_crore():
     """Rupees to crore, the quarter and not the half year or a segment, the owners' share of the profit, the EPS of all operations unscaled. EBITDA by hand: 800 + 200 - 100 + 300 = 1,200."""
     assert q.quarter_lines(xml(MAKER), END) == {"revenue": 5000.0, "other_income": 100.0, "interest_expense": 200.0, "depreciation": 300.0, "pbt": 800.0, "net_profit": 590.0, "ebitda": 1200.0, "eps": 12.5}
-    assert q.quarter_lines(xml({**MAKER, "ProfitOrLossAttributableToOwnersOfParent": 0}), END)["net_profit"] == 600.0          # left at 0 by the filer: the EPS is not 0
-    assert q.quarter_lines(xml({k: v for k, v in {**MAKER, "ProfitOrLossAttributableToOwnersOfParent": 0}.items() if not k.startswith("Basic")}), END)["net_profit"] == 0.0          # nothing contradicts the 0
     assert "ebitda" not in q.quarter_lines(xml({k: v for k, v in MAKER.items() if k != "FinanceCosts"}), END)
+
+
+def test_the_profit_is_the_figure_that_fits_the_eps():
+    """472 million shares of 10 rupees at an EPS of 12.5 mean 590 crore. The owners' line says 590: taken. It says 0, or 90: whole profit 600 less 10 for minorities, 590, is nearest. No minority line: the whole, 600.
+    A bank's own group line wins over its whole profit. Nothing within a quarter: no profit, the rest stays. Without a share count or with an EPS under 0.1 the owners' line is believed."""
+    capital = {"PaidUpValueOfEquityShareCapital": 4.72e9, "FaceValueOfEquityShareCapital": 10}
+
+    def told(**changes):
+        """The profit read when these facts change (None drops one)."""
+        facts = {**MAKER, **capital, "ProfitOrLossAttributableToNonControllingInterests": 1e8, **changes}
+        return q.quarter_lines(xml({k: v for k, v in facts.items() if v is not None}), END).get("net_profit")
+    owners, minority, basic = "ProfitOrLossAttributableToOwnersOfParent", "ProfitOrLossAttributableToNonControllingInterests", "BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations"
+    assert told() == 590.0 and told(**{owners: 0}) == 590.0 and told(**{owners: 9e8}) == 590.0 and told(**{owners: 0, minority: None}) == 600.0 and told(**{owners: None}) == 590.0
+    assert told(**{owners: 7.37e9, "ProfitLossForPeriod": None}) == 737.0 and told(**{owners: 7.38e9, "ProfitLossForPeriod": None}) is None          # 25% over 590 is 737.5
+    assert told(**{owners: 9e8, "ProfitLossForPeriod": None}) is None          # far too small is as wrong as far too large
+    assert "'nse-xbrl/integrated-filing-v2#%'" in q.RESULTS_STATE          # rows of the first reading do not count as read
+    assert told(**{owners: 9e8, "FaceValueOfEquityShareCapital": None}) == 90.0 and told(**{owners: 9e8, "PaidUpValueOfEquityShareCapital": 0}) == 90.0 and told(**{owners: 9e8, basic: 0.09, "BasicEarningsLossPerShareFromContinuingOperations": None}) == 90.0
+    assert told(**{owners: 9e8, "PaidUpValueOfEquityShareCapital": 472}) == 90.0          # a share capital filed in crore says nothing about the shares
+    assert told(**{owners: 0, "FaceValueOfEquityShareCapital": None}) == 600.0 and told(**{owners: 0, "FaceValueOfEquityShareCapital": None, "ProfitLossForPeriod": None}) == 0.0
+    assert told(**{owners: 0, "FaceValueOfEquityShareCapital": None, basic: None, "BasicEarningsLossPerShareFromContinuingOperations": None}) == 0.0          # nothing contradicts the 0
+    loss = {k: -v for k, v in {owners: 0, "ProfitLossForPeriod": 6e9, minority: 1e8, basic: 12.5}.items()}
+    assert told(**loss) == -590.0
+    bank = {"Income": 9e10, "ProfitLossForThePeriod": 6.4e9, "ProfitLossAfterTaxesMinorityInterestAndShareOfProfitLossOfAssociates": 5.9e9, "BasicEarningsPerShareAfterExtraordinaryItems": 12.5, **capital}
+    assert q.quarter_lines(xml(bank), END)["net_profit"] == 590.0
 
 
 def test_a_company_that_files_every_quarter_in_the_wrong_unit_is_refused_by_its_eps():
