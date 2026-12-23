@@ -79,7 +79,8 @@ def ranked(stocks: Sequence[str], quotes: Mapping[str, Mapping[str, Any]], norma
     rows = rows.set_index("stock")
     traded = pd.Series({s: dt.datetime.fromtimestamp(int(quotes[s]["last_trade_time"]) / 1000.0, iv.IST) for s in rows.index}, dtype=object)
     fresh = pd.Series([at - traded[s] <= STALE for s in rows.index], index=rows.index, dtype=bool)
-    good = rows[fresh & rows["busy"].notna() & rows["price in range"].notna() & (rows["gap %"].abs() <= MAX_GAP_PCT) & ~rows.index.isin(new_basis(calendar, day))].copy()
+    good = rows[fresh & rows["busy"].notna() & rows["price in range"].notna() & (rows["gap %"].abs() <= MAX_GAP_PCT + 1e-9)          # so exactly 20% is not lost to binary rounding
+                & ~rows.index.isin(new_basis(calendar, day))].copy()
     bad = sorted(set(stocks) - set(good.index))
     if bad:
         log.info("left out: %s", bad)

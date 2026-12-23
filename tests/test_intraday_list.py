@@ -163,7 +163,7 @@ def test_nothing_but_a_count_before_125_days_and_no_verdict_before_250():
     """124: a count. 125 to 249: the means of the first 125, described."""
     assert il.verdict(days(124, 5.0)) == {"status": "COUNTING", "days": 124, "needed": 125}
     out = il.verdict(days(125, 1.0) + days(124, 99.0))
-    assert out == {"status": "DESCRIBED", "days": 125, "mean": pytest.approx({"list": 0.6, "score": 0.1, "busiest": 0.3})}
+    assert out == il.verdict(days(125, 1.0)) == {"status": "DESCRIBED", "days": 125, "mean": pytest.approx({"list": 0.6, "score": 0.1, "busiest": 0.3})}
 
 
 def test_the_verdict_needs_double_the_cost_and_a_reversal_ignores_it():
