@@ -396,7 +396,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cur = conn.execute(fv.FILINGS_SQL)
                 names = [d[0] for d in cur.description]
                 return fv.ratio_table([dict(zip(names, r)) for r in cur.fetchall()], "consolidated", as_of=now)[0]
-        out = build(repo, load=paper.upstox_loader(token, today=today, days=HISTORY_DAYS), get=get, members=share_codes.current(nse_industry.members(), share_codes.read(repo, today)), filings=filings, now=now)
+        members = share_codes.current(nse_industry.members(), share_codes.read(repo, today))
+        now = dt.datetime.now(dt.timezone.utc)          # again: the cutoff and the stored time include that read
+        out = build(repo, load=paper.upstox_loader(token, today=today, days=HISTORY_DAYS), get=get, members=members, filings=filings, now=now)
     except NoList as exc:          # the first evening run can come before NSE posts the F&O file: the second one makes the lists
         log.warning("no lists this run: %s", exc)
         return 0
