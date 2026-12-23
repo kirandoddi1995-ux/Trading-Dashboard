@@ -482,8 +482,8 @@ def test_the_regime_reading_names_the_state_counts_recent_stress_days_and_says_w
     assert short["status"] == "INSUFFICIENT_HISTORY" and short["regime"] is None and short["stress_days_60"] is None
 
 
-def stock_page(monkeypatch, rows, loader):
-    """The page for the first stock with stored corporate actions `rows` (a list, or an exception to raise)."""
+def stock_page(monkeypatch, rows, loader, listed=()):
+    """The page for the first stock with stored corporate actions `rows` (a list, or an exception to raise) and NSE's own rows `listed` (the stock's, unless they name another symbol)."""
     import fundamentals_view
     import production_repository
     first = sorted(nse_industry.members())[0]
@@ -493,6 +493,7 @@ def stock_page(monkeypatch, rows, loader):
             raise rows
         return [{**r, "isin": nse_industry.members()[first]["isin"] if r.get("isin") is None else r["isin"]} for r in rows]
     monkeypatch.setattr(fundamentals_view, "read_actions", read)
+    monkeypatch.setattr(fundamentals_view, "read_ex_dates", lambda repo: [{"symbol": first, "observed_at": 1, **r} for r in listed])
     monkeypatch.setattr(production_repository, "ProductionRepository", lambda *a, **k: object())
     out = run_page(monkeypatch, loader=loader)
     monkeypatch.setenv("DATABASE_URL", "postgresql://hidden-host/db")
@@ -513,6 +514,18 @@ def test_a_bonus_the_price_history_missed_is_corrected_on_the_page_and_said(monk
     assert len(table) == 1 and table["check"].iloc[0].startswith("MISSED")
     high = next(d.value for d in out.dataframe if "level" in d.value.columns).set_index("level").loc["52-week high", "price"]
     assert high < 110
+
+
+def test_a_split_known_only_from_the_exchange_list_is_corrected_once(monkeypatch):
+    """The per-stock table never reached this stock: NSE's own row corrects the prices, once, even when the provider's row turns up a day off. Another stock's row changes nothing."""
+    b = fresh_bars(400, step=0.0, start=100.0)
+    b.iloc[:-50, :4] *= 2
+    day = b.index[-50].date()
+    late = {"action_type": "Bonus", "ratio": "1:1", "amount": 0, "ex_date": b.index[-49].date(), "details": []}
+    out = stock_page(monkeypatch, [late], lambda k: b, [{"ex_date": day, "purpose": "Bonus 1:1"}, {"ex_date": day, "purpose": "Bonus 5:1", "symbol": "OTHER"}])
+    table = next(d.value for d in out.dataframe if "price_factor" in d.value.columns)
+    assert not out.exception and len(table) == 1 and table["check"].iloc[0].startswith("MISSED")
+    assert next(d.value for d in out.dataframe if "level" in d.value.columns).set_index("level").loc["52-week high", "price"] < 110
 
 
 def test_a_failed_corporate_action_read_leaves_the_page_up_and_shows_no_secret(monkeypatch):

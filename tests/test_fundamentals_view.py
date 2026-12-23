@@ -325,6 +325,13 @@ def test_read_actions_is_read_only_and_checked_like_the_filings():
     assert repo.conn.sql == ["SET TRANSACTION READ ONLY", fv.ACTIONS_SQL] and repo.events == ["ensure_schema", "connect"] and fv.ACTIONS_SQL.startswith("SELECT")
 
 
+def test_read_ex_dates_takes_single_shares_only_and_never_the_calendar_row():
+    """Same path once more; the '*' calendar is not an action of a stock."""
+    repo = _Repo()
+    fv.read_ex_dates(repo)
+    assert repo.conn.sql == ["SET TRANSACTION READ ONLY", fv.EX_DATES_SQL] and repo.events == ["ensure_schema", "connect"] and fv.EX_DATES_SQL.startswith("SELECT") and "symbol <> '*'" in fv.EX_DATES_SQL
+
+
 def test_altman_is_kept_only_for_manufacturing_industries():
     """A manufacturer keeps its Z, a services company and an unknown one are blanked, other columns are untouched, and every listed industry really exists in the NSE snapshot."""
     table = pd.DataFrame({"altman_z": [1.5, 1.5, 1.5, None], "roe": [1.0, 2.0, 3.0, 4.0]}, index=["MFG", "SVC", "UNK", "MFG2"])
