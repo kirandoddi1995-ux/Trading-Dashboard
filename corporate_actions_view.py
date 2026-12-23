@@ -118,11 +118,12 @@ def review(rows: Iterable[Mapping[str, Any]], bars: pd.DataFrame, as_of) -> tupl
         parsed = [ex.parse_purpose(a["purpose"]) for a in actions]
         factors = [_factor(p) for p in parsed]
         paid = math.fsum(p["amount"] for p in parsed if p is not None and p["kind"] == "DIVIDEND")          # the 2% rule looks at the whole payment, special dividend included
-        waiting = "still to come" if day > pd.Timestamp(as_of).normalize() else "no price since the ex-date, so it cannot be judged" if after.empty else None
+        coming = day > pd.Timestamp(as_of).normalize()
+        waiting = "still to come" if coming else "no price since the ex-date, so it cannot be judged" if after.empty else None
         verdict = waiting or _verdict(factors, parsed, float(after.iloc[0]) / previous)
-        if waiting is None and verdict != MISSED:          # a missed action never touched the older closes, so it needs no undoing; the day's own bonus or split did touch the close before it
+        if not coming and verdict != MISSED:          # a missed action never touched the older closes, so it needs no undoing; the day's own bonus or split did touch the close before it
             own = math.prod(f for f in factors if f is not None)
-            unsure = any(p is None for p in parsed) or (own != 1.0 and verdict == SMALL_MOVE)        # whether the history includes it is not known
+            unsure = any(p is None for p in parsed) or (own != 1.0 and (verdict == SMALL_MOVE or after.empty))        # whether the history includes it is not known
             scale = None if scale is None or unsure else scale * own
         for action, p, f in zip(actions, parsed, factors):
             if p is None:

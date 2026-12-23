@@ -45,6 +45,7 @@ def test_the_score_is_the_mean_of_three_percentile_ranks():
 
 @pytest.mark.parametrize("changes, normal, calendar", [
     ({"traded": AT - dt.timedelta(minutes=5, seconds=1)}, NORMAL, {}),
+    ({"traded": AT + dt.timedelta(minutes=1, seconds=1)}, NORMAL, {}),
     ({"ohlc": {"open": 100.0, "high": 100.5, "low": 90.0}}, NORMAL, {}),          # last above the high: a bad quote
     ({"ohlc": {"open": 120.1, "high": 121.0, "low": 90.0}}, NORMAL, {}),
     ({"ohlc": {"open": 79.9, "high": 120.0, "low": 79.0}}, NORMAL, {}),
@@ -53,7 +54,7 @@ def test_the_score_is_the_mean_of_three_percentile_ranks():
     ({}, NORMAL, {"S010": [["2026-12-24", "Bonus 1:1"]]}), ({}, NORMAL, {"S010": [["2026-12-24", "Dividend - Rs 1 Per Share"], ["2026-12-24", "Demerger"]]}),
 ])
 def test_a_stock_that_fails_a_check_is_left_out(changes, normal, calendar):
-    """Stale by a second, a price outside its range, an open 20.1% away either way, no range at all, no normal day, a new price basis: each leaves only that stock out."""
+    """Stale by a second, dated too far ahead, a price outside its range, an open 20.1% away either way, no range at all, no normal day, a new price basis: each leaves only that stock out."""
     rows = ranked({"S010": quote(10, **changes)}, normal=normal, calendar=calendar)
     assert len(rows) == N - 1 and "S010" not in rows.index
 
@@ -63,6 +64,7 @@ def test_a_stock_on_the_edge_of_a_check_stays():
     calendar = {"S010": [["2026-12-24", "Dividend - Rs 1 Per Share"], ["2026-12-23", "Bonus 1:1"], ["2026-12-25", "Demerger"]]}
     changes = {"traded": AT - dt.timedelta(minutes=5), "ohlc": {"open": 120.0, "high": 120.0, "low": 90.0}}
     assert "S010" in ranked({"S010": quote(10, **changes)}, calendar=calendar).index
+    assert "S010" in ranked({"S010": quote(10, traded=AT + dt.timedelta(minutes=1))}).index          # traded while the answer was on its way
 
 
 def test_too_many_left_out_or_too_few_ranked_makes_no_list():
