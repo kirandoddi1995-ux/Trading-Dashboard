@@ -7,6 +7,7 @@ Built on `ex_date_adjuster` (purpose text, 2% rule, back-adjustment); a purpose 
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -17,13 +18,17 @@ import price_guard
 
 TOLERANCE = 0.10
 SMALL = (0.8, 1.25)              # a combined factor strictly inside this range is too close to a normal day's move to judge
+BUY_BACK = re.compile(r"buy\W*back", re.I)
+SAME_DAYS = 7                    # two sources can put one action on neighbouring days
 SMALL_MOVE = "too small to tell from a normal day"
 MISSED = "MISSED by the price history: corrected on this page"
 COLUMNS = ["ex_date", "action", "price_factor", "close_before", "check"]
 
 
 def purpose(row: Mapping[str, Any]) -> str:
-    """The stored action as the exchange-style text `ex_date_adjuster.parse_purpose` reads; anything else keeps its own name and stays unparsed."""
+    """The stored action as the exchange-style text `ex_date_adjuster.parse_purpose` reads; anything else keeps its own name and stays unparsed. A row from NSE's own list already carries that text."""
+    if "purpose" in row:
+        return str(row["purpose"])
     kind, details = str(row["action_type"]), {str(d.get("name")): d.get("value") for d in (row.get("details") or []) if isinstance(d, Mapping)}
     if kind == "Bonus":
         return f"Bonus {row['ratio']}"
@@ -37,6 +42,25 @@ def purpose(row: Mapping[str, Any]) -> str:
     if kind == "Dividend":
         return f"Dividend Rs {row['amount']}"
     return f"{kind} {row.get('ratio') or ''}".strip()
+
+
+def combine(stored: Iterable[Mapping[str, Any]], listed: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The provider's per-stock actions and NSE's market-wide ones as one list, each action once: counting a split twice would correct the prices twice.
+    NSE's row wins. A provider row is dropped when NSE has the same kind that day, or the very same action within SAME_DAYS. Of two NSE splits (or bonuses) on one day the one seen last is the corrected one.
+    A buy-back is left out: it moves no price basis."""
+    kept: dict[tuple, Mapping[str, Any]] = {}
+    for r in sorted(listed, key=lambda r: r["observed_at"]):
+        if BUY_BACK.search(r["purpose"]):
+            continue
+        parsed = ex.parse_purpose(r["purpose"])
+        kept[(r["ex_date"], parsed["kind"] if parsed and parsed["kind"] != "DIVIDEND" else r["purpose"])] = r
+    known = [(pd.Timestamp(r["ex_date"]), ex.parse_purpose(r["purpose"])) for r in kept.values()]
+
+    def told(row: Mapping[str, Any]) -> bool:
+        """Whether NSE's list already holds this provider row."""
+        day, parsed = pd.Timestamp(row["ex_date"]), ex.parse_purpose(purpose(row))
+        return any((when == day and (p or {}).get("kind") == (parsed or {}).get("kind")) or (parsed is not None and p == parsed and abs((when - day).days) <= SAME_DAYS) for when, p in known)
+    return [*kept.values(), *(r for r in stored if not told(r))]
 
 
 def _factor(parsed: Mapping[str, Any] | None) -> float | None:
@@ -57,7 +81,7 @@ def _verdict(factors: list[float | None], parsed: list[dict | None], move: float
 
 
 def _dividend(amount: float, traded: float | None) -> str:
-    """The dividend as a share of the close before the ex-date AS TRADED that day (None: an action the same day or later that could not be checked makes that price unknown), and what the 2% rule does with it."""
+    """The day's dividends together as a share of the close before the ex-date AS TRADED that day (None: an action the same day or later that could not be checked makes that price unknown), and what the 2% rule does with it."""
     if traded is None:
         return "not judged: another action that day or later could not be checked"
     rule = "F&O strikes are adjusted (2% rule)" if ex.extraordinary_dividend(amount, traded) else "below 2%, F&O strikes are not adjusted"
@@ -86,6 +110,7 @@ def review(rows: Iterable[Mapping[str, Any]], bars: pd.DataFrame, as_of) -> tupl
         previous = float(before.iloc[-1])
         parsed = [ex.parse_purpose(a["purpose"]) for a in actions]
         factors = [_factor(p) for p in parsed]
+        paid = math.fsum(p["amount"] for p in parsed if p is not None and p["kind"] == "DIVIDEND")          # the 2% rule looks at the whole payment, special dividend included
         waiting = "still to come" if day > pd.Timestamp(as_of).normalize() else "no price since the ex-date, so it cannot be judged" if after.empty else None
         verdict = waiting or _verdict(factors, parsed, float(after.iloc[0]) / previous)
         if waiting is None and verdict != MISSED:          # a missed action never touched the older closes, so it needs no undoing; the day's own bonus or split did touch the close before it
@@ -98,7 +123,7 @@ def review(rows: Iterable[Mapping[str, Any]], bars: pd.DataFrame, as_of) -> tupl
             elif f is not None:
                 check = verdict
             else:
-                check = waiting or _dividend(p["amount"], None if scale is None else previous / scale)
+                check = waiting or _dividend(paid, None if scale is None else previous / scale)
             if check == MISSED:
                 missed.append(action)
             out.append({"ex_date": day.date().isoformat(), "action": action["purpose"], "price_factor": f, "close_before": previous, "check": check})

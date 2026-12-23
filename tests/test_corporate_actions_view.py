@@ -156,3 +156,47 @@ def test_a_broken_detail_entry_is_skipped():
     row = split(10.0, 2.0)
     row["details"] = [None, *row["details"], "x"]
     assert cav.purpose(row) == "Face Value Split From Rs 10.0 To Rs 2.0"
+
+
+def nse(words, day=EX, seen=1):
+    """One row of NSE's own list."""
+    return {"symbol": "AAA", "ex_date": day, "purpose": words, "observed_at": seen}
+
+
+def words(rows):
+    """What `combine` keeps, as text."""
+    return sorted(cav.purpose(r) for r in rows)
+
+
+def test_one_action_told_by_two_sources_counts_once_and_nse_wins():
+    """Same kind the same day (even with another ratio), or the same action up to 7 days apart: the provider's row goes. Eight days apart, another ratio on another day, or another kind: both stay."""
+    listed = nse("Bonus 1:1")
+    for row in (action("Bonus", ratio="1:1"), action("Bonus", ratio="2:1"), action("Bonus", EX + dt.timedelta(days=7), ratio="1:1"), action("Bonus", EX - dt.timedelta(days=7), ratio="1:1")):
+        assert words(cav.combine([row], [listed])) == ["Bonus 1:1"], row
+    for row in (action("Bonus", EX + dt.timedelta(days=8), ratio="1:1"), action("Bonus", EX + dt.timedelta(days=1), ratio="2:1"), action("Dividend", amount=2)):
+        assert len(cav.combine([row], [listed])) == 2, row
+    assert words(cav.combine([action("Rights", ratio="1:4")], [nse("Rights 1:4 @ Premium Rs 5/-")])) == ["Rights 1:4 @ Premium Rs 5/-"]          # neither can be read: same day is enough
+    assert len(cav.combine([action("Rights", EX + dt.timedelta(days=1))], [nse("Demerger")])) == 2
+    assert cav.combine([action("Bonus", ratio="1:1")], []) == [action("Bonus", ratio="1:1")]
+
+
+def test_a_corrected_bonus_replaces_the_first_and_a_buy_back_is_left_out():
+    """NSE rewrote 1:1 as 2:1: the later reading counts, whatever the order read. A bonus and a split on one day are two actions. Two dividends stay two. A buy-back moves no price basis."""
+    assert words(cav.combine([], [nse("Bonus 2:1", seen=2), nse("Bonus 1:1")])) == ["Bonus 2:1"]
+    split_words = "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"
+    assert words(cav.combine([], [nse("Bonus 3:1"), nse(split_words)])) == ["Bonus 3:1", split_words]
+    assert len(cav.combine([], [nse("Dividend - Rs 1 Per Share"), nse("Special Dividend - Rs 2 Per Share")])) == 2 and cav.combine([], [nse("Buy Back"), nse("Buyback")]) == []
+
+
+def test_a_bonus_and_a_split_on_one_day_are_judged_together():
+    """3:1 bonus and 10 to 2: one share becomes 20. 2,000 then 100 is missed on both rows and corrected to 100 throughout."""
+    rows = cav.combine([], [nse("Bonus 3:1"), nse("Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share")])
+    text, missed = checks(rows, history(2000, 100))
+    assert len(missed) == 2 and all(t.startswith("MISSED") for t in text) and cav.correct(history(2000, 100), missed, "2026-11-27")["Close"].round(6).eq(100).all()
+
+
+def test_the_two_percent_rule_takes_the_days_dividends_together():
+    """1.5 and 1 on a close of 100 are 2.5%: strikes are adjusted, though neither reaches 2% alone. A dividend of another day is not added."""
+    rows = [nse("Dividend - Rs 1.50 Per Share"), nse("Special Dividend - Re 1 Per Share"), nse("Dividend - Re 1 Per Share", DAYS[5].date())]
+    text, _ = checks(cav.combine([], rows), history(100, 100))
+    assert [t.split(" ")[0] for t in text] == ["2.50%", "2.50%", "1.00%"] and "are adjusted" in text[0] and "not adjusted" in text[2]

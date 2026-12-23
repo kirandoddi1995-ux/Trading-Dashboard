@@ -1,8 +1,9 @@
 """More free NSE daily files for `exchange_daily`: surveillance lists and series, circuit bands, short selling, stock lending, position limits, F&O figures per underlying, margin parameters,
-FII / DII cash flows, large-holder filings, results dates and the pre-open auction.
+FII / DII cash flows, large-holder filings, results dates, corporate actions (ex-dates) and the pre-open auction.
 
 Stored, not traded on. Parsers are pure and strict like `exchange_daily`'s: a changed header, a wrong day or an impossible figure raises FactError and nothing of that file is stored.
 Lists that cover many stocks are stored as ONE row (symbol '*') whose detail maps symbol -> value, so a day costs a few kilobytes. A list that is empty is stored with value 0: a recorded 'nobody', not a gap.
+Corporate actions: one market-wide answer covers every share, so nothing waits for a turn. Each past ex-date is one row; those near today are also one '*' calendar per reading.
 Large-holder filings keep the promoter flag and the size, never the person's name.
 """
 from __future__ import annotations
@@ -33,6 +34,12 @@ MEASURES = {"GSM": "GSM", "LONGTERMADDITIONALSURVEILLANCEMEASURELONGTERMASM": "L
             "INSOLVENCYRESOLUTIONPROCESSIRP": "INSOLVENCY"}
 MIN_LISTED = 2000               # NSE lists over 3,000 securities; fewer means a partial file
 RESULT_DAYS_AHEAD = 30
+ACTION_SERIES = (*EQUITY_SERIES, "IV", "RR")         # with REITs and InvITs; government bonds left out
+ACTION_YEAR = 365                # days per request
+ACTION_DAYS_AHEAD, ACTION_RECENT = 45, 7
+MEETING = re.compile(r"(annual|extra\W*ordinary) general meeting", re.I)          # on its own it pays and changes nothing
+MIN_ACTIONS = 500                # a year holds over 2,000; fewer means a partial answer
+MAX_ACTION_YEARS = 10
 MAX_DAYS_BACK = 60              # about 0.2 MB a day
 
 
@@ -195,6 +202,42 @@ def parse_results_dates(raw: bytes, day: date, *, observed_at: datetime) -> list
     return [_map_row("results_date", day, f"{observed_at:%H%M}", {s: sorted(d) for s, d in dates.items()}, source="nse-api/event-calendar", observed_at=observed_at)]
 
 
+def parse_actions(raw: bytes, first: date, last: date, today: date, *, observed_at: datetime) -> list[dict[str, Any]]:
+    """Dividends, splits, bonuses, rights, demergers of every share with an ex-date in `first`..`last`, in NSE's own words.
+    One row per ex-date already reached (key = the words), so a date that moves before it arrives is never stored as history. When the window reaches past `today`, also one '*' calendar
+    (symbol -> [[ex-date, words], ...] from ACTION_RECENT days ago on; key = the reading's UTC time, the newest speaks). A short answer, or one that does not reach its own end, is refused."""
+    found: set[tuple[str, date, str]] = set()
+    for r in _records(raw, "corporate actions answer"):
+        symbol, when = str(r.get("symbol") or ""), str(r.get("exDate") or "-").strip()
+        if r.get("series") in ACTION_SERIES and ed.SYMBOL.fullmatch(symbol) and when != "-":
+            words = " ".join(str(r.get("subject") or "not named").split())[:200]
+            if not MEETING.fullmatch(words):
+                found.add((symbol, ed._day(when, "corporate actions answer"), words))
+    reached = max((day for _, day, _ in found), default=first)
+    if len(found) < MIN_ACTIONS or reached < min(last, today) - timedelta(days=2 * ACTION_RECENT) or any(not first <= day <= last for _, day, _ in found):
+        raise ed.FactError(f"corporate actions answer: {len(found)} actions up to {reached} for {first} to {last}")
+    source = "nse-api/corporates-corporateActions"
+    rows = [ed.row("ex_date", day, symbol, key=words, source=source, observed_at=observed_at) for symbol, day, words in sorted(found) if day <= today]
+    if last > today:
+        near: dict[str, list[list[str]]] = {}
+        for symbol, day, words in sorted(found):
+            if day >= today - timedelta(days=ACTION_RECENT):
+                near.setdefault(symbol, []).append([day.isoformat(), words])
+        rows.append(_map_row("ex_date", today, f"{observed_at:%H%M}", near, source=source, observed_at=observed_at))
+    return rows
+
+
+def actions_plan(today: date, years: int, *, observed_at: datetime) -> Plan:
+    """One request per year of corporate actions, the newest first (it also looks ACTION_DAYS_AHEAD days ahead)."""
+    plan: Plan = []
+    for back in range(years):
+        first = today - timedelta(days=ACTION_YEAR * (back + 1) - 1)
+        last = today - timedelta(days=ACTION_YEAR * back) if back else today + timedelta(days=ACTION_DAYS_AHEAD)
+        plan.append(("corporate_actions", f"{API}corporates-corporateActions?index=equities&from_date={first:%d-%m-%Y}&to_date={last:%d-%m-%Y}",
+                     lambda raw, first=first, last=last: parse_actions(raw, first, last, today, observed_at=observed_at)))
+    return plan
+
+
 def parse_pre_open(raw: bytes, *, observed_at: datetime) -> list[dict[str, Any]]:
     """The 9:08 auction of the F&O stocks: symbol -> gap in % from the previous close, under the day the answer names."""
     records = _records(raw, "pre-open answer", "data")
@@ -228,20 +271,21 @@ def day_plan(day: date, *, observed_at: datetime) -> Plan:
             ("margin_elm", margin.elm_url(day), lambda raw: margin.parse_elm(raw, day, observed_at=observed_at))]
 
 
-def latest_plan(today: date, *, observed_at: datetime) -> Plan:
-    """The same for answers that only hold the present: read once a run."""
+def latest_plan(today: date, *, observed_at: datetime, action_years: int = 1) -> Plan:
+    """The same for answers that are read once a run: those that only hold the present, and the corporate actions of the last `action_years` years."""
     since, ahead = today - timedelta(days=5), today + timedelta(days=RESULT_DAYS_AHEAD)
     return [("cash_flows", API + "fiidiiTradeReact", lambda raw: parse_cash_flows(raw, observed_at=observed_at)),
             ("holder_filings", f"{API}corporate-sast-reg29?index=equities&from_date={since:%d-%m-%Y}&to_date={today:%d-%m-%Y}", lambda raw: parse_holder_filings(raw, observed_at=observed_at)),
             ("results_dates", f"{API}event-calendar?index=equities&from_date={today:%d-%m-%Y}&to_date={ahead:%d-%m-%Y}", lambda raw: parse_results_dates(raw, today, observed_at=observed_at)),
-            ("pre_open", API + "market-data-pre-open?key=FO", lambda raw: parse_pre_open(raw, observed_at=observed_at))]
+            ("pre_open", API + "market-data-pre-open?key=FO", lambda raw: parse_pre_open(raw, observed_at=observed_at)),
+            *actions_plan(today, action_years, observed_at=observed_at)]
 
 
-def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, today: date) -> dict[str, Any]:
+def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, today: date, action_years: int = 1) -> dict[str, Any]:
     """Read every file of every day, then the present-only answers, storing each day as it is done (`repo` None: a dry run, nothing written). One bad or missing file never costs another:
     bad ones are listed in `errors` and unanswered ones counted in `unavailable`, after everything else was stored. A 404 is a holiday or a file not posted yet."""
     out: dict[str, Any] = {"days": len(days), "rows_offered": 0, "rows_new": 0, "unavailable": 0, "dry_run": repo is None, "per_kind": {}, "files": {}, "errors": []}
-    for label, plan in [*((str(d), day_plan(d, observed_at=now)) for d in days), ("latest", latest_plan(today, observed_at=now))]:
+    for label, plan in [*((str(d), day_plan(d, observed_at=now)) for d in days), ("latest", latest_plan(today, observed_at=now, action_years=action_years))]:
         rows: list[dict[str, Any]] = []
         for name, url, parse in plan:
             code, body = get(url)
@@ -268,18 +312,19 @@ def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, t
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI: `--days-back N` (weekdays ending today IST), `--dry-run`. A real run needs DATABASE_URL. Exit 1 when any file was bad or did not answer."""
+    """CLI: `--days-back N` (weekdays ending today IST), `--action-years N` (corporate-action history), `--dry-run`. A real run needs DATABASE_URL. Exit 1 when any file was bad or did not answer."""
     import exchange_probe as ep
     import fundamental_load as fl
     import nse_fundamental_load as nfl
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--days-back", type=int, default=1)
+    parser.add_argument("--action-years", type=int, default=1)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     url = os.environ.get("DATABASE_URL", "")
-    if not 1 <= args.days_back <= MAX_DAYS_BACK or not (args.dry_run or url):
-        log.error("--days-back must be 1..%d, and a real run needs DATABASE_URL", MAX_DAYS_BACK)
+    if not 1 <= args.days_back <= MAX_DAYS_BACK or not 1 <= args.action_years <= MAX_ACTION_YEARS or not (args.dry_run or url):
+        log.error("--days-back must be 1..%d, --action-years 1..%d, and a real run needs DATABASE_URL", MAX_DAYS_BACK, MAX_ACTION_YEARS)
         return 2
     try:
         get = nfl.make_get(ep.make_opener())
@@ -288,7 +333,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     now = datetime.now(timezone.utc)
     today = now.astimezone(ed.IST).date()
-    out = run(ed.weekdays_back(today, args.days_back), get=get, repo=None if args.dry_run else fl.Db(url), now=now, today=today)
+    out = run(ed.weekdays_back(today, args.days_back), get=get, repo=None if args.dry_run else fl.Db(url), now=now, today=today, action_years=args.action_years)
     print(json.dumps(out, sort_keys=True))
     return 1 if out["errors"] or out["unavailable"] else 0
 

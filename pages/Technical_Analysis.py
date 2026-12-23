@@ -56,10 +56,11 @@ def _repository(url: str):
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def _actions(_url: str, identity: str) -> list:
-    """Every stored corporate action, kept an hour. `identity` (a one-way tag of the database URL) is the cache key; a failure raises, so it is never cached."""
+def _actions(_url: str, identity: str) -> tuple[list, list]:
+    """Every stored corporate action, the provider's and NSE's own list, kept an hour. `identity` (a one-way tag of the database URL) is the cache key; a failure raises, so it is never cached."""
     import fundamentals_view
-    return fundamentals_view.read_actions(_repository(_url))
+    repo = _repository(_url)
+    return fundamentals_view.read_actions(repo), fundamentals_view.read_ex_dates(repo)
 
 
 @st.cache_data(ttl=900, show_spinner=False, max_entries=20)
@@ -134,8 +135,9 @@ if choice != INDEX_LABEL:
         actions_note = "The database is not configured on this server, so stored corporate actions cannot be checked."
     else:
         try:
-            stored = [r for r in _actions(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]) if r["isin"] in (members[choice]["isin"], nse_industry.members()[choice]["isin"])]          # a split may be stored under the old code
-            actions, missed = cav.review(stored, bars, today)
+            told, listed = _actions(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
+            stored = [r for r in told if r["isin"] in (members[choice]["isin"], nse_industry.members()[choice]["isin"])]          # a split may be stored under the old code
+            actions, missed = cav.review(cav.combine(stored, [r for r in listed if r["symbol"] == choice]), bars, today)
             bars = cav.correct(bars, missed, today)
             if missed:
                 st.warning("The price history had missed " + ", ".join(f"{a['purpose']} ({a['ex_date']})" for a in missed) + ": earlier prices are corrected on this page.")

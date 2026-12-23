@@ -5,7 +5,8 @@ whose ex-date is on or before `as_of` (a later ex-date is not known to be happen
 counted, never guessed. Dividends are flagged, never adjusted into prices; `extraordinary_dividend` is the F&O rule: a cash dividend of 2% or more of the previous
 close adjusts F&O strikes and futures, a smaller one does not.
 Purposes handled: "Bonus 1:1" (a new shares for every b held), "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share",
-"Face Value Consolidation ... From Rs 2 ... To Rs 10", "Dividend - Rs 5 Per Share" (also "Rs. 5.50", "Re 1").
+"Face Value Consolidation ... From Rs 2 ... To Rs 10", "Dividend - Rs 5 Per Share" (also "Rs. 5.50", "Re 1"); several dividends in one text are added up.
+Not read: a bonus paid in preference shares or debentures (the share price is not divided) and a trust's distribution (its text mixes interest, dividend and repayment).
 """
 from __future__ import annotations
 
@@ -21,9 +22,11 @@ import price_guard
 DIVIDEND_RULE = 0.02
 END = r"(?!\.?\d)"                      # a number must end where the token ends: "1:1.5" and "1.2.3" are not read as 1:1 and 1.2
 BONUS = re.compile(r"\bbonus\b[^0-9]*(\d+)\s*:\s*(\d+)" + END, re.I)
-MONEY = r"(?:\b(?:rs|re|inr)\b\.?)?\s*(\d[\d,]*(?:\.\d+)?)" + END
+MONEY = r"(?:\b(?:rs|re|inr)\.?)?\s*(\d[\d,]*(?:\.\d+)?)" + END
 FACE_VALUE = re.compile(r"face\s*value\s*(split|consolidation)\b.*?\bfrom\s*" + MONEY + r"\D*?\bto\s*" + MONEY, re.I | re.S)
-DIVIDEND = re.compile(r"\bdividend\b.*?\b(?:rs|re|inr)\b\.?\s*(\d[\d,]*(?:\.\d+)?)" + END, re.I | re.S)
+DIVIDEND = re.compile(r"dividend\b.*?\b(?:rs|re|inr)\.?\s*(\d[\d,]*(?:\.\d+)?)" + END, re.I | re.S)
+
+NOT_SHARES = re.compile(r"ncrps|ccps|ncd|preference|debenture|warrant|^\s*distribut", re.I)
 
 
 def _number(token: str) -> float:
@@ -36,6 +39,8 @@ def parse_purpose(text: str) -> dict | None:
     A purpose that holds two different actions (a bonus together with a split, say) is also None, so `plan` counts it as unparsed
     instead of applying only one of them."""
     text = str(text or "")
+    if NOT_SHARES.search(text):
+        return None
     found = [(kind, m) for kind, rx in (("BONUS", BONUS), ("FACE", FACE_VALUE), ("DIVIDEND", DIVIDEND)) if (m := rx.search(text))]
     if len(found) != 1:
         return None
@@ -46,7 +51,7 @@ def parse_purpose(text: str) -> dict | None:
     if kind == "FACE":
         old, new = _number(m[2]), _number(m[3])
         return {"kind": m[1].upper(), "old_fv": old, "new_fv": new} if old > 0 and new > 0 and old != new else None
-    amount = _number(m[1])
+    amount = math.fsum(_number(x) for x in DIVIDEND.findall(text))
     return {"kind": "DIVIDEND", "amount": amount} if math.isfinite(amount) and amount > 0 else None
 
 
