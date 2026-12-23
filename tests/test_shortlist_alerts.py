@@ -242,6 +242,57 @@ def test_a_second_run_of_the_day_sends_nothing_twice():
     assert second.sent == [] and out["alerts"] == 0 and len(second.repo.rows) == 2 and [t for t, _ in second.repo.asked] == [dt.time(10, 50)]
 
 
+def day_bars(end, cross="11:00", heavy=4000.0):
+    """One-minute bars to `end`: 99 under the average, 104 from `cross` on, on `heavy` shares a minute instead of 1000."""
+    index = pd.date_range("2026-12-24 09:15", f"2026-12-24 {end}", freq="min")
+    price = [104.0 if t >= pd.Timestamp(f"2026-12-24 {cross}") else 99.0 for t in index]
+    return pd.DataFrame({"Open": price, "High": [p + 2.0 for p in price], "Low": [p - 1.0 for p in price], "Close": price, "Volume": [heavy if p > 100 else 1000.0 for p in price]}, index=index)
+
+
+def test_bars_give_the_crosses_a_reader_would_have_seen():
+    """The cross of 11:00 is known at the close of its second heavy minute; before 9:31 nothing is told. Bars without a trade are passed over and the lines stay open."""
+    one = stock(1, edge=100.0)
+    found = sa.replay(one, day_bars("11:10"))
+    assert {e["line"] for e in found} == {"vwap", "range"} and [f"{e['at']:%H:%M}" for e in found] == ["11:02", "11:02"] and one.replayed and not any(x.done for x in one.lines.values())
+    assert sa.replay(stock(1, edge=100.0), day_bars("09:29", cross="09:24")) == []
+    assert [f"{e['at']:%H:%M}" for e in sa.replay(stock(1, edge=100.0), day_bars("09:30", cross="09:28"))] == ["09:31", "09:31"]          # confirmed at 9:30, told at 9:31
+    quiet = day_bars("09:40")
+    quiet["Volume"] = 0.0
+    assert sa.replay(stock(1), quiet) == []
+
+
+def test_joining_quotes_to_bars_never_looks_like_a_rush():
+    """The quotes count 500,000 shares of the opening auction that the bars leave out: the first reading adds nothing, the next ones count as usual."""
+    one = stock(1)
+    sa.replay(one, day_bars("10:59"))
+    at = dt.datetime(2026, 12, 24, 11, 1, tzinfo=iv.IST)
+    assert sa.step(one, {"last": 101.0, "vwap": 100.0, "volume": 606_000.0}, at) == [] and one.seen[-1][1] - one.seen[-2][1] == 0
+    assert sa.step(one, {"last": 101.0, "vwap": 100.0, "volume": 607_000.0}, at + dt.timedelta(minutes=1)) == [] and one.seen[-1][1] - one.seen[-2][1] == 1000
+
+
+@pytest.mark.parametrize("start, told", [(dt.time(11, 6), 2), (dt.time(11, 16), 2), (dt.time(11, 17), 0)])
+def test_a_run_that_takes_over_tells_what_nobody_told(start, told):
+    """The first run broke off before the crosses of 11:02. The next one finds them in the bars and tells them with their own time, up to 15 minutes late."""
+    m = Market(start=start, cross=dt.time(23, 0))
+    m.repo.rows["alert", DAY.isoformat(), "*", "start"] = {"trade_date": DAY.isoformat()}
+    m.minutes = lambda symbol: day_bars((m.now - dt.timedelta(minutes=1)).strftime("%H:%M")) if symbol == "ABB" else day_bars("11:00", cross="23:00")
+    m.watch().run()
+    assert sum(words.count("ABB ") for _, words in m.sent) == told == sum(words.count("at 11:02.") for _, words in m.sent) and not any("TCS" in words for _, words in m.sent)
+    again = Market(start=start, cross=dt.time(23, 0))
+    again.repo.rows, again.minutes = m.repo.rows, m.minutes
+    m.now = dt.datetime.combine(DAY, start, iv.IST)
+    again.watch().run()
+    assert again.sent == []
+
+
+def test_a_first_run_does_not_tell_the_past():
+    """It starts late with nothing on record: the start is said, the crosses of 11:02 are not."""
+    m = Market(start=dt.time(11, 6), cross=dt.time(23, 0))
+    m.minutes = lambda symbol: day_bars("11:05") if symbol == "ABB" else day_bars("11:00", cross="23:00")
+    m.watch().run()
+    assert [w.split(" ")[0] for _, w in m.sent] == ["Watching"]
+
+
 def test_a_failed_message_is_tried_once_more_and_then_counted():
     """One failure is repaired five seconds later; two leave the row and the count."""
     m = Market()

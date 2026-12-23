@@ -1,7 +1,7 @@
 name: Shortlist alerts (Telegram)
 
 # shortlist_alerts.py: one Upstox request a minute from 9:31 to 15:00 IST for the stocks on the ten o'clock, swing and futures lists -> a Telegram message, and a row in quant_app.exchange_daily_facts (kind 'alert', insert-only), when one crosses VWAP or leaves its first 15 minutes on heavy volume.
-# No orders, no advice. Supabase Cron (supabase/market-data-cron.sql) starts it every hour from 9:20: one run watches the whole day, the next ones wait in the queue and take over when it breaks off, or find nothing left to do.
+# No orders, no advice. Supabase Cron (supabase/market-data-cron.sql) starts it at 9:20, 9:25 and every 15 minutes to 14:15: one run watches the whole day, the next one waits in the queue and takes over at once when it breaks off, or finds nothing left to do.
 # A run waiting in the queue is replaced by the next one: GitHub shows it as cancelled, which is normal. No GitHub `schedule`: it starts runs here 1-8 h late.
 on:
   workflow_dispatch:
