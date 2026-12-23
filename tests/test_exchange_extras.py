@@ -213,7 +213,7 @@ def actions(raw, first=dt.date(2026, 1, 1), last=dt.date(2027, 2, 5), today=DAY)
 def test_corporate_actions_keep_history_by_ex_date_and_a_calendar_of_what_is_near():
     """600 past dividends are 600 rows. A bonus two days ahead is only in the calendar, a bonus of today in both, one eight days ago only in the history; spaces are tidied."""
     *past, near = actions(corporate(subject="Bonus  1:1 "))
-    assert len(past) == 600 and near["symbol"] == "*" and near["trade_date"] == DAY and near["key"] == f"{NOW:%H%M}" and detail(near)["AAA"] == [["2026-12-24", "Bonus 1:1"]]
+    assert len(past) == 600 and near["symbol"] == "*" and near["trade_date"] == DAY and near["key"] == f"{NOW:%H%M%S}" and detail(near)["AAA"] == [["2026-12-24", "Bonus 1:1"]]
     assert "S7" in detail(near) and "S8" not in detail(near) and near["value"] == len(detail(near)) and {r["kind"] for r in past} == {"ex_date"}
     *past, near = actions(corporate(exDate="22-Dec-2026"))
     row, = (r for r in past if r["symbol"] == "AAA")

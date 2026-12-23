@@ -223,7 +223,7 @@ def parse_actions(raw: bytes, first: date, last: date, today: date, *, observed_
         for symbol, day, words in sorted(found):
             if day >= today - timedelta(days=ACTION_RECENT):
                 near.setdefault(symbol, []).append([day.isoformat(), words])
-        rows.append(_map_row("ex_date", today, f"{observed_at:%H%M}", near, source=source, observed_at=observed_at))
+        rows.append(_map_row("ex_date", today, f"{observed_at:%H%M%S}", near, source=source, observed_at=observed_at))
     return rows
 
 

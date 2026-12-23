@@ -27,6 +27,7 @@ FACE_VALUE = re.compile(r"face\s*value\s*(split|consolidation)\b.*?\bfrom\s*" + 
 DIVIDEND = re.compile(r"dividend\b.*?\b(?:rs|re|inr)\.?\s*(\d[\d,]*(?:\.\d+)?)" + END, re.I | re.S)
 
 NOT_SHARES = re.compile(r"ncrps|ccps|ncd|preference|debenture|warrant|^\s*distribut", re.I)
+INCLUDED = re.compile(r"\binclud\w*[^)&]*", re.I)          # "Rs 8.50 (Including Special Dividend Of Rs 2)" pays 8.50, not 10.50
 
 
 def _number(token: str) -> float:
@@ -51,7 +52,7 @@ def parse_purpose(text: str) -> dict | None:
     if kind == "FACE":
         old, new = _number(m[2]), _number(m[3])
         return {"kind": m[1].upper(), "old_fv": old, "new_fv": new} if old > 0 and new > 0 and old != new else None
-    amount = math.fsum(_number(x) for x in DIVIDEND.findall(text))
+    amount = math.fsum(_number(x) for x in DIVIDEND.findall(INCLUDED.sub("", text)))
     return {"kind": "DIVIDEND", "amount": amount} if math.isfinite(amount) and amount > 0 else None
 
 

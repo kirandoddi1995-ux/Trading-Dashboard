@@ -489,10 +489,12 @@ def test_the_intraday_tab_says_why_it_is_empty(monkeypatch):
 def test_a_page_left_open_asks_each_minute_in_the_session_and_every_ten_outside_it(monkeypatch):
     """Four runs at 10:00, 10:01, 16:01 and 16:09: three requests, the last run reuses the one before."""
     import datetime as dt
+    import streamlit as st
     import fundamentals_view as fv
     out, _, asked = intraday(monkeypatch)
     real, times = fv.in_nse_session, iter([(10, 0), (10, 1), (16, 1), (16, 9)])
     asked.clear()
+    st.cache_data.clear()          # the first run used the real clock: run at 16:05 it had already filled one of these slots
 
     class Clock(dt.datetime):
         """A settable clock for the page."""

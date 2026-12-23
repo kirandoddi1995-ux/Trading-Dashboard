@@ -19,6 +19,7 @@ import price_guard
 TOLERANCE = 0.10
 SMALL = (0.8, 1.25)              # a combined factor strictly inside this range is too close to a normal day's move to judge
 BUY_BACK = re.compile(r"buy\W*back", re.I)
+AMOUNT = re.compile(r"\b(?:rs|re)\b|[^a-z]", re.I)          # what a rewritten dividend may change: figures, currency sign, spacing
 SAME_DAYS = 7                    # two sources can put one action on neighbouring days
 SMALL_MOVE = "too small to tell from a normal day"
 MISSED = "MISSED by the price history: corrected on this page"
@@ -46,14 +47,15 @@ def purpose(row: Mapping[str, Any]) -> str:
 
 def combine(stored: Iterable[Mapping[str, Any]], listed: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """The provider's per-stock actions and NSE's market-wide ones as one list, each action once: counting a split twice would correct the prices twice.
-    NSE's row wins. A provider row is dropped when NSE has the same kind that day (its first word when the text cannot be read), or the very same action within SAME_DAYS. Of two NSE splits (or bonuses) on one day the one seen last is the corrected one.
+    NSE's row wins. A provider row is dropped when NSE has the same kind that day (its first word when the text cannot be read), or the very same split or bonus within SAME_DAYS. Of two NSE splits, two bonuses or two dividends of the same name on one day the one seen last is the corrected one.
     A buy-back is left out: it moves no price basis."""
     kept: dict[tuple, Mapping[str, Any]] = {}
     for r in sorted(listed, key=lambda r: r["observed_at"]):
         if BUY_BACK.search(r["purpose"]):
             continue
         parsed = ex.parse_purpose(r["purpose"])
-        kept[(r["ex_date"], parsed["kind"] if parsed and parsed["kind"] != "DIVIDEND" else r["purpose"])] = r
+        name = r["purpose"] if parsed is None else AMOUNT.sub("", r["purpose"]).casefold() if parsed["kind"] == "DIVIDEND" else parsed["kind"]
+        kept[(r["ex_date"], name)] = r
 
     def what(text: str) -> tuple[dict | None, str]:
         """(the action read from the text, its kind or else its first word)."""
@@ -64,7 +66,7 @@ def combine(stored: Iterable[Mapping[str, Any]], listed: Iterable[Mapping[str, A
     def told(row: Mapping[str, Any]) -> bool:
         """Whether NSE's list already holds this provider row."""
         day, (parsed, kind) = pd.Timestamp(row["ex_date"]), what(purpose(row))
-        return any((when == day and k == kind) or (parsed is not None and p == parsed and abs((when - day).days) <= SAME_DAYS) for when, p, k in known)
+        return any((when == day and k == kind) or (parsed is not None and kind != "DIVIDEND" and p == parsed and abs((when - day).days) <= SAME_DAYS) for when, p, k in known)
     return [*kept.values(), *(r for r in stored if not BUY_BACK.search(purpose(r)) and not told(r))]
 
 
