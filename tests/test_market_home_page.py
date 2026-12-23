@@ -410,3 +410,111 @@ def test_the_filings_tab_shows_each_part_and_names_an_empty_one(monkeypatch):
     assert sum(i.value == "Nothing is stored yet." for i in out.info) == 3
     out = run_page(monkeypatch, rows=TWO, extra={xv.ROWS_SQL: RuntimeError("secret detail")})
     assert not out.exception and any("filings and deals could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2
+
+
+def intraday(monkeypatch, *, answer=None, stored=None, minutes=None, ready=True, stocks=2):
+    """The page with an invented F&O list and quotes of today's session; returns it and the names used."""
+    import datetime as dt
+    import intraday_view as iv
+    import nse_industry
+    import opening_range as orb
+    import scan_guard
+    names = sorted(nse_industry.members())[:stocks]
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    at = str(int(dt.datetime.combine(dt.datetime.now(ist).date(), dt.time(10), ist).timestamp() * 1000))
+    def one(i):
+        """Stock number i: gap i %, price above VWAP for even i."""
+        return {"last_price": 104.0 if i % 2 == 0 else 102.0, "net_change": 4.0 if i % 2 == 0 else 2.0, "average_price": 103.0, "volume": 1000, "last_trade_time": at, "ohlc": {"open": 100.0 + i % 3, "high": 105.0, "low": 99.0}}
+    def read(repo, today):
+        """The stored names."""
+        if isinstance(stored, Exception):
+            raise stored
+        return {"stocks": ["NIFTY", "NIFTYFPI", *names, "NOTLISTED"], "normal": {n: 1e6 for n in names}} if stored is None else stored
+    monkeypatch.setattr(iv, "read_stored", read)
+    asked = []
+    monkeypatch.setattr(iv, "fetch", lambda t, keys: asked.append(keys) or answer or {"read_at": 1.0, "quotes": {n: one(i) for i, n in enumerate(names)}})
+    monkeypatch.setattr(iv, "OPENING_READY", dt.time(0) if ready else dt.time(23, 59, 59))
+    monkeypatch.setattr(scan_guard, "blocked", lambda now: False)
+    monkeypatch.setattr(orb, "fetch_minutes", minutes or (lambda *a, **kw: 1 / 0))
+    return run_page(monkeypatch, token="T"), names, asked
+
+
+def intraday_table(out):
+    """The intraday table shown."""
+    return next(d.value for d in out.dataframe if "from VWAP %" in d.value.columns)
+
+
+def test_the_intraday_tab_lists_by_name_filters_and_names_what_is_missing(monkeypatch):
+    """One request for every listed stock, indices not asked for. The filter keeps names in order; a stock with no share code is named, indices are not."""
+    out, names, asked = intraday(monkeypatch, stocks=4)
+    assert not out.exception and list(intraday_table(out)["stock"]) == names and len(asked) == 1 and list(asked[0]) == names
+    assert any("Not covered (no share code on file): NOTLISTED." in c.value for c in out.caption) and any("not a ranking or a signal" in c.value for c in out.caption)
+    out.selectbox(key="intraday_side").set_value("Below").run()
+    assert list(intraday_table(out)["stock"]) == [names[1], names[3]] and any("2 of 4 stocks" in m.value for m in out.markdown) and len(asked) == 1
+    out.selectbox(key="intraday_side").set_value("Either").run()
+    out.number_input(key="intraday_gap").set_value(2.0).run()
+    assert list(intraday_table(out)["stock"]) == [names[2]]
+
+
+def test_the_intraday_tab_says_why_it_is_empty(monkeypatch):
+    """A failed price read, a failed database read, nothing stored, and no trade yet today: four different sentences, never an empty table."""
+    out, _, _ = intraday(monkeypatch, answer={"read_at": 1.0, "error": "HTTP_500"})
+    assert not out.exception and any("Prices could not be read (HTTP_500)" in e.value for e in out.error)
+    out, _, asked = intraday(monkeypatch, stored=TimeoutError("x"))
+    assert not out.exception and any("F&O stocks could not be read (TimeoutError)" in e.value for e in out.error) and asked == []
+    out, _, asked = intraday(monkeypatch, stored={"stocks": [], "normal": {}})
+    assert not out.exception and any("No F&O stocks are stored yet" in i.value for i in out.info) and asked == []
+    out, _, _ = intraday(monkeypatch, answer={"read_at": 1.0, "quotes": {}})
+    assert not out.exception and any("has traded in today's session yet" in i.value for i in out.info)
+
+
+def click_opening(out):
+    """Press the opening-range button."""
+    next(b for b in out.button if b.key == "intraday_opening").click().run()
+
+
+def test_opening_ranges_are_read_on_a_click_for_the_stocks_shown_only(monkeypatch):
+    """Nothing is read before the click. One stock fails and is named, the other's range shows. The filter narrows what is read."""
+    from tests.test_intraday_view import with_volume
+    from tests.test_opening_range import UP, day
+    asked = []
+    def load(client, token, key, when, now):
+        """The first stock answers, the second fails."""
+        asked.append(key)
+        if len(asked) == 2:
+            raise ConnectionError("down")
+        return with_volume(day(UP, last="10:01"))
+    out, names, _ = intraday(monkeypatch, minutes=load)
+    assert asked == []
+    click_opening(out)
+    shown = next(d.value for d in out.dataframe if "state" in d.value.columns)
+    assert not out.exception and len(asked) == 2 and list(shown["stock"]) == [names[0]] and shown.iloc[0]["state"] == "broke up" and any("Could not be read: " + names[1] in w.value for w in out.warning)
+    out.selectbox(key="intraday_side").set_value("Above").run()
+    click_opening(out)
+    assert len(asked) == 3
+
+
+def test_opening_ranges_wait_for_the_time_a_short_list_and_a_good_token(monkeypatch):
+    """Too early, more than 20 stocks, a rejected token and a scan window each say so."""
+    out, _, _ = intraday(monkeypatch, ready=False)
+    assert any("can be checked from 23:59" in c.value for c in out.caption) and not any(b.key == "intraday_opening" for b in out.button)
+    out, _, _ = intraday(monkeypatch, stocks=21)
+    assert any("filter to between 1 and 20 stocks" in c.value for c in out.caption) and not any(b.key == "intraday_opening" for b in out.button)
+    out.number_input(key="intraday_busy").set_value(5.0).run()          # all 21 are alike, so none is five times as busy as the middle one
+    assert any("0 of 21 stocks" in m.value for m in out.markdown) and not any(b.key == "intraday_opening" for b in out.button)
+    def reject(*a, **kw):
+        """A rejected token."""
+        raise PermissionError("x")
+    out, _, _ = intraday(monkeypatch, minutes=reject, stocks=20)
+    click_opening(out)
+    assert not out.exception and any("rejected the token" in e.value for e in out.error)
+    import scan_guard
+    monkeypatch.setattr(scan_guard, "blocked", lambda now: True)
+    click_opening(out)
+    assert not out.exception and any("shares the Upstox quota: try again after it" in i.value for i in out.info)
+
+
+def test_the_intraday_tab_needs_a_token(monkeypatch):
+    """No token: said, and the stored list is not read."""
+    out = run_page(monkeypatch)
+    assert not out.exception and sum("No Upstox token" in w.value for w in out.warning) >= 2

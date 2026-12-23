@@ -21,11 +21,14 @@ import pandas as pd  # noqa: E402
 import exchange_view as xv  # noqa: E402
 import fo_positioning as fop  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
+import intraday_view as iv  # noqa: E402
 import market_home as mh  # noqa: E402
 import momentum_paper as paper  # noqa: E402
 import nse_industry  # noqa: E402
+import opening_range as orb  # noqa: E402
 import ranked_lists as ranked  # noqa: E402
 import safety_filter as safety  # noqa: E402
+import scan_guard as guard  # noqa: E402
 import swing_setups as setups  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
 
@@ -99,6 +102,18 @@ def _exchange(_repo: ProductionRepository, identity: str, today_iso: str) -> dic
 def _live(keys: tuple, _token_value: str) -> dict:
     """One live read of the shown stocks, kept a minute (failures too, so an outage is not hammered)."""
     return mh.fetch_index_strip(_token_value, keys=dict(keys))
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _fo_stocks(_repo: ProductionRepository, identity: str, today_iso: str) -> dict:
+    """The stored F&O names and each stock's normal day, kept 15 minutes."""
+    return iv.read_stored(_repo, dt.date.fromisoformat(today_iso))
+
+
+@st.cache_data(ttl=55, show_spinner=False)
+def _quotes(keys: tuple, _token_value: str) -> dict:
+    """One full-quote read of the F&O stocks, kept just under a minute for every viewer (failures too)."""
+    return iv.fetch(_token_value, dict(keys))
 
 
 def _with_notes(rows: list, today: dt.date) -> list:
@@ -206,7 +221,7 @@ expiry = safety.expiry_note(dt.datetime.now(IST).date())
 if expiry:
     st.info(expiry)
 
-today_tab, ranked_tab, swing_tab, long_tab, chain_tab, positions_tab, filings_tab, other_tab = st.tabs(["Today", "Ranked lists", "Swing (days)", "Long term", "F&O figures", "Who holds what (F&O)", "Filings and deals", "Options / Futures / Funds / Indices"])
+today_tab, intraday_tab, ranked_tab, swing_tab, long_tab, chain_tab, positions_tab, filings_tab, other_tab = st.tabs(["Today", "Intraday (F&O stocks)", "Ranked lists", "Swing (days)", "Long term", "F&O figures", "Who holds what (F&O)", "Filings and deals", "Options / Futures / Funds / Indices"])
 
 with today_tab:
     st.caption("Top 5 from the scanner's latest stored Stage-2 run, ordered by the engine's own score (setup strength). " + UNVALIDATED)
@@ -237,6 +252,93 @@ with today_tab:
                        "Entry, stop and target are the engine's stored levels.")
             with st.expander("All candidates"):
                 st.dataframe(shown, hide_index=True, use_container_width=True)
+
+
+
+@st.fragment(run_every=60 if dt.datetime.now(IST).time() < orb.CLOSE and dt.datetime.now(IST).weekday() < 5 else None)
+def _intraday() -> None:
+    """Re-runs alone each minute of the session; the other tabs do not reload."""
+    now = dt.datetime.now(IST)
+    today = now.date()
+    try:
+        stored = _fo_stocks(_repository(url), identity, today.isoformat())
+    except Exception as exc:
+        LOGGER.exception("F&O stock list read failed")
+        st.error(f"The stored F&O stocks could not be read ({type(exc).__name__}). See the server log.")
+        return
+    known = nse_industry.members()
+    keys = {s: f"NSE_EQ|{known[s]['isin']}" for s in stored["stocks"] if s in known}
+    if not keys:
+        st.info("No F&O stocks are stored yet.")
+        return
+    live = _quotes(tuple(sorted(keys.items())), token)
+    if "error" in live:
+        st.error(f"Prices could not be read ({live['error']}).")
+        return
+    rows, left_out = iv.table(live["quotes"], list(keys), stored["normal"], today)
+    if rows.empty:
+        st.info("No F&O stock has traded in today's session yet: this fills from 9:15 IST on trading days.")
+        return
+    c1, c2, c3 = st.columns(3)
+    gap = c1.number_input("Gap at the open of at least (%, either way)", min_value=0.0, max_value=20.0, value=0.0, step=0.5, key="intraday_gap")
+    side = c2.selectbox("Side of VWAP", ["Either", "Above", "Below"], key="intraday_side")
+    busy = c3.number_input("At least this busy", min_value=0.0, max_value=20.0, value=0.0, step=0.5, key="intraday_busy", help="1 = as busy for this time of day as the middle F&O stock is right now, each against its own normal day.")
+    shown = iv.keep(rows, gap=float(gap), side=side, busy=float(busy))
+    st.write(f"{len(shown)} of {len(rows)} stocks, read at {dt.datetime.fromtimestamp(live['read_at'], IST):%H:%M:%S} IST" + ("." if now.time() < orb.CLOSE else ": the session is over."))
+    st.dataframe(shown.round(2), hide_index=True, use_container_width=True)
+    st.caption("Listed by name: a description, not a ranking or a signal. VWAP is the average price paid today. 'price in range' is 0 at the day's low and 100 at its high. "
+               "'busy' compares rupees traded so far with the stock's own normal day, then with the middle F&O stock at this moment: on a day when everything is busy, 1 is busy too.")
+    if left_out:
+        st.caption("Left out: " + "; ".join(f"{why}: {', '.join(names)}" for why, names in left_out.items()) + ".")
+    if missing := sorted(s for s in stored["stocks"] if s not in known and not s.startswith(("NIFTY", *fop.INDICES))):
+        st.caption("Not covered (no share code on file): " + ", ".join(missing) + ".")
+    _opening_ranges(list(shown["stock"]), keys, stored["normal"], now)
+
+
+def _opening_ranges(picked: list, keys: dict, normal: dict, now: dt.datetime) -> None:
+    """The first 15 minutes of the shown stocks, one request each, only on a click."""
+    if now.time() < iv.OPENING_READY:
+        st.caption(f"Opening ranges can be checked from {iv.OPENING_READY:%H:%M}.")
+        return
+    if not 0 < len(picked) <= iv.MAX_OPENING:
+        st.caption(f"To check opening ranges, filter to between 1 and {iv.MAX_OPENING} stocks.")
+        return
+    if st.button("Check the first 15 minutes of the stocks shown", key="intraday_opening"):
+        st.session_state.pop("intraday_ranges", None)
+        found, failed = [], []
+        for name in picked:
+            try:
+                bars = guard.guarded(lambda k: orb.fetch_minutes(None, token, k, now.date(), now=now), keys[name], attempts=1)
+            except guard.ScanWindowOpen:
+                st.info("The live scan is about to start or running and shares the Upstox quota: try again after it.")
+                return
+            except PermissionError:
+                st.error("Upstox rejected the token: renew it.")
+                return
+            except Exception as exc:
+                LOGGER.warning("minute bars failed for %s (%s)", name, type(exc).__name__)
+                failed.append(name)
+                continue
+            found.append(iv.opening(name, bars, normal.get(name)))
+        st.session_state["intraday_ranges"] = (now, found, failed)
+    kept = st.session_state.get("intraday_ranges")
+    if kept and kept[0].date() == now.date():          # stays while the table above refreshes; says when it was read
+        st.write(f"First 15 minutes and after, read at {kept[0]:%H:%M:%S} IST.")
+        if kept[1]:
+            st.dataframe(pd.DataFrame(kept[1]).round(2), hide_index=True, use_container_width=True)
+        if kept[2]:
+            st.warning("Could not be read: " + ", ".join(kept[2]) + ".")
+        st.caption("A breakout is a minute that closes outside the range by 14:30; the stop is the other side, and 'over' means that stop or the 15:10 exit has come. Unproven, before costs. "
+                   "The Technical Analysis page replays one stock's day in full.")
+
+
+with intraday_tab:
+    if not db_ok:
+        st.info("The database is not configured on this server.")
+    elif not token:
+        st.warning("No Upstox token: prices are unavailable.")
+    else:
+        _intraday()
 
 with ranked_tab:
     st.caption("One fixed rule per segment, stored each evening before the next session opens and never changed afterwards. UNPROVEN: these lists are under a forward test. "
@@ -340,7 +442,7 @@ with chain_tab:
                 st.write(f"{len(figures)} underlyings at the close of {chain_day}.")
                 st.dataframe(figures.round(2), hide_index=True, use_container_width=True)
                 st.caption("Max pain is the price at which all open options would be worth least at expiry. Dealer gamma assumes dealers hold the calls and are short the puts: nobody publishes who holds what, so its sign can be wrong. "
-                           f"Volatility rank is the share of stored earlier days with a lower reading; it stays blank until {fop.MIN_IV_DAYS} days are stored.")
+                           f"Volatility rank is the share of stored earlier days with a lower reading; it stays None until {fop.MIN_IV_DAYS} days are stored.")
             if not cash.empty:
                 st.write("FII and DII net buying in the cash market (crore)")
                 st.dataframe(cash.sort_index(ascending=False), use_container_width=True)
@@ -386,7 +488,7 @@ with filings_tab:
                     ("Large holders", holders, f"Filings by holders of 5% or more in the last {xv.DAYS_BACK} days, in % of the company's shares; a sale is negative. Off-market transfers count too: see 'how'."),
                     ("Bulk and block deals", deals, "As printed by the exchange: the newest day with bulk deals and the newest with block deals, which can differ (see 'day')."),
                     ("NIFTY 500 changes", changes, f"Seen in the last {xv.DAYS_BACK} days. Index funds must buy what joins and sell what leaves."),
-                    ("Short sales, lending and opening auction", per_stock, "; ".join(f"{name}: {day}" for name, day in list_days.items()) + ". Blank means the exchange's list does not name the stock."),
+                    ("Short sales, lending and opening auction", per_stock, "; ".join(f"{name}: {day}" for name, day in list_days.items()) + ". None means the exchange's list does not name the stock."),
                     ("Rupee, crude and yield", macro, "From the US Federal Reserve's free service, which posts them days (the yield: months) late.")):
                 st.subheader(title)
                 if part.empty:
