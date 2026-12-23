@@ -250,14 +250,14 @@ def pledge_row(symbol, quarter, value, *, public=None, seen=1):
 NOW = datetime(2026, 12, 22, tzinfo=timezone.utc)
 
 
-QUARTER_COLS = ["symbol", "period_end", "basis", "available_at", "lines"]
+QUARTER_COLS = ["symbol", "period_end", "basis", "available_at", "observed_at", "lines"]
 
 
-def quarter_row(symbol, end, revenue=None, profit=None, *, basis="consolidated", public=NOW - timedelta(days=1), **lines):
+def quarter_row(symbol, end, revenue=None, profit=None, *, basis="consolidated", public=NOW - timedelta(days=1), seen=1, **lines):
     """One stored quarterly result."""
     from datetime import date
     given = {"revenue": revenue, "net_profit": profit, **lines}
-    return {"symbol": symbol, "period_end": date.fromisoformat(end), "basis": basis, "available_at": public, "lines": {k: v for k, v in given.items() if v is not None}}
+    return {"symbol": symbol, "period_end": date.fromisoformat(end), "basis": basis, "available_at": public, "observed_at": datetime(2026, 12, seen, tzinfo=timezone.utc), "lines": {k: v for k, v in given.items() if v is not None}}
 
 
 def owner_row(symbol, quarter, *, seen=1, **held):
@@ -292,6 +292,13 @@ def test_quarters_never_mix_bases_or_use_a_filing_before_it_was_public():
     late = quarter_row("A", "2026-09-30", 90.0, 9.0, public=NOW)
     later = quarter_row("A", "2026-09-30", 80.0, 8.0, public=NOW + timedelta(seconds=1))
     assert [fv.quarter_history(rows, "A", NOW).iloc[0]["revenue"] for rows in ([late, new, later], [new, late])] == [90.0, 90.0] and fv.quarter_history([later], "A", NOW).empty
+
+
+def test_one_filing_read_twice_speaks_as_it_was_read_last():
+    """The same publication read again by a corrected parser: the later reading wins, whatever the order of the rows. A later publication beats both."""
+    first, again = quarter_row("A", "2026-09-30", 100.0, 1.0, seen=1), quarter_row("A", "2026-09-30", 100.0, 60.0, seen=2)
+    assert [fv.quarter_history(rows, "A", NOW).iloc[0]["net profit"] for rows in ([first, again], [again, first])] == [60.0, 60.0]
+    assert fv.quarter_history([again, quarter_row("A", "2026-09-30", 100.0, 70.0, public=NOW, seen=1)], "A", NOW).iloc[0]["net profit"] == 70.0 and "observed_at" in fv.QUARTERLY_SQL
 
 
 def test_the_quarter_screen_lists_companies_by_name():
