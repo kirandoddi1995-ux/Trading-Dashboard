@@ -114,8 +114,9 @@ def rows_from_payload(symbol: str, payload: Mapping[str, Any], statement: str, *
     return [filing_row(symbol, end, basis, statement, lines, observed_at=observed_at, available_at=available_at) for end, lines in parse_statement(payload, statement)]
 
 
-def shareholding_row(symbol: str, quarter_end: date, holding_pct: Mapping[str, float | None], *, observed_at: datetime, available_at: datetime | None = None) -> dict[str, Any]:
-    """One `shareholding_snapshots` row from percentages of promoter, fii, dii, public and pledged holding. Each must be 0-100; unknown ones are left out, and at least one is needed."""
+def shareholding_row(symbol: str, quarter_end: date, holding_pct: Mapping[str, float | None], *, observed_at: datetime, available_at: datetime | None = None, origin: str = "") -> dict[str, Any]:
+    """One `shareholding_snapshots` row from percentages of promoter, fii, dii, public and pledged holding. Each must be 0-100; unknown ones are left out, and at least one is needed.
+    `origin` makes the key belong to one publication, so a filing that restores earlier figures is a new row; without it identical figures are one row."""
     clean = {}
     for key in HOLDING_KEYS:
         value = holding_pct.get(key)
@@ -127,7 +128,7 @@ def shareholding_row(symbol: str, quarter_end: date, holding_pct: Mapping[str, f
     if not clean:
         raise ValueError("no holding percentages given")
     body = json.dumps({k: clean[k] for k in sorted(clean)}, separators=(",", ":"))
-    key = hashlib.sha256(f"{symbol}|{quarter_end.isoformat()}|{body}".encode()).hexdigest()
+    key = hashlib.sha256(f"{origin}{symbol}|{quarter_end.isoformat()}|{body}".encode()).hexdigest()
     return {"snapshot_id": key, "symbol": symbol, "quarter_end": quarter_end, "available_at": available_at or observed_at, "observed_at": observed_at, "holding_pct": body}
 
 
