@@ -25,7 +25,7 @@ The mean of three percentile ranks among the ranked stocks (0 = lowest, 100 = hi
 ## Result of one day
 - Entry: the open of the first one-minute bar that starts at least 2 full minutes after the quotes were read (time for a person to see it), or of the next bar within 5 minutes. No bar by then: it could not be traded and is left out of its side. That is known at entry, so leaving it out favours nobody.
 - Exit: the open of the first bar from 15:00 on, before the broker's square-off and the last half hour. No bar from 15:00 on although it was entered (halted, or locked at its circuit): the last price traded that day. An entered name is never dropped.
-- A side with under 80% of its names entered: no result that day.
+- Under 80% of a side, or under 80% of all ranked stocks, entered: no result that day, for the list and the score alike (so many missing prices mean broken data, not halts).
 - List result = mean return of the buy side minus mean return of the sell side, in %. Cost 0.40% in all, off that difference: one round trip a side at 0.20% (same-day cash trades: charges about 0.09%, slippage 0.05% each way; an assumption, not a measured cost). Double cost is 0.80%.
 - Score result = Spearman rank correlation between the score and the return over all ranked stocks that could be entered that day. The same for the busiest third alone is described beside it, never judged.
 
