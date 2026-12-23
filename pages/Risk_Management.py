@@ -86,6 +86,9 @@ def _margin(legs: list, spot: float, days: float, volatility: float) -> None:
     if abs(spot / scan[2] - 1.0) > 0.2:
         st.warning(f"{symbol} closed at {scan[2]:,.2f} on {stored['scan_day']}, far from the price of {spot:,.2f} typed above. No margin estimate: a figure would mix the two. Type the legs and the price of {symbol}.")
         return
+    if far := margin.far_strikes(legs, scan[2]):
+        st.warning(f"{symbol} closed at {scan[2]:,.2f} on {stored['scan_day']}, far from these strikes or traded prices: {', '.join(f'{k:,.2f}' for k in far)}. No margin estimate: type the legs of {symbol}.")
+        return
     try:
         need = margin.estimate(legs, symbol=symbol, spot=spot, days=days, volatility_pct=volatility, scan=scan, elm=stored["elm"].get(symbol), expires_today=expires_today)
     except ValueError as exc:

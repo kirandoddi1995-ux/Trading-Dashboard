@@ -122,6 +122,12 @@ def test_a_sold_option_adds_what_buying_it_back_costs():
     assert need(("CE", "SELL", 90.0, 100), ("CE", "BUY", 80.0, 100))["span"] == 0
 
 
+def test_strikes_of_another_underlying_are_named():
+    """Half and double the close are still possible; beyond them each price is named once, a future's traded price too."""
+    legs = [{"kind": "CE", "strike": k} for k in (50.0, 200.0, 49.99, 200.01, 49.99)] + [{"kind": "FUT", "strike": 1000.0}]
+    assert sm.far_strikes(legs, 100.0) == [49.99, 200.01, 1000.0] and sm.far_strikes(legs[:2], 100.0) == []
+
+
 def test_the_extreme_loss_margin_uses_the_last_close_not_the_typed_price():
     """Close 100, typed price 105: the 132 call is 32% away from the close, so it is far and charged on 100. So is a future."""
     assert need(("FUT", "BUY", 105.0, 100), spot=105.0)["extreme"] == 350.0

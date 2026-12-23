@@ -118,6 +118,11 @@ def _worth(net: Sequence[Mapping[str, Any]], spot: float, days: float, volatilit
     return total
 
 
+def far_strikes(legs: Sequence[Mapping[str, Any]], close: float) -> list[float]:
+    """The strikes (a future's traded price) under half or over double the last close: almost certainly typed for another underlying."""
+    return sorted({leg["strike"] for leg in legs if not close / 2 <= leg["strike"] <= close * 2})
+
+
 def estimate(legs: Sequence[Mapping[str, Any]], *, symbol: str, spot: float, days: float, volatility_pct: float, scan: Sequence[float], elm: Sequence[float] | None, expires_today: bool = False) -> dict[str, float]:
     """{"span", "extreme", "total"} in rupees for the cleaned legs of `option_strategy.clean`. `scan` and `elm` are one underlying's stored figures; an index without its own rate uses the published 2% and 3%."""
     index = symbol in INDICES
