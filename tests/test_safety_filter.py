@@ -256,15 +256,15 @@ class Repo:
 
 
 def test_the_reader_checks_the_role_then_reads_only_with_bound_values():
-    """Role check first, READ ONLY next, then four SELECTs whose stock names travel as parameters; 45 days back; ex-dates from yesterday to 4 days ahead."""
+    """Role check first, READ ONLY next, then six SELECTs whose stock names travel as parameters; 45 days back; ex-dates from yesterday to 4 days ahead."""
     repo = Repo()
     out = sf.read_facts(repo, ["AAA"], ["NSE_EQ|INE1", "bad"], TODAY)
-    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and out == {k: [{"a": 1, "b": 2}] for k in ("facts", "volumes", "actions", "lists")}
+    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and out == {k: [{"a": 1, "b": 2}] for k in ("facts", "volumes", "actions", "lists", "quarters", "holders")}
     since = dt.date(2026, 11, 7)
     assert repo.log[2:] == [(sf.FACTS_SQL, (since, ["AAA"])), (sf.VOLUME_SQL, (["NSE_EQ|INE1", "bad"], since)),
                             (sf.ACTIONS_SQL, (["INE1"], dt.date(2026, 12, 21), dt.date(2026, 12, 26))),
-                            (sf.LISTS_SQL, (dt.date(2026, 12, 17),))]
-    assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL, sf.LISTS_SQL)) and "'results_date'" in sf.LISTS_SQL
+                            (sf.LISTS_SQL, (dt.date(2026, 12, 17),)), (sf.QUARTERS_SQL, (["AAA"], TODAY - dt.timedelta(days=580))), (sf.HOLDERS_SQL, (["AAA"], TODAY - dt.timedelta(days=300)))]
+    assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL, sf.LISTS_SQL, sf.QUARTERS_SQL, sf.HOLDERS_SQL)) and "'results_date'" in sf.LISTS_SQL
 
 
 def chain(day=TODAY, symbol="AAA", **detail):
@@ -352,3 +352,47 @@ def test_moves_are_flagged_only_while_the_day_trades(when, speaks):
 def test_only_a_large_move_is_spoken_of(change, said):
     """From 4.5% either way; a smaller move is not told, a missing price is."""
     assert sf.move_note({"change_pct": change}) == said and sf.move_note(None) == "no live price"
+
+
+def quarter(end, profit, symbol="AAA"):
+    """One stored quarterly result."""
+    seen = dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc)
+    return {"symbol": symbol, "period_end": dt.date.fromisoformat(end), "basis": "consolidated", "available_at": seen, "observed_at": seen, "lines": {"revenue": 100.0, "net_profit": profit}}
+
+
+def holding(end, promoter, symbol="AAA"):
+    """One stored ownership table."""
+    seen = dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc)
+    return {"symbol": symbol, "quarter_end": dt.date.fromisoformat(end), "available_at": seen, "observed_at": seen, "holding_pct": {"promoter": promoter, "public": 100.0 - promoter}}
+
+
+HELD = [holding("2026-09-30", 50.0), holding("2026-06-30", 50.0)]
+
+
+@pytest.mark.parametrize("quarters, holders, notes, gaps", [
+    ([quarter("2026-09-30", 60.0), quarter("2025-09-30", 100.0)], HELD, [], []),
+    ([quarter("2026-09-30", 50.0), quarter("2025-09-30", 100.0)], HELD, ["profit of the quarter to Sep 2026 fell 50% on a year ago"], []),
+    ([quarter("2026-09-30", -1.0), quarter("2025-09-30", 100.0)], HELD, ["made a loss in the quarter to Sep 2026"], []),
+    ([quarter("2026-09-30", 50.0), quarter("2026-06-30", 500.0)], HELD, [], []),          # no year ago on file
+    ([quarter("2026-09-30", 50.0)], [holding("2026-09-30", 49.0), HELD[1]], ["promoters hold 1.0 points less than a quarter before"], []),
+    ([quarter("2026-09-30", 50.0)], [holding("2026-09-30", 49.1), HELD[1]], [], []),
+    ([quarter("2026-09-30", 50.0)], [holding("2026-09-30", 63.1), holding("2026-06-30", 64.1)], ["promoters hold 1.0 points less than a quarter before"], []),
+    ([quarter("2026-09-30", None), quarter("2025-09-30", 100.0)], HELD, [], ["last results"]),
+    ([quarter("2026-09-30", 50.0)], [holding("2026-09-30", 40.0), holding("2026-03-31", 50.0)], [], []),          # the quarter before is missing
+    ([quarter("2026-09-30", -5.0, "BBB")], [holding("2026-09-30", 10.0, "BBB"), holding("2026-06-30", 60.0, "BBB")], [], ["last results", "ownership"]),
+    ([quarter("2026-06-05", -5.0)], [holding("2026-03-31", 40.0), holding("2025-12-31", 60.0)], [], ["ownership"]),
+])
+def test_the_last_quarter_speaks_up(quarters, holders, notes, gaps):
+    """A loss, a profit halved on a year ago, a promoter share down by a point: said. Anything not on file or too old: not checked."""
+    stored = {"quarters": quarters, "holders": holders}
+    said, missing = sf.last_quarter("AAA", stored, TODAY)
+    if gaps == ["ownership"]:          # a quarter that ended exactly 200 days ago still speaks, one of 201 days does not
+        assert missing == ["ownership"] and said == ["made a loss in the quarter to Jun 2026"] and sf.last_quarter("AAA", stored, TODAY + dt.timedelta(days=1))[1] == ["last results", "ownership"]
+    else:
+        assert (said, missing) == (notes, gaps)
+
+
+def test_the_last_quarter_stands_beside_the_other_notes():
+    """`check` adds it when the rows were read."""
+    out = sf.check({"symbol": "AAA", "key": "NSE_EQ|INE1", "entry": 100.0}, {"facts": delivery(**BIG) + ban_file(), "volumes": [], "actions": [], "lists": lists(), "quarters": [quarter("2026-09-30", -1.0)], "holders": []}, TODAY)
+    assert out == {"look twice": "made a loss in the quarter to Sep 2026", "not checked": "ownership"}
