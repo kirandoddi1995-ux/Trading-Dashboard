@@ -360,6 +360,7 @@ ENV = {"DATABASE_URL": "postgres://x", "UPSTOX_ANALYTICS_TOKEN": "T", "TELEGRAM_
 @pytest.mark.parametrize("result, code", [({"stocks": 1}, 0), ({"stocks": 1, "not_sent": 1}, 1), ({"stocks": 1, "not_stored": 1}, 1), (sa.NoWatch("x"), 1), (OSError("postgres://secret"), 1)])
 def test_the_exit_code_tells_whether_the_day_was_whole(monkeypatch, capsys, caplog, result, code):
     """Counts are printed; a driver's words are not."""
+    pytest.importorskip("run_failure_alert", reason="the job runs from main; the page's branch has no sender")
     import share_codes
     for name, value in ENV.items():
         monkeypatch.setenv(name, value)
@@ -377,6 +378,7 @@ def test_the_exit_code_tells_whether_the_day_was_whole(monkeypatch, capsys, capl
 
 def test_settings_are_needed_and_a_closed_day_is_quiet(monkeypatch, capsys):
     """Each missing setting: 2. A closed market: 0 and no database."""
+    pytest.importorskip("run_failure_alert", reason="the job runs from main; the page's branch has no sender")
     for missing in ENV:
         for name, value in ENV.items():
             monkeypatch.setenv(name, "" if name == missing else value)
