@@ -1,7 +1,7 @@
-"""Free macro series from the FRED API (free key in the FRED_API_KEY secret) -> `quant_app.macro_series`: USD/INR, Brent crude and India's 10-year government bond yield.
+"""Free macro series from the FRED API (free key in the FRED_API_KEY secret) -> `quant_app.macro_series`: USD/INR, Brent crude, India's 10-year government bond yield, and for the world outside the US 10-year yield, the S&P 500 and the broad dollar index.
 
 WHY: the research needs a few macro conditions with a point-in-time date. Checked on 20 Dec 2026: fredgraph.csv answers browsers but times out or answers 403 to scripts on a GitHub runner, so the documented API
-(`api.stlouisfed.org/fred/series/observations`, JSON, "." for a missing day) is used with a free key. Without the key nothing is read and the run says so. Repo rate, CPI, IIP, PMI, GIFT Nifty and the dollar index are NOT here: no source was verified for them.
+(`api.stlouisfed.org/fred/series/observations`, JSON, "." for a missing day) is used with a free key. Without the key nothing is read and the run says so. The dollar index is the US central bank's broad one, not the traded DXY. Repo rate, CPI, IIP, PMI and GIFT Nifty are NOT here: no source was verified for them.
 Stored, never traded on. Insert-only (`ON CONFLICT DO NOTHING`): a value FRED later revises is not overwritten, so the first value we saw stays (point in time).
 `available_at` = observation date + a lag that is deliberately late (10 days for the daily series, which FRED posts weekly; 110 days for the monthly yield, which FRED posts about 2.5 months late);
 `observed_at` is when this run saw it. A bad series raises MacroError and is not written; the other series still run, and one combined error is raised after the loop.
@@ -32,6 +32,9 @@ SERIES: dict[str, tuple[str, int, int, float, float, bool]] = {
     "DEXINUS": ("usd_inr", 10, 21, 10.0, 300.0, False),
     "DCOILBRENTEU": ("brent_usd", 10, 21, 0.0, 500.0, False),
     "INDIRLTLT01STM": ("india_10y_yield", 110, 240, 0.0, 50.0, True),
+    "DGS10": ("us_10y_yield", 10, 21, -5.0, 25.0, False),
+    "SP500": ("sp500", 10, 21, 100.0, 100000.0, False),
+    "DTWEXBGS": ("dollar_index_broad", 10, 21, 50.0, 300.0, False),
 }
 INSERT_SQL = ("INSERT INTO quant_app.macro_series (series_id, obs_date, value, available_at, source, observed_at) "
               "VALUES (%(series_id)s, %(obs_date)s, %(value)s, %(available_at)s, %(source)s, %(observed_at)s) ON CONFLICT (series_id, obs_date) DO NOTHING")

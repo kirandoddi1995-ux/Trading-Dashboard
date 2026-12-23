@@ -267,6 +267,39 @@ def test_the_reader_checks_the_role_then_reads_only_with_bound_values():
     assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL, sf.LISTS_SQL)) and "'results_date'" in sf.LISTS_SQL
 
 
+def chain(day=TODAY, symbol="AAA", **detail):
+    """One stored day of F&O figures: contracts expire Tuesday 29 Dec, strikes far away unless given."""
+    return {"kind": "fo_chain", "symbol": symbol, "trade_date": day, "key": "", "value": None, "qty": None, "detail": {"spot": 1000.0, "option_expiry": "2026-12-29", "call_wall": 1200, "put_wall": 800, "max_pain": 1100, **detail}}
+
+
+def test_the_last_four_sessions_before_expiry_are_named():
+    """Christmas is a holiday: from Wednesday 23 Dec to Tuesday 29 Dec there are 23, 24, 28, 29 = 4 sessions; from Tuesday 22 there are 5. On the day itself it is still said, after it the old figures say nothing."""
+    note = "its futures and options expire 29 Dec: settled in shares, so the margin rises before it"
+    days = {dt.date(2026, 12, 22): [], dt.date(2026, 12, 23): [note], dt.date(2026, 12, 29): [note], dt.date(2026, 12, 30): []}
+    for today, said in days.items():
+        assert sf.near_expiry([chain(today - dt.timedelta(days=1))], "AAA", today) == said, today
+    assert sf.near_expiry([chain(dt.date(2026, 12, 24), option_expiry=None, future_expiry="2026-12-29")], "AAA", dt.date(2026, 12, 28)) == [note]
+
+
+def test_a_price_on_a_heavy_strike_is_named_in_those_sessions_only():
+    """1,010 against a last close of 1,000 is exactly 1%; 1,011 is not near. The nearest of the three strikes is named. A week earlier it is not said."""
+    late, early = dt.date(2026, 12, 24), dt.date(2026, 12, 21)
+    assert sf.near_expiry([chain(call_wall=1010)], "AAA", late)[1] == "last close within 1% of the heavy 1,010 strike: the price can stick there until expiry"
+    assert "1,005" in sf.near_expiry([chain(call_wall=1010, max_pain=1005)], "AAA", late)[1] and "995" in sf.near_expiry([chain(put_wall=995)], "AAA", late)[1]
+    assert len(sf.near_expiry([chain(call_wall=1011)], "AAA", late)) == 1 and len(sf.near_expiry([chain(call_wall=1010, spot=None)], "AAA", late)) == 1
+    assert sf.near_expiry([chain(early, call_wall=1000)], "AAA", early) == []
+
+
+def test_expiry_notes_need_recent_figures_of_the_stock_itself():
+    """No contracts, another stock's contracts, figures six days old, a year without a holiday list: nothing. Five days old still speaks. In `check` the note stands beside the others."""
+    today = dt.date(2026, 12, 28)
+    assert sf.near_expiry([], "AAA", today) == sf.near_expiry([chain(today, symbol="BBB")], "AAA", today) == sf.near_expiry([chain(dt.date(2026, 12, 22))], "AAA", today) == []
+    assert len(sf.near_expiry([chain(dt.date(2026, 12, 23))], "AAA", today)) == 1
+    assert sf.near_expiry([chain(dt.date(2030, 1, 28), option_expiry="2030-01-29")], "AAA", dt.date(2030, 1, 28)) == []
+    said = run([chain(today)], today=today)[0]
+    assert "its futures and options expire 29 Dec" in said
+
+
 def owner(kind, value=None, days=1, promoter=True, symbol="AAA", mode="Open Market"):
     """One filing or index change `days` before TODAY."""
     return {"kind": kind, "symbol": symbol, "trade_date": TODAY - dt.timedelta(days=days), "key": f"{kind}{days}{value}", "value": value, "qty": None, "detail": {"promoter": promoter, "mode": mode}}
@@ -295,7 +328,7 @@ def test_owners_who_left_are_named(facts, said):
 
 def test_the_reader_asks_for_the_owner_rows_too():
     """Filings and index changes come with the delivery rows, for the asked stocks only."""
-    assert "kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop') AND symbol = ANY" in sf.FACTS_SQL and sf.FACTS_SQL.endswith("ORDER BY trade_date, observed_at")
+    assert "symbol = ANY(%s) AND (kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop')" in sf.FACTS_SQL and sf.FACTS_SQL.count("%s") == 2 and sf.FACTS_SQL.endswith("ORDER BY trade_date, observed_at")
 
 
 def test_a_ranked_name_without_a_price_is_still_checked():

@@ -99,14 +99,15 @@ def fake(table):
 
 
 GOOD = {"DEXINUS": (200, csv("DEXINUS", ("2026-12-15", "83.5"))), "DCOILBRENTEU": (200, csv("DCOILBRENTEU", ("2026-12-15", "83.3"))),
-        "INDIRLTLT01STM": (200, csv("INDIRLTLT01STM", ("2026-07-01", "6.78")))}
+        "INDIRLTLT01STM": (200, csv("INDIRLTLT01STM", ("2026-07-01", "6.78"))), "DGS10": (200, csv("DGS10", ("2026-12-15", "4.1"))),
+        "SP500": (200, csv("SP500", ("2026-12-15", "6900.5"))), "DTWEXBGS": (200, csv("DTWEXBGS", ("2026-12-15", "120.4")))}
 
 
 def test_run_writes_every_series_and_a_dry_run_writes_nothing():
-    """Three rows stored; the dry run offers them and stores none."""
+    """Six rows stored; the dry run offers them and stores none."""
     repo = Repo()
     out = ms.run(get=fake(GOOD), repo=repo, today=TODAY, now=NOW, dry_run=False, key="abc")
-    assert out["rows_offered"] == 3 and out["rows_new"] == 3 and len(repo.rows) == 3 and set(out["status"].values()) == {"ok"}
+    assert out["rows_offered"] == 6 and out["rows_new"] == 6 and len(repo.rows) == 6 and set(out["status"].values()) == {"ok"}
     assert ms.run(get=fake(GOOD), repo=None, today=TODAY, now=NOW, dry_run=True, key="abc")["rows_new"] == 0
 
 
@@ -116,21 +117,21 @@ def test_one_bad_series_does_not_stop_the_others_and_the_error_comes_after_the_l
     repo = Repo()
     with pytest.raises(ms.MacroError, match="DCOILBRENTEU"):
         ms.run(get=fake(table), repo=repo, today=TODAY, now=NOW, dry_run=False, key="abc")
-    assert sorted(r["series_id"] for r in repo.rows) == ["DEXINUS", "INDIRLTLT01STM"]
+    assert sorted(r["series_id"] for r in repo.rows) == ["DEXINUS", "DGS10", "DTWEXBGS", "INDIRLTLT01STM", "SP500"]
 
 
 def test_unreachable_and_missing_series_are_reported_not_hidden():
     """A 404 is 'missing', no answer is 'unavailable'; both are in the summary and the others still run."""
     table = dict(GOOD, DEXINUS=(404, b""), DCOILBRENTEU=(None, b""))
     out = ms.run(get=fake(table), repo=None, today=TODAY, now=NOW, dry_run=True, key="abc")
-    assert out["status"] == {"usd_inr": "missing", "brent_usd": "unavailable", "india_10y_yield": "ok"}
+    assert out["status"] == {"usd_inr": "missing", "brent_usd": "unavailable", "india_10y_yield": "ok", "us_10y_yield": "ok", "sp500": "ok", "dollar_index_broad": "ok"}
 
 
 def test_days_back_sets_the_window_and_fetch_only_accepts_fred_urls():
     """The start date in the URL follows --days-back; any other URL is refused before a network call."""
     seen = []
     ms.run(get=lambda url: seen.append(url) or (404, b""), repo=None, today=TODAY, now=NOW, dry_run=True, key="abc", days_back=30)
-    assert [u.split("observation_start=")[1][:10] for u in seen] == ["2026-11-18", "2026-11-18", "2026-11-01"] and all(u.endswith("&api_key=abc") for u in seen) and len(seen) == 3
+    assert [u.split("observation_start=")[1][:10] for u in seen] == ["2026-11-18", "2026-11-18", "2026-11-01", "2026-11-18", "2026-11-18", "2026-11-18"] and all(u.endswith("&api_key=abc") for u in seen) and len(seen) == 6
     with pytest.raises(ValueError):
         ms.fetch("https://example.com/x.csv")
 
@@ -221,4 +222,4 @@ def test_the_monthly_yield_window_starts_on_the_first_of_its_month():
     """FRED dates a monthly value the 1st, so the default 240-day window must not start mid-month and reject April 1."""
     table = dict(GOOD, INDIRLTLT01STM=(200, csv("INDIRLTLT01STM", ("2026-04-01", "6.9"), ("2026-07-01", "6.78"))))
     out = ms.run(get=fake(table), repo=None, today=TODAY, now=NOW, dry_run=True, key="abc")
-    assert out["status"]["india_10y_yield"] == "ok" and out["rows_offered"] == 4
+    assert out["status"]["india_10y_yield"] == "ok" and out["rows_offered"] == 7
