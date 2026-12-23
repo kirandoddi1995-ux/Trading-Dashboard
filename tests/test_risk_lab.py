@@ -84,9 +84,9 @@ def test_exit_replay_buys_at_the_close_and_starts_the_next_session():
     out = lab.exit_replay(b, b.index[29], 2.0, cost_pct=0.4)
     assert out["entry"] == 100.0 and out["stop"] == pytest.approx(96.0) and out["entry_fill"] == "OK" and out["entry_date"] == b.index[29].date().isoformat()
     t = out["table"]
-    late = t["rules"].str.startswith("Stop counts at the close")
-    assert len(t) == 7 and t.loc[~late, "result_R"].tolist() == pytest.approx([-1.1] * 6) and set(t.loc[~late, "ended"]) == {"stop"} and set(t["sessions"]) == {1}
-    assert t.loc[late, "result_R"].tolist() == pytest.approx([(95.5 - 100) / 4 - 0.1]) and t.loc[late, "ended"].tolist() == ["closed below stop"]      # its hard stop is at 94: the close, 95.5, is the sale
+    late = t["rules"].str.contains("at the close")
+    assert len(t) == 8 and t.loc[~late, "result_R"].tolist() == pytest.approx([-1.1] * 6) and set(t.loc[~late, "ended"]) == {"stop"} and set(t["sessions"]) == {1}
+    assert t.loc[late, "result_R"].tolist() == pytest.approx([(95.5 - 100) / 4 - 0.1] * 2) and t.loc[late, "ended"].tolist() == ["closed below stop"] * 2      # its hard stop is at 94: the close, 95.5, is the sale
     assert set(t["last_day"]) == {b.index[30].date().isoformat()} and set(t["exit_possible"]) == {"OK"}
 
 
@@ -105,6 +105,56 @@ def test_the_time_stop_only_ends_the_variant_that_has_one():
     assert t.loc["Full ladder + out after 3 flat bars", ["ended", "sessions", "exit_possible"]].tolist() == ["time", 3, "OK"]
     others = t.drop("Full ladder + out after 3 flat bars")
     assert set(others["ended"]) == {"still open at the last bar"} and set(others["exit_possible"]) == {"n/a"} and set(others["sessions"]) == {6}
+
+
+def test_a_day_that_opens_past_the_stop_is_kept_for_a_second_look():
+    """Stop 96, open 94: the rule sets that act at once are listed with their stop and that open; a hard stop at 94 is not opened past. A short is the mirror image. A stop hit during the day is no gap."""
+    down = trade_bars([(94.0, 95.0, 93.0, 94.5)])
+    gaps = lab.exit_replay(down, down.index[29], 2.0)["gaps"]
+    assert len(gaps) == 6 and gaps[0] == ("First stop only", down.index[30].date(), pytest.approx(96.0), 94.0) and not any("hard stop" in name for name, *_ in gaps)
+    up = trade_bars([(106.0, 107.0, 105.0, 105.5)])
+    assert lab.exit_replay(up, up.index[29], 2.0, short=True)["gaps"][0][2:] == (pytest.approx(104.0), 106.0)
+    touched = trade_bars([(99.0, 99.5, 95.0, 95.5)])
+    assert lab.exit_replay(touched, touched.index[29], 2.0)["gaps"] == []
+
+
+def test_the_swing_plan_sells_half_at_two_r_and_judges_the_rest_at_the_close():
+    """Up to 110: half goes at 108 (2R), the trail stands 2.5 ATR under 110. The next day dips under it and closes back above: the trade goes on, where the plain ladder's higher stop has already sold."""
+    b = trade_bars([(101.0, 110.0, 100.5, 109.0), (108.0, 109.0, 102.5, 108.0), (108.0, 109.0, 107.0, 108.5)])
+    t = lab.exit_replay(b, b.index[29], 2.0)["table"].set_index("rules")
+    plan = t.loc[[n for n in t.index if n.startswith("Swing plan")][0]]
+    assert plan["ended"] == "still open at the last bar" and plan["average_exit"] == pytest.approx((108.0 + 108.5) / 2) and t.loc["Full ladder (half at 2R, then trail)", "ended"] == "stop"
+
+
+def test_the_exit_tab_compares_a_gap_with_waiting(monkeypatch):
+    """A stock that opens 10% lower: the minutes of that day are read once and the wait is shown beside the open; a failed read is named by its class, the replay stays."""
+    import opening_range as orb
+    from tests.test_opening_range import day
+    daily = with_open(stock_bars())
+    cut = daily.index[-20]
+    daily.loc[cut:, ["Open", "High", "Low", "Close"]] *= 0.8
+    opened, asked = float(daily.at[cut, "Open"]), []
+
+    def minutes(client, token, key, when, *, now):
+        """The quiet day, moved to this price."""
+        asked.append(when)
+        quiet = day()
+        quiet.index = quiet.index + (pd.Timestamp(when) - quiet.index[0].normalize())
+        return quiet / 100.5 * opened
+    monkeypatch.setattr(orb, "fetch_minutes", minutes)
+
+    def replay():
+        """The tab after one replay entered shortly before the fall."""
+        out = run_page(monkeypatch, loader=lambda k: daily)
+        out.date_input(key="exit_day").set_value(daily.index[-23].date()).run()
+        press(out, "Replay the trade")
+        return out
+    out = replay()
+    table = next(d.value for d in out.dataframe if "better than the open by %" in d.value.columns)
+    assert not out.exception and set(table["day"]) == {cut.date().isoformat()} and (table["out at the open"] == round(opened, 2)).all() and set(asked) == {cut.date()} and len(asked) == 1
+    monkeypatch.setattr(orb, "fetch_minutes", lambda *a, **k: 1 / 0)
+    out = replay()
+    assert not out.exception and any(f"Not worked out: {cut.date()}: ZeroDivisionError." in c.value for c in out.caption) and any("result_R" in d.value.columns for d in out.dataframe)
 
 
 def test_a_locked_circuit_is_named_on_either_side():
@@ -128,15 +178,15 @@ def test_exit_replay_uses_the_last_session_before_a_holiday_and_refuses_impossib
 
 
 def test_a_half_sold_on_a_day_without_trades_is_named_even_when_the_last_sale_is_fine():
-    """The ladder books half on a bar with zero volume, then closes on a normal one: NO_VOLUME for both ladders, OK for the others. A trade still open after such a half sale is flagged too."""
+    """The ladder books half on a bar with zero volume, then closes on a normal one: NO_VOLUME for every rule set that sells half, OK for the others. A trade still open after such a half sale is flagged too."""
     b = trade_bars([(101.0, 110.0, 100.5, 109.0), (108.0, 108.0, 95.0, 95.0)])
     b.iloc[30, b.columns.get_loc("Volume")] = 0.0
     t = lab.exit_replay(b, b.index[29], 2.0)["table"].set_index("rules")["exit_possible"]
-    halves = t.index.str.contains("ladder|close only")
+    halves = t.index.str.contains("ladder|close only|Swing plan")
     quick = t.index.str.startswith("Sell all")
     assert set(t[halves]) == {"NO_VOLUME"} and set(t[~halves]) == {"OK"} and quick.sum() == 1 and halves[quick].all()       # selling everything at 2R falls on the same day without trades
     still = lab.exit_replay(b.iloc[:31], b.index[29], 2.0)["table"].set_index("rules")
-    assert still["ended"].value_counts().to_dict() == {"still open at the last bar": 6, "quick profit": 1} and still["exit_possible"].value_counts().to_dict() == {"NO_VOLUME": 4, "n/a": 3}
+    assert still["ended"].value_counts().to_dict() == {"still open at the last bar": 7, "quick profit": 1} and still["exit_possible"].value_counts().to_dict() == {"NO_VOLUME": 5, "n/a": 3}
 
 
 def test_a_trade_older_than_a_year_is_followed_to_its_real_end():
@@ -216,7 +266,7 @@ def test_a_bought_call_is_stopped_on_the_share_price_and_priced_with_the_days_le
     out = lab.option_replay(b, b.index[29], 2.0, kind="CE", days=30, volatility_pct=25.0, cost_pct=3.0)
     t = out["table"].set_index("rules")
     paid, back, hurt = black_scholes(100, 30, 25), black_scholes(96, 30 - gone, 25), black_scholes(96, 30 - gone, 20)
-    assert out["strike"] == 100.0 and out["premium"] == pytest.approx(paid) and out["settles"] == (b.index[29] + pd.Timedelta(days=30)).date().isoformat() and len(t) == 8
+    assert out["strike"] == 100.0 and out["premium"] == pytest.approx(paid) and out["settles"] == (b.index[29] + pd.Timedelta(days=30)).date().isoformat() and len(t) == 9
     row = t.loc["First stop only"]
     assert row["option_out"] == pytest.approx(back) and row["result_pct"] == pytest.approx((back / paid - 1) * 100 - 3) and row["if_volatility_hurts_pct"] == pytest.approx((hurt / paid - 1) * 100 - 3)
     assert row["share_result_R"] == pytest.approx(-1.0) and row["ended"] == "stop" and row["last_day"] == b.index[30].date().isoformat()
@@ -413,10 +463,10 @@ def press(out, label):
 
 
 def test_the_exit_tab_replays_a_trade_and_explains_a_bad_one(monkeypatch):
-    """A click gives the four-row table; a stop 10 ATRs wide on a 20% daily range is refused in words, not a traceback."""
+    """A click gives the eight-row table; a stop 10 ATRs wide on a 20% daily range is refused in words, not a traceback."""
     out = run_page(monkeypatch, loader=lambda k: with_open(stock_bars()))
     press(out, "Replay the trade")
-    assert not out.exception and not out.error and len(next(d.value for d in out.dataframe if "result_R" in d.value.columns)) == 7
+    assert not out.exception and not out.error and len(next(d.value for d in out.dataframe if "result_R" in d.value.columns)) == 8
     out = run_page(monkeypatch, loader=lambda k: with_open(stock_bars(spread=10.0)))
     out.number_input(key="exit_atr").set_value(10.0).run()
     press(out, "Replay the trade")
@@ -434,10 +484,10 @@ def test_the_exit_tab_replays_a_short_and_an_option(monkeypatch):
     assert out.selectbox(key="exit_band").disabled
     press(out, "Replay the trade")
     table = next(d.value for d in out.dataframe if "option_out" in d.value.columns)
-    assert not out.exception and not out.error and len(table) == 8 and any("ESTIMATE" in c.value for c in out.caption) and not any("many times its premium" in c.value for c in out.caption)
+    assert not out.exception and not out.error and len(table) == 9 and any("ESTIMATE" in c.value for c in out.caption) and not any("many times its premium" in c.value for c in out.caption)
     out.selectbox(key="exit_option").set_value("Sell a put").run()
     press(out, "Replay the trade")
-    assert not out.exception and len(next(d.value for d in out.dataframe if "option_out" in d.value.columns)) == 7 and any("many times its premium" in c.value for c in out.caption)
+    assert not out.exception and len(next(d.value for d in out.dataframe if "option_out" in d.value.columns)) == 8 and any("many times its premium" in c.value for c in out.caption)
     out.number_input(key="exit_strike").set_value(1_000_000.0).run()
     press(out, "Replay the trade")
     assert not out.exception and any("far from the entry price" in e.value for e in out.error)
