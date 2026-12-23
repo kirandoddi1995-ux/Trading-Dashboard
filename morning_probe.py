@@ -1,14 +1,14 @@
-"""Throwaway: the intraday module on real quotes. Prints counts and shapes only, no price."""
-import datetime as dt, os, time
-import intraday_view as iv, nse_industry, opening_range as orb
-T = os.environ["UPSTOX_ANALYTICS_TOKEN"]; m = nse_industry.members(); names = sorted(m)[:220]; keys = {s: f"NSE_EQ|{m[s]['isin']}" for s in names}
-now = dt.datetime.now(iv.IST); print(now)
-live = iv.fetch(T, keys); print({k: v for k, v in live.items() if k != "quotes"}, len(live.get("quotes", {})))
-rows, left = iv.table(live["quotes"], names, {n: 5e8 for n in names}, now.date())
-print("rows", len(rows), "left out", {k: len(v) for k, v in left.items()}, "nulls", int(rows.isna().sum().sum()), "busy median", round(rows.busy.median(), 3))
-print("gap>=2:", len(iv.keep(rows, gap=2)), "above:", len(iv.keep(rows, side="Above")), "below:", len(iv.keep(rows, side="Below")), "busy>=2:", len(iv.keep(rows, busy=2)))
-print("largest abs change under 20:", bool(rows["change %"].abs().max() < 20), "in range 0-100:", bool(rows["price in range"].between(0, 100).all()))
-t = time.time(); states = {}
-for n in names[:20]:
-    s = iv.opening(n, orb.fetch_minutes(None, T, keys[n], now.date(), now=now), 5e8)["state"].split(",")[0]; states[s] = states.get(s, 0) + 1
-print("20 opening ranges", states, round(time.time() - t, 1), "s")
+"""Throwaway: what the provider gives for a stock whose share code changed today. Prints counts and ratios only."""
+import datetime as dt, os
+import momentum_paper as paper, intraday_view as iv
+T = os.environ["UPSTOX_ANALYTICS_TOKEN"]; today = dt.datetime.now(iv.IST).date(); print(dt.datetime.now(iv.IST))
+K = {"old": "NSE_EQ|INE323A01026", "new": "NSE_EQ|INE323A01034", "ujj": "NSE_EQ|INE551W01018"}
+q = iv.fetch(T, K); print("quotes", sorted(q.get("quotes", {})), q.get("error")); print({k: iv._figures(v, today) if isinstance(iv._figures(v, today), str) else "ok" for k, v in q["quotes"].items()})
+load = paper.upstox_loader(T, today=today, days=900, attempts=1); got = {}
+for k, key in K.items():
+    try:
+        b = load(key); got[k] = b; print(k, "bars", len(b), b.index[0].date(), b.index[-1].date())
+    except Exception as exc: print(k, type(exc).__name__, str(exc)[:80])
+if {"old", "new"} <= set(got):
+    r = (got["old"].Close / got["new"].Close).dropna(); print("ratio old/new", round(r.min(), 3), round(r.max(), 3), len(r))
+if "new" in q["quotes"] and "new" in got: print("live prev close / last new bar", round((q["quotes"]["new"]["last_price"] - q["quotes"]["new"]["net_change"]) / got["new"].Close.iloc[-1], 3))
