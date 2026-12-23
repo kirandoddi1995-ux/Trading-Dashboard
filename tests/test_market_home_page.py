@@ -343,3 +343,70 @@ def test_the_ranked_tab_says_unproven_warns_when_old_and_survives_a_failure(monk
     assert any("2025-12-02: it is old" in w.value for w in out.warning) and sum("No list is stored yet" in i.value for i in out.info) == 4 and any("List days stored: 3" in m.value for m in out.markdown)
     out = run_page(monkeypatch, rows=TWO, extra={sql: RuntimeError("secret detail")})
     assert not out.exception and any("ranked lists could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2
+
+
+def ranked_rows(*members):
+    """The page's answer for one swing list of today, plus a sector list."""
+    import ranked_lists as rl
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+    named = [{"symbol": s, "side": "long", "rank": i, "score": 0.9, "price": p} for i, (s, p) in enumerate(members, 1)]
+    sector = [{"symbol": "Nifty IT", "side": "long", "rank": 1, "score": 0.2, "price": 1.0}]
+    return {"SELECT * FROM (" + rl.PAGE_SQL + ") q WHERE newest = 1": (("lane", "list_date", "members", "ranked", "days"), [("swing", today, named, 180, 3), ("quality", today, [{**m, "price": None} for m in named], 180, 3), ("sectors", today, sector, 13, 3)])}
+
+
+def test_outside_the_session_no_prices_are_asked_for_the_lists(monkeypatch):
+    """At night: notes but no 'today' column, one line that says when it speaks, and only the index strip is read."""
+    monkeypatch.setattr(sf, "moves_speak", lambda now: False)
+
+    def strip(token, *, keys=None):
+        """Only the strip may ask."""
+        assert keys is None
+        return {"read_at": 1.0, "error": "X"}
+    out = run_page(monkeypatch, token="T", strip=strip, extra=ranked_rows(("INFY", 100.0)))
+    swing = next(d.value for d in out.dataframe if "price that day" in d.value.columns)
+    assert not out.exception and "today" not in swing.columns and "look twice" in swing.columns and any("flagged here from about 9:10 to 15:30" in c.value for c in out.caption)
+
+
+def test_ranked_names_carry_their_notes_and_a_large_move_and_keep_their_order(monkeypatch):
+    """ZZZ is in today's ban file and 6% up, AAA has no price stored and moved 1%: the order stays, the small move is not told, sectors get no notes, prices are asked for known shares only."""
+    import nse_industry
+    monkeypatch.setattr(sf, "moves_speak", lambda now: True)
+    monkeypatch.setattr(nse_industry, "members", lambda: {"ZZZ": {"isin": "INE9", "industry": "X", "name": "Z"}, "AAA": {"isin": "INE1", "industry": "X", "name": "A"}})
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+    facts = [tuple(r[c] for c in FACT_COLS) for r in ban_file(today, "ZZZ")]
+
+    def strip(token, *, keys=None):
+        """The index strip fails, the listed shares answer."""
+        if keys is None:
+            return {"read_at": 1.0, "error": "X"}
+        assert keys == {"AAA": "NSE_EQ|INE1", "ZZZ": "NSE_EQ|INE9"}
+        return {"read_at": 1.0, "quotes": {"ZZZ": {"last": 106.0, "change_pct": 6.0}, "AAA": {"last": 101.0, "change_pct": 1.0}}}
+    out = run_page(monkeypatch, token="T", strip=strip, extra={**ranked_rows(("ZZZ", 100.0), ("AAA", None), ("OLD", 40.0)), sf.FACTS_SQL: (FACT_COLS, facts)})
+    swing, sector, quality = [d.value for d in out.dataframe if "price that day" in d.value.columns]
+    assert not out.exception and swing["name"].tolist() == ["ZZZ", "AAA", "OLD"] and swing["look twice"].tolist() == ["F&O ban: no new futures or options", "", "price under 50"]
+    assert any("From about 9:10 until 9:15 that is the opening auction" in c.value for c in out.caption)
+    assert swing["today"].tolist() == ["+6.0% from the last close: too far to chase, look for news", "", "no live price"] and "ex-dates" in swing["not checked"][2] and "ex-dates" not in swing["not checked"][0]
+    assert list(sector.columns) == ["side", "rank", "name", "score", "price that day"] and quality["look twice"].tolist() == swing["look twice"].tolist()          # the price stored with one list serves the other
+
+
+def test_failed_list_notes_leave_the_lists_and_are_said(monkeypatch):
+    """The facts read fails and the prices answer with an error: both are said, the list stays, with no column that could look like a clean result."""
+    monkeypatch.setattr(sf, "moves_speak", lambda now: True)
+    out = run_page(monkeypatch, token="T", strip=lambda token, **kw: {"read_at": 1.0, "error": "HTTP_500"}, extra={**ranked_rows(("INFY", 100.0)), sf.FACTS_SQL: RuntimeError("secret detail")})
+    swing = next(d.value for d in out.dataframe if "price that day" in d.value.columns)
+    assert not out.exception and swing["name"].tolist() == ["INFY"] and not {"look twice", "not checked", "today"} & set(swing.columns)
+    assert any("no name below has been checked" in w.value and "RuntimeError" in w.value and "secret" not in w.value for w in out.warning) and any("large moves are not flagged" in c.value for c in out.caption)
+
+
+def test_the_filings_tab_shows_each_part_and_names_an_empty_one(monkeypatch):
+    """A filing and a lending list are stored, the three other parts are not. A failed read: the class name only."""
+    import exchange_view as xv
+    day = dt.date(2026, 12, 22)
+    extra = {xv.ROWS_SQL: (("kind", "symbol", "trade_date", "value", "qty", "detail"), [("holder_filing", "AAA", day, -2.7, None, {"promoter": True, "after": 33.0, "mode": "Open Market"})]),
+             xv.LISTS_SQL: (("kind", "trade_date", "detail"), [("lending", day, {"BBB": 7})])}
+    out = run_page(monkeypatch, extra=extra)
+    frames = [d.value for d in out.dataframe]
+    assert not out.exception and any("held after %" in f.columns for f in frames) and any("shares on loan" in f.columns for f in frames) and any("shares on loan: 2026-12-22" in c.value for c in out.caption)
+    assert sum(i.value == "Nothing is stored yet." for i in out.info) == 3
+    out = run_page(monkeypatch, rows=TWO, extra={xv.ROWS_SQL: RuntimeError("secret detail")})
+    assert not out.exception and any("filings and deals could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2
