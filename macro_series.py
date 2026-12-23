@@ -32,9 +32,9 @@ SERIES: dict[str, tuple[str, int, int, float, float, bool]] = {
     "DEXINUS": ("usd_inr", 10, 21, 10.0, 300.0, False),
     "DCOILBRENTEU": ("brent_usd", 10, 21, 0.0, 500.0, False),
     "INDIRLTLT01STM": ("india_10y_yield", 110, 240, 0.0, 50.0, True),
-    "DGS10": ("us_10y_yield", 10, 21, -5.0, 25.0, False),
-    "SP500": ("sp500", 10, 21, 100.0, 100000.0, False),
-    "DTWEXBGS": ("dollar_index_broad", 10, 21, 50.0, 300.0, False),
+    "DGS10": ("us_10y_yield", 10, 45, -5.0, 25.0, False),
+    "SP500": ("sp500", 10, 45, 100.0, 100000.0, False),
+    "DTWEXBGS": ("dollar_index_broad", 10, 45, 50.0, 300.0, False),
 }
 INSERT_SQL = ("INSERT INTO quant_app.macro_series (series_id, obs_date, value, available_at, source, observed_at) "
               "VALUES (%(series_id)s, %(obs_date)s, %(value)s, %(available_at)s, %(source)s, %(observed_at)s) ON CONFLICT (series_id, obs_date) DO NOTHING")

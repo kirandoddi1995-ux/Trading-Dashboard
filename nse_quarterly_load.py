@@ -8,7 +8,8 @@ Failure model (written before the code):
 - The files state money in rupees. A filer who sent crores or lakhs as rupees would be wrong by 100,000 times or more: a quarter whose revenue is over 50 times away from the company's other quarters is refused, and so is one whose profit and EPS
   give an impossible number of shares (EPS is never in crores: that catches a company that is wrong in every quarter).
 - A company that reports consolidated figures now is read consolidated, else standalone: the two are never mixed in one row.
-- Two filings for one quarter: the newest speaks. A stopped run keeps what it stored.
+- Two filings for one quarter: the newest speaks, even when it restores the figures of the first. A stopped run keeps what it stored.
+- NSE changes the form of its files: every file would be skipped one by one and nothing said. A run in which over half of the recent files are unusable ends red.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ import time
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import exchange_probe as ep
@@ -39,6 +40,8 @@ QUARTERS = 9                             # a year of year-on-year changes and on
 RESULTS_SINCE, OWNERS_SINCE = date(2025, 3, 31), date(2025, 6, 30)          # the first quarters filed in the forms read here; older ownership files name their tables differently
 CRORE = 1e-7                             # the files are in rupees
 OUTLIER = 50.0
+RECENT = timedelta(days=30)              # an old unusable file is read again every run and says nothing about today's form
+MIN_JUDGED = 5
 SHARES = (2e6, 1e12)                     # profit / EPS must give a number of shares a listed company can have: the smallest count in the NIFTY 500 is about 4 million
 QUARTER_DAYS = (80, 100)
 # line -> elements, the first one present wins; the names differ between companies, banks, life and general insurers
@@ -52,7 +55,7 @@ OWNERS = {"promoter": "ShareholdingOfPromoterAndPromoterGroup", "public": "Publi
           "retail": "ResidentIndividualShareholdersHoldingNominalShareCapitalUpToRsTwoLakh"}
 WHOLE = "ShareholdingPattern"
 
-RESULTS_STATE = f"SELECT symbol, period_end, basis, max(available_at), (array_agg((lines->>'revenue')::float8 ORDER BY available_at DESC))[1] FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' AND source = '{SOURCE}' GROUP BY 1, 2, 3"
+RESULTS_STATE = f"SELECT symbol, period_end, basis, max(available_at), (array_agg((lines->>'revenue')::float8 ORDER BY available_at DESC))[1] FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' AND source LIKE '{SOURCE}#%' GROUP BY 1, 2, 3"
 OWNERS_STATE = "SELECT symbol, quarter_end, '', max(available_at), NULL FROM quant_app.shareholding_snapshots WHERE holding_pct ? 'promoter' GROUP BY 1, 2"
 
 
@@ -120,14 +123,14 @@ def quarter_lines(xml: bytes, end: date) -> dict[str, float] | None:
         """The three months ending on `end`."""
         return stop == end and start is not None and QUARTER_DAYS[0] <= (stop - start).days <= QUARTER_DAYS[1]
     out = {line: value * CRORE for line, elements in LINES.items() if (value := nx._first(inst, elements, quarter)) is not None}
-    if not out.get("net_profit"):          # some groups leave the owners' share at 0: the whole profit then
+    eps = nx._first(inst, EPS, quarter)
+    if "net_profit" not in out or (out["net_profit"] == 0 and eps):          # some groups leave the owners' share at 0 beside a real EPS: the whole profit then
         whole = nx._first(inst, LINES["net_profit"][2:], quarter)
         out |= {"net_profit": whole * CRORE} if whole is not None else {}
     if "revenue" not in out or "net_profit" not in out:
         return None
     if nx._pick(inst, "RevenueFromOperations", quarter) is not None and {"pbt", "interest_expense", "depreciation"} <= out.keys():
         out["ebitda"] = out["pbt"] + out["interest_expense"] - out.get("other_income", 0.0) + out["depreciation"]
-    eps = nx._first(inst, EPS, quarter)
     if eps and abs(eps) >= 0.1 and out["net_profit"] and not SHARES[0] <= abs(out["net_profit"] / CRORE / eps) <= SHARES[1]:          # a tiny EPS is too coarsely rounded to judge by
         return None
     return {k: round(v, 4) for k, v in (out | ({} if eps is None else {"eps": eps})).items()}
@@ -166,7 +169,7 @@ def result_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], stored: Mappi
         if odd(lines["revenue"], [v for end, v in revenue.items() if end != f.end]):
             log.warning("%s %s %s: revenue is out of line with its other quarters (wrong unit?), skipped", symbol, f.end, f.basis)
             continue
-        rows.append(fi.filing_row(symbol, f.end, f.basis, "profit-loss", lines, observed_at=now, available_at=f.seen, period_type="quarterly", source=SOURCE))
+        rows.append(fi.filing_row(symbol, f.end, f.basis, "profit-loss", lines, observed_at=now, available_at=f.seen, period_type="quarterly", source=f"{SOURCE}#{f.seen:%Y%m%dT%H%M%S}"))
     return rows
 
 
@@ -178,7 +181,7 @@ def owner_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], _stored: Mappi
         if held is None:
             log.warning("%s %s: the shareholding pattern is unreadable or does not add up, skipped", symbol, f.end)
             continue
-        rows.append(fi.shareholding_row(symbol, f.end, held, observed_at=now, available_at=f.seen))
+        rows.append(fi.shareholding_row(symbol, f.end, held, observed_at=now, available_at=f.seen, origin=f"{f.seen:%Y%m%dT%H%M%S}|"))
     return rows
 
 
@@ -196,8 +199,8 @@ KINDS = {"results": Kind(API + "integrated-filing-results?type=Integrated%20Fili
          "ownership": Kind(API + "corporate-share-holdings-master?index=equities&symbol=", listed_owners, owner_rows, OWNERS_STATE, fi.HOLDINGS_SQL)}
 
 
-def load_company(kind: Kind, symbol: str, get: nfl.Get, state: State, now: datetime) -> list[dict[str, Any]]:
-    """The new rows of one company. RuntimeError for an answer that may be different next time."""
+def load_company(kind: Kind, symbol: str, get: nfl.Get, state: State, now: datetime) -> tuple[list[dict[str, Any]], list[Filing]]:
+    """(the new rows of one company, the filings they were read from). RuntimeError for an answer that may be different next time."""
     status, body = get(kind.address + urllib.parse.quote(symbol, safe=""))
     if status != 200:
         raise RuntimeError(f"the list answered {status}")
@@ -214,7 +217,7 @@ def load_company(kind: Kind, symbol: str, get: nfl.Get, state: State, now: datet
         else:
             log.warning("%s %s: the filing answered %s, skipped", symbol, f.end, status)
     basis = filings[0].basis if filings else ""
-    return kind.rows(symbol, read, {end: v[1] for (s, end, b), v in state.items() if s == symbol and b == basis and v[1] is not None}, now) if read else []
+    return kind.rows(symbol, read, {end: v[1] for (s, end, b), v in state.items() if s == symbol and b == basis and v[1] is not None}, now) if read else [], [f for f, _ in read]
 
 
 def run(kind: Kind, symbols: Sequence[str], *, get: nfl.Get, repo: Any | None, dry_run: bool, now: datetime, deadline: float, clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
@@ -225,13 +228,13 @@ def run(kind: Kind, symbols: Sequence[str], *, get: nfl.Get, repo: Any | None, d
             cur.execute(kind.state)
             state = {(s, end, basis): (seen, revenue) for s, end, basis, seen, revenue in cur.fetchall()}
     have = {s for s, _, _ in state}
-    out: dict[str, Any] = {"companies": len(symbols), "done": 0, "with_new_rows": 0, "failed": 0, "rows_offered": 0, "rows_new": 0, "dry_run": dry_run, "by_quarter": {}}
+    out: dict[str, Any] = {"companies": len(symbols), "done": 0, "with_new_rows": 0, "failed": 0, "rows_offered": 0, "rows_new": 0, "judged": 0, "judged_unusable": 0, "dry_run": dry_run, "by_quarter": {}}
     for symbol in sorted(symbols, key=lambda s: (s in have, s)):
         if clock() >= deadline:
             out["stopped_at_deadline"] = True
             break
         try:
-            rows = load_company(kind, symbol, get, state, now)
+            rows, read = load_company(kind, symbol, get, state, now)
         except nfl.NseBlocked as exc:
             log.error("%s: %s; run stopped", symbol, exc)
             out["stopped_by_nse"] = True
@@ -241,6 +244,10 @@ def run(kind: Kind, symbols: Sequence[str], *, get: nfl.Get, repo: Any | None, d
             out["failed"] += 1
             continue
         out["done"] += 1
+        good = {r["available_at"] for r in rows}
+        judged = [f for f in read if dry_run or now - f.seen <= RECENT]
+        out["judged"] += len(judged)
+        out["judged_unusable"] += sum(f.seen not in good for f in judged)
         out["with_new_rows"] += bool(rows)
         out["rows_offered"] += len(rows)
         for r in rows:
@@ -252,7 +259,7 @@ def run(kind: Kind, symbols: Sequence[str], *, get: nfl.Get, repo: Any | None, d
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI: `results` or `ownership`, `--symbols A,B`, `--max-minutes`, `--dry-run`. A real run needs DATABASE_URL. Exit 1 when NSE stopped it, the database refused a row, or over a tenth of the companies failed."""
+    """CLI: `results` or `ownership`, `--symbols A,B`, `--max-minutes`, `--dry-run`. A real run needs DATABASE_URL. Exit 1 when NSE stopped it, the database refused a row, over a tenth of the companies failed, or over half of the judged files were unusable."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("what", choices=sorted(KINDS))
     parser.add_argument("--symbols", default="")
@@ -275,6 +282,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         log.error("run stopped: %s", type(exc).__name__)
         return 1
     print(json.dumps(out, sort_keys=True))
+    if out["judged"] >= MIN_JUDGED and out["judged_unusable"] * 2 > out["judged"]:
+        log.error("%d of %d files could not be used: has NSE changed their form?", out["judged_unusable"], out["judged"])
+        return 1
     return 1 if out.get("stopped_by_nse") or out["failed"] > 0.1 * max(1, out["done"] + out["failed"]) else 0
 
 
