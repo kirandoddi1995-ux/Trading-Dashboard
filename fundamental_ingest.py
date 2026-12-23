@@ -163,20 +163,32 @@ def _operating(lines: dict[str, float]) -> dict[str, float]:
     return out
 
 
-def ratio_years(rows: Iterable[Mapping[str, Any]], basis: str = "consolidated", as_of: datetime | None = None) -> list[tuple[date, dict[str, float]]]:
+PROFIT_DIFFERS = 0.05         # a profit this far from the one the company's own EPS confirms is a wrong line of the filing
+
+
+def ratio_years(rows: Iterable[Mapping[str, Any]], basis: str = "consolidated", as_of: datetime | None = None, *, bank: bool = False) -> list[tuple[date, dict[str, float]]]:
     """`[(fiscal year end, lines), ...]` newest first, merged across statements, from one symbol's annual rows of one basis.
     Rows not yet public at `as_of` are ignored; where the same period and statement appear twice the row with the latest `available_at` wins.
+    A stored profit that differs from the one confirmed by the EPS (`net_profit_checked`, any source) is replaced by it. `bank=True` reads the rows of banks and lenders instead, which are left out otherwise.
     The list stops at the first gap in the fiscal years (period ends not about a year apart), so the next entry is always the year before."""
+    checked: dict[date, tuple[datetime, float]] = {}
     best: dict[tuple[date, str], Mapping[str, Any]] = {}
     for r in rows:
-        if r["basis"] != basis or r["period_type"] != "annual" or (as_of is not None and r["available_at"] > as_of):
+        if r["basis"] != basis or r["period_type"] != "annual" or (r["statement"] == "bank") is not bank or (as_of is not None and r["available_at"] > as_of):
             continue
+        lines = json.loads(r["lines"]) if isinstance(r["lines"], str) else r["lines"]
+        sure = lines.get("net_profit_checked")
+        if sure is not None and (r["period_end"] not in checked or r["available_at"] > checked[r["period_end"]][0]):
+            checked[r["period_end"]] = (r["available_at"], sure)
         k = (r["period_end"], r["statement"])
         if k not in best or r["available_at"] > best[k]["available_at"]:
             best[k] = r
     merged: dict[date, dict[str, float]] = {}
     for (end, _), r in best.items():
         merged.setdefault(end, {}).update(json.loads(r["lines"]) if isinstance(r["lines"], str) else r["lines"])
+    for end, (_, sure) in checked.items():
+        if "net_profit" in merged[end] and abs(merged[end]["net_profit"] - sure) > PROFIT_DIFFERS * abs(sure):
+            merged[end]["net_profit"] = sure
     ends = sorted(merged, reverse=True)
     keep = ends[:1]
     for e in ends[1:]:

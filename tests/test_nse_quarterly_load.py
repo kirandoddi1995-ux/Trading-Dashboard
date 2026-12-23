@@ -311,6 +311,89 @@ def test_the_workflow_reads_for_real_only_when_asked():
     """The schedule and a manual run with dry_run off write, after the storage check; a pull request reads six companies without the secret."""
     from pathlib import Path
     text = (Path(__file__).resolve().parents[1] / ".github/workflows/nse-quarterly-load.yml").read_text(encoding="utf-8")
-    assert "REAL_RUN: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}" in text and text.index("--check") < text.index("run: python nse_quarterly_load.py results --symbols")
+    assert "REAL_RUN: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}" in text and text.index("--check") < text.index("run: python nse_quarterly_load.py results --max-minutes")
     dry = text[text.index("- name: Results, dry run"):text.index("- name: Results\n")]
-    assert "secrets." not in dry and dry.count("--dry-run") == 2 and "steps.admission.outcome == 'success'" in text and "'TCS,HDFCBANK,BAJFINANCE,SBILIFE,ICICIGI,ABB'" in text
+    assert "secrets." not in dry and dry.count("--dry-run") == 3 and sum(map(int, __import__("re").findall(r"--max-minutes (\d+)", text))) + 10 <= 330 and "steps.admission.outcome == 'success'" in text and "'TCS,HDFCBANK,BAJFINANCE,SBILIFE,ICICIGI,ABB'" in text
+
+
+# ---------------------------------------------------------------- yearly statements
+
+MARCH = date(2026, 3, 31)
+YEAR_OF = {"RevenueFromOperations": 5e10, "OtherIncome": 1e9, "FinanceCosts": 2e9, "DepreciationDepletionAndAmortisationExpense": 3e9, "ProfitBeforeTax": 8e9, "ProfitLossForPeriod": 6e9, "ProfitOrLossAttributableToOwnersOfParent": 5.9e9,
+           "BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations": 12.5, "PaidUpValueOfEquityShareCapital": 4.72e9, "FaceValueOfEquityShareCapital": 10, "CashFlowsFromUsedInOperatingActivities": 7e9}
+LAST_DAY = {"Assets": 9e10, "EquityAndLiabilities": 9e10, "EquityAttributableToOwnersOfParent": 4e10, "BorrowingsNoncurrent": 1e10, "BorrowingsCurrent": 5e9}
+BANK_YEAR = {"Income": 1.1e11, "InterestEarned": 9e10, "InterestExpended": 5e10, "OperatingExpenses": 3e10, "ProvisionsOtherThanTaxAndContingencies": 5e9, "ProfitLossForThePeriod": 1.875e10, "BasicEarningsPerShareAfterExtraordinaryItems": 12.5,
+             "PaidUpValueOfEquityShareCapital": 1.5e10, "FaceValueOfEquityShareCapital": 10, "GrossNonPerformingAssets": 1.4e10, "NonPerformingAssets": 4e9, "CET1Ratio": 0.16}
+BANK_DAY = {"Assets": 1e12, "CapitalAndLiabilities": 1e12, "Capital": 1.5e10, "ReservesAndSurplus": 8.5e10, "Deposits": 8e11, "Advances": 6.9e11, "Borrowings": 6e10}
+LENDER_YEAR = {"Income": 1.3e10, "InterestEarned": 1.2e10, "FinanceCosts": 6e9, "Expenses": 9e9, "ImpairmentOnFinancialInstruments": 1e9, "ProfitLossForPeriod": 3e9, "BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations": 30.0,
+               "PaidUpValueOfEquityShareCapital": 1e9, "FaceValueOfEquityShareCapital": 10}
+LENDER_DAY = {"Assets": 1e11, "EquityAndLiabilities": 1e11, "EquityAttributableToOwnersOfParent": 2e10, "Loans": 9e10, "Borrowings": 4e10, "DebtSecurities": 3e10, "SubordinatedLiabilities": 2e9, "Deposits": 1e9}
+
+
+def year_xml(flows, stocks, end="2026-03-31", start="2025-04-01"):
+    """A March file: the year (FourD), its last quarter (OneD, a quarter of it) and the last day (OneI)."""
+    ctx = "".join(f'<c:context id="{n}"><c:period>{p}</c:period></c:context>' for n, p in (("OneD", f"<c:startDate>2026-01-01</c:startDate><c:endDate>{end}</c:endDate>"), ("FourD", f"<c:startDate>{start}</c:startDate><c:endDate>{end}</c:endDate>"),
+                                                                                           ("OneI", f"<c:instant>{end}</c:instant>")))
+    facts = "".join(f'<b:{k} contextRef="OneD">{v / 4}</b:{k}><b:{k} contextRef="FourD">{v}</b:{k}>' for k, v in flows.items() if v is not None) + "".join(f'<b:{k} contextRef="OneI">{v}</b:{k}>' for k, v in stocks.items() if v is not None)
+    return f'<x xmlns:c="c" xmlns:b="b">{ctx}{facts}</x>'.encode()
+
+
+def test_a_companys_year_is_read_with_its_balance_sheet_and_a_checked_profit():
+    """Rupees become crore whatever the header says; the year is taken, not the quarter beside it. A wrong owners' profit is replaced by the one the EPS confirms; one nothing confirms is left out."""
+    got = q.year_statements(year_xml(YEAR_OF, LAST_DAY), MARCH)
+    pl, bs = got["profit-loss"], got["balance-sheet"]
+    assert (pl["revenue"], pl["net_profit"], pl["net_profit_checked"], pl["eps"], pl["ebitda"]) == (5000.0, 590.0, 590.0, 12.5, 1200.0) and got["cash-flow"]["cfo"] == 700.0
+    assert (bs["total_assets"], bs["equity"], bs["total_debt"], bs["total_liabilities"]) == (9000.0, 4000.0, 1500.0, 5000.0)
+    wrong = q.year_statements(year_xml({**YEAR_OF, "ProfitOrLossAttributableToOwnersOfParent": 3e9}, LAST_DAY), MARCH)["profit-loss"]
+    assert wrong["net_profit"] == wrong["net_profit_checked"] == 600.0
+    none = q.year_statements(year_xml({**YEAR_OF, "ProfitOrLossAttributableToOwnersOfParent": 3e9, "ProfitLossForPeriod": 3.1e9}, LAST_DAY), MARCH)["profit-loss"]
+    assert "net_profit" not in none and "net_profit_checked" not in none and none["revenue"] == 5000.0
+    unsure = q.year_statements(year_xml({**YEAR_OF, "PaidUpValueOfEquityShareCapital": None}, LAST_DAY), MARCH)["profit-loss"]
+    assert unsure["net_profit"] == 590.0 and "net_profit_checked" not in unsure
+
+
+def test_years_that_cannot_be_used():
+    """No balance, no revenue, no whole year, money in the wrong unit, not a file: None. An insurer: nothing, without a complaint."""
+    assert q.year_statements(year_xml(YEAR_OF, {**LAST_DAY, "EquityAndLiabilities": 8e10}), MARCH) is None and q.year_statements(year_xml({**YEAR_OF, "RevenueFromOperations": None}, LAST_DAY), MARCH) is None
+    assert q.year_statements(year_xml(YEAR_OF, LAST_DAY, start="2025-07-01"), MARCH) is None and q.year_statements(b"x", MARCH) is None
+    crores = {k: v / 1e7 if k not in ("BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations", "FaceValueOfEquityShareCapital") else v for k, v in YEAR_OF.items()}
+    assert q.year_statements(year_xml(crores, {k: v / 1e7 for k, v in LAST_DAY.items()}), MARCH) is None
+    assert q.year_statements(year_xml({"Income": 5e10}, {"SourcesOfFunds": 9e10, "Assets": 9e10}), MARCH) == {}
+
+
+def test_a_banks_year():
+    """Net advances of 69,000 crore and provisions of 1,000 give 70,000 gross. A zero for bad loans or core capital is not filled in: left out. The core ratio may come as a share or in %."""
+    got = q.year_statements(year_xml(BANK_YEAR, BANK_DAY), MARCH)
+    assert list(got) == ["bank"] and got["bank"] == {"interest_earned": 9000.0, "interest_expended": 5000.0, "other_income": 2000.0, "total_assets": 100000.0, "equity": 10000.0, "deposits": 80000.0, "opex": 3000.0, "provisions": 500.0,
+                                                     "net_advances": 69000.0, "borrowings": 6000.0, "gnpa": 1400.0, "nnpa": 400.0, "provisions_held_npa": 1000.0, "gross_advances": 70000.0, "cet1": 16.0, "kind": q.BANK, "eps": 12.5,
+                                                     "net_profit": 1875.0, "net_profit_checked": 1875.0}
+    bare = q.year_statements(year_xml({**BANK_YEAR, "GrossNonPerformingAssets": 0, "NonPerformingAssets": 0, "CET1Ratio": 0}, BANK_DAY), MARCH)["bank"]
+    assert not {"gnpa", "nnpa", "gross_advances", "cet1"} & set(bare) and q.year_statements(year_xml({**BANK_YEAR, "CET1Ratio": 16.86}, BANK_DAY), MARCH)["bank"]["cet1"] == 16.86
+    assert "gnpa" not in q.year_statements(year_xml({**BANK_YEAR, "NonPerformingAssets": 2e10}, BANK_DAY), MARCH)["bank"]
+    for bad in ({"CapitalAndLiabilities": 9e11}, {"Capital": 0, "ReservesAndSurplus": 0}, {"Assets": None}):
+        assert q.year_statements(year_xml(BANK_YEAR, {**BANK_DAY, **bad}), MARCH) is None
+    assert q.year_statements(year_xml({**BANK_YEAR, "Income": 0}, BANK_DAY), MARCH) is None
+
+
+def test_a_lender_and_another_finance_company():
+    """Running costs are what is left of the expenses after interest and bad loans. Under 40% of the assets lent out: neither bank nor lender."""
+    got = q.year_statements(year_xml(LENDER_YEAR, LENDER_DAY), MARCH)["bank"]
+    assert (got["kind"], got["interest_expended"], got["opex"], got["provisions"], got["other_income"], got["net_advances"], got["borrowings"], got["equity"], got["net_profit"]) == (q.LENDER, 600.0, 200.0, 100.0, 100.0, 9000.0, 7200.0, 2000.0, 300.0)
+    kinds = [q.year_statements(year_xml(LENDER_YEAR, {**LENDER_DAY, "Loans": loans}), MARCH)["bank"]["kind"] for loans in (4e10, 3.9e10)]
+    assert kinds == [q.LENDER, q.OTHER] and q.year_statements(year_xml(LENDER_YEAR, {**LENDER_DAY, "EquityAttributableToOwnersOfParent": None, "Equity": 2.1e10}), MARCH)["bank"]["equity"] == 2100.0
+
+
+def test_a_run_reads_march_filings_only_and_stores_one_row_a_statement():
+    """Three quarters listed, one of them March: one file. The rows are annual, public since the filing, and the next run asks for nothing."""
+    lists = {"MAKER": (200, body(result("30-JUN-2026"), result("31-MAR-2026", at="08-May-2026 10:00:00"), result("31-DEC-2025")))}
+    files = {"31-MAR-2026": (200, year_xml(YEAR_OF, LAST_DAY))}
+    out, stored, asked = go(lists, files, kind="annual")
+    assert len(asked) == 2 and out["rows_new"] == 3 and out["with_new_rows"] == 1
+    rows = [params for _, params in stored]
+    assert {r["statement"] for r in rows} == {"profit-loss", "balance-sheet", "cash-flow"} and {(r["period_type"], r["period_end"], r["source"], r["available_at"]) for r in rows} == {
+        ("annual", MARCH, "nse-xbrl/integrated-annual-v1#20260508T043000", datetime(2026, 5, 8, 4, 30, tzinfo=timezone.utc))}
+    seen = datetime(2026, 5, 8, 4, 30, tzinfo=timezone.utc)
+    out, stored, asked = go(lists, files, kind="annual", state=[("MAKER", MARCH, "consolidated", seen, None)])
+    assert len(asked) == 1 and stored == [] and "integrated-annual-v1#%" in q.ANNUAL_STATE
+    out, stored, _ = go(lists, {"31-MAR-2026": (200, year_xml({"Income": 1.0}, {"SourcesOfFunds": 1.0}))}, kind="annual")
+    assert stored == [] and out["failed"] == 0

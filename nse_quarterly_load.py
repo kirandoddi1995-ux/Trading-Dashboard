@@ -1,6 +1,8 @@
-"""Quarterly results and quarterly ownership of the NIFTY 500 from NSE's own filings (list API + XBRL files) into `quant_app.fundamental_filings` and `quant_app.shareholding_snapshots`. Free: no key, no credits.
+"""Quarterly results, quarterly ownership and the yearly statements of the NIFTY 500 from NSE's own filings (list API + XBRL files) into `quant_app.fundamental_filings` and `quant_app.shareholding_snapshots`. Free: no key, no credits.
 
 Results: NSE's integrated filings, which begin with the quarter ended March 2025. Every kind of company is read (banks, lenders and insurers too): `revenue` is revenue from operations, for a bank its total income, for an insurer its net premium.
+Yearly statements: the March filings hold the whole year with its balance sheet and cash flow. Companies get the lines of the other annual sources plus `net_profit_checked` where the EPS confirms the profit; banks and lenders get one row of their own
+(`statement` 'bank'), which the ratios of ordinary companies never read. Insurers and years that do not end in March are left out.
 Ownership: promoters, foreign institutions, domestic institutions (mutual funds also on their own) and small shareholders, in % of all shares.
 Insert-only and resumable: only a filing newer than the stored one of its quarter is downloaded, so a weekly run costs one list per company plus the new files. No orders, no app change.
 Failure model (written before the code):
@@ -9,6 +11,7 @@ Failure model (written before the code):
   give an impossible number of shares (EPS is never in crores: that catches a company that is wrong in every quarter).
 - Many groups fill in the owners' share of the profit wrongly (0, or another line's figure; seen 23 Dec 2026 in 20 of 99 files). EPS times the number of shares says what it must be: of the figures the file offers the nearest is
   taken, and when none is within 15% of it the profit is left blank. Without EPS or a believable share count the figures are taken in the order of LINES, a 0 beside a real EPS excepted.
+- A bank's consolidated file often holds 0 for bad loans and capital ratios: not filled in, so left out, never shown as zero. A balance sheet that does not balance, or a profit that contradicts the EPS, is not stored.
 - A company that reports consolidated figures now is read consolidated, else standalone: the two are never mixed in one row.
 - Two filings for one quarter: the newest speaks, even when it restores the figures of the first. A stopped run keeps what it stored.
 - NSE changes the form of its files: every file would be skipped one by one and nothing said. A run in which over half of the recent files are unusable ends red.
@@ -59,6 +62,11 @@ OWNERS = {"promoter": "ShareholdingOfPromoterAndPromoterGroup", "public": "Publi
 WHOLE = "ShareholdingPattern"
 
 RESULTS_STATE = f"SELECT symbol, period_end, basis, max(available_at), (array_agg((lines->>'revenue')::float8 ORDER BY available_at DESC))[1] FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' AND source LIKE '{SOURCE}#%' GROUP BY 1, 2, 3"
+ANNUAL = "nse-xbrl/integrated-annual-v1"
+ANNUAL_STATE = f"SELECT symbol, period_end, basis, max(available_at), NULL FROM quant_app.fundamental_filings WHERE period_type = 'annual' AND source LIKE '{ANNUAL}#%' GROUP BY 1, 2, 3"
+YEAR_DAYS = (350, 380)
+LENDER_LOANS = 0.4                       # a finance company with at least this share of its assets lent out is a lender; the others are brokers, fund houses, exchanges
+BANK, LENDER, OTHER = 0.0, 1.0, 2.0      # `kind` in a 'bank' row
 OWNERS_STATE = "SELECT symbol, quarter_end, '', max(available_at), NULL FROM quant_app.shareholding_snapshots WHERE holding_pct ? 'promoter' GROUP BY 1, 2"
 
 
@@ -81,6 +89,11 @@ def _day(text: Any) -> date | None:
     except ValueError:
         return None
     return day if (day.month, day.day) in ((3, 31), (6, 30), (9, 30), (12, 31)) else None
+
+
+def _impossible(profit: float, eps: float | None) -> bool:
+    """Whether profit (crore) over EPS gives a number of shares no listed company has: a wrong unit. A tiny EPS is too coarsely rounded to judge by."""
+    return bool(eps and abs(eps) >= 0.1 and profit and not SHARES[0] <= abs(profit / CRORE / eps) <= SHARES[1])
 
 
 def _seen(text: Any) -> datetime | None:
@@ -146,11 +159,80 @@ def quarter_lines(xml: bytes, end: date) -> dict[str, float] | None:
     out["net_profit"], fits = _profit(inst, out["net_profit"], eps, quarter)
     if nx._pick(inst, "RevenueFromOperations", quarter) is not None and {"pbt", "interest_expense", "depreciation"} <= out.keys():
         out["ebitda"] = out["pbt"] + out["interest_expense"] - out.get("other_income", 0.0) + out["depreciation"]
-    if not fits and eps and abs(eps) >= 0.1 and out["net_profit"] and not SHARES[0] <= abs(out["net_profit"] / CRORE / eps) <= SHARES[1]:          # a wrong unit, so every line is wrong; a tiny EPS is too coarsely rounded to judge by
+    if not fits and _impossible(out["net_profit"], eps):          # so every line is wrong
         return None
     if fits is False:
         del out["net_profit"]
     return {k: round(v, 4) for k, v in (out | ({} if eps is None else {"eps": eps})).items()}
+
+
+def financial_lines(inst: nx.Instance, year: Callable[..., bool], at: Callable[..., bool]) -> dict[str, float] | None:
+    """One year of a bank or finance company in INR crore, in the names `fundamental_ratios.bank_ratios` reads; None when the balance sheet does not balance or interest, equity or assets are missing.
+    A bank files net advances: gross = net + provisions held, provisions held = gross less net bad loans."""
+    def flow(name: str) -> float:
+        """A figure of the year, 0 when absent."""
+        return nx._pick(inst, name, year) or 0.0
+
+    def stock(name: str) -> float:
+        """A figure of the last day, 0 when absent."""
+        return nx._pick(inst, name, at) or 0.0
+    bank = nx._pick(inst, "CapitalAndLiabilities", at) is not None
+    assets, claims = stock("Assets"), stock("CapitalAndLiabilities" if bank else "EquityAndLiabilities")
+    equity = stock("Capital") + stock("ReservesAndSurplus") if bank else stock("EquityAttributableToOwnersOfParent") or stock("Equity")
+    if assets <= 0 or equity == 0 or abs(assets - claims) > nx.BALANCE_TOLERANCE * assets or flow("Income") <= 0:
+        return None
+    paid = flow("InterestExpended") if bank else flow("FinanceCosts")
+    out = {"interest_earned": flow("InterestEarned"), "interest_expended": paid, "other_income": flow("Income") - flow("InterestEarned"), "total_assets": assets, "equity": equity, "deposits": stock("Deposits"),
+           "opex": flow("OperatingExpenses") if bank else flow("Expenses") - paid - flow("ImpairmentOnFinancialInstruments"), "provisions": flow("ProvisionsOtherThanTaxAndContingencies" if bank else "ImpairmentOnFinancialInstruments"),
+           "net_advances": stock("Advances" if bank else "Loans"), "borrowings": stock("Borrowings") + stock("DebtSecurities") + stock("SubordinatedLiabilities")}
+    bad, bad_net = flow("GrossNonPerformingAssets"), flow("NonPerformingAssets")
+    if bank and bad > 0 and 0 < bad_net <= bad:
+        out |= {"gnpa": bad, "nnpa": bad_net, "provisions_held_npa": bad - bad_net, "gross_advances": out["net_advances"] + bad - bad_net}
+    out = {k: v * CRORE for k, v in out.items()}
+    if (core := flow("CET1Ratio")) > 0:
+        out["cet1"] = core * 100.0 if core <= 1.0 else core          # filed as 0.1686 or as 16.86
+    return out | {"kind": BANK if bank else LENDER if stock("Loans") >= LENDER_LOANS * assets else OTHER}
+
+
+def year_statements(xml: bytes, end: date) -> dict[str, dict[str, float]] | None:
+    """{statement: lines in INR crore} of the fiscal year ending `end`; None when it cannot be used, {} for an insurer."""
+    inst = nx.parse_instance(xml)
+    if inst is None:
+        return None
+
+    def year(start: date | None, stop: date | None, _instant: date | None) -> bool:
+        """The twelve months ending on `end`."""
+        return stop == end and start is not None and YEAR_DAYS[0] <= (stop - start).days <= YEAR_DAYS[1]
+
+    def at(_start: date | None, _stop: date | None, instant: date | None) -> bool:
+        """The last day itself."""
+        return instant == end
+    if nx._pick(inst, "SourcesOfFunds", at) is not None:
+        return {}
+    if nx._pick(inst, "InterestEarned", year) is not None:
+        lines = financial_lines(inst, year, at)
+        out = {"bank": lines} if lines else None
+    else:
+        out = nx.statements(xml, end, CRORE)
+        if out and "revenue" not in out["profit-loss"]:
+            out = None
+    if out is None:
+        return None
+    main = out.get("bank") or out["profit-loss"]
+    eps = nx._first(inst, EPS, year)
+    if eps is not None:
+        main["eps"] = eps
+    first = nx._first(inst, LINES["net_profit"], year)
+    main.pop("net_profit", None)
+    if first is not None:
+        profit, fits = _profit(inst, first * CRORE, eps, year)
+        if not fits and _impossible(profit, eps):
+            return None
+        if fits is not False:
+            main["net_profit"] = profit
+        if fits:
+            main["net_profit_checked"] = profit
+    return {s: {k: round(v, 4) for k, v in lines.items()} for s, lines in out.items()}
 
 
 def owners(xml: bytes) -> dict[str, float] | None:
@@ -190,6 +272,22 @@ def result_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], stored: Mappi
     return rows
 
 
+def listed_years(body: bytes) -> list[Filing]:
+    """The results filings of March quarters: they hold the whole year."""
+    return [f for f in listed_results(body) if f.end.month == 3]
+
+
+def year_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], _stored: Mapping[date, float], now: datetime) -> list[dict[str, Any]]:
+    """The rows of one company's newly read years, one a statement."""
+    rows = []
+    for f, xml in read:
+        found = year_statements(xml, f.end)
+        if found is None:
+            log.warning("%s %s %s: no usable year in the file, skipped", symbol, f.end, f.basis)
+        rows += [fi.filing_row(symbol, f.end, f.basis, statement, lines, observed_at=now, available_at=f.seen, source=f"{ANNUAL}#{f.seen:%Y%m%dT%H%M%S}") for statement, lines in (found or {}).items() if lines]
+    return rows
+
+
 def owner_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], _stored: Mapping[date, float], now: datetime) -> list[dict[str, Any]]:
     """The rows of one company's newly read shareholding patterns."""
     rows = []
@@ -204,7 +302,7 @@ def owner_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], _stored: Mappi
 
 @dataclass(frozen=True)
 class Kind:
-    """What differs between results and ownership."""
+    """What differs between results, years and ownership."""
     address: str
     listed: Callable[[bytes], list[Filing]]
     rows: Callable[..., list[dict[str, Any]]]
@@ -213,6 +311,7 @@ class Kind:
 
 
 KINDS = {"results": Kind(API + "integrated-filing-results?type=Integrated%20Filing-%20Financials&page=1&size=60&symbol=", listed_results, result_rows, RESULTS_STATE, fi.FILINGS_SQL),
+         "annual": Kind(API + "integrated-filing-results?type=Integrated%20Filing-%20Financials&page=1&size=60&symbol=", listed_years, year_rows, ANNUAL_STATE, fi.FILINGS_SQL),
          "ownership": Kind(API + "corporate-share-holdings-master?index=equities&symbol=", listed_owners, owner_rows, OWNERS_STATE, fi.HOLDINGS_SQL)}
 
 
@@ -276,7 +375,7 @@ def run(kind: Kind, symbols: Sequence[str], *, get: nfl.Get, repo: Any | None, d
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI: `results` or `ownership`, `--symbols A,B`, `--max-minutes`, `--dry-run`. A real run needs DATABASE_URL. Exit 1 when NSE stopped it, the database refused a row, over a tenth of the companies failed, or over half of the judged files were unusable."""
+    """CLI: `results`, `annual` or `ownership`, `--symbols A,B`, `--max-minutes`, `--dry-run`. A real run needs DATABASE_URL. Exit 1 when NSE stopped it, the database refused a row, over a tenth of the companies failed, or over half of the judged files were unusable."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("what", choices=sorted(KINDS))
     parser.add_argument("--symbols", default="")
