@@ -199,10 +199,6 @@ except Exception as exc:
     LOGGER.exception("fundamentals read failed")
     st.error(f"The stored filings could not be read ({type(exc).__name__}). See the server log.")
     st.stop()
-if not rows:
-    st.info("No annual filings are stored yet.")
-    st.stop()
-
 pledges, pledge_note, owned = pd.DataFrame(), "No pledge figures are stored yet.", {}
 try:
     holdings = _pledges(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
@@ -210,6 +206,21 @@ try:
 except Exception as exc:     # an extra table: its failure must not take the statements down with it
     LOGGER.exception("pledge read failed")
     pledge_note = f"The pledge figures could not be read ({type(exc).__name__}). See the server log."
+
+def _without_annual() -> None:
+    """The tables that need no annual statement: pledges, quarters and ownership."""
+    st.subheader("Promoter pledge")
+    _show_pledges(pledges, pledge_note)
+    st.subheader("Quarterly results")
+    _show_quarters()
+    st.subheader("Ownership")
+    _show_owners(owned)
+
+
+if not rows:
+    st.info("No annual filings are stored yet.")
+    _without_annual()
+    st.stop()
 
 basis = st.radio("Statements", ["consolidated", "standalone"], horizontal=True)
 members = nse_industry.members()
@@ -241,12 +252,7 @@ for label, names in (("No NIFTY 500 instrument key for", closes["missing"]), ("N
 table, skipped = fv.ratio_table(rows, basis, {s: v["price"] for s, v in closes["prices"].items()})
 if table.empty:
     st.info(f"No {basis} annual statements are stored.")
-    st.subheader("Promoter pledge")   # the pledge figures do not depend on the statement basis
-    _show_pledges(pledges, pledge_note)
-    st.subheader("Quarterly results")
-    _show_quarters()
-    st.subheader("Ownership")
-    _show_owners(owned)
+    _without_annual()
     st.stop()
 table = fv.altman_manufacturers_only(table, members)
 peer = fv.peers(table, members)

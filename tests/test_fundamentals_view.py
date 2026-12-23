@@ -278,9 +278,9 @@ def test_quarters_compare_with_a_year_ago_and_with_the_quarter_before():
 
 def test_a_change_on_a_loss_is_said_in_words():
     """A loss a year ago has no %; so has a zero."""
-    for then, now, words in ((-5.0, 5.0, "loss to profit"), (5.0, -5.0, "profit to loss"), (-5.0, -1.0, "loss in both"), (5.0, 6.0, "")):
+    for then, now, words in ((-5.0, 5.0, "loss to profit"), (5.0, -5.0, "profit to loss"), (-5.0, -1.0, "loss in both"), (5.0, 6.0, ""), (5.0, 0.0, ""), (0.0, 5.0, ""), (0.0, 0.0, "")):
         top = fv.quarter_history([quarter_row("A", "2025-09-30", 0.0, then), quarter_row("A", "2026-09-30", 10.0, now)], "A", NOW).iloc[0]
-        assert top["turned"] == words and pd.isna(top["profit vs year ago %"]) is (then < 0) and pd.isna(top["revenue vs year ago %"])
+        assert top["turned"] == words and pd.isna(top["profit vs year ago %"]) is (then <= 0) and pd.isna(top["revenue vs year ago %"])
     assert fv.quarter_history([quarter_row("A", "2026-09-30", 10.0, 1.0)], "A", NOW).iloc[0]["turned"] == ""
 
 
@@ -314,6 +314,7 @@ def test_owners_show_their_change_on_the_quarter_before_and_on_a_year_ago():
     assert pd.isna(a["foreign institutions vs year ago"]) and pd.isna(table.loc["B", "promoters vs last quarter"]) and fv.owner_screen({}).empty
     assert list(fv.owner_screen(dict(reversed(list(history.items())))).index) == ["A", "B"]
     assert fv.owner_history([{**owner_row("A", "2026-09-30", promoter=1.0, public=99.0), "available_at": NOW + timedelta(seconds=1)}], NOW) == {}          # filed after `as_of`
+    assert fv.owner_history([owner_row("A", "2026-08-14", promoter=1.0, public=99.0)], NOW) == {}          # a listing day
 
 
 def test_an_ownership_row_does_not_blank_the_pledge_figure():
@@ -618,6 +619,8 @@ def test_a_failed_quarterly_read_or_an_empty_store_leaves_the_page_up(monkeypatc
     out = run_page(monkeypatch, rows=rows, quarters_fail=RuntimeError("marker-db-host is down"))
     text = " ".join(e.value for e in out.error)
     assert not out.exception and "The quarterly results could not be read (RuntimeError)" in text and "marker-db-host" not in text and any("quality_composite" in d.value.columns for d in out.dataframe)
+    alone = run_page(monkeypatch, quarters=[quarter_row("INFY", "2026-09-30", 100.0, 10.0)], pledges=[owner_row("INFY", "2026-09-30", promoter=10.0, public=90.0)])
+    assert not alone.exception and any("No annual filings" in i.value for i in alone.info) and any("revenue vs year ago %" in d.value.columns for d in alone.dataframe) and any("promoters vs year ago" in d.value.columns for d in alone.dataframe)
     out = run_page(monkeypatch, rows=rows)
     notes = " ".join(i.value for i in out.info)
     assert "No quarterly results are stored yet." in notes and "No ownership figures are stored yet." in notes

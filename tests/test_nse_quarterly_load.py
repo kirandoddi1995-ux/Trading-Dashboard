@@ -70,7 +70,8 @@ def test_at_most_nine_quarters_and_ownership_begins_in_june_2025():
 def test_the_quarters_own_lines_are_read_in_crore():
     """Rupees to crore, the quarter and not the half year or a segment, the owners' share of the profit, the EPS of all operations unscaled. EBITDA by hand: 800 + 200 - 100 + 300 = 1,200."""
     assert q.quarter_lines(xml(MAKER), END) == {"revenue": 5000.0, "other_income": 100.0, "interest_expense": 200.0, "depreciation": 300.0, "pbt": 800.0, "net_profit": 590.0, "ebitda": 1200.0, "eps": 12.5}
-    assert q.quarter_lines(xml({**MAKER, "ProfitOrLossAttributableToOwnersOfParent": 0}), END)["net_profit"] == 600.0          # left at 0 by the filer
+    assert q.quarter_lines(xml({**MAKER, "ProfitOrLossAttributableToOwnersOfParent": 0}), END)["net_profit"] == 600.0          # left at 0 by the filer: the EPS is not 0
+    assert q.quarter_lines(xml({k: v for k, v in {**MAKER, "ProfitOrLossAttributableToOwnersOfParent": 0}.items() if not k.startswith("Basic")}), END)["net_profit"] == 0.0          # nothing contradicts the 0
     assert "ebitda" not in q.quarter_lines(xml({k: v for k, v in MAKER.items() if k != "FinanceCosts"}), END)
 
 
@@ -136,7 +137,7 @@ def test_a_quarter_in_the_wrong_unit_is_refused():
     assert [r["period_end"] for r in rows] == [date(2026, 6, 30)]
     r, = rows
     assert q.result_rows("AAA", [(now, lakhs), (year, xml(MAKER, end="2026-06-30", start="2026-04-01"))], {}, NOW) == []          # two quarters that disagree: which one is wrong is not known
-    assert (r["symbol"], r["period_type"], r["basis"], r["statement"], r["source"], r["available_at"], r["observed_at"]) == ("AAA", "quarterly", "consolidated", "profit-loss", q.SOURCE, SEEN, NOW) and json.loads(r["lines"])["revenue"] == 5000.0
+    assert (r["symbol"], r["period_type"], r["basis"], r["statement"], r["source"], r["available_at"], r["observed_at"]) == ("AAA", "quarterly", "consolidated", "profit-loss", q.SOURCE + "#20261008T163733", SEEN, NOW) and json.loads(r["lines"])["revenue"] == 5000.0
 
 
 class Repo:
@@ -191,12 +192,37 @@ def test_a_run_reads_only_what_is_newer_than_the_store():
     june = ("M&M", date(2026, 6, 30), "consolidated", datetime(2026, 7, 10, 4, 30, tzinfo=timezone.utc), 4900.0)
     out, rows, asked = go(lists, files, state=[june], symbols=["M&M"])
     assert len(asked) == 2 and "30-SEP" in asked[1] and len(rows) == 1 and rows[0][0] == fi.FILINGS_SQL and rows[0][1]["symbol"] == "M&M"
-    assert out == {"companies": 1, "done": 1, "with_new_rows": 1, "failed": 0, "rows_offered": 1, "rows_new": 1, "dry_run": False, "by_quarter": {"2026-09-30": 1}}
+    assert out == {"companies": 1, "done": 1, "with_new_rows": 1, "failed": 0, "rows_offered": 1, "rows_new": 1, "judged": 0, "judged_unusable": 0, "dry_run": False, "by_quarter": {"2026-09-30": 1}}
     earlier = (*june[:3], june[3] - timedelta(seconds=1), 4900.0)
     assert len(go(lists, files, state=[earlier], symbols=["M&M"])[2]) == 3
     every = [june, ("M&M", END, "consolidated", SEEN, 5000.0)]
     out, rows, asked = go(lists, files, state=every, symbols=["M&M"])
     assert len(asked) == 1 and rows == [] and out["done"] == 1 and out["with_new_rows"] == 0
+
+
+def test_a_changed_form_is_seen_from_the_recent_files():
+    """A dry run judges every file it read, a real run only those filed in the last 30 days: an old unusable one, read again every week, does not count."""
+    lists = {"A": (200, body(result(at="23-Nov-2026 10:00:00"), result("30-JUN-2026", at="23-Nov-2026 05:00:00")))}
+    files = {"30-SEP": (200, b"<html>"), "30-JUN": (200, xml(MAKER, end="2026-06-30", start="2026-04-01"))}
+    out, _, _ = go(lists, files, dry=True)
+    assert (out["judged"], out["judged_unusable"]) == (2, 1)
+    assert [go(lists, files)[0][k] for k in ("judged", "judged_unusable", "rows_new")] == [1, 1, 1]          # 30 days before NOW is 05:30 IST on 23 November
+
+
+def test_a_filing_that_restores_the_first_figures_is_a_new_row():
+    """A, then B, then A again: three keys, so the last one is stored and speaks. The same filing read twice is one key. Keys of other sources are as before."""
+    def key(seen, facts):
+        """The row's key."""
+        return q.result_rows("A", [(filing(seen=seen), xml(facts))], {}, NOW)[0]["filing_id"]
+    other = {**MAKER, "RevenueFromOperations": 4e10}
+    keys = [key(SEEN, MAKER), key(SEEN + timedelta(days=1), other), key(SEEN + timedelta(days=2), MAKER)]
+    assert len(set(keys)) == 3 and key(SEEN, MAKER) == keys[0]
+    held = {"promoter": 60.0, "public": 40.0}
+    rows = [q.owner_rows("A", [(filing(basis="", seen=s), shares(**held))], {}, NOW)[0]["snapshot_id"] for s in (SEEN, SEEN + timedelta(days=1), SEEN)]
+    assert rows[0] == rows[2] != rows[1]
+    plain = fi.shareholding_row("A", END, {"pledged": 1.0}, observed_at=NOW)["snapshot_id"]
+    import hashlib
+    assert plain == hashlib.sha256(b'A|2026-09-30|{"pledged":1.0}').hexdigest()
 
 
 def test_one_company_never_costs_another_and_new_ones_go_first():
@@ -234,7 +260,8 @@ def test_ownership_rows_go_to_their_own_table():
 
 
 def test_the_command_reports_failure_and_hides_the_address(monkeypatch, caplog, capsys):
-    """No database for a real run: 2. NSE refusing the first page, or a database error: 1 without the address. Over a tenth failed: 1, a tenth: 0."""
+    """No database for a real run: 2. NSE refusing the first page, or a database error: 1 without the address. Over a tenth failed: 1, a tenth: 0. Three of five files unusable: 1; half of them, or four files in all: 0."""
+    fine = {"done": 9, "failed": 0, "judged": 0, "judged_unusable": 0}
     monkeypatch.delenv("DATABASE_URL", raising=False)
     assert q.main(["results"]) == 2
     monkeypatch.setattr(nfl, "make_get", lambda opener: "get")
@@ -250,7 +277,7 @@ def test_the_command_reports_failure_and_hides_the_address(monkeypatch, caplog, 
             return result
         monkeypatch.setattr(q, "run", run)
         return q.main(["ownership", "--dry-run", "--symbols", "tcs, itc"])
-    assert [answer(r) for r in ({"done": 9, "failed": 1}, {"done": 8, "failed": 1}, {"done": 9, "failed": 0, "stopped_by_nse": True}, RuntimeError("postgresql://hidden"), nfl.NseBlocked("no"))] == [0, 1, 1, 1, 1]
+    assert [answer(r) for r in ({**fine, "failed": 1}, {**fine, "done": 8, "failed": 1}, {**fine, "stopped_by_nse": True}, {**fine, "judged": 5, "judged_unusable": 3}, {**fine, "judged": 6, "judged_unusable": 3}, {**fine, "judged": 4, "judged_unusable": 4}, RuntimeError("postgresql://hidden"), nfl.NseBlocked("no"))] == [0, 1, 1, 1, 0, 0, 1, 1]
     assert seen["symbols"] == ["TCS", "ITC"] and seen["kind"] is q.KINDS["ownership"] and seen["repo"] is None and seen["dry_run"] and "hidden" not in caplog.text + capsys.readouterr().out
 
 
