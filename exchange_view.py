@@ -1,0 +1,79 @@
+"""Tables for the Market Home tab "Filings and deals": large-holder filings, bulk and block deals, NIFTY 500 changes, short sales, stock lending, the pre-open auction and three macro series.
+
+Shows what the evening loads already store (`exchange_daily`, `exchange_extras`, `macro_series`). A description: nothing is scored, ranked or a signal; stocks are listed by name.
+Failure model (written before the code):
+- Nothing stored for a part -> an empty table, which the page names; it never hides another part.
+- The per-stock lists come from different files with different days, so each keeps its own day. A stock missing from a list is blank: "not in the file", never zero.
+- A row without a usable number is left out, never read as zero.
+- The first reading of the NIFTY 500 (key 'base') is the starting set, not 500 additions.
+`read` is the only impure function (one READ ONLY transaction).
+"""
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+import pandas as pd
+
+import fo_positioning as fop
+
+CRORE = 1e7
+DAYS_BACK, MACRO_DAYS, MONTH = 45, 200, 28
+STOCK_LISTS = {"short_sale": "shares sold short", "lending": "shares on loan", "pre_open": "opening auction gap %"}
+MACRO = {"DEXINUS": "Rupees per US dollar", "DCOILBRENTEU": "Brent crude (US dollars)", "INDIRLTLT01STM": "India 10-year government yield (%)"}
+
+ROWS_SQL = """SELECT kind, symbol, trade_date, value, qty, detail FROM quant_app.exchange_daily_facts
+WHERE trade_date >= %s AND (kind = 'holder_filing' OR (kind IN ('index_add', 'index_drop') AND key <> 'base')) ORDER BY trade_date DESC, symbol"""
+DEALS_SQL = """SELECT kind, symbol, trade_date, value, qty, detail FROM quant_app.exchange_daily_facts WHERE kind IN ('bulk_deal', 'block_deal')
+AND (kind, trade_date) IN (SELECT kind, max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind IN ('bulk_deal', 'block_deal') GROUP BY kind) ORDER BY symbol, kind"""
+LISTS_SQL = """SELECT DISTINCT ON (kind) kind, trade_date, detail FROM quant_app.exchange_daily_facts
+WHERE kind IN ('short_sale', 'lending', 'pre_open') AND symbol = '*' ORDER BY kind, trade_date DESC"""
+MACRO_SQL = "SELECT series_id, obs_date, value FROM quant_app.macro_series WHERE obs_date >= %s ORDER BY obs_date"
+
+
+def read(repo: Any, today: dt.date) -> dict[str, list[dict[str, Any]]]:
+    """{"rows", "deals", "lists", "macro"}: the stored rows behind the tables."""
+    return fop._read(repo, {"rows": (ROWS_SQL, (today - dt.timedelta(days=DAYS_BACK),)), "deals": (DEALS_SQL, ()), "lists": (LISTS_SQL, ()),
+                            "macro": (MACRO_SQL, (today - dt.timedelta(days=MACRO_DAYS),))})
+
+
+def holder_table(rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
+    """Takeover-rule filings, newest first: change in % of the company's shares (a sale is negative) and % held afterwards."""
+    return pd.DataFrame([{"filed": r["trade_date"], "stock": r["symbol"], "change %": float(r["value"]), "held after %": (r["detail"] or {}).get("after"),
+                          "who": "promoter" if (r["detail"] or {}).get("promoter") else "large holder", "how": (r["detail"] or {}).get("mode", "")}
+                         for r in rows if r["kind"] == "holder_filing" and r["value"] is not None])
+
+
+def index_table(rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
+    """Stocks that joined or left the NIFTY 500 since the first stored list, newest first."""
+    return pd.DataFrame([{"seen on": r["trade_date"], "stock": r["symbol"], "change": "joined" if r["kind"] == "index_add" else "left"} for r in rows if r["kind"] in ("index_add", "index_drop")])
+
+
+def deals_table(rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
+    """Bulk deals of their newest stored day and block deals of theirs (often an earlier one), by stock."""
+    kept = [r for r in rows if r["value"] is not None and r["qty"] is not None]
+    return pd.DataFrame([{"stock": r["symbol"], "day": r["trade_date"], "type": r["kind"].removesuffix("_deal"), "side": (r["detail"] or {}).get("side", ""), "client": (r["detail"] or {}).get("client", ""),
+                           "shares": int(r["qty"]), "price": float(r["value"]), "crore": round(float(r["qty"]) * float(r["value"]) / CRORE, 2)} for r in kept])
+
+
+def stock_table(rows: Iterable[Mapping[str, Any]]) -> tuple[pd.DataFrame, dict[str, dt.date]]:
+    """(one row per stock by name, one column per stored list, blank where a list does not name the stock; the day of each list)."""
+    stored = {STOCK_LISTS[r["kind"]]: r for r in rows if r["kind"] in STOCK_LISTS}
+    names = [c for c in STOCK_LISTS.values() if c in stored]
+    table = pd.DataFrame({c: pd.Series(stored[c]["detail"], dtype=float) for c in names}).sort_index()
+    return table.rename_axis("stock").reset_index() if len(table) else pd.DataFrame(), {c: stored[c]["trade_date"] for c in names}
+
+
+def macro_table(rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
+    """Each macro series' newest value, its date, and the change from the newest value at least MONTH days older (blank without one)."""
+    out = []
+    history: dict[str, list[tuple[dt.date, float]]] = {}
+    for r in rows:
+        history.setdefault(r["series_id"], []).append((r["obs_date"], float(r["value"])))
+    for series, label in MACRO.items():
+        if series in history:
+            day, value = max(history[series])
+            older = [p for p in history[series] if (day - p[0]).days >= MONTH]
+            out.append({"figure": label, "latest": round(value, 2), "of": day, "a month before": round(max(older)[1], 2) if older else None})
+    return pd.DataFrame(out)

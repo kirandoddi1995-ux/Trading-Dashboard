@@ -1,9 +1,10 @@
-"""Safety notes beside each stored candidate: reasons to look twice before trading it, from facts the project already stores.
+"""Safety notes beside each stored candidate and ranked name: reasons to look twice before trading it, from facts the project already stores.
 
 It LABELS, it never removes, reorders or scores a candidate: gating or ranking needs a pre-registration first. Every threshold is a convention taken from the 20 Dec 2026 research list, not a tested rule.
 Failure model (written before the code):
 - A stock outside NIFTY 500 has no delivery row: it is reported as NOT CHECKED, never as clean. The same holds for a stale or missing ban file and for too short a history.
 - A fact row with a missing or non-finite number is skipped and never read as zero.
+- A ranked name stored without a price is checked on everything but its price; its turnover then needs the exchange's own figure.
 - A failed read raises to the caller, which shows the candidates without notes and says so.
 - The market-wide lists (surveillance, series, circuit bands, F&O limits, results dates) cover every NSE share; a list that is missing or old is named under 'not checked'.
 Pure except `read_facts`, which uses one READ ONLY transaction. No network, no orders.
@@ -30,7 +31,8 @@ FLAT_MOVE = 0.005               # average traded price up less than 0.5% on the 
 FRESH_DAYS = 5                  # calendar days after which the newest exchange file is too old to speak for today
 EX_BEFORE, EX_AFTER = 4, 1      # calendar days: an ex-date up to 4 days ahead, or yesterday
 BULK_DAYS = 5
-MOVED_PCT = 4.5                 # live price this far from the stored entry
+MOVED_PCT = 4.5                 # live price this far from the stored entry, or from the last close
+HOLDER_DAYS, HOLDER_PCT = 30, 0.5   # a promoter sale filed in this many calendar days, of at least this % of the company
 COST_ORDER_VALUE = 100_000.0
 LOOKBACK_DAYS = 45
 RESULTS_AHEAD = 7               # calendar days
@@ -39,7 +41,7 @@ LIMIT_WARNING = 85.0            # % of the market-wide position limit; the ban s
 WATCHLISTS = {"GSM": "GSM", "LTASM": "long-term ASM", "STASM": "short-term ASM", "ESM": "ESM", "INSOLVENCY": "insolvency"}
 
 FACTS_SQL = """SELECT kind, symbol, trade_date, key, value, qty, detail FROM quant_app.exchange_daily_facts
-WHERE trade_date >= %s AND ((kind IN ('delivery', 'bulk_deal') AND symbol = ANY(%s)) OR kind IN ('fo_ban', 'fo_ban_file')) ORDER BY trade_date"""
+WHERE trade_date >= %s AND ((kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop') AND symbol = ANY(%s)) OR kind IN ('fo_ban', 'fo_ban_file')) ORDER BY trade_date, observed_at"""
 # The results calendar is stored once per reading: its key (the time) is dropped, so only the newest reading comes back.
 LISTS_SQL = """SELECT DISTINCT ON (kind, name) kind, name AS key, detail FROM (SELECT *, CASE WHEN kind = 'results_date' THEN '' ELSE key END AS name FROM quant_app.exchange_daily_facts
 WHERE kind IN ('surveillance', 'price_band', 'mwpl', 'results_date') AND symbol = '*' AND trade_date >= %s) f ORDER BY kind, name, trade_date DESC, observed_at DESC"""
@@ -120,9 +122,9 @@ def round_trips(rows: Iterable[Mapping[str, Any]]) -> bool:
     return any({"BUY", "SELL"} <= s for s in sides.values())
 
 
-def _turnover_crore(days: Sequence[Mapping[str, Any]], volumes: Sequence[Mapping[str, Any]], entry: float, fresh: dt.date) -> float | None:
+def _turnover_crore(days: Sequence[Mapping[str, Any]], volumes: Sequence[Mapping[str, Any]], entry: float | None, fresh: dt.date) -> float | None:
     """Average crore traded a day: the exchange's own figure when stored, else stored volume times the entry price; None when neither has five days ending on or after `fresh`."""
-    for history in ([(d["day"], d["rupees"]) for d in days], [(r["trade_date"], v * entry) for r in volumes if (v := _num(r["max_captured_volume"])) is not None]):
+    for history in ([(d["day"], d["rupees"]) for d in days], [(r["trade_date"], v * entry) for r in volumes if entry and (v := _num(r["max_captured_volume"])) is not None]):
         if len(history) >= 5 and history[-1][0] >= fresh:
             return statistics.fmean(rupees for _, rupees in history[-SESSIONS:]) / CRORE
     return None
@@ -155,6 +157,21 @@ def listed(symbol: str, stored: Mapping[str, Sequence[Mapping[str, Any]]], today
     return notes, gaps
 
 
+def owners(facts: Iterable[Mapping[str, Any]], symbol: str, today: dt.date) -> list[str]:
+    """Notes on who left: the largest single promoter sale filed lately, and a stock that has left the NIFTY 500.
+    Filings are never added up (two members of one group can report the same shares) and transfers between promoters are not sales."""
+    rows = [r for r in facts if r["symbol"] == symbol]
+    sales = [r for r in rows if r["kind"] == "holder_filing" and r["value"] is not None and (today - r["trade_date"]).days <= HOLDER_DAYS
+             and (d := r.get("detail") or {}).get("promoter") and "inter" not in str(d.get("mode") or "").casefold()]
+    notes = []
+    if sales and (largest := min(sales, key=lambda r: float(r["value"])))["value"] <= -HOLDER_PCT:
+        notes.append(f"a promoter filed a sale of {-float(largest['value']):.1f}% of the company ({largest['trade_date']:%d %b})")
+    moves = sorted((r for r in rows if r["kind"] in ("index_add", "index_drop")), key=lambda r: r["trade_date"])          # same day: the order read, which is by time seen
+    if moves and moves[-1]["kind"] == "index_drop":
+        notes.append(f"left the NIFTY 500 ({moves[-1]['trade_date']:%d %b}): index funds sell")
+    return notes
+
+
 def _banned(symbol: str, facts: Sequence[Mapping[str, Any]], fresh: dt.date) -> bool | None:
     """Whether the newest ban file names the stock; None when there is no recent file."""
     files = [r["trade_date"] for r in facts if r["kind"] == "fo_ban_file"]
@@ -164,8 +181,8 @@ def _banned(symbol: str, facts: Sequence[Mapping[str, Any]], fresh: dt.date) -> 
 
 
 def check(row: Mapping[str, Any], stored: Mapping[str, Sequence[Mapping[str, Any]]], today: dt.date) -> dict[str, str]:
-    """{"look twice": reasons, "not checked": what could not be judged} for one candidate (keys symbol, key, entry). Both are plain text, empty when there is nothing to say."""
-    symbol, key, entry = row["symbol"], str(row.get("key") or ""), float(row["entry"])
+    """{"look twice": reasons, "not checked": what could not be judged} for one candidate or ranked name (keys symbol, key, entry; entry None when no price is stored). Both are plain text, empty when there is nothing to say."""
+    symbol, key, entry = row["symbol"], str(row.get("key") or ""), _num(row["entry"])
     facts, fresh = stored["facts"], today - dt.timedelta(days=FRESH_DAYS)
     notes, gaps = listed(symbol, stored, today)
     days = delivery_days(r for r in facts if r["kind"] == "delivery" and r["symbol"] == symbol)
@@ -175,11 +192,12 @@ def check(row: Mapping[str, Any], stored: Mapping[str, Sequence[Mapping[str, Any
     gaps += [name for name, missing in (("turnover", crore is None), ("F&O ban", banned is None), ("delivery", seen is None), ("ex-dates", "|" not in key)) if missing]
     if crore is not None and crore < TURNOVER_FLOOR_CR:
         notes.append(f"thin: about {crore:.1f} crore a day")
-    if entry < PRICE_FLOOR:
+    if entry is not None and entry < PRICE_FLOOR:
         notes.append(f"price under {PRICE_FLOOR:.0f}")
     if banned:
         notes.append("F&O ban: no new futures or options")
     notes += seen or []
+    notes += owners(facts, symbol, today)
     if round_trips(r for r in facts if r["kind"] == "bulk_deal" and r["symbol"] == symbol and r["trade_date"] >= today - dt.timedelta(days=BULK_DAYS)):
         notes.append("one client bought and sold in bulk")
     if "|" in key:
@@ -209,6 +227,29 @@ def live_note(row: Mapping[str, Any], quote: Mapping[str, Any] | None) -> str:
         return "at or above the target: this move is done"
     gap = round((last / row["entry"] - 1.0) * 100.0, 6)          # so exactly 4.5% is not lost to binary rounding
     return f"{gap:+.1f}% from the entry" + (": too far to chase" if gap >= MOVED_PCT else "")
+
+
+def moves_speak(now: dt.datetime) -> bool:
+    """True from 09:08 to 15:30 IST on an NSE session day. Outside it the provider still compares with an earlier close (seen 23 Dec 2026 at 08:24), so yesterday's move would pass for today's."""
+    local = now.astimezone(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    return dt.time(9, 8) <= local.time() < dt.time(15, 30) and _session_day(local.date())
+
+
+def _session_day(day: dt.date) -> bool:
+    """Whether NSE holds its regular session that day; a year whose holiday list is not loaded counts as no: nothing is flagged on a guess."""
+    from nifty_session_calendar import cash_session
+    try:
+        return cash_session(day)["kind"] == "REGULAR"
+    except ValueError:
+        return False
+
+
+def move_note(quote: Mapping[str, Any] | None) -> str:
+    """A flag for a stock now MOVED_PCT or more from its last close, else empty. The size of a smaller move is not given: ranked names are under a forward test whose results nobody reads early."""
+    change = (quote or {}).get("change_pct")
+    if change is None:
+        return "no live price"
+    return f"{change:+.1f}% from the last close: too far to chase, look for news" if abs(change) >= MOVED_PCT else ""
 
 
 def expiry_note(today: dt.date) -> str:
