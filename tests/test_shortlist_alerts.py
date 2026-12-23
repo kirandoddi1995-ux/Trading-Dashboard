@@ -285,6 +285,30 @@ def test_a_run_that_takes_over_tells_what_nobody_told(start, told):
     assert again.sent == []
 
 
+def test_a_name_is_not_told_for_the_time_before_it_was_listed():
+    """A run that takes over at 9:58: the ten o'clock list joins at 10:02 with ABB, which crossed at 9:55. A run that takes over at 10:06 finds the same cross in the bars. Neither tells it; a swing name's is told."""
+    def bars(m):
+        """ABB crosses at 9:55."""
+        return lambda symbol: day_bars((m.now - dt.timedelta(minutes=1)).strftime("%H:%M"), cross="09:55")
+    listed = {"intraday": (dt.time(10, 2), DAY, [member("ABB")])}
+    for start, lists, told in ((dt.time(9, 58), listed | {"swing": (dt.time(0), DAY - dt.timedelta(days=1), [member("TCS", "short")])}, 0), (dt.time(10, 6), listed, 0),
+                               (dt.time(10, 6), {"swing": (dt.time(0), DAY - dt.timedelta(days=1), [member("ABB")])}, 2)):
+        m = Market(start=start, cross=dt.time(23, 0), lists=lists)
+        m.repo.rows["alert", DAY.isoformat(), "*", "start"] = {"trade_date": DAY.isoformat()}
+        m.minutes = bars(m)
+        m.watch().run()
+        assert sum(words.count("ABB ") for _, words in m.sent) == told
+
+
+def test_a_start_that_cannot_be_stored_still_tells_what_may_have_been_missed():
+    """Whether an earlier run watched is not known then."""
+    m = Market(start=dt.time(11, 6), cross=dt.time(23, 0))
+    m.repo.broken = {"facts"}
+    m.minutes = lambda symbol: day_bars("11:05") if symbol == "ABB" else day_bars("11:00", cross="23:00")
+    m.watch().run()
+    assert [w.split(" ")[0] for _, w in m.sent] == ["Watching", "ABB"]
+
+
 def test_a_first_run_does_not_tell_the_past():
     """It starts late with nothing on record: the start is said, the crosses of 11:02 are not."""
     m = Market(start=dt.time(11, 6), cross=dt.time(23, 0))
