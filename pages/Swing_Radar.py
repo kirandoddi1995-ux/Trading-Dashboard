@@ -20,6 +20,7 @@ import pandas as pd  # noqa: E402
 import company_news  # noqa: E402
 import momentum_paper as paper  # noqa: E402
 import nse_industry  # noqa: E402
+import page_stocks  # noqa: E402
 import swing_setups as setups  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
 
@@ -27,9 +28,9 @@ IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 HISTORY_DAYS = 450                       # > 252 sessions for the 52-week high and the 200-day average
 
 
-def _token() -> str:
-    """The app's server-side Upstox token (same order as app.py); never shown or put in a widget."""
-    for name in ("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
+def _secret(*names: str) -> str:
+    """The first configured server-side value (same order as app.py); never shown or put in a widget."""
+    for name in names:
         value = os.environ.get(name)
         if not value:
             try:
@@ -42,12 +43,12 @@ def _token() -> str:
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
-def _scan(today_iso: str, _token_value: str) -> dict:
-    """The whole radar for one day, cached for six hours (the token is left out of the cache key)."""
+def _scan(today_iso: str, stocks: dict, _token_value: str) -> dict:
+    """The whole radar for one day, cached for six hours for these `stocks`, so a new share code starts a new scan (the token is left out of the cache key)."""
     today = dt.date.fromisoformat(today_iso)
     load = paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS)
     last = paper.nifty_sessions(load, today)[-1]        # refused (RuntimeError) when NIFTY's bars are stale
-    result = setups.radar(nse_industry.members(), load, last)
+    result = setups.radar(stocks, load, last)
     result["market_up"] = bool(setups.market_up(load(NIFTY_KEY).loc[:last]).iloc[-1])
     result["as_of"] = str(last.date())
     return result
@@ -65,7 +66,7 @@ st.caption("VCP tightening break (market-lab's swing setup, pre-registered 6 Dec
            "decides. Research display only: no orders, no Buy label.")
 
 members = nse_industry.members()
-token = _token()
+token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 now = dt.datetime.now(IST)
 today = now.date().isoformat()
 if not members:
@@ -79,7 +80,7 @@ elif st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} pric
     with st.spinner("Reading daily prices..."):
         try:
             # only this button reads prices: a widget rerun shows the kept tables and never starts a scan
-            st.session_state["radar"] = (today, _scan(today, token))
+            st.session_state["radar"] = (today, _scan(today, page_stocks.members(_secret("DATABASE_URL")), token))
         except PermissionError:
             st.session_state.pop("radar", None)   # a failed scan leaves no older tables behind
             st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")

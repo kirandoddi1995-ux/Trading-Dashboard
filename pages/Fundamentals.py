@@ -20,6 +20,7 @@ import pandas as pd  # noqa: E402
 
 import fundamentals_view as fv  # noqa: E402
 import nse_industry  # noqa: E402
+import page_stocks  # noqa: E402
 import swing_setups as setups  # noqa: E402
 from production_repository import ProductionRepository, RepositoryUnavailable  # noqa: E402
 
@@ -113,7 +114,7 @@ def _close(isin: str, today_iso: str, _token_value: str) -> dict:
 
 def _closes(symbols: tuple, today_iso: str, token_value: str) -> dict:
     """Last closes for `symbols` (NIFTY 500 members only): {"prices", "missing", "failed"}. Each success is cached per stock; failures are not."""
-    members = nse_industry.members()
+    members = page_stocks.members(_secret("DATABASE_URL"))
     prices, missing, failed = {}, [], []
     for symbol in symbols:
         if symbol not in members:

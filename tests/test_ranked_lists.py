@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 import ranked_lists as rl
+import share_codes
 
 DAY = dt.date(2026, 12, 22)
 SESSIONS = pd.bdate_range(end="2026-12-21", periods=300)
@@ -432,6 +433,8 @@ def test_a_real_run_only_fails_when_something_is_wrong(monkeypatch, capsys, erro
         return lambda url: (200, b"")
     monkeypatch.setattr(nfl, "make_get", make_get)
 
+    read_at = []
+
     class Db:
         """One stored filing."""
 
@@ -445,14 +448,16 @@ def test_a_real_run_only_fails_when_something_is_wrong(monkeypatch, capsys, erro
             """Itself."""
             yield self
 
-        def execute(self, sql):
-            """The filings statement only."""
-            assert sql == fv.FILINGS_SQL
+        def execute(self, sql, params=None):
+            """The share codes in a read-only transaction, or the filings."""
+            assert sql in (fv.FILINGS_SQL, share_codes.CODES_SQL, "SET TRANSACTION READ ONLY")
+            self.sql = sql
             return self
 
         def fetchall(self):
-            """One row."""
-            return [("AAA", {})]
+            """One filing, or a stock whose code changed today."""
+            read_at.append(dt.datetime.now(dt.timezone.utc))
+            return [("AAA", {})] if self.sql == fv.FILINGS_SQL else [("RELIANCE", "NSE_EQ|INE002A09999")]
 
     def ratios(rows, basis, as_of):
         """Rows arrive by column name, consolidated, as public now."""
@@ -463,7 +468,8 @@ def test_a_real_run_only_fails_when_something_is_wrong(monkeypatch, capsys, erro
 
     def build(repo, **kw):
         """The run itself is tested above; here only its wiring."""
-        assert set(kw) == {"load", "get", "members", "filings", "now"} and len(kw["members"]) > 400 and kw["filings"]() == "ratios" and not opened
+        assert set(kw) == {"load", "get", "members", "filings", "now"} and len(kw["members"]) > 400 and kw["members"]["RELIANCE"]["isin"] == "INE002A09999" and kw["filings"]() == "ratios" and not opened
+        assert kw["now"] >= read_at[0]          # the cutoff clock starts after the share codes are read
         with pytest.raises(rl.NoList, match="NSE refused"):          # costs its own lane, not the run
             kw["get"]("u")
         assert kw["get"]("u") == kw["get"]("u") == (200, b"") and len(opened) == 2
