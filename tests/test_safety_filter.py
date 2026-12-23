@@ -213,9 +213,10 @@ def test_the_live_note_covers_every_side_of_the_levels():
 
 
 def test_the_expiry_line_knows_its_own_limit():
-    """Tuesday 22 Dec 2026 is an expiry, Monday the day before it, Wednesday nothing; in 2027 it says it does not know."""
+    """Tuesday 22 Dec 2026 is an expiry, Monday the day before it, Wednesday nothing. In 2027 the January monthly one is Monday the 25th (the 26th is a holiday); in 2028 it says it does not know."""
     assert sf.expiry_note(TODAY).startswith("NIFTY expiry today") and sf.expiry_note(dt.date(2026, 12, 21)) == "NIFTY expiry is tomorrow." and sf.expiry_note(dt.date(2026, 12, 23)) == ""
-    assert "not known" in sf.expiry_note(dt.date(2027, 1, 1)) and "not known" not in sf.expiry_note(dt.date(2026, 12, 31))
+    assert sf.expiry_note(dt.date(2027, 1, 25)).startswith("NIFTY expiry today") and sf.expiry_note(dt.date(2027, 1, 26)) == ""
+    assert "not known" in sf.expiry_note(dt.date(2028, 1, 1)) and "not known" not in sf.expiry_note(dt.date(2027, 12, 31))
 
 
 class Repo:

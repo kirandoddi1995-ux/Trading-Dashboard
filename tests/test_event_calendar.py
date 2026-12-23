@@ -11,39 +11,39 @@ IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 ids = lambda events: [e.event_id for e in events]  # noqa: E731
 
 
-def test_expiry_series_is_one_weekly_row_per_week_from_2_sep_2025_to_29_dec_2026():
-    """70 rows, strictly increasing, unique ids, every one on a regular cash session at 15:30 IST, lineage from the 25 Jun 2025 circular."""
+def test_expiry_series_is_one_weekly_row_per_week_from_2_sep_2025_to_28_dec_2027():
+    """122 rows, strictly increasing, unique ids, every one on a regular cash session at 15:30 IST, lineage from the 25 Jun 2025 circular."""
     events = ec.nifty_expiry_events()
     days = [e.event_at.astimezone(IST).date() for e in events]
-    assert len(events) == 70 and days[0] == dt.date(2025, 9, 2) and days[-1] == dt.date(2026, 12, 29)
-    assert days == sorted(set(days)) and len(set(ids(events))) == 70
+    assert len(events) == 122 and days[0] == dt.date(2025, 9, 2) and days[-1] == dt.date(2027, 12, 28)
+    assert days == sorted(set(days)) and len(set(ids(events))) == 122
     assert all(cash_session(d)["kind"] == "REGULAR" for d in days)
     assert all(e.event_at.astimezone(IST).time() == dt.time(15, 30) and e.category == "NSE_INDEX_EXPIRY" for e in events)
     plain = [e for e in events if e.event_at.astimezone(IST).weekday() == 1]
-    assert len(plain) == 63 and all(e.published_at == e.available_at == dt.datetime(2025, 6, 25, 23, 59, tzinfo=IST) for e in plain)
+    assert len(plain) == 114 and all(e.published_at == e.available_at == dt.datetime(2025, 6, 25, 23, 59, tzinfo=IST) for e in plain)
     assert all("FAOP68747" in e.source for e in events)
 
 
 def test_a_tuesday_holiday_moves_the_expiry_to_the_previous_trading_day():
-    """Tuesday holidays (21 Oct 2025, 3 Mar, 31 Mar, 14 Apr, 20 Oct, 10 Nov and 24 Nov 2026) move back to the previous trading day."""
+    """Tuesday holidays (21 Oct 2025, 3 Mar, 31 Mar, 14 Apr, 20 Oct, 10 Nov and 24 Nov 2026, 26 Jan 2027) move back to the previous trading day."""
     got = {e.event_at.astimezone(IST).date().isoformat() for e in ec.nifty_expiry_events()}
-    assert {"2025-10-20", "2026-03-02", "2026-03-30", "2026-04-13", "2026-10-19", "2026-11-09", "2026-11-23"} <= got
-    assert not got & {"2025-10-21", "2026-03-03", "2026-03-31", "2026-04-14", "2026-10-20", "2026-11-10", "2026-11-24"}
+    assert {"2025-10-20", "2026-03-02", "2026-03-30", "2026-04-13", "2026-10-19", "2026-11-09", "2026-11-23", "2027-01-25"} <= got
+    assert not got & {"2025-10-21", "2026-03-03", "2026-03-31", "2026-04-14", "2026-10-20", "2026-11-10", "2026-11-24", "2027-01-26"}
 
 
 def test_the_last_tuesday_of_a_month_is_monthly_even_when_it_moves():
-    """Monthly rows: 30 Sep, 28 Oct, 25 Nov 2025 and 30 Mar (moved from 31 Mar), 29 Dec 2026; the rest are weekly."""
+    """Monthly rows: 30 Sep, 28 Oct, 25 Nov 2025 and 30 Mar (moved from 31 Mar), 29 Dec 2026, 25 Jan 2027 (moved from 26 Jan); the rest are weekly."""
     monthly = {e.event_id[-8:] for e in ec.nifty_expiry_events() if "_MONTHLY_" in e.event_id}
-    assert {"20250930", "20251028", "20251125", "20260330", "20261229"} <= monthly
-    assert len(monthly) == 16
+    assert {"20250930", "20251028", "20251125", "20260330", "20261229", "20270125", "20271228"} <= monthly
+    assert len(monthly) == 28
     assert "NIFTY_WEEKLY_EXPIRY_20261222" in ids(ec.nifty_expiry_events())
 
 
 def test_a_shorter_range_and_the_unreviewed_year_limit():
-    """`last` trims the series; asking past 31 Dec 2026 raises instead of guessing the unpublished 2027 holidays."""
+    """`last` trims the series; asking past 31 Dec 2027 raises instead of guessing the 2028 holidays."""
     assert [e.event_id[-8:] for e in ec.nifty_expiry_events(dt.date(2025, 9, 16))] == ["20250902", "20250909", "20250916"]
     with pytest.raises(ValueError, match="BEYOND_REVIEWED_HOLIDAYS"):
-        ec.nifty_expiry_events(dt.date(2027, 1, 5))
+        ec.nifty_expiry_events(dt.date(2028, 1, 4))
 
 
 def test_results_rows_become_events_known_only_from_collection_time():
@@ -100,12 +100,12 @@ def test_decision_exactly_at_an_expiry_is_zero_minutes_since_and_unknown_categor
     assert all("X" not in v["known_event_ids"] for v in ec.distance_features(at, events).values())
 
 
-def test_the_supported_range_ends_exactly_on_31_dec_2026_and_publication_gates_too():
-    """31 Dec 2026 is accepted, 1 Jan 2027 is not; an event published after a decision stays unknown even if marked available."""
+def test_the_supported_range_ends_exactly_on_31_dec_2027_and_publication_gates_too():
+    """31 Dec 2027 is accepted, 1 Jan 2028 is not; an event published after a decision stays unknown even if marked available."""
     from research_features import CalendarEvent
-    assert ec.nifty_expiry_events(dt.date(2026, 12, 31))[-1].event_id.endswith("20261229")
+    assert ec.nifty_expiry_events(dt.date(2027, 12, 31))[-1].event_id.endswith("20271228")
     with pytest.raises(ValueError):
-        ec.nifty_expiry_events(dt.date(2027, 1, 1))
+        ec.nifty_expiry_events(dt.date(2028, 1, 1))
     t = dt.datetime(2026, 12, 1, tzinfo=IST)
     late = CalendarEvent("L", "NSE_INDEX_EXPIRY", t + dt.timedelta(days=5), t + dt.timedelta(days=1), t, "s")
     assert ec.distance_features(t, [late])["NSE_INDEX_EXPIRY"]["known_event_ids"] == []
