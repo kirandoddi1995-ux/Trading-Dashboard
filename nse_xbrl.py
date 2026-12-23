@@ -164,7 +164,7 @@ def _derive(inst: Instance, out: dict[str, dict[str, float]], scale: float, at: 
         out["cash-flow"]["dividends_paid"] = -abs(out["cash-flow"]["dividends_paid"])   # stored negative, as the Moneycontrol rows do; filers differ in the sign they report
 
 
-def statements(body: bytes, period_end: date) -> dict[str, dict[str, float]] | None:
+def statements(body: bytes, period_end: date, unit: float | None = None) -> dict[str, dict[str, float]] | None:
     """{statement: {line: INR crore}} for the fiscal year ending `period_end`, or None when the file is unreadable, its rounding level unknown, nothing maps, or the balance sheet does not balance.
 
     Derived lines: ebit = pbt + finance costs - other income (operating, so other income never lifts EBITDA); ebitda = ebit + depreciation; total_debt = non-current + current borrowings;
@@ -175,9 +175,9 @@ def statements(body: bytes, period_end: date) -> dict[str, dict[str, float]] | N
     year = lambda start, end, instant: end == period_end and start is not None and 350 <= (end - start).days <= 380   # noqa: E731
     at = lambda start, end, instant: instant == period_end   # noqa: E731
     level = _rounding(inst, lambda *c: year(*c) or at(*c))
-    if level not in CRORE_PER_UNIT:
+    if unit is None and level not in CRORE_PER_UNIT:
         return None
-    scale = CRORE_PER_UNIT[level]
+    scale = CRORE_PER_UNIT[level] if unit is None else unit          # `unit`: crore per unit when the caller knows it better than the file's header
     out: dict[str, dict[str, float]] = {}
     for table, want in ((DURATION, year), (INSTANT, at)):
         for statement, lines in table.items():

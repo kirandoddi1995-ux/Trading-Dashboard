@@ -642,7 +642,7 @@ def test_signed_in_with_filings_shows_the_screen_and_the_peer_table(monkeypatch)
     for i, s in enumerate(names):
         rows += rows_for(s, total_debt=100 + 600 * i, interest_expense=30 + 40 * i)
     out = run_page(monkeypatch, rows=rows)
-    assert not out.exception and not out.error and len(out.tabs) == 5
+    assert not out.exception and not out.error and len(out.tabs) == 6
     assert any("5 companies with consolidated statements" in c.value for c in out.caption)
     peer_table = next(d.value for d in out.dataframe if "quality_composite" in d.value.columns)
     assert peer_table["quality_composite"].notna().all() and set(peer_table["group_size"]) == {5}
@@ -962,3 +962,77 @@ def test_a_stock_with_only_old_bars_is_listed_as_having_no_recent_close_and_is_n
     out = run_page(monkeypatch, rows=rows, token="TOK")
     out.button[0].click().run()
     assert not out.exception and any("no recent close" in w.value for w in out.warning) and not any("Prices as of" in c.value for c in out.caption)
+
+
+# ---------------------------------------------------------------- banks and the checked profit
+
+def bank_row(symbol, year, *, kind=0.0, basis="consolidated", public=None, **over):
+    """One stored year of a bank with round numbers."""
+    lines = {"kind": kind, "interest_earned": 9000.0, "interest_expended": 5000.0, "other_income": 2000.0, "opex": 3000.0, "provisions": 500.0, "total_assets": 100000.0, "equity": 10000.0, "deposits": 80000.0, "net_advances": 69000.0,
+             "gross_advances": 70000.0, "gnpa": 1400.0, "nnpa": 400.0, "provisions_held_npa": 1000.0, "cet1": 16.0, "net_profit": 1500.0, "eps": 15.0} | over
+    return {"symbol": symbol, "period_end": date(year, 3, 31), "period_type": "annual", "basis": basis, "statement": "bank", "available_at": public or datetime(year, 5, 1, tzinfo=UTC), "lines": {k: v for k, v in lines.items() if v is not None}}
+
+
+def test_the_bank_table_by_kind_and_name():
+    """Worked by hand on one year: 100 crore shares; margin 4000 / 100000, costs 3000 / 6000, price 150 on a book of 100 a share. The interest figures of a broker are blank, and of a lender the loans-to-deposits figure."""
+    rows = [bank_row("Z", 2026), bank_row("L", 2026, kind=1.0), bank_row("B", 2026, kind=2.0), bank_row("A", 2026, basis="standalone", gnpa=None, nnpa=None, gross_advances=None, provisions_held_npa=None, cet1=None)]
+    table = fv.bank_table(rows, {"Z": 150.0})
+    assert list(table.index) == ["A", "Z", "L", "B"] and list(table["kind"]) == ["bank", "bank", "lender", "other finance"]
+    z = table.loc["Z"]
+    assert [round(z[c], 3) for c in ("interest margin %", "costs of income %", "bad loans % (gross)", "bad loans % (net)", "loans of deposits %", "core capital %", "return on equity %", "assets / equity", "P/B", "P/E")] == [4.0, 50.0, 2.0, 0.58, 87.5, 16.0, 15.0, 10.0, 1.5, 10.0]
+    assert pd.isna(table.at["A", "bad loans % (gross)"]) and pd.isna(table.at["A", "core capital %"]) and pd.isna(table.at["A", "P/B"]) and pd.isna(table.at["L", "loans of deposits %"]) and not pd.isna(table.at["L", "interest margin %"])
+    assert table.loc["B", ["interest margin %", "costs of income %", "bad-loan cost %"]].isna().all() and table.at["B", "return on equity %"] == 15.0
+    grown = fv.bank_table([*rows, bank_row("Z", 2025, net_profit=1000.0, equity=6000.0)]).loc["Z"]
+    assert grown["profit growth %"] == 50.0 and grown["return on equity %"] == pytest.approx(1500 / 8000 * 100)
+    assert fv.bank_table(rows, as_of=datetime(2026, 4, 1, tzinfo=UTC)).empty and fv.bank_table([]).empty and pd.isna(fv.bank_table([bank_row("N", 2026, equity=-5.0)]).at["N", "assets / equity"])
+
+
+def test_bank_rows_never_reach_the_ordinary_ratios():
+    """A bank's row alone is no company year."""
+    table, skipped = fv.ratio_table([*rows_for("MAKER"), bank_row("BANK", 2026)])
+    assert list(table.index) == ["MAKER"] and skipped == ["BANK"]
+
+
+def test_a_profit_the_eps_contradicts_is_replaced_by_the_checked_one():
+    """The later source says 100, an earlier filing's checked profit 140: 140 speaks. Within 5% the stored one stays; another basis, or one not yet public, says nothing; the later check wins."""
+    def check(value, public=datetime(2026, 5, 1, tzinfo=UTC), basis="consolidated"):
+        """NSE's row of the year."""
+        return {"symbol": "A", "period_end": date(2026, 3, 31), "period_type": "annual", "basis": basis, "statement": "profit-loss", "available_at": public, "lines": {"net_profit": value, "net_profit_checked": value}}
+
+    def told(*extra, as_of=None):
+        """The profit used for the newest year."""
+        return fv.fi.ratio_years([*extra, *rows_for("A")], "consolidated", as_of)[0][1]["net_profit"]
+    assert told(check(140.0)) == 140.0 and told(check(104.0)) == 100 and told(check(106.0)) == 106.0 and told(check(140.0, basis="standalone")) == 100 and told() == 100
+    assert told(check(140.0), check(130.0, public=datetime(2026, 5, 20, tzinfo=UTC))) == 130.0 and told(check(130.0, public=datetime(2026, 5, 20, tzinfo=UTC)), check(140.0)) == 130.0
+    assert told(check(140.0, public=datetime(2026, 8, 1, tzinfo=UTC)), as_of=datetime(2026, 7, 1, tzinfo=UTC)) == 100
+
+
+def test_the_banks_tab_shows_banks_and_reads_prices_in_one_request(monkeypatch):
+    """Banks stay out of the company table and its captions. Without a token there is no price button; with one a click asks once for all of them; a failed read is named."""
+    import intraday_view as iv
+    industry, names = one_industry(5)
+    bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
+    rows = [r for s in names for r in rows_for(s)] + [bank_row(bank, 2026)]
+    out = run_page(monkeypatch, rows=rows)
+    shown = next(d.value for d in out.dataframe if "interest margin %" in d.value.columns)
+    assert not out.exception and list(shown.index) == [bank] and any("5 companies with consolidated" in c.value and bank not in c.value for c in out.caption) and not [b for b in out.button if b.key == "bank_prices"]
+    asked = []
+
+    def fetch(token, keys):
+        """Prices of 150."""
+        asked.append(keys)
+        return {"read_at": 1.0, "quotes": {s: {"last_price": 150.0} for s in keys}}
+    monkeypatch.setattr(iv, "fetch", fetch)
+    out = run_page(monkeypatch, rows=rows, token="T")
+    out.button(key="bank_prices").click().run()
+    assert next(d.value for d in out.dataframe if "P/B" in d.value.columns).at[bank, "P/B"] == 1.5 and len(asked) == 1 and list(asked[0]) == [bank]
+    monkeypatch.setattr(iv, "fetch", lambda token, keys: {"read_at": 1.0, "error": "HTTP_500"})
+    out.button(key="bank_prices").click().run()
+    assert any("HTTP_500" in e.value for e in out.error) and pd.isna(next(d.value for d in out.dataframe if "P/B" in d.value.columns).at[bank, "P/B"])
+
+
+def test_banks_show_when_no_company_has_a_year(monkeypatch):
+    """Only a bank's year on file."""
+    bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
+    out = run_page(monkeypatch, rows=[bank_row(bank, 2026)])
+    assert not out.exception and any("interest margin %" in d.value.columns for d in out.dataframe) and any("No annual filings are stored yet" in i.value for i in out.info)

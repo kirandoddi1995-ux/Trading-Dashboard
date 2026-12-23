@@ -19,6 +19,7 @@ import os  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import fundamentals_view as fv  # noqa: E402
+import intraday_view as iv  # noqa: E402
 import nse_industry  # noqa: E402
 import page_stocks  # noqa: E402
 import swing_setups as setups  # noqa: E402
@@ -96,6 +97,28 @@ def _show_quarters() -> None:
     st.bar_chart(history[["revenue", "net profit"]].iloc[::-1], stack=False)
     st.dataframe(history.drop(columns="basis").T, width="stretch")
     st.caption(f"{history['basis'].iloc[0].capitalize()} figures. The filings read here begin with the quarter to March 2025, so changes on a year ago begin with March 2026.")
+
+
+def _show_banks(filed: list) -> None:
+    """Banks, lenders and other finance companies on their own ratios; prices in one request on a click."""
+    names = sorted({str(r["symbol"]) for r in filed})
+    if not names:
+        st.info("No bank or lender has a yearly statement stored yet.")
+        return
+    members, today = page_stocks.members(_secret("DATABASE_URL")), dt.datetime.now(IST).date().isoformat()
+    key = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
+    if key and st.button(f"Read last prices of these {len(names)} from Upstox (one request)", key="bank_prices"):
+        answer = iv.fetch(key, {s: "NSE_EQ|" + members[s]["isin"] for s in names if s in members})
+        if "error" in answer:
+            st.session_state.pop("bank_closes", None)
+            st.error(f"The prices could not be read ({answer['error']}).")
+        else:
+            st.session_state["bank_closes"] = (today, {s: q.get("last_price") for s, q in answer["quotes"].items()})
+    kept = st.session_state.get("bank_closes")
+    table = fv.bank_table(filed, kept[1] if kept and kept[0] == today else None, dt.datetime.now(dt.timezone.utc))
+    st.caption(f"The latest year of {len(table)} finance companies from NSE's filings, in INR crore, by kind and name: a description, not a ranking. Debt and margins mean something else here than for a factory, so these companies have their own table. "
+               "'bad loans' come only where the bank's own file states them (many consolidated files leave them out). 'other finance' are brokers, fund houses and exchanges: interest figures are left blank. Insurers are not covered.")
+    st.dataframe(table.round(2), width="stretch")
 
 
 def _show_owners(history: dict) -> None:
@@ -208,7 +231,9 @@ except Exception as exc:     # an extra table: its failure must not take the sta
     pledge_note = f"The pledge figures could not be read ({type(exc).__name__}). See the server log."
 
 def _without_annual() -> None:
-    """The tables that need no annual statement: pledges, quarters and ownership."""
+    """The tables that need no company's annual statement: banks, pledges, quarters and ownership."""
+    st.subheader("Banks and lenders")
+    _show_banks(bank_rows)
     st.subheader("Promoter pledge")
     _show_pledges(pledges, pledge_note)
     st.subheader("Quarterly results")
@@ -217,6 +242,8 @@ def _without_annual() -> None:
     _show_owners(owned)
 
 
+bank_rows = [r for r in rows if r["statement"] == "bank"]
+rows = [r for r in rows if r["statement"] != "bank"]
 if not rows:
     st.info("No annual filings are stored yet.")
     _without_annual()
@@ -260,7 +287,7 @@ st.caption(f"{len(table)} companies with {basis} statements" + (f"; none stored 
            + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
            + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}." if closes["prices"] else ""))
 
-screen, company, quarterly, owners, pledge = st.tabs(["Screen", "One company", "Quarterly results", "Ownership", "Promoter pledge"])
+screen, company, banks, quarterly, owners, pledge = st.tabs(["Screen", "One company", "Banks and lenders", "Quarterly results", "Ownership", "Promoter pledge"])
 with screen:
     group = st.selectbox("Ratios", list(fv.GROUPS))
     cols = [c for c in fv.GROUPS[group] if c in table.columns]
@@ -306,10 +333,12 @@ with company:
     st.dataframe(hist.drop(columns=trend).T.round(2), width="stretch")
     st.caption("Yearly ratios use that year and the two before it and carry no price, so price-based rows (P/E, P/B, EV/EBITDA, yields) stay blank here. A ratio that cannot be defined "
                "(missing line, zero or negative denominator) is blank, never guessed. Share count is implied (net profit / EPS), not filed.")
+with banks:
+    _show_banks(bank_rows)
 with quarterly:
     _show_quarters()
 with owners:
     _show_owners(owned)
 with pledge:
     _show_pledges(pledges, pledge_note)
-st.caption("Source: the provider's published annual statements and shareholding patterns, stored insert-only (a restatement is a new row, never an overwrite), and NSE's own quarterly filings.")
+st.caption("Source: the provider's published annual statements and shareholding patterns, stored insert-only (a restatement is a new row, never an overwrite), and NSE's own quarterly and yearly filings.")
