@@ -74,6 +74,16 @@ def test_the_quarters_own_lines_are_read_in_crore():
     assert "ebitda" not in q.quarter_lines(xml({k: v for k, v in MAKER.items() if k != "FinanceCosts"}), END)
 
 
+def test_a_company_that_files_every_quarter_in_the_wrong_unit_is_refused_by_its_eps():
+    """590 crore at an EPS of 12.5 is 472 million shares. The same file in lakhs would mean 4,720 shares, 100,000 times too large 47 trillion: refused. Exactly two million shares pass; an EPS under 0.1 says nothing."""
+    def scaled(by, eps=12.5):
+        """The file with every amount, but not the EPS, multiplied."""
+        return q.quarter_lines(xml({k: eps if k.startswith("Basic") else v * by for k, v in MAKER.items()}), END)
+    assert scaled(1) and scaled(1e-5) is None and scaled(1e5) is None and scaled(1e-5, eps=0.09) and scaled(1e-5, eps=0) and scaled(1e-5, eps=-0.1) is None
+    exact = {**MAKER, "ProfitOrLossAttributableToOwnersOfParent": 2.5e7}
+    assert q.quarter_lines(xml(exact), END) and q.quarter_lines(xml({**exact, "ProfitOrLossAttributableToOwnersOfParent": 2.49e7}), END) is None
+
+
 def test_banks_and_insurers_have_their_own_names_for_revenue_and_profit():
     """A bank's total income, a life insurer's net premium, a general insurer's earned premium; none gets an operating figure."""
     bank = q.quarter_lines(xml({"InterestEarned": 7e11, "Income": 9e11, "OtherIncome": 2e11, "InterestExpended": 4e11, "DepreciationDepletionAndAmortisationExpense": 1e9, "ProfitLossFromOrdinaryActivitiesBeforeTax": 2.4e11, "ProfitLossForThePeriod": 1.9e11,
