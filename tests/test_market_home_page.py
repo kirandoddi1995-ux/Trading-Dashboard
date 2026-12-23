@@ -482,6 +482,18 @@ def test_the_ten_oclock_list_and_its_scores_are_shown_as_unproven(monkeypatch):
     assert scores[names[0]] == 91.25 and scores[names[1]] == 8.5 and scores.isna()[names[2]]
 
 
+def test_the_ten_oclock_list_shows_without_live_prices(monkeypatch):
+    """The quote request fails, or there is no token at all: the stored list is still there."""
+    import datetime as dt
+    import nse_industry
+    names = sorted(nse_industry.members())[:2]
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+    out = ten_oclock(monkeypatch, today, names, answer={"read_at": 1.0, "error": "HTTP_500"})
+    assert not out.exception and any("HTTP_500" in e.value for e in out.error) and any("price that day" in d.value.columns for d in out.dataframe)
+    out = run_page(monkeypatch)
+    assert not out.exception and any("No Upstox token: prices are unavailable." in w.value for w in out.warning) and any("price that day" in d.value.columns for d in out.dataframe)
+
+
 def test_an_older_ten_oclock_list_is_not_shown_as_todays(monkeypatch):
     """Yesterday's list: its date is named, neither its names nor its scores are shown. A failed read says so and leaves the table."""
     import datetime as dt
