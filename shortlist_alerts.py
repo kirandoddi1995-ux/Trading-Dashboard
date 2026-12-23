@@ -1,6 +1,7 @@
 """Phone messages (Telegram) while the market is open: a stock on one of our lists crosses its average price of the day (VWAP) or leaves its first 15 minutes, in the list's own direction, on heavy volume.
 
 A message states what happened. The lists are UNPROVEN and under forward tests (PREREG5, PREREG6): not a signal, an order or advice, and nothing here works out how a list or an alert did.
+PREREG7 tested the crosses on 2024 and 2025 (24 Dec 2026): they do not carry on, with or without heavy volume. RUSH stays only to keep the messages few.
 The rule, once per stock, line and day (one reading a minute, 9:31 to 15:00 IST):
 - The names are today's ten o'clock list, and the newest swing and futures lists of an earlier session. Buy side: a cross upwards. Sell side: downwards.
 - The price was seen on the other side of the line before, is past it now, and still was at the next reading.
@@ -46,7 +47,7 @@ FROM, UNTIL = iv.OPENING_READY, dt.time(15, 0)
 LAST_OF_RANGE = dt.time(9, 29)
 TEN_BY = dt.time(10, 20)                 # the ten o'clock list is stored by then or not at all
 EVERY, PAUSE = 60.0, 0.25
-RUSH = 2.0
+RUSH = 2.0                               # keeps the messages few; it does not make a cross better (PREREG7)
 RECENT, RECENT_MOST = dt.timedelta(minutes=5), dt.timedelta(minutes=8)          # "the last five minutes" when readings were missed in between
 HOLD, GAP = dt.timedelta(minutes=5), dt.timedelta(minutes=3)
 CATCH = dt.timedelta(minutes=15)
@@ -55,7 +56,9 @@ LANES = {ten.LANE: "ten o'clock list", "swing": "swing list", "futures": "future
 RULE = (f"A message goes to Telegram, once per stock and line a day, when a stock on the ten o'clock, swing or futures list crosses its average price of the day (VWAP) or leaves its first 15 minutes in the list's direction, "
         f"stays there for a minute, and trades at least {RUSH:g} times the day's volume per minute.")
 TEN_LATER = "The ten o'clock list joins when it is stored. "
-NOTE = "Unproven lists, not advice. Look at the chart before any trade."
+NOTE = "Unproven lists, not advice. Tested on 2024 and 2025, such crosses did not carry on. Look at the chart before any trade."
+TESTED = ("Tested once, with rules fixed beforehand (PREREG7), on every such cross of 217 stocks in 2024 and 2025, 306,915 in all: until 15:00 the price moved 0.04% AGAINST the cross on average, a loss of about 0.24% after costs. "
+          "Heavy volume (1.5, 2 or 3 times) made no difference: the condition stays only to keep the messages few. The test took every stock both ways, not only the listed ones in the list's direction.")
 
 LISTS_SQL = """SELECT DISTINCT ON (lane) lane, list_date, members FROM quant_app.ranked_lists
 WHERE (lane = %s AND version = %s AND list_date = %s) OR (lane IN ('swing', 'futures') AND version = %s AND list_date >= %s AND list_date < %s) ORDER BY lane, list_date DESC"""
