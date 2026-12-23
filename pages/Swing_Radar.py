@@ -43,12 +43,12 @@ def _secret(*names: str) -> str:
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
-def _scan(today_iso: str, _token_value: str) -> dict:
-    """The whole radar for one day, cached for six hours (the token is left out of the cache key)."""
+def _scan(today_iso: str, stocks: dict, _token_value: str) -> dict:
+    """The whole radar for one day, cached for six hours for these `stocks`, so a new share code starts a new scan (the token is left out of the cache key)."""
     today = dt.date.fromisoformat(today_iso)
     load = paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS)
     last = paper.nifty_sessions(load, today)[-1]        # refused (RuntimeError) when NIFTY's bars are stale
-    result = setups.radar(page_stocks.members(_secret("DATABASE_URL")), load, last)
+    result = setups.radar(stocks, load, last)
     result["market_up"] = bool(setups.market_up(load(NIFTY_KEY).loc[:last]).iloc[-1])
     result["as_of"] = str(last.date())
     return result
@@ -80,7 +80,7 @@ elif st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} pric
     with st.spinner("Reading daily prices..."):
         try:
             # only this button reads prices: a widget rerun shows the kept tables and never starts a scan
-            st.session_state["radar"] = (today, _scan(today, token))
+            st.session_state["radar"] = (today, _scan(today, page_stocks.members(_secret("DATABASE_URL")), token))
         except PermissionError:
             st.session_state.pop("radar", None)   # a failed scan leaves no older tables behind
             st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")

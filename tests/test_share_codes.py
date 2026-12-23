@@ -54,6 +54,11 @@ def test_the_read_takes_the_newest_key_of_the_last_ten_days_read_only():
     assert "ORDER BY trading_symbol, as_of_date DESC, observed_at DESC" in sc.CODES_SQL and "DISTINCT ON (trading_symbol)" in sc.CODES_SQL and "'NSE_EQ|'" in sc.CODES_SQL
 
 
+def test_a_failed_read_gives_no_codes_instead_of_stopping_the_caller():
+    """The evening list run and the pages go on with the committed codes."""
+    assert sc.read(repo(TimeoutError("down"), [])(), DAY) == {}
+
+
 @pytest.fixture()
 def fresh(monkeypatch):
     """No kept codes; returns a setter of the stored rows and the calls made."""
@@ -119,6 +124,11 @@ def test_market_home_checks_and_scans_under_the_new_code(monkeypatch):
     out = home.run_page(monkeypatch, token="T", strip=lambda token, *, keys=None: asked.append(keys) or {"read_at": 1.0, "error": "X"}, extra=home.ranked_rows((first, 100.0)))
     next(b for b in out.button if b.label.startswith("Scan ")).click().run()
     assert not out.exception and {first: "NSE_EQ|" + new} in asked and scanned[0][first]["isin"] == new
+    next(b for b in out.button if b.label.startswith("Scan ")).click().run()
+    assert len(scanned) == 1          # kept
+    monkeypatch.setattr(page_stocks, "codes", lambda url: {})
+    next(b for b in out.button if b.label.startswith("Scan ")).click().run()
+    assert len(scanned) == 2 and scanned[1] == nse_industry.members()          # other codes: scanned again
 
 
 def test_fundamentals_and_the_swing_page_read_prices_under_the_new_code(monkeypatch):
@@ -144,6 +154,8 @@ def test_fundamentals_and_the_swing_page_read_prices_under_the_new_code(monkeypa
     monkeypatch.setattr(swing_setups, "radar", lambda m, load, last: scanned.append(m) or {"triggered": [], "forming": [], "failed": [], "stale": []})
     swing._radar_page(monkeypatch, members=swing.MEMBERS, token="T", click=True)
     assert scanned[0]["FORM"]["isin"] == "INE000000999" and scanned[0]["FIRE"]["isin"] == "INE000000022"
+    text = swing.PAGE.read_text(encoding="utf-8")
+    assert "def _scan(today_iso: str, stocks: dict, _token_value: str)" in text          # no underscore: a new code is a new cache key
 
 
 def test_a_corporate_action_is_found_under_the_old_and_the_new_code(monkeypatch):
