@@ -45,7 +45,9 @@ class Candles:
         if first.status_code != 429 or MARK not in url:
             return first
         try:
+            self.repo.ensure_schema()          # the restricted role is checked once
             with self.repo.connect() as conn:
+                conn.execute("SET LOCAL statement_timeout = '20s'")          # the function itself gives the provider 15
                 status, content = conn.execute("SELECT status, content FROM quant_app.read_candles(%s)", (url.split(MARK, 1)[1],)).fetchone()
         except Exception as exc:
             LOGGER.warning("candles were refused here (429) and the database could not read them (%s)", type(exc).__name__)

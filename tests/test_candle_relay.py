@@ -15,22 +15,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def reader(monkeypatch, first, row=(200, '{"data": 1}')):
     """(client, what the database was asked) with the provider answering `first` and the database `row` (an exception is raised)."""
-    asked, opened = [], []
+    asked, opened, checked = [], [], []
 
     @contextmanager
     def connect():
         """One connection whose only statement is noted."""
         opened.append(1)
-        def execute(sql, args):
+        def execute(sql, args=()):
             """The relay's row, or its failure."""
+            if sql.startswith("SET LOCAL statement_timeout"):
+                return None
             asked.append((sql, args))
             if isinstance(row, Exception):
                 raise row
             return SimpleNamespace(fetchone=lambda: row)
         yield SimpleNamespace(execute=execute)
     monkeypatch.setattr(requests, "get", lambda url, **kw: SimpleNamespace(status_code=first, text="first"))
-    client = relay.Candles(SimpleNamespace(connect=connect))
-    client.opened = opened
+    client = relay.Candles(SimpleNamespace(connect=connect, ensure_schema=lambda: checked.append(1)))
+    client.opened, client.checked = opened, checked
     return client, asked
 
 
@@ -39,7 +41,7 @@ def test_a_429_is_read_through_the_database_without_the_token(monkeypatch):
     client, asked = reader(monkeypatch, 429)
     answer = client.get(URL, headers={"Authorization": "Bearer secret"}, timeout=5)
     assert answer.status_code == 200 and answer.json() == {"data": 1}
-    assert [a[1] for a in asked] == [("NSE_EQ%7CINE263A01024/days/1/2026-12-24/2026-12-10",)] and "secret" not in str(asked)
+    assert [a[1] for a in asked] == [("NSE_EQ%7CINE263A01024/days/1/2026-12-24/2026-12-10",)] and "secret" not in str(asked) and client.checked == [1]
 
 
 @pytest.mark.parametrize("first", [200, 401, 403, 500])
