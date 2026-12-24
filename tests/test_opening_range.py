@@ -297,6 +297,54 @@ def test_a_day_still_running_is_marked_open_under_every_exit():
     assert set(orb.exits(bars, orb.replay(bars))["why"]) == {"still open"}
 
 
+def test_a_hand_typed_trade_is_followed_from_the_next_minute():
+    """Bought at 100.5 at 10:00, stop 100.2, so 1R is 100.8 and 2R 101.1. The low of 100 at 10:00 itself is ignored; from 10:01 the price stays between 100.4 and 100.6 until 11:00 touches 101.1: target at 2R. 11:30 is missing; 15:20 is too, after the trade is over, and does not count."""
+    calm = {f"{t:%H:%M}": (100.5, 100.6, 100.4, 100.5) for t in pd.date_range("2026-01-01 10:01", "2026-01-01 15:29", freq="min")}
+    table, missing = orb.own_trade(day({**calm, "11:00": (100.5, 101.1, 100.4, 100.5)}, drop=("11:30", "15:20")), "long", 100.5, dt.time(10, 0), 100.2)
+    t = table.set_index("exit")
+    assert t.loc["All out at 2R", ["out at", "why"]].tolist() == ["11:00", "target"] and t.loc["All out at 2R", "price"] == pytest.approx(101.1) and missing == 1
+    assert t.loc["Stop or 15:10 only", ["out at", "why"]].tolist() == ["15:10", "15:10 exit"]
+    table, missing = orb.own_trade(day(calm), "short", 100.5, dt.time(10, 0), 100.6)
+    assert set(table["why"]) == {"stop"} and set(table["out at"]) == {"10:01"} and missing == 0
+    assert orb.own_trade(day(calm), "long", 100.5, dt.time(15, 8), 100.0)[0]["out at"].iloc[0] == "15:10"
+
+
+@pytest.mark.parametrize("side, entry, at, stop, words", [
+    ("long", 100.5, dt.time(10, 0), 100.5, "stop below"), ("short", 100.5, dt.time(10, 0), 100.0, "stop below"), ("long", float("nan"), dt.time(10, 0), 1.0, "stop below"), ("long", 100.5, dt.time(10, 0), 0.0, "stop below"), ("buy", 100.5, dt.time(10, 0), 100.0, "long or short"),
+    ("long", 101.01, dt.time(10, 0), 100.0, "not at 101.01"), ("short", 99.99, dt.time(10, 0), 101.0, "not at 99.99"), ("long", 100.5, dt.time(9, 0), 100.0, "no price for 09:00"),
+    ("long", 100.5, dt.time(15, 9), 100.0, "before 15:10"), ("long", 100.5, dt.time(15, 29), 100.0, "before 15:10")])
+def test_a_hand_typed_trade_nobody_could_have_had_is_refused(side, entry, at, stop, words):
+    """Wrong side of the stop, no such side, a price not traded in that minute, a time without a price, or nothing left before 15:10."""
+    with pytest.raises(ValueError, match=words):
+        orb.own_trade(day(), side, entry, at, stop)
+
+
+@pytest.mark.parametrize("answer, where, words", [(None, "info", "stop below"), (PermissionError("x"), "error", "rejected"), (HistoryUnavailable("minute candles returned HTTP 503"), "error", "HTTP 503")])
+def test_the_page_follows_a_hand_typed_trade_after_costs(monkeypatch, answer, where, words):
+    """The form shows the table less 0.20% costs and the missing minute; an impossible trade and a failed read say why."""
+    fail = []
+
+    def minutes(*args, **kw):
+        """The quiet day, or the failure once it is asked for."""
+        if fail:
+            raise fail[0]
+        return day(drop=("11:30",))
+    out = page(monkeypatch, minutes)
+    assert not any("result R" in d.value.columns for d in out.dataframe)
+    follow = next(b for b in out.button if b.label == "Follow it")
+    entry, stop = (next(n for n in out.number_input if n.label == name) for name in ("In at", "Stop"))
+    entry.set_value(100.5), stop.set_value(99.5), follow.click().run()
+    table = next(d.value for d in out.dataframe if "after 0.20% costs" in d.value.columns)
+    assert not out.exception and table["result %"].iloc[0] == 0.0 and set(table["after 0.20% costs"]) == {-0.2} and any("1 minute(s) are missing after" in w.value for w in out.warning)
+    if answer is None:
+        next(n for n in out.number_input if n.label == "Stop").set_value(200.0)
+    else:
+        fail.append(answer)
+        __import__("streamlit").cache_data.clear()
+    next(b for b in out.button if b.label == "Follow it").click().run()
+    assert not out.exception and any(words in x.value for x in getattr(out, where)) and not any("after 0.20% costs" in d.value.columns for d in out.dataframe)
+
+
 def gap(changes, stop=101.5, opened=100.5, **kw):
     """`gap_wait` on a day that opens at 100.5 and trades 100 to 101."""
     return orb.gap_wait(day(changes), stop, opened, **kw)
