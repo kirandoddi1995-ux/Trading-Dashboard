@@ -293,7 +293,8 @@ with volume_tab:
             v2.metric("70% of shares from", f"{held['low']:,.2f}")
             v3.metric("to", f"{held['high']:,.2f}")
             st.write(vp.words(held))
-            st.bar_chart(held["table"].set_index(held["table"]["price"].round(2))["% of shares"], horizontal=True, x_label="% of shares", y_label="price")
+            by_price = held["table"].iloc[::-1]  # the highest price on top; a horizontal chart swaps its two labels
+            st.bar_chart(by_price.set_index(by_price["price"].round(2))["% of shares"], horizontal=True, sort=False, x_label="price", y_label="% of shares")
             st.caption(f"{len(held['sessions'])} session(s): {held['sessions'][0]:%d %b} to {held['sessions'][-1]:%d %b}. A stock often moves slowly where much was traded and quickly where little was. That is a common belief, not tested here, and no signal.")
 with regime_tab:
     mood = _regime(bars["Close"])

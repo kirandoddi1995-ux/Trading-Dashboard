@@ -573,3 +573,21 @@ def test_the_regime_tab_reads_the_trendiness_or_says_why_not(monkeypatch):
     """500 bars: a Hurst figure with its words. 100 bars: the reason."""
     assert any("Hurst exponent" in m.value for m in run_page(monkeypatch, loader=lambda k: fresh_bars(500)).markdown)
     assert any("at least 400" in m.value for m in run_page(monkeypatch, loader=lambda k: fresh_bars(100)).markdown)
+
+
+def test_volume_by_price_is_drawn_with_the_highest_price_on_top(monkeypatch):
+    """The chart keeps the order it is given, the first price is the highest, and each label sits on its own axis."""
+    import json
+
+    import streamlit as st
+    import volume_profile as vp
+    minute = pd.DataFrame({"Open": 100.0, "High": [102.0, 110], "Low": [100.0, 108], "Close": [102.0, 110], "Volume": [10.0, 90]}, index=pd.date_range("2026-12-23 09:15", periods=2, freq="min"))
+    monkeypatch.setattr(vp, "read", lambda *a, **k: minute)
+    drawn, chart = [], st.bar_chart
+    monkeypatch.setattr(st, "bar_chart", lambda data, **kw: (drawn.append(data), chart(data, **kw))[1])
+    out = run_page(monkeypatch, loader=lambda k: fresh_bars())
+    out.selectbox[0].select_index(1).run()
+    out.button(key="vp_run").click().run()
+    prices = list(drawn[-1].index)
+    spec = next(json.loads(e.proto.spec) for tab in out.tabs for e in tab.children.values() if getattr(e, "type", "").endswith("vega_lite_chart"))["encoding"]
+    assert not out.exception and prices == sorted(prices, reverse=True) and spec["y"]["sort"] is None and spec["y"]["title"] == "price" and spec["x"]["title"] == "% of shares"
