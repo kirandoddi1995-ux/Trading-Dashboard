@@ -259,14 +259,25 @@ def coverage() -> dict[str, Any]:
                      "fields": sorted(records[0]) if records else [], "sample": {k: [v[0], v[-1]] for k, v in times.items() if v},
                      "kinds": sorted(tally(records, "desc").items(), key=lambda x: -x[1])[:25] if records and "desc" in records[0] else None}
         time.sleep(2)
-    for year, month in ((2019, 2), (2022, 1), (2022, 2), (2022, 8), (2023, 2), (2023, 11)):
-        ask(f"news {year}-{month:02d} week", f"corporate-announcements?index=equities&from_date=07-{month:02d}-{year}&to_date=11-{month:02d}-{year}", ("an_dt", "exchdisstime"))
-    ask("news month 2022-02", "corporate-announcements?index=equities&from_date=01-02-2022&to_date=28-02-2022", ("an_dt",))
-    ask("news one stock two years", "corporate-announcements?index=equities&symbol=RELIANCE&from_date=01-01-2022&to_date=31-12-2023", ("an_dt",))
-    for year in (2016, 2018, 2020, 2022, 2024):
-        ask(f"results {year}-02", f"corporates-financial-results?index=equities&period=Quarterly&from_date=01-02-{year}&to_date=14-02-{year}", ("broadCastDate", "filingDate", "exchdisstime"))
-    ask("results one stock", "corporates-financial-results?index=equities&period=Quarterly&symbol=INFY", ("broadCastDate", "filingDate", "toDate"))
-    ask("board meetings 2022-02", "corporate-board-meetings?index=equities&from_date=01-02-2022&to_date=14-02-2022", ("bm_date", "bm_timestamp"))
+    ask("news full week 2022", "corporate-announcements?index=equities&from_date=07-02-2022&to_date=13-02-2022", ("an_dt", "exchdisstime"))
+    ask("news full week 2026", "corporate-announcements?index=equities&from_date=09-11-2026&to_date=15-11-2026", ("an_dt", "exchdisstime"))
+    for year in (2016, 2019, 2022, 2025):
+        ask(f"actions {year}", f"corporates-corporateActions?index=equities&from_date=01-01-{year}&to_date=30-06-{year}", ("exDate", "isin", "subject"))
+        ask(f"results season {year}", f"corporates-financial-results?index=equities&period=Quarterly&from_date=01-05-{year}&to_date=31-05-{year}", ("broadCastDate", "filingDate", "toDate"))
+    import zipfile, io
+    for url in ("https://nsearchives.nseindia.com/content/historical/EQUITIES/2016/JAN/cm04JAN2016bhav.csv.zip", "https://nsearchives.nseindia.com/content/historical/EQUITIES/2024/JUN/cm03JUN2024bhav.csv.zip",
+                "https://nsearchives.nseindia.com/content/historical/DERIVATIVES/2016/JAN/fo04JAN2016bhav.csv.zip", "https://nsearchives.nseindia.com/content/historical/DERIVATIVES/2024/JUN/fo03JUN2024bhav.csv.zip",
+                "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_20240708_F_0000.csv.zip", "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_20240102_F_0000.csv.zip",
+                "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_04012016.csv", "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_02012020.csv",
+                "https://nsearchives.nseindia.com/content/indices/ind_close_all_04012016.csv", "https://nsearchives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_20240102_F_0000.csv.zip"):
+        got = fetch(opener, url, referer=NSE_HOME, timeout=60, keep_body=True)
+        body = got.pop("body", b"")
+        try:
+            text = zipfile.ZipFile(io.BytesIO(body)).read(zipfile.ZipFile(io.BytesIO(body)).namelist()[0]).decode() if body[:2] == b"PK" else body.decode("utf-8", "replace")
+        except Exception as exc:
+            text = type(exc).__name__
+        out[url.split("/content/")[1]] = {"status": got.get("status"), "error": got.get("error"), "bytes": len(body), "lines": text.count("\n"), "header": text[:400].splitlines()[0] if text else None}
+        time.sleep(1)
     return out
 
 
