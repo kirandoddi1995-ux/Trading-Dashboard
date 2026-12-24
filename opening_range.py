@@ -3,7 +3,7 @@
 Descriptive replay of ONE day, not a test of the rule and not a signal: no list of days, no average.
 Rules: the range is the high and low of the first `minutes`. The first later minute that CLOSES outside it triggers; the trade is entered at the next minute's open, stopped at the other side of the range,
 and otherwise closed at the 15:10 open, before brokers square off intraday positions.
-`exits` replays the same trade under other same-day exits; `gap_wait` asks what waiting for the first 15 minutes would have done on a day that opened past an overnight stop.
+`exits` replays the same trade under other same-day exits; `own_trade` follows a paper trade typed by hand; `gap_wait` asks what waiting for the first 15 minutes would have done on a day that opened past an overnight stop.
 Failure model (written before the code):
 - Missing minutes: over MAX_MISSING of the range, or any missing first minute, refuses the day; every minute missing between the breakout and the exit is counted and shown, a late entry or exit included.
 - A minute that opens past the stop exits at that open, never at the better stop price.
@@ -16,6 +16,7 @@ Failure model (written before the code):
 from __future__ import annotations
 
 import datetime as dt
+import math
 import urllib.parse
 from collections.abc import Mapping
 from typing import Any
@@ -174,6 +175,27 @@ def exits(bars: pd.DataFrame, trade: Mapping[str, Any]) -> pd.DataFrame:
             gain = (price - entry) * side
             rows.append({"exit": name, "out at": f"{at:%H:%M}", "price": price, "why": why, "result %": gain / entry * 100.0, "result R": gain / risk})
     return pd.DataFrame(rows)
+
+
+def own_trade(bars: pd.DataFrame, side: str, entry: float, at: dt.time, stop: float) -> tuple[pd.DataFrame, int]:
+    """A paper trade typed by hand, "long" or "short", under each of EXITS, and how many minutes are missing up to 15:10 or the last price. It is followed from the minute after `at`: part of that minute came before the entry.
+    ValueError when the stop is on the wrong side, the time is outside 09:15 to 15:08, or the stock did not trade at `entry` in that minute (a paper price nobody could have had)."""
+    if side not in ("long", "short"):
+        raise ValueError("the side must be long or short")
+    if not (math.isfinite(entry) and math.isfinite(stop) and entry > 0 and stop > 0) or (entry - stop) * (1.0 if side == "long" else -1.0) <= 0:
+        raise ValueError("a buy needs its stop below the entry, a short sale above it")
+    minute = bars[[(t.hour, t.minute) == (at.hour, at.minute) for t in bars.index]]
+    if minute.empty:
+        raise ValueError(f"there is no price for {at:%H:%M} on that day")
+    low, high = float(minute["Low"].iloc[0]), float(minute["High"].iloc[0])
+    if not low <= entry <= high:
+        raise ValueError(f"at {at:%H:%M} the stock traded between {low:,.2f} and {high:,.2f}, not at {entry:,.2f}")
+    held = bars[bars.index > minute.index[0]]
+    if held.empty or held.index[0].time() >= OUT:
+        raise ValueError(f"no price after {at:%H:%M} and before 15:10 to follow it with yet")
+    followed = held[held.index.time <= OUT]
+    missing = int((followed.index[-1] - minute.index[0]).total_seconds() // 60) - len(followed)
+    return exits(bars, {"side": side, "entry": entry, "stop": stop, "entry_at": held.index[0]}), missing
 
 
 def gap_wait(bars: pd.DataFrame, stop: float, opened: float, *, short: bool = False) -> dict[str, Any]:
