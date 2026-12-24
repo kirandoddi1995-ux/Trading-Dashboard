@@ -22,6 +22,7 @@ import option_strategy as strategy  # noqa: E402
 import page_stocks  # noqa: E402
 import risk_lab as lab  # noqa: E402
 import risk_view as rv  # noqa: E402
+import candle_relay  # noqa: E402
 import scan_guard as guard  # noqa: E402
 import span_margin as margin  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
@@ -52,13 +53,13 @@ def _secret(*names: str) -> str:
 def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
     """One instrument's daily bars (High / Low / Close), kept for 15 minutes (the token is left out of the cache key)."""
     import momentum_paper as paper
-    return guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1), key)
+    return guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1, client=candle_relay.client(_secret("DATABASE_URL"))), key)
 
 
 @st.cache_data(ttl=900, show_spinner=False)
 def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
     """One stock's minute bars of one past day; read only outside the live scans."""
-    return guard.guarded(lambda k: orb.fetch_minutes(None, _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key, attempts=1)
+    return guard.guarded(lambda k: orb.fetch_minutes(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key, attempts=1)
 
 
 def _gap_days(gaps: list, key: str, short: bool) -> None:
