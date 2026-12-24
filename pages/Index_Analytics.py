@@ -66,7 +66,7 @@ def _show_stored() -> bool:
     st.subheader(f"{day:%d %b %Y}: {b['up']} of {b['indices']} indices up")
     if (today - day).days > STALE_DAYS:
         st.warning(f"The newest stored day is {(today - day).days} days old: the evening load may have stopped.")
-    if st.checkbox("Sector-like names only", value=True, key="stored_sectors"):
+    if st.checkbox("Stored closes: sector-like names only", value=True, key="stored_sectors"):
         table = table[table["index"].map(ia.sector_like)]
     st.dataframe(table, hide_index=True, width="stretch")
     st.caption(f"By name, not a ranking; click a column to sort. Price indices, so dividends are left out. {len({r['date'] for r in rows})} days are stored; a longer return is blank until enough are. "
@@ -114,7 +114,7 @@ st.subheader("Valuation context (latest day)")
 st.caption("P/E percentile = share of indices with a P/E at or below this one. Cheap can stay cheap; this is context, not a call.")
 val = pd.DataFrame(rep["valuation"])
 if not val.empty:
-    sector_only = st.checkbox("Sector-like names only", value=False)
+    sector_only = st.checkbox("Uploaded files: sector-like names only", value=False)
     if sector_only:
         val = val[val["name"].map(ia.sector_like)]
     st.dataframe(val, hide_index=True, width="stretch")

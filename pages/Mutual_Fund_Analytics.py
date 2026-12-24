@@ -48,7 +48,7 @@ def _find() -> list:
     if not known:
         return []
     out = []
-    for code in st.multiselect("Funds to look at", list(known), format_func=known.get, max_selections=MAX_FILES, key="fund_picks"):
+    for code in st.multiselect("Funds to look at", sorted(known, key=lambda c: fund_nav.order(known[c])), format_func=known.get, max_selections=MAX_FILES, key="fund_picks"):
         try:
             out.append((known[code], _history(code)))
         except fund_nav.FundError as exc:
@@ -85,6 +85,8 @@ with st.expander("Use files instead"):
     funds = st.file_uploader("Fund NAV files", type=["csv", "json", "txt"], accept_multiple_files=True)
     bench_file = st.file_uploader("Benchmark file (optional, Date and Close columns)", type=["csv", "json", "txt"])
 against = st.checkbox(f"Compare with the Nifty 50, through an index fund ({INDEX_FUND[1]}: dividends and its small cost are in it)", value=True, key="fund_against", disabled=bool(bench_file))
+if bench_file:
+    st.caption(f"The uploaded benchmark file ({bench_file.name}) is used instead of the index fund.")
 st.caption("SEBI benchmarks funds against total-return indices; a price index overstates alpha by about the dividend yield.")
 rf = st.number_input("Risk-free rate, % a year", min_value=0.0, max_value=20.0, value=6.5, step=0.25)
 if not funds and not found:

@@ -290,5 +290,6 @@ def test_a_fund_is_found_by_name_and_compared_with_an_index_fund(monkeypatch):
     out.text_input(key="fund_text").set_value("beta").run()
     out.multiselect(key="fund_picks").set_value(["1", "2"]).run()
     assert not out.exception and list(out.dataframe[0].value["Fund"]) == ["Alpha Direct Growth"] and any("Beta Direct Growth: the fund service has no history" in w.value for w in out.warning) and any("there may be more" in c.value for c in out.caption)
+    assert out.multiselect(key="fund_picks").options == ["Alpha Direct Growth", "Beta Direct Growth"]
     out.text_input(key="fund_text").set_value("down").run()
     assert not out.exception and any("answered 502" in w.value for w in out.warning) and list(out.dataframe[0].value["Fund"]) == ["Alpha Direct Growth"]
