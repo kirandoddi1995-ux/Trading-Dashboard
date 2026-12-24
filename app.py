@@ -3374,7 +3374,7 @@ FAILED_LOAD_WAIT = 60  # seconds before a list that failed is asked for again
 
 @st.cache_resource(show_spinner=False)
 def _failed_loads():
-    """{(loader, arguments): when it last failed}, shared by every page run."""
+    """{(loader, arguments): (when it last failed, when it last worked)}, shared by every page run."""
     return {}
 
 
@@ -3389,13 +3389,17 @@ def kept_for_the_day(empty):
 
         @functools.wraps(loader)
         def load(*args):
-            failed, key = _failed_loads(), (loader.__name__, args)
-            if time.monotonic() - failed.get(key, float("-inf")) < FAILED_LOAD_WAIT:
+            seen, key, began, never = _failed_loads(), (loader.__name__, args), time.monotonic(), float("-inf")
+            failed = seen.get(key, (never, never))[0]
+            if began - failed < FAILED_LOAD_WAIT:
                 return empty()
             try:
-                return kept(loader.__name__, (datetime.datetime.now(IST) - LIST_DAY_STARTS).date(), *args)
+                answer = kept(loader.__name__, (datetime.datetime.now(IST) - LIST_DAY_STARTS).date(), *args)
+                seen[key] = (never, time.monotonic())
+                return answer
             except Exception as exc:
-                failed[key] = time.monotonic()
+                if seen.get(key, (never, never))[1] < began:  # another page run may have got the list meanwhile
+                    seen[key] = (time.monotonic(), never)
                 LOGGER.warning("%s failed, tried again in %d s: %s", loader.__name__, FAILED_LOAD_WAIT, exc)
                 return empty()
         return load
@@ -3430,6 +3434,8 @@ def get_upstox_instrument_master(exchange="NSE"):
     if "segment" in df.columns:
         df["source_exchange"] = df.get("exchange")
         df["exchange"] = df["segment"]
+    if lost := {"exchange", "instrument_type", "tradingsymbol", "instrument_key"} - set(df.columns):
+        raise ValueError(f"the file lacks {sorted(lost)}")
     if "expiry" in df.columns:
         raw_expiry = df["expiry"]
         numeric_expiry = pd.to_numeric(raw_expiry, errors="coerce")

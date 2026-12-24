@@ -21,7 +21,7 @@ def app():
     """The app's loaders with a clock and a download the test controls."""
     st.cache_data.clear()
     st.cache_resource.clear()
-    state = types.SimpleNamespace(now=NOW, ticks=1000.0, fail=False, asked=[])
+    state = types.SimpleNamespace(now=NOW, ticks=1000.0, fail=False, asked=[], meanwhile=lambda: None)
 
     class Clock(datetime.datetime):
         """`datetime.now` as the test sets it."""
@@ -41,6 +41,7 @@ def app():
     def request(session, method, url, timeout):
         """The contract file, or a failure."""
         state.asked.append(url)
+        state.meanwhile()
         if state.fail:
             raise ConnectionError("down")
         return types.SimpleNamespace(content=state.body.encode(), raise_for_status=lambda: None)
@@ -86,12 +87,24 @@ def test_a_good_answer_is_kept_until_seven_the_next_morning(app):
 
 
 def test_an_empty_or_broken_file_is_a_failure(app):
-    """No instruments, or no JSON: nothing kept."""
-    for body in ("[]", "<html>"):
+    """No instruments, no JSON, or a needed column gone: nothing kept."""
+    for body in ("[]", "<html>", app.body.replace("instrument_key", "key")):
         app.body = body
         app.ticks += 100
         assert app.f.get_upstox_instrument_master("NSE").empty
-    assert len(app.asked) == 2
+    assert len(app.asked) == 3
+
+
+def test_a_failure_never_hides_a_list_another_run_got_meanwhile(app):
+    """This download breaks after another page run got the list: no minute's wait. And a success ends the wait that an earlier failure began."""
+    key = ("get_upstox_instrument_master", ("NSE",))
+    app.fail, app.meanwhile = True, lambda: app.f._failed_loads().update({key: (float("-inf"), app.ticks + 1)})
+    assert app.f.get_upstox_instrument_master("NSE").empty
+    app.fail, app.meanwhile = False, lambda: None
+    app.ticks += 2
+    assert len(app.f.get_upstox_instrument_master("NSE")) == 9 and len(app.asked) == 2
+    app.meanwhile = lambda: app.f._failed_loads().update({("get_upstox_instrument_master", ("MCX",)): (app.ticks, float("-inf"))})
+    assert len(app.f.get_upstox_instrument_master("MCX")) == 9 == len(app.f.get_upstox_instrument_master("MCX"))
 
 
 def test_the_nearest_future_is_never_an_expired_one(app):

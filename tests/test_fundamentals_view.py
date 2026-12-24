@@ -1099,36 +1099,51 @@ def test_a_quarters_announcement_is_its_first_filing_unless_that_came_too_late(m
 SPLIT_5 = "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"
 
 
+def grown(rows, actions, until=date(2026, 12, 25), **kw):
+    """How many shares the table counts for one filed share of company A (100 crore of profit, EPS 10)."""
+    eps = fv.ratio_table(rows, ex_dates=actions, until=until, **kw)[0].at["A", "eps"]
+    return None if pd.isna(eps) else round(10.0 / eps, 6)
+
+
 def test_a_bonus_after_the_results_counts_and_one_before_or_still_to_come_does_not():
     """Results out on 1 June. A 3:1 bonus and a 10 to 2 split in December make 20 shares of one. An ex-date on the day itself, before it, or tomorrow counts nothing; neither does a dividend or a bonus in preference shares."""
-    until = date(2026, 12, 25)
-    assert fv.share_growth(rows_for("A"), [ex_row("A", "2026-12-23", "Bonus 3:1"), ex_row("A", "2026-12-23", SPLIT_5)], until) == {"A": pytest.approx(20.0)}
-    assert fv.share_growth(rows_for("A"), [ex_row("A", "2026-12-25", "Bonus 1:1")], until) == {"A": 2.0}
+    assert grown(rows_for("A"), [ex_row("A", "2026-12-23", "Bonus 3:1"), ex_row("A", "2026-12-23", SPLIT_5)]) == 20.0
+    assert grown(rows_for("A"), [ex_row("A", "2026-12-25", "Bonus 1:1")]) == 2.0
     for day, words in (("2026-06-01", "Bonus 1:1"), ("2026-05-01", "Bonus 1:1"), ("2026-12-26", "Bonus 1:1"), ("2026-08-01", "Dividend - Rs 5 Per Share"), ("2026-08-01", "Scheme Of Arrangement - Bonus Ncrps 4:1")):
-        assert fv.share_growth(rows_for("A"), [ex_row("A", day, words)], until) == {}
-    assert fv.share_growth(rows_for("A"), [ex_row("B", "2026-12-23", "Bonus 1:1")], until) == {}
-    reworded = [ex_row("A", "2026-12-23", "Bonus 1:1"), ex_row("A", "2026-12-23", "Bonus 2:1", seen=2)]
-    assert fv.share_growth(rows_for("A"), reworded, until) == {"A": pytest.approx(3.0)}
+        assert grown(rows_for("A"), [ex_row("A", day, words)]) == 1.0
+    assert grown(rows_for("A"), [ex_row("B", "2026-12-23", "Bonus 1:1")]) == 1.0
+    assert grown(rows_for("A"), [ex_row("A", "2026-12-23", "Bonus 1:1"), ex_row("A", "2026-12-23", "Bonus 2:1", seen=2)]) == 3.0
+    assert fv.ratio_table(rows_for("A"), ex_dates=[ex_row("A", "2026-12-23", "Bonus 1:1")])[0].at["A", "eps"] == 5.0          # no day named: every action listed
 
 
-def test_the_first_publication_of_the_newest_year_decides():
-    """NSE had the results on 20 April; another source's copy is dated 1 July. A bonus of June came after them. The year before, whenever published, decides nothing."""
-    rows = rows_for("A", available=datetime(2026, 7, 1, tzinfo=UTC)) + rows_for("A", years=(2026,), available=datetime(2026, 4, 20, tzinfo=UTC))
-    assert fv.share_growth(rows, [ex_row("A", "2026-06-04", "Bonus 1:2")], date(2026, 12, 25)) == {"A": pytest.approx(1.5)}
+def test_the_first_publication_of_the_eps_in_use_decides():
+    """NSE had the results on 20 April; another source's copy, rounded to 10.04, is dated 1 July: a bonus of June came after them. An EPS of 5 published in July is new: it counts that bonus already. The other basis and a year not public yet decide nothing."""
+    bonus = [ex_row("A", "2026-06-04", "Bonus 1:1")]
+    first, july = rows_for("A", available=datetime(2026, 4, 20, tzinfo=UTC)), datetime(2026, 7, 1, tzinfo=UTC)
+    copy = [r for r in rows_for("A", years=(2026,), available=july, eps=10.04) if r["statement"] == "profit-loss"]
+    assert fv.ratio_table(first + copy, ex_dates=bonus, until=date(2026, 12, 25))[0].at["A", "eps"] == pytest.approx(5.02)
+    assert fv.ratio_table(first + rows_for("A", years=(2026,), available=july, eps=5.0), ex_dates=bonus, until=date(2026, 12, 25))[0].at["A", "eps"] == 5.0
+    assert grown(rows_for("A", available=july) + rows_for("A", basis="standalone", available=datetime(2026, 4, 20, tzinfo=UTC)), bonus) == 1.0
+    assert grown(rows_for("A", available=july) + rows_for("A", years=(2025,), available=datetime(2025, 4, 20, tzinfo=UTC)), bonus) == 1.0
     late = datetime(2026, 5, 10, 20, 0, tzinfo=UTC)          # 01:30 on the 11th in India
-    assert fv.share_growth(rows_for("A", years=(2026,), available=late), [ex_row("A", "2026-05-11", "Bonus 1:1")], date(2026, 12, 25)) == {}
+    assert grown(rows_for("A", years=(2026,), available=late), [ex_row("A", "2026-05-11", "Bonus 1:1")]) == 1.0
 
 
 def test_valuation_uses_todays_shares_and_is_blank_when_an_action_cannot_be_read():
     """EPS 10 and a price of 200: P/E 20. After a 1:1 bonus the price is 100 and the P/E still 20, EPS 5, the book value the same. An unreadable consolidation blanks what needs the share count and nothing else."""
-    plain = fv.ratio_table(rows_for("A"), prices={"A": 200.0})[0].loc["A"]
-    after = fv.ratio_table(rows_for("A"), prices={"A": 100.0}, grown={"A": 2.0})[0].loc["A"]
+    bonus, odd = ([ex_row("A", "2026-12-01", words)] for words in ("Bonus 1:1", "Consolidation Of Equity Shares From Re 1 Per Share To Rs 10 Per Share"))
+    plain, after, blank = (fv.ratio_table(rows_for("A"), prices={"A": price}, ex_dates=actions)[0].loc["A"] for price, actions in ((200.0, ()), (100.0, bonus), (100.0, odd)))
     assert after["eps"] == 5.0 and all(after[k] == pytest.approx(plain[k]) for k in ("pe", "pb", "ps", "ev_ebitda", "earnings_yield", "dividend_yield", "altman_z"))
-    odd = fv.share_growth(rows_for("A"), [ex_row("A", "2026-12-01", "Consolidation Of Equity Shares From Re 1 Per Share To Rs 10 Per Share")], date(2026, 12, 25))
-    blank = fv.ratio_table(rows_for("A"), prices={"A": 100.0}, grown=odd)[0].loc["A"]
-    assert odd == {"A": None} and all(blank[k] is None for k in ("pe", "pb", "ev_ebitda", "eps", "altman_z")) and blank["roe"] == plain["roe"]
-    bank = [fv.bank_table([bank_row("Z", 2026)], {"Z": price}, grown=grown).loc["Z"] for price, grown in ((150.0, None), (50.0, {"Z": 3.0}), (50.0, {"Z": None}))]
-    assert bank[1]["P/E"] == pytest.approx(bank[0]["P/E"]) and bank[1]["P/B"] == pytest.approx(bank[0]["P/B"]) and pd.isna(bank[2]["P/E"]) and pd.isna(bank[2]["P/B"])
+    assert all(blank[k] is None for k in ("pe", "pb", "ev_ebitda", "eps", "altman_z")) and blank["roe"] == plain["roe"]
+
+
+def test_a_banks_price_ratios_follow_a_bonus():
+    """Its results are out on 1 May: the bonus of June triples the shares, that of July is after the day asked for, one of April is counted already."""
+    def row(price, *days):
+        """The bank's line with a 2:1 bonus on each day."""
+        return fv.bank_table([bank_row("Z", 2026)], {"Z": price}, ex_dates=[ex_row("Z", d, "Bonus 2:1") for d in days], until=date(2026, 6, 30)).loc["Z"]
+    plain, after = row(150.0), row(50.0, "2026-04-15", "2026-06-15", "2026-07-15")
+    assert after["P/E"] == pytest.approx(plain["P/E"]) and after["P/B"] == pytest.approx(plain["P/B"]) and row(50.0, "2026-04-15")["P/E"] == pytest.approx(plain["P/E"] / 3)
 
 
 def test_the_page_corrects_a_bonus_and_uses_no_price_when_the_list_cannot_be_read(monkeypatch):
@@ -1145,7 +1160,9 @@ def test_the_page_corrects_a_bonus_and_uses_no_price_when_the_list_cannot_be_rea
         out.button[0].click().run()
         out.selectbox[0].select("Valuation (needs a price)").run()
         assert not out.exception
-        return next(d.value for d in out.dataframe if "pe" in d.value.columns)["pe"], " ".join(w.value for w in out.warning)
+        table = next(d.value for d in out.dataframe if "pe" in d.value.columns)
+        assert table["eps"].isna().all() == ("ex_dates_fail" in kw)
+        return table["pe"], " ".join(w.value for w in out.warning)
     found, _ = pe(ex_dates=[ex_row(names[0], ex_day, "Bonus 1:1")])
     assert found[names[0]] == 40.0 and all(found[s] == 20.0 for s in names[1:])
     found, said = pe(ex_dates_fail=RuntimeError("marker-db-host is down"))

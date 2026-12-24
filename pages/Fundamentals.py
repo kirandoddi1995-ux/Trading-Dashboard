@@ -62,9 +62,9 @@ def _pledges(_repo: ProductionRepository, identity: str) -> list:
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _grown(_repo: ProductionRepository, identity: str, today_iso: str, _rows: list) -> dict:
-    """What later bonuses and splits did to each company's number of shares (`fundamentals_view.share_growth`)."""
-    return fv.share_growth(_rows, fv.read_ex_dates(_repo), dt.date.fromisoformat(today_iso))
+def _ex_dates(_repo: ProductionRepository, identity: str) -> list:
+    """NSE's ex-dates, cached like `_filings`."""
+    return fv.read_ex_dates(_repo)
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -121,7 +121,7 @@ def _show_banks(filed: list) -> None:
         else:
             st.session_state["bank_closes"] = (today, {s: q.get("last_price") for s, q in answer["quotes"].items()})
     kept = st.session_state.get("bank_closes")
-    table = fv.bank_table(filed, kept[1] if kept and kept[0] == today and grown is not None else None, dt.datetime.now(dt.timezone.utc), grown)
+    table = fv.bank_table(filed, kept[1] if kept and kept[0] == today and ex_dates is not None else None, dt.datetime.now(dt.timezone.utc), ex_dates or (), dt.date.fromisoformat(today))
     st.caption(f"The latest year of {len(table)} finance companies from NSE's filings, in INR crore, by kind and name: a description, not a ranking. Debt and margins mean something else here than for a factory, so these companies have their own table. "
                "Where a bank's group figures leave out bad loans or core capital they come from the bank's own file of the same year, when there is one (named under 'from the bank alone'). 'other finance' are brokers, fund houses and exchanges: interest figures are left blank. Insurers are not covered.")
     st.dataframe(table.round(2), width="stretch")
@@ -236,9 +236,9 @@ except Exception as exc:     # an extra table: its failure must not take the sta
     LOGGER.exception("pledge read failed")
     pledge_note = f"The pledge figures could not be read ({type(exc).__name__}). See the server log."
 
-grown = None
+ex_dates = None
 try:
-    grown = _grown(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], dt.datetime.now(IST).date().isoformat(), rows)
+    ex_dates = _ex_dates(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
 except Exception as exc:     # without it a P/E after a bonus would be wrong, so prices are not used at all
     LOGGER.exception("bonus and split read failed")
     st.warning(f"Bonuses and splits could not be read ({type(exc).__name__}): valuation columns stay blank.")
@@ -290,7 +290,9 @@ for label, names in (("No NIFTY 500 instrument key for", closes["missing"]), ("N
     if names:
         st.warning(f"{label} {len(names)} stocks: " + ", ".join(names[:20]))
 
-table, skipped = fv.ratio_table(rows, basis, {s: v["price"] for s, v in closes["prices"].items()} if grown is not None else {}, grown=grown)
+table, skipped = fv.ratio_table(rows, basis, {s: v["price"] for s, v in closes["prices"].items()} if ex_dates is not None else {}, ex_dates=ex_dates or (), until=dt.date.fromisoformat(today))
+if ex_dates is None and not table.empty:
+    table["eps"] = float("nan")          # a filed EPS may be from before a bonus: blank like the rest
 if table.empty:
     st.info(f"No {basis} annual statements are stored.")
     _without_annual()
