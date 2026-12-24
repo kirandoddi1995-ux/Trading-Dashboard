@@ -247,7 +247,7 @@ def run_page(monkeypatch, auth=True, token="TOK", loader=None, in_window=False):
         monkeypatch.setenv("UPSTOX_TOKEN", token)
     monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: in_window)
     calls, built = [], []
-    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda t, today, days, attempts=2: (built.append(attempts), lambda key: (calls.append(key), loader(key))[1])[1])
+    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda t, today, days, attempts=2, client=None: (built.append(attempts), lambda key: (calls.append(key), loader(key))[1])[1])
     app = AppTest.from_file(str(PAGE), default_timeout=90)
     if auth:
         monkeypatch.setenv("QUANT_ALLOW_INSECURE_LOCAL", "1")
