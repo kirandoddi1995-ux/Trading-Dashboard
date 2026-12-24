@@ -234,7 +234,7 @@ with sizing:
             except ValueError as exc:
                 st.error(str(exc))
             except Exception as exc:
-                st.error(f"Daily bars could not be read for {symbol} ({type(exc).__name__}).")
+                st.error(f"Daily bars could not be read for {symbol} ({guard.reason(exc)}).")
         held = st.session_state.get("atr_stop")
         if held and held[:4] == (symbol, float(entry), direction, float(multiple)):
             stop = held[5]
@@ -375,7 +375,7 @@ with exits:
         except ValueError as exc:
             st.error(str(exc))
         except Exception as exc:
-            st.error(f"Daily bars could not be read for {chosen} ({type(exc).__name__}).")
+            st.error(f"Daily bars could not be read for {chosen} ({guard.reason(exc)}).")
         else:
             opened = f"{replay['entry']:,.2f} on {replay['entry_date']}, first stop {replay['stop']:,.2f}"
             if option:

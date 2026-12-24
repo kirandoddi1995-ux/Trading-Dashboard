@@ -46,7 +46,7 @@ def test_the_score_is_the_mean_of_three_percentile_ranks():
 @pytest.mark.parametrize("changes, normal, calendar", [
     ({"traded": AT - dt.timedelta(minutes=5, seconds=1)}, NORMAL, {}),
     ({"traded": AT + dt.timedelta(minutes=1, seconds=1)}, NORMAL, {}),
-    ({"ohlc": {"open": 100.0, "high": 100.5, "low": 90.0}}, NORMAL, {}),          # last above the high: a bad quote
+    ({"ohlc": {"open": 100.0, "high": 100.3, "low": 90.0}}, NORMAL, {}),          # last 0.7% above the high: a bad quote
     ({"ohlc": {"open": 120.1, "high": 121.0, "low": 90.0}}, NORMAL, {}),
     ({"ohlc": {"open": 79.9, "high": 120.0, "low": 79.0}}, NORMAL, {}),
     ({"last_price": 100.0, "net_change": 1.0, "ohlc": {"open": 100.0, "high": 100.0, "low": 100.0}}, NORMAL, {}),

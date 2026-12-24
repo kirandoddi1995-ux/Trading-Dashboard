@@ -381,6 +381,15 @@ def test_the_swing_setup_is_shown_for_a_stock_and_never_for_the_index(monkeypatc
     assert any("state" in d.value.columns and list(d.value["state"]) == ["FORMING"] for d in stock_run.dataframe)
 
 
+def test_the_reason_names_the_http_status_and_never_another_errors_message():
+    """Our own fixed text is shown, 429 is explained, and any other error gives only its name."""
+    import scan_guard as sg
+    from daily_candles import HistoryUnavailable
+    assert sg.reason(HistoryUnavailable("Historical candle API returned HTTP 503")) == "Historical candle API returned HTTP 503"
+    assert sg.reason(HistoryUnavailable("minute candles returned HTTP 429")) == "minute candles returned HTTP 429: too many requests, try again in half an hour"
+    assert sg.reason(ConnectionError("https://host/secret")) == "ConnectionError"
+
+
 def test_scan_guard_blocks_inside_the_lead_and_the_window_and_checks_before_every_attempt(monkeypatch):
     """blocked() asks now and now plus 15 minutes; guarded() checks before each attempt, retries a failure once after a pause, never retries a rejected token, and stops when the window opens between attempts."""
     import datetime as dt
