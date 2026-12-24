@@ -58,3 +58,5 @@ Before 09:00 on the next session the program stores its guesses of the last clos
 - A stock is usable on a day when it has an own move that day and all 60 before.
 - "together" counts sector, news, money, noise and trend only, in the past and forward, so that both mean the same.
 - Forward, a day is stored only when at least 95% of the stocks were read.
+- futures: the exchange file as stored adds up a stock's futures of all expiries, so "open interest" is that sum (rolling from one month to the next then changes nothing); no guess on a session in which the nearest expiry changed or the session before has no file. (Changed on review, before any result; this reason is forward only.)
+- The years kept aside are opened by the program only for a reason whose first look, worked out again in the same run, is RIGHT.

@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -178,7 +179,10 @@ def test_the_exchange_rows_become_tables():
     """The delivered share as stored; open interest against the session before, blank when the expiry changed."""
     days = [dt.date(2026, 11, d) for d in (20, 23, 24)]
     chain = [(d, "A", None, {"future_oi": oi, "future_expiry": e}) for d, oi, e in zip(days, (100.0, 110.0, 50.0), ("n", "n", "d"))] + [(days[0], "B", None, {"future_oi": None})]
-    share, interest = rg.exchange_frames([(d, "A", 40 + i, None) for i, d in enumerate(days)] + [(days[0], "B", None, None)], chain)
+    delivered = [(d, "A", 40 + i, None) for i, d in enumerate(days)] + [(days[0], "B", None, None)]
+    share, interest = rg.exchange_frames(delivered, chain, pd.DatetimeIndex(days))
+    gap = rg.exchange_frames(delivered, chain[:1] + [(days[2], "A", None, {"future_oi": 110.0, "future_expiry": "n"})], pd.DatetimeIndex(days))[1]
+    assert gap["A"].isna().all()          # Monday's file is missing: Tuesday has no session before it
     assert share["A"].tolist() == [40, 41, 42] and interest["A"].iloc[1] == pytest.approx(0.1) and interest["A"].isna().tolist() == [True, False, True] and list(interest) == ["A"]
 
 
@@ -219,7 +223,7 @@ class Repo:
 
 def run(repo, bars, at, wanted=80):
     """One run at this time."""
-    return rg.run_day(repo, bars, wanted, INDUSTRY, {}, at)
+    return rg.run_day(repo, bars, wanted, INDUSTRY, {}, lambda: at)
 
 
 def test_each_session_is_stored_once_and_scored_five_sessions_later():
@@ -283,11 +287,17 @@ def test_reading_leaves_a_failed_stock_out_and_stops_at_a_rejected_token():
 def test_the_looks_read_only_their_own_years(monkeypatch):
     """The first look never shows the years kept aside; a confirmation shows those alone, for the reasons asked."""
     asked = []
-    monkeypatch.setattr(rg, "look", lambda f, s, names, a, b: asked.append((tuple(names), a, b)) or {n: {} for n in names})
+    monkeypatch.setattr(rg, "look", lambda f, s, names, a, b: asked.append((tuple(names), a, b)) or {n: {"status": "RIGHT"} for n in names})
     bars = market(sessions=320)
     assert set(rg.study(bars, INDUSTRY, {})) == {"version", "stocks", "period", "look", "results_period", "results"}
     rg.study(bars, INDUSTRY, {}, ["news"])
-    assert asked == [((*rg.JUDGED, "coin"), dt.date(2019, 1, 1), dt.date(2023, 12, 31)), (("results",), dt.date(2025, 4, 1), dt.date(2026, 12, 16)), (("news", "coin"), dt.date(2024, 1, 1), dt.date(2026, 12, 16))]
+    first, aside = (dt.date(2019, 1, 1), dt.date(2023, 12, 31)), (dt.date(2024, 1, 1), dt.date(2026, 12, 16))
+    assert asked == [((*rg.JUDGED, "coin"), *first), (("results",), dt.date(2025, 4, 1), dt.date(2026, 12, 16)), (("news",), *first), (("news", "coin"), *aside)]
+    asked.clear()
+    monkeypatch.setattr(rg, "look", lambda f, s, names, a, b: asked.append(a) or {n: {"status": "NOT SHOWN" if n == "trend" else "RIGHT"} for n in names})
+    with pytest.raises(RuntimeError, match="only a reason that was RIGHT"):
+        rg.study(bars, INDUSTRY, {}, ["news", "trend"])
+    assert asked == [first[0]]
 
 
 def test_the_command_refuses_a_reason_that_has_no_years_kept_aside(monkeypatch):
@@ -302,15 +312,30 @@ def test_a_run_after_the_open_asks_for_nothing(monkeypatch, now, read):
     """Monday 07:30 and a Saturday read the stocks; from 09:00 on a weekday the run ends at once."""
     import alert_rule_study
     import fundamental_load
-    import fundamentals_view
     monkeypatch.setenv("DATABASE_URL", "postgresql://x/y")
     monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
-    monkeypatch.setattr(fundamental_load, "Db", lambda url: "repo")
+    filed = [("RELIANCE", dt.date(2026, 9, 30), dt.datetime(2026, 10, 30, 16, tzinfo=dt.timezone.utc)), ("RELIANCE", dt.date(2026, 6, 30), dt.datetime(2026, 10, 30, 16, tzinfo=dt.timezone.utc))]
+
+    class Conn:
+        """The driver's connection: the results are the one thing asked."""
+
+        def __enter__(self):
+            """Itself."""
+            return self
+
+        def __exit__(self, *a):
+            """Fine."""
+
+        def execute(self, sql, args=()):
+            """Only the filings."""
+            assert "fundamental_filings" in sql
+            return SimpleNamespace(fetchall=lambda: filed)
+    monkeypatch.setattr(fundamental_load, "_connect", lambda url: Conn())          # the real Db and the real reader
     monkeypatch.setattr(alert_rule_study, "stock_keys", lambda repo, day: {"RELIANCE": "k"})
-    monkeypatch.setattr(fundamentals_view, "read_announced", lambda repo: {})
     asked = []
     monkeypatch.setattr(rg, "read_all", lambda keys, load: asked.append(keys) or {})
-    monkeypatch.setattr(rg, "run_day", lambda *a: "STORED")
+    given = []
+    monkeypatch.setattr(rg, "run_day", lambda *a: given.append(a[4]) or "STORED")
 
     class Clock(dt.datetime):
         """A fixed now."""
@@ -320,4 +345,4 @@ def test_a_run_after_the_open_asks_for_nothing(monkeypatch, now, read):
             """That moment."""
             return dt.datetime(*now, tzinfo=tz)
     monkeypatch.setattr(rg.dt, "datetime", Clock)
-    assert rg.main([]) == 0 and bool(asked) is read
+    assert rg.main([]) == 0 and bool(asked) is read and given == ([{"RELIANCE": [filed[0][2]]}] if read else [])

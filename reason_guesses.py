@@ -190,16 +190,29 @@ def reacting(announced: Mapping[str, Sequence[dt.datetime]], sessions: pd.Dateti
     return out
 
 
-def exchange_frames(delivery: Sequence[tuple], chain: Sequence[tuple]) -> tuple[Frame, Frame]:
-    """(share delivered, change of futures open interest against the session before with the same expiry) from the stored exchange rows."""
+def told(repo: Any) -> dict[str, list[dt.datetime]]:
+    """{stock: when each quarter's results were filed}, without corrections filed long after the quarter."""
+    from fundamentals_view import ANNOUNCED_DAYS, ANNOUNCED_SQL, IST
+    out: dict[str, list[dt.datetime]] = {}
+    with repo.connect() as conn:
+        rows = conn.execute(ANNOUNCED_SQL).fetchall()
+    for name, quarter, at in rows:
+        if (at.astimezone(IST).date() - quarter).days <= ANNOUNCED_DAYS:
+            out.setdefault(name, []).append(at)
+    return out
+
+
+def exchange_frames(delivery: Sequence[tuple], chain: Sequence[tuple], sessions: pd.DatetimeIndex) -> tuple[Frame, Frame]:
+    """(share delivered, change of the stock's whole futures open interest since the session before, blank when the nearest expiry changed or that session's file is missing) from the stored exchange rows."""
     def wide(rows: Sequence[tuple[Any, str, Any]]) -> Frame:
         """One row a session, one column a stock."""
         table = pd.DataFrame(rows, columns=["d", "s", "v"])
-        return table.assign(d=pd.to_datetime(table["d"])).drop_duplicates(["d", "s"], keep="last").pivot(index="d", columns="s", values="v")
+        table = table.assign(d=pd.to_datetime(table["d"])).drop_duplicates(["d", "s"], keep="last").pivot(index="d", columns="s", values="v")
+        return table.reindex(sessions)
     share = wide([(d, s, float(v)) for d, s, v, _ in delivery if v is not None])
     kept = [(d, s, x) for d, s, _, x in chain if x and x.get("future_oi")]
     held, expiry = wide([(d, s, float(x["future_oi"])) for d, s, x in kept]), wide([(d, s, str(x.get("future_expiry"))) for d, s, x in kept])
-    return share, (held / held.shift() - 1.0).where(expiry.eq(expiry.shift()))
+    return share, (held / held.shift() - 1.0).where(expiry.eq(expiry.shift()))          # a missing day equals nothing
 
 
 def day_row(said: Mapping[str, Frame], when: pd.Timestamp) -> list[dict[str, Any]]:
@@ -226,25 +239,26 @@ def score_row(f: Mapping[str, Frame], members: Sequence[Mapping[str, Any]], when
     return {"scored": str(when.date()), "of": out}
 
 
-def run_day(repo: Any, bars: Mapping[str, Frame], wanted: int, industry: Mapping[str, str], announced: Mapping[str, Sequence[dt.datetime]], now: dt.datetime) -> str:
-    """Store the last closed session's guesses. Returns what happened: STORED, ALREADY STORED or TOO LATE; RuntimeError when too few stocks were read."""
+def run_day(repo: Any, bars: Mapping[str, Frame], wanted: int, industry: Mapping[str, str], announced: Mapping[str, Sequence[dt.datetime]], clock: Callable[[], dt.datetime]) -> str:
+    """Store the last closed session's guesses. The time counts when everything is read and worked out. Returns what happened: STORED, ALREADY STORED or TOO LATE; RuntimeError when too few stocks were read."""
     f = frames(bars)
     when = f["C"].index[-1]
     fresh = int(f["C"].iloc[-1].notna().sum())
     if fresh < MIN_SHARE * wanted:
         raise RuntimeError(f"only {fresh} of {wanted} stocks have the last session")
-    if not rl.in_time(when.date(), now):
-        return "TOO LATE"
     since = (when - pd.Timedelta(days=60)).date()
     with repo.connect() as conn:
         rows = [conn.execute(FACTS_SQL, (kind, since)).fetchall() for kind in ("delivery", "fo_chain")]
         stored = {pd.Timestamp(d): m for d, m in conn.execute(STORED_SQL, (LANE, VERSION)).fetchall()}
-    share, interest = exchange_frames(*rows)
-    said = guesses(f, industry, announced=reacting(announced, f["C"].index), delivery=share if when in share.index else None, interest=interest if when in interest.index else None)
+    share, interest = exchange_frames(*rows, f["C"].index)
+    said = guesses(f, industry, announced=reacting(announced, f["C"].index), delivery=share if share.loc[when].notna().any() else None, interest=interest if interest.loc[when].notna().any() else None)
     members = day_row(said, when)
     done = {str(r["scored"]) for m in stored.values() for r in m if "scored" in r}
     for day in sorted(d for d in stored if d in f["C"].index[:-HELD] and str(d.date()) not in done):          # normally one; more after a missed run
         members.append(score_row(f, stored[day], day))
+    now = clock()
+    if not rl.in_time(when.date(), now):
+        return "TOO LATE"
     with repo.connect() as conn:
         with conn.cursor() as cur:
             cur.execute(rl.INSERT_SQL, (LANE, VERSION, when.date(), json.dumps(members), json.dumps([fresh, wanted]), now))
@@ -273,11 +287,14 @@ def read_all(keys: Mapping[str, str], load: Callable[[str], Frame], pause: float
 
 
 def study(bars: Mapping[str, Frame], industry: Mapping[str, str], announced: Mapping[str, Sequence[dt.datetime]], confirm: Sequence[str] = ()) -> dict[str, Any]:
-    """The first look (and the one of `results`), or with `confirm` the years kept aside for those reasons alone."""
+    """The first look (and the one of `results`), or with `confirm` the years kept aside for those reasons alone; RuntimeError, before those years are looked at, when one of them was not RIGHT in the first look."""
     f = frames(bars)
     said = guesses(f, industry, announced=reacting(announced, f["C"].index))
     out: dict[str, Any] = {"version": VERSION, "stocks": len(bars)}
     if confirm:
+        before = look(f, said, confirm, *FIRST)
+        if any(r["status"] not in ("RIGHT", "PAYS") for r in before.values()):
+            raise RuntimeError("only a reason that was RIGHT in the first look may read the years kept aside")
         return out | {"period": f"{ASIDE[0]} to {ASIDE[1]}", "look": look(f, said, [*confirm, "coin"], *ASIDE)}
     return out | {"period": f"{FIRST[0]} to {FIRST[1]}", "look": look(f, said, [*JUDGED, "coin"], *FIRST), "results_period": f"{RESULTS[0]} to {RESULTS[1]}", "results": look(f, said, ["results"], *RESULTS)["results"]}
 
@@ -302,7 +319,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     import fundamental_load as fl
     import intraday_view as iv
     import nse_industry
-    from fundamentals_view import read_announced
     from momentum_paper import upstox_loader
     try:
         repo, now = fl.Db(url), dt.datetime.now(iv.IST)
@@ -310,16 +326,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             log.info("TOO LATE")          # the provider's daily bars end before today: nothing left to guess for
             return 0
         keys, names, looks = past.stock_keys(repo, now.date()), nse_industry.members(), args.study or bool(confirm)
-        first = ASIDE[0] if confirm else FIRST[0]
-        days = (now.date() - first).days + HISTORY_DAYS if looks else HISTORY_DAYS
+        days = (now.date() - FIRST[0]).days + HISTORY_DAYS if looks else HISTORY_DAYS
         bars = read_all(keys, upstox_loader(token, today=now.date(), days=days))
-        industry, announced = {s: names[s]["industry"] for s in keys}, read_announced(repo)
+        industry, announced = {s: names[s]["industry"] for s in keys}, told(repo)
         if looks:
             if len(bars) < MIN_SHARE * len(keys):
                 raise RuntimeError(f"only {len(bars)} of {len(keys)} stocks were read")
             print(json.dumps(study(bars, industry, announced, confirm), sort_keys=True))
             return 0
-        log.info("%s", run_day(repo, bars, len(keys), industry, announced, now))
+        log.info("%s", run_day(repo, bars, len(keys), industry, announced, lambda: dt.datetime.now(iv.IST)))
     except Exception as exc:          # a driver's text could carry the address
         log.error("broke off: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
         return 1
