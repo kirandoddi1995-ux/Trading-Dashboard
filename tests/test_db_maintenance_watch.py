@@ -244,10 +244,11 @@ def test_query_is_select_only_and_reads_last_vacuum():
 
 
 def test_limit_covers_a_daily_job_and_the_tables_are_job_8s():
-    """26 h covers the 23 h 45 m gap at 22:30 UTC with room for a late run; the tables are the archive's growing set."""
+    """26 h covers the 23 h 45 m gap at 22:30 UTC with room for a late run; the tables are the archive's growing set
+    but for the ledger: it is pruned rarely, autovacuum is enough."""
     assert timedelta(hours=24) < dm.VACUUM_AGE <= timedelta(hours=26)
     assert set(dm.TABLES) == {"market_quotes", "scanner_observations", "universe_membership_versions",
-                              "universe_membership"} == set(_archive_growing_tables())
+                              "universe_membership"} == set(_archive_growing_tables()) - {"evidence_ledger_events"}
     assert len(dm.TABLES) == 4
 
 
