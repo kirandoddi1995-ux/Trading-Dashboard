@@ -48,7 +48,8 @@ def test_stocks_are_listed_by_name_and_busy_compares_with_the_middle_stock():
 @pytest.mark.parametrize("bad,why", [
     ({"last_trade_time": stamp(day=DAY - dt.timedelta(days=1))}, "not traded"), ({"last_trade_time": stamp(9, 8)}, "not traded"), ({"last_trade_time": None}, "bad quote"), ({"last_trade_time": "soon"}, "bad quote"),
     ({"last_price": None}, "bad quote"), ({"average_price": float("nan")}, "bad quote"), ({"volume": 0}, "bad quote"), ({"net_change": None}, "bad quote"), ({"net_change": 104.0}, "bad quote"),
-    ({"last_price": 106.0}, "bad quote"), ({"average_price": 100.0}, "bad quote"), ({"ohlc": {"open": 0.0}}, "bad quote"), ({"ohlc": {"high": "105"}}, "bad quote")])
+    ({"last_price": 106.0}, "bad quote"), ({"average_price": 100.0}, "bad quote"), ({"ohlc": {"open": 0.0}}, "bad quote"), ({"ohlc": {"high": "105"}}, "bad quote"),
+    ({"last_price": 102.0, "average_price": 102.0, "ohlc": {"open": 102.0, "low": 102.1, "high": 101.9}}, "bad quote")])          # a low above the high is not mended
 def test_an_old_or_impossible_quote_is_left_out_and_named(bad, why):
     """Yesterday's or the auction's trade is not today's session; a missing, non-finite, zero, text or out-of-range number is bad. The good stock stays."""
     rows, left = iv.table({"A": quote(**bad), "B": quote()}, ["A", "B", "C"], {}, DAY)

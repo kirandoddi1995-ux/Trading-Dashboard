@@ -72,7 +72,7 @@ def _figures(quote: Mapping[str, Any], day: dt.date) -> dict[str, float] | str:
     raw = {"last": quote.get("last_price"), "vwap": quote.get("average_price"), "volume": quote.get("volume"), **{k: ohlc.get(k) for k in ("open", "high", "low")}}
     out = {k: mh._finite(v) for k, v in raw.items()}
     change = mh._finite(quote.get("net_change"))
-    if None not in (out["last"], out["low"], out["high"]) and out["low"] * (1.0 - NEW_EXTREME) <= out["last"] <= out["high"] * (1.0 + NEW_EXTREME):
+    if None not in (out["last"], out["low"], out["high"]) and out["low"] <= out["high"] and out["low"] * (1.0 - NEW_EXTREME) <= out["last"] <= out["high"] * (1.0 + NEW_EXTREME):
         out |= {"low": min(out["low"], out["last"]), "high": max(out["high"], out["last"])}
     if change is None or any(v is None or v <= 0 for v in out.values()) or out["last"] - change <= 0 or not out["low"] <= min(out["last"], out["open"], out["vwap"]) <= max(out["last"], out["open"], out["vwap"]) <= out["high"]:
         return "bad quote"
