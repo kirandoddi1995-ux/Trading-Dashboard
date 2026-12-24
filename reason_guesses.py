@@ -139,15 +139,18 @@ def scored(side: Frame, more: Frame) -> Frame:
     return (side * more).where(side.ne(0) & side.notna())
 
 
-def judge(result: Frame, least: int, enough: int = MIN_DAYS, days: int | None = None) -> dict[str, Any]:
-    """The registered questions on one reason's guesses; with `days`, on exactly the first so many scored days."""
+def judge(result: Frame, least: int) -> dict[str, Any]:
+    """The registered questions on one reason's guesses."""
     count = result.notna().sum(axis=1)
     daily = result.mean(axis=1)[count >= least]
-    daily = daily if days is None else daily.iloc[:days]
-    found = {"days": len(daily), "guesses": int(count[daily.index].sum())}
-    if len(daily) < enough:
+    return verdict(daily.to_numpy(), int(count[daily.index].sum()), MIN_DAYS)
+
+
+def verdict(x: np.ndarray, guessed: int, enough: int) -> dict[str, Any]:
+    """RIGHT, PAYS, WRONG WAY or NOT SHOWN on the results of `enough` days or more."""
+    found = {"days": len(x), "guesses": guessed}
+    if len(x) < enough:
         return found | {"status": "TOO FEW DAYS"}
-    x = daily.to_numpy()
     low, high = rl.interval(x, BLOCKS, SEED)
     status = "PAYS" if low > COST_PCT else "RIGHT" if low > 0 else "WRONG WAY" if high < 0 else "NOT SHOWN"
     return found | {"status": status, "mean": float(x.mean()), "low": low, "high": high, "after_cost": float(x.mean()) - COST_PCT}
@@ -160,13 +163,18 @@ def share_right(result: Frame) -> float | None:
     return float((x > 0).mean()) if len(x) else None
 
 
+def least(name: str) -> int:
+    """How many guesses make a day count."""
+    return 1 if name == "results" else MIN_GUESSES
+
+
 def look(f: Mapping[str, Frame], said: Mapping[str, Frame], names: Sequence[str], first: dt.date, last: dt.date) -> dict[str, dict[str, Any]]:
     """One registered look: guesses made from `first` to `last`."""
     ends = {h: outcome(f, h) for h in (HELD, *ALSO)}
     out = {}
     for name in names:
         results = {h: scored(said[name], more).loc[str(first):str(last)] for h, more in ends.items()}
-        out[name] = judge(results[HELD], 1 if name == "results" else MIN_GUESSES) | {f"right_{h}": share_right(r) for h, r in results.items()} | {f"mean_{h}": _mean(results[h]) for h in ALSO}
+        out[name] = judge(results[HELD], least(name)) | {f"right_{h}": share_right(r) for h, r in results.items()} | {f"mean_{h}": _mean(results[h]) for h in ALSO}
     return out
 
 
@@ -265,6 +273,17 @@ def run_day(repo: Any, bars: Mapping[str, Frame], wanted: int, industry: Mapping
             new = cur.rowcount
         conn.commit()
     return "STORED" if new else "ALREADY STORED"
+
+
+def forward(days: Sequence[tuple[dt.date, Sequence[Mapping[str, Any]]]]) -> dict[str, dict[str, Any]]:
+    """Per reason, from the stored days: how many scored days count (guesses from START on), and once there are LOOK of them the registered verdict on exactly the first LOOK, with the guesses and right ones of those same days. Before that no average."""
+    scores = sorted((r for _, members in days for r in members if "scored" in r and r["scored"] >= str(START)), key=lambda r: r["scored"])
+    out: dict[str, dict[str, Any]] = {}
+    for name in FORWARD:
+        mine = [s for r in scores if (s := r["of"].get(name)) and s["guesses"] >= least(name)][:LOOK]
+        found = verdict(np.asarray([s["mean"] for s in mine], dtype=float), sum(s["guesses"] for s in mine), LOOK)
+        out[name] = found | {"right": sum(s["right"] for s in mine)} | ({"status": "COUNTING"} if found["status"] == "TOO FEW DAYS" else {})
+    return out
 
 
 def read_all(keys: Mapping[str, str], load: Callable[[str], Frame], pause: float = 1.0) -> dict[str, Frame]:
