@@ -38,6 +38,12 @@ def _days(_url: str, identity: str) -> list:
         return [tuple(r) for r in conn.execute(rg.STORED_SQL, (rg.LANE, rg.VERSION)).fetchall()]
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def _verdicts(days: list) -> dict:
+    """The forward count or verdict of these stored sessions, worked out once and not at every click."""
+    return rg.forward(days)
+
+
 st.title("Reasons and guesses (unproven)")
 st.caption("Before the market opens, each reason says which F&O stocks should do better or worse than the average one over the next five sessions. Five sessions later the program checks. The market's own direction is not guessed. No order is placed. Nothing here is advice.")
 with st.expander("The reasons in words"):
@@ -77,5 +83,5 @@ if not scores:
 chosen = st.selectbox("Guesses made after", list(scores))
 st.dataframe(view.score_table(scores[chosen]).round(2), hide_index=True, width="stretch")
 st.subheader("So far")
-st.dataframe(view.progress_table(rg.forward(stored), scores).round(2), hide_index=True, width="stretch")
+st.dataframe(view.progress_table(_verdicts(stored), scores).round(2), hide_index=True, width="stretch")
 st.caption(f"50% right is luck, and a good week proves nothing. The verdict of a reason is worked out once, at {rg.LOOK} counted days.")
