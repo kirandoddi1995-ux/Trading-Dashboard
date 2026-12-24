@@ -28,6 +28,7 @@ import technical_view as tv  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
 
 LOGGER = logging.getLogger("technical_page")
+PAPER_COST_PCT = 0.20          # a round trip in a stock the same day, as in PREREG6 and PREREG7
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 HISTORY_DAYS = 1500                      # about six years: enough for 20 monthly bars and the 200-day average
 STALE_DAYS = 10
@@ -233,6 +234,29 @@ with opening_tab:
                 st.dataframe(kept[2].round(2), hide_index=True, width="stretch")
                 if result["missing"]:
                     st.warning(f"{result['missing']} minute(s) are missing while the trade was on: the real path may differ.")
+        with st.form("own_trade"):
+            st.write("Follow a paper trade of your own on that day's minute prices. No order is placed and nothing is stored.")
+            t1, t2, t3, t4 = st.columns(4)
+            own_side = t1.selectbox("Side", ["long", "short"])
+            own_entry = t2.number_input("In at", min_value=0.0, value=0.0, format="%.2f")
+            own_at = t3.time_input("Time (IST)", value=dt.time(9, 45), step=60)
+            own_stop = t4.number_input("Stop", min_value=0.0, value=0.0, format="%.2f")
+            follow = st.form_submit_button("Follow it")
+        if follow:
+            try:
+                own, gaps = orb.own_trade(_minutes(key, orb_day.isoformat(), token), own_side, own_entry, own_at, own_stop)
+                st.dataframe(own.assign(**{f"after {PAPER_COST_PCT:.2f}% costs": own["result %"] - PAPER_COST_PCT}).round(2), hide_index=True, width="stretch")
+                if gaps:
+                    st.warning(f"{gaps} minute(s) are missing after the entry: the real path may differ.")
+            except ValueError as exc:
+                st.info(f"Not shown: {exc}.")
+            except PermissionError:
+                st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
+            except guard.ScanWindowOpen:
+                st.info("The live scan is about to start or running: try again after it ends.")
+            except Exception as exc:
+                LOGGER.exception("minute bars failed")
+                st.error(f"Minute prices could not be read ({guard.reason(exc)}).")
         st.caption("One day says nothing about the rule. Costs and slippage are left out, and on many days they are larger than the move.")
 with regime_tab:
     mood = _regime(bars["Close"])
