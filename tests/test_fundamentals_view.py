@@ -1059,3 +1059,12 @@ def test_banks_show_when_no_company_has_a_year(monkeypatch):
     bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
     out = run_page(monkeypatch, rows=[bank_row(bank, 2026)])
     assert not out.exception and any("interest margin %" in d.value.columns for d in out.dataframe) and any("No annual filings are stored yet" in i.value for i in out.info)
+
+
+def test_a_quarters_announcement_is_its_first_filing_unless_that_came_too_late(monkeypatch):
+    """65 days after the quarter is the last day that counts; a later one is a corrected filing. Dates stay oldest first."""
+    end = date(2026, 6, 30)
+    at = lambda days: datetime(2026, 6, 30, 12, tzinfo=timezone.utc) + timedelta(days=days)          # noqa: E731
+    rows = [{"symbol": "A", "period_end": end, "announced": at(20)}, {"symbol": "A", "period_end": date(2026, 9, 30), "announced": at(92 + 65)}, {"symbol": "B", "period_end": end, "announced": at(66)}, {"symbol": "C", "period_end": end, "announced": datetime(2026, 9, 3, 19, 30, tzinfo=timezone.utc)}, {"symbol": "D", "period_end": end, "announced": datetime(2026, 9, 3, 18, 29, tzinfo=timezone.utc)}]          # C: 1 a.m. IST of day 66, D: 23:59 of day 65
+    monkeypatch.setattr(fv, "_read", lambda repo, sql: rows if "min(available_at)" in sql and "nse-xbrl/" in sql else [])
+    assert fv.read_announced(None) == {"A": [at(20), at(157)], "D": [datetime(2026, 9, 3, 18, 29, tzinfo=timezone.utc)]}

@@ -19,6 +19,9 @@ import fundamental_ratios as fr
 FILINGS_SQL = ("SELECT symbol, period_end, period_type, basis, statement, available_at, lines FROM quant_app.fundamental_filings "
                "WHERE period_type = 'annual' AND source NOT LIKE 'nse-xbrl/integrated-annual-v1#%' ORDER BY symbol, period_end")          # v1: 2,443 rows of 23 Dec 2026 with the wrong profit line for companies that issued shares and one file in the wrong unit
 QUARTERLY_SQL = ("SELECT symbol, period_end, basis, available_at, observed_at, lines FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' ORDER BY symbol, period_end, available_at")
+ANNOUNCED_SQL = ("SELECT symbol, period_end, min(available_at) AS announced FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' AND source LIKE 'nse-xbrl/%' GROUP BY symbol, period_end ORDER BY symbol, period_end")
+IST = timezone(timedelta(hours=5, minutes=30))
+ANNOUNCED_DAYS = 65        # results are due within 45 days of a quarter (60 for the year): a later filing is a corrected one, not the announcement
 PLEDGE_SQL = ("SELECT symbol, quarter_end, available_at, observed_at, holding_pct FROM quant_app.shareholding_snapshots ORDER BY symbol, quarter_end, observed_at")
 ACTIONS_SQL = ("SELECT isin, action_type, ex_date, amount, ratio, raw->'event_details' AS details FROM quant_app.corporate_actions ORDER BY ex_date")
 EX_DATES_SQL = "SELECT symbol, trade_date AS ex_date, key AS purpose, observed_at FROM quant_app.exchange_daily_facts WHERE kind = 'ex_date' AND symbol <> '*' ORDER BY trade_date, observed_at"
@@ -93,6 +96,15 @@ def _read(repo: Any, sql: str) -> list[dict[str, Any]]:
         cur = conn.execute(sql)
         names = [d[0] for d in cur.description]
         return [dict(zip(names, row)) for row in cur.fetchall()]
+
+
+def read_announced(repo: Any) -> dict[str, list[datetime]]:
+    """{stock: when NSE published each quarter's results, oldest first}; a filing later than ANNOUNCED_DAYS after the quarter is left out."""
+    out: dict[str, list[datetime]] = {}
+    for r in _read(repo, ANNOUNCED_SQL):
+        if (r["announced"].astimezone(IST).date() - r["period_end"]).days <= ANNOUNCED_DAYS:
+            out.setdefault(r["symbol"], []).append(r["announced"])
+    return out
 
 
 def pledge_history(rows: Sequence[Mapping[str, Any]], as_of: datetime) -> pd.DataFrame:

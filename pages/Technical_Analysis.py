@@ -26,6 +26,7 @@ import research_labels as rl  # noqa: E402
 import scan_guard as guard  # noqa: E402
 import swing_setups as setups  # noqa: E402
 import technical_view as tv  # noqa: E402
+import volume_profile as vp  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
 
 LOGGER = logging.getLogger("technical_page")
@@ -89,6 +90,12 @@ def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
 def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
     """One stock's minute bars of one day, kept a minute; read only outside the live scans."""
     return guard.guarded(lambda k: orb.fetch_minutes(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _profile(key: str, sessions: int, day_iso: str, _token_value: str) -> dict:
+    """The volume by price of a stock's last sessions, kept five minutes; read only outside the live scans."""
+    return vp.profile(guard.guarded(lambda k: vp.read(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, sessions, now=dt.datetime.now(IST)), key))
 
 
 st.title("Technical analysis (research)")
@@ -156,7 +163,7 @@ left.metric("Last close", f"{bars['Close'].iloc[-1]:,.2f}", f"{change:+.2f}%")
 mid.metric("Bar date", str(last_day))
 right.metric("Daily bars read", f"{len(bars):,}")
 
-chart, read, level, frames, extras, opening_tab, regime_tab, actions_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Opening range", "Calm or stress", "Corporate actions"])
+chart, read, level, frames, extras, opening_tab, volume_tab, regime_tab, actions_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Opening range", "Volume by price", "Calm or stress", "Corporate actions"])
 with chart:
     top = min(len(wide), 750)
     shown = st.slider("Bars shown", 60, top, min(250, top)) if top > 60 else top     # a slider needs min < max
@@ -259,6 +266,35 @@ with opening_tab:
                 LOGGER.exception("minute bars failed")
                 st.error(f"Minute prices could not be read ({guard.reason(exc)}).")
         st.caption("One day says nothing about the rule. Costs and slippage are left out, and on many days they are larger than the move.")
+with volume_tab:
+    st.write("At which prices the shares changed hands: each minute's shares are spread over its low to high.")
+    if choice == INDEX_LABEL:
+        st.info("Stocks only: an index has no shares of its own.")
+    else:
+        sessions = st.selectbox("Sessions", vp.SESSIONS, index=1, key="vp_sessions", help="The newest ones; today's finished minutes count as a session.")
+        if st.button("Show volume by price", key="vp_run"):
+            st.session_state.pop("vp_kept", None)
+            try:
+                st.session_state["vp_kept"] = ((key, sessions), _profile(key, sessions, now.date().isoformat(), token))
+            except ValueError as exc:
+                st.info(f"Not shown: {exc}.")
+            except PermissionError:
+                st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
+            except guard.ScanWindowOpen:
+                st.info("The live scan is about to start or running: try again after it ends.")
+            except Exception as exc:
+                LOGGER.exception("volume by price failed")
+                st.error(f"Minute prices could not be read ({guard.reason(exc)}).")
+        shown_profile = st.session_state.get("vp_kept")
+        if shown_profile and shown_profile[0] == (key, sessions):
+            held = shown_profile[1]
+            v1, v2, v3 = st.columns(3)
+            v1.metric("Busiest price", f"{held['busiest']:,.2f}")
+            v2.metric("70% of shares from", f"{held['low']:,.2f}")
+            v3.metric("to", f"{held['high']:,.2f}")
+            st.write(vp.words(held))
+            st.bar_chart(held["table"].set_index(held["table"]["price"].round(2))["% of shares"], horizontal=True, x_label="% of shares", y_label="price")
+            st.caption(f"{len(held['sessions'])} session(s): {held['sessions'][0]:%d %b} to {held['sessions'][-1]:%d %b}. A stock often moves slowly where much was traded and quickly where little was. That is a common belief, not tested here, and no signal.")
 with regime_tab:
     mood = _regime(bars["Close"])
     if mood["status"] != "OK":
