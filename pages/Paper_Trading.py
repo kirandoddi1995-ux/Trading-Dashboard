@@ -50,7 +50,7 @@ else:
     if good:
         st.success("Paid after costs and beat the coin: " + ", ".join(good) + ". Next: one check on 2026, which was kept aside.")
     else:
-        st.warning("No model paid after costs. Following any of them blindly would have lost money.")
+        st.warning("No model passed: none was shown to pay after costs and to beat the coin. The table says how each did.")
     st.dataframe(view.look_table(old["look"], old["described"]).round(3), hide_index=True, width="stretch")
     st.caption(f"{old['days']:,} stock-days, {old['period']}, 0.20% costs a trade. 'At worst' and 'at best' is the range the average may lie in. A model is only useful when 'at worst' is above zero.")
 

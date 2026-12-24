@@ -5,7 +5,7 @@ Failure model (written before the code):
 - A signal may use only candles that have closed; the entry is one full minute later. A test cuts the day after the entry and expects the same trades.
 - Buys and sales must be mirror images: a test turns prices upside down and expects the sides swapped.
 - A minute that touches stop and target is the stop; one that opens past a level leaves at that open, better or worse.
-- A half-read day must not be stored: under MIN_SHARE of the stocks nothing is written and the run fails. A stored day is never changed; a second run says so.
+- A half-read day must not be stored: under MIN_SHARE of the stocks, or of their closes of yesterday, nothing is written and the run fails. A stored day is never changed; a second run says so.
 - A day the exchange was closed has no minutes: nothing is stored and that is no failure.
 - The provider's limits: one request a second, as in the PREREG7 study.
 - The public log gets no price and no stock's trade.
@@ -45,6 +45,7 @@ COST_PCT, MIN_TRADES, MIN_DAYS, LOOK = 0.20, 5, 120, 125
 BLOCKS, SEED = (5, 21, 63), 20261224
 CAPITAL, SLOTS = 1_000_000, 5
 MIN_SHARE, TRIES = 0.95, 3
+FULL = dt.time(15, 0)                                                 # a session whose prices reach this has a last price worth a gap
 RULES = ("range_break", "failed_break", "vwap_pullback", "stretch_back", "gap_go", "gap_fade", "morning_trend", "engulfing", "hammer", "inside_break", "three_in_a_row", "big_candle")
 MODELS = (*RULES, "coin")
 Trade = dict[str, Any]
@@ -197,13 +198,17 @@ def daily_mean(trades: Sequence[Trade]) -> float | None:
     return float(np.mean([t["pct"] for t in trades])) - COST_PCT if len(trades) >= MIN_TRADES else None
 
 
-def stock_days(bars: pd.DataFrame, name: str) -> Iterable[tuple[dt.date, dict[str, Trade] | None]]:
-    """(day, its trades or None when the day is not usable) of one stock, oldest first; the last price of the session before gives the gap."""
+def stock_days(parts: Iterable[pd.DataFrame | None], name: str) -> Iterable[tuple[dt.date, dict[str, Trade] | None]]:
+    """(day, its trades or None when the day is not usable) of one stock from its months, oldest first. The gap is taken from the last price of the session before; after an unread month (None) or a session whose prices stop before 15:00 there is none."""
     before = float("nan")
-    for when, raw in bars.groupby(pd.DatetimeIndex(bars.index).date):
-        day = past.day_table(raw, MINUTES)
-        yield when, None if day is None else day_trades(day, before, name, when)
-        before = float(raw["Close"].iloc[-1])
+    for bars in parts:
+        if bars is None:
+            before = float("nan")
+            continue
+        for when, raw in bars.sort_index().groupby(pd.DatetimeIndex(bars.sort_index().index).date) if len(bars) else ():
+            day = past.day_table(raw, MINUTES)
+            yield when, None if day is None else day_trades(day, before, name, when)
+            before = float(raw["Close"].iloc[-1]) if raw.index[-1].time() >= FULL else float("nan")
 
 
 def study(keys: Mapping[str, str], read: Callable[[str, dt.date, dt.date], pd.DataFrame | None], first: dt.date, last: dt.date) -> dict[str, Any]:
@@ -215,14 +220,13 @@ def study(keys: Mapping[str, str], read: Callable[[str, dt.date, dt.date], pd.Da
         parts = [read(key, a, b) for a, b in past.months(first, last)]
         count["months"] += len(parts)
         count["unread"] += sum(p is None for p in parts)
-        good = [p for p in parts if p is not None and not p.empty]
-        for when, found in stock_days(pd.concat(good).sort_index(), name) if good else ():
+        for when, found in stock_days(parts, name):
             count["left_out" if found is None else "days"] += 1
             for model, t in (found or {}).items():
                 slim = {x: t[x] for x in ("side", "why", "pct", "held")}
                 every[model].append(slim)
                 by_day[model][when].append(slim)
-        count["stocks"] += bool(good)
+        count["stocks"] += any(p is not None and not p.empty for p in parts)
         if n % 20 == 0:
             log.info("%s of %s stocks", n, len(keys))
     out: dict[str, Any] = {"version": VERSION, "period": f"{first} to {last}", **count}
@@ -282,6 +286,8 @@ def run_day(repo: Any, keys: Mapping[str, str], minutes: Callable[[str], pd.Data
     log.info("%s stocks traded, %s not read, %s without minutes, of %s", len(found), failed, empty, len(keys))
     if len(found) < MIN_SHARE * len(keys):
         raise RuntimeError("too few stocks had a usable day: nothing is stored")
+    if sum(name in closes for name in found) < MIN_SHARE * len(found):
+        raise RuntimeError("too few of yesterday's closes: nothing is stored")
     with repo.connect() as conn:
         with conn.cursor() as cur:
             cur.execute(rl.INSERT_SQL, (LANE, VERSION, today, json.dumps(day_row(found, today)), json.dumps([len(found), len(keys)]), now))

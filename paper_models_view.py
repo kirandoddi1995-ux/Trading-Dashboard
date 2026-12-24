@@ -81,5 +81,5 @@ def look_table(look: Mapping[str, Mapping[str, Any]], described: Mapping[str, Ma
         r, more = look[m], (described or {}).get(m, {})
         rows.append({"model": NAMES[m][0], "days": r["days"], **({"trades": more.get("trades"), "winners %": _pct(more.get("winners")), "average before costs %": more.get("before_cost")} if described else {}),
                      "a day's average after costs %": r.get("mean"), "at worst": r.get("low"), "at best": r.get("high"), "better than the coin by": r.get("over_coin"),
-                     "verdict": {"CANDIDATE": "pays and beats the coin", "TOO FEW DAYS": "too few days", "CONTROL": "control"}.get(r["status"]) or ("beats the coin, but loses after costs" if r["beats_coin"] else "no use shown")})
+                     "verdict": {"CANDIDATE": "pays and beats the coin", "TOO FEW DAYS": "too few days", "CONTROL": "control"}.get(r["status"]) or ("beats the coin, not shown to pay after costs" if r["beats_coin"] else "no use shown")})
     return pd.DataFrame(rows)
