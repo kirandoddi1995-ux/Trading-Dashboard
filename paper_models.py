@@ -1,11 +1,11 @@
-"""PREREG8: twelve simple intraday models and a coin, paper-traded by the program. Rules fixed in PREREG8_PAPER_MODELS_2026-12-24.md.
+"""PREREG8: thirteen simple intraday models and a coin, paper-traded by the program. Rules fixed in PREREG8_PAPER_MODELS_2026-12-24.md.
 
 `--study` / `--confirm`: the registered looks on past years (prints counts, means and intervals, never a price). Default: today's session after the close, one stored row.
 Failure model (written before the code):
 - A signal may use only candles that have closed; the entry is one full minute later. A test cuts the day after the entry and expects the same trades.
 - Buys and sales must be mirror images: a test turns prices upside down and expects the sides swapped.
 - A minute that touches stop and target is the stop; one that opens past a level leaves at that open, better or worse.
-- A half-read day must not be stored: under MIN_SHARE of the stocks, or of their closes of yesterday, nothing is written and the run fails. A stored day is never changed; a second run says so.
+- A half-read day must not be stored: under MIN_SHARE of the stocks, or of their prices of yesterday, nothing is written and the run fails. A stored day is never changed; a second run says so.
 - A day the exchange was closed has no minutes: nothing is stored and that is no failure.
 - The provider's limits: one request a second, as in the PREREG7 study.
 - The public log gets no price and no stock's trade.
@@ -31,10 +31,11 @@ import alert_rule_study as past
 import intraday_view as iv
 import opening_range as orb
 import ranked_lists as rl
+from daily_candles import daily_index, fetch_daily_candles
 
 log = logging.getLogger("paper_models")
 
-VERSION, LANE = "prereg8-v1", "models"
+VERSION, LANE = "prereg8-v2", "models"
 TRIAL, START = dt.date(2026, 12, 24), dt.date(2026, 12, 28)          # the trial day is stored and shown, never counted
 MINUTES, OUT, FIVE = 356, 355, 5                                      # 9:15 to the 15:10 bar
 CANDLES = OUT // FIVE                                                 # 71 finished candles before 15:10
@@ -45,10 +46,12 @@ COST_PCT, MIN_TRADES, MIN_DAYS, LOOK = 0.20, 5, 120, 125
 BLOCKS, SEED = (5, 21, 63), 20261224
 CAPITAL, SLOTS = 1_000_000, 5
 MIN_SHARE, TRIES = 0.95, 3
-FULL = dt.time(15, 0)                                                 # a session whose prices reach this has a last price worth a gap
-RULES = ("range_break", "failed_break", "vwap_pullback", "stretch_back", "gap_go", "gap_fade", "morning_trend", "engulfing", "hammer", "inside_break", "three_in_a_row", "big_candle")
+EARLY, FULL = dt.time(9, 20), dt.time(15, 0)                                                 # a session whose prices reach this has a last price worth a gap
+RULES = ("range_break", "failed_break", "vwap_pullback", "stretch_back", "gap_go", "gap_fade", "day_trap", "morning_trend", "engulfing", "hammer", "inside_break", "three_in_a_row", "big_candle")
 MODELS = (*RULES, "coin")
 Trade = dict[str, Any]
+Yesterday = tuple[float, float, float]                               # last price, high, low of the session before
+UNKNOWN: Yesterday = (float("nan"),) * 3                             # every comparison with it is false
 STORED_SQL = "SELECT 1 FROM quant_app.ranked_lists WHERE lane = %s AND version = %s AND list_date = %s"
 PAGE_SQL = "SELECT list_date, members, universe FROM quant_app.ranked_lists WHERE lane = %s AND version = %s ORDER BY list_date"
 
@@ -70,8 +73,8 @@ def _back(x: np.ndarray, n: int) -> np.ndarray:
     return np.concatenate([np.full(n, np.nan), x[:-n]])
 
 
-def _buys(k: Mapping[str, np.ndarray], before: float) -> dict[str, np.ndarray]:
-    """{rule: at which candles it buys}, from closed candles only. `before`: yesterday's last price (NaN: no gap models)."""
+def _buys(k: Mapping[str, np.ndarray], before: float, floor: float) -> dict[str, np.ndarray]:
+    """{rule: at which candles it buys}, from closed candles only. `before` and `floor`: yesterday's last price and low."""
     o, h, l, c, v = (k[n] for n in "OHLCV")
     n = np.arange(len(c))
     top, bottom = h[:RANGE].max(), l[:RANGE].min()
@@ -90,6 +93,7 @@ def _buys(k: Mapping[str, np.ndarray], before: float) -> dict[str, np.ndarray]:
         "stretch_back": c <= v * (1.0 - STRETCH),
         "gap_go": (n == FROM) & (gap >= GAP) & (c > o[0]),
         "gap_fade": (n == FROM) & (gap <= -GAP) & (c > o[0]),
+        "day_trap": (o[0] >= floor) & ((l < floor) | (_back(l, 1) < floor) | (_back(l, 2) < floor)) & (c > floor),
         "morning_trend": (n == MORNING) & (c / o[0] - 1.0 >= TREND),
         "engulfing": falling & (c1 < o1) & green & (o <= c1) & (c >= o1),
         "hammer": falling & (size > 0) & (np.minimum(o, c) - l >= np.maximum(0.5 * size, 2.0 * body)) & (h - np.maximum(o, c) <= 0.25 * size),
@@ -104,9 +108,10 @@ def _mirror(k: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
     return {"O": -k["O"], "H": -k["L"], "L": -k["H"], "C": -k["C"], "V": -k["V"]}
 
 
-def signals(k: Mapping[str, np.ndarray], before: float, seed: int) -> dict[str, tuple[int, int]]:
+def signals(k: Mapping[str, np.ndarray], yesterday: Yesterday, seed: int) -> dict[str, tuple[int, int]]:
     """{model: (candle, side)}: the first signal of each model that has one."""
-    buy, sell = _buys(k, before), _buys(_mirror(k), -before)
+    before, high, low = yesterday
+    buy, sell = _buys(k, before, low), _buys(_mirror(k), -before, -high)
     o, c, v = k["O"], k["C"], k["V"]
     n, gap = np.arange(len(c)), o[0] / before - 1.0
     # ratios do not survive the turn: these four are written out for a sale
@@ -149,10 +154,10 @@ def trade(day: pd.DataFrame, k: Mapping[str, np.ndarray], at: int, side: int) ->
     return {"side": side, "in": begun, "out": i, "entry": float(entry), "exit": float(price), "why": why, "pct": float((price / entry - 1.0) * 100.0 * side), "held": float((o[OUT] / entry - 1.0) * 100.0 * side)}
 
 
-def day_trades(day: pd.DataFrame, before: float, name: str, when: dt.date) -> dict[str, Trade]:
+def day_trades(day: pd.DataFrame, yesterday: Yesterday, name: str, when: dt.date) -> dict[str, Trade]:
     """{model: its trade} of one stock's usable day."""
     k = candles(day)
-    return {model: trade(day, k, at, side) for model, (at, side) in signals(k, before, _seed(when, name)).items()}
+    return {model: trade(day, k, at, side) for model, (at, side) in signals(k, yesterday, _seed(when, name)).items()}
 
 
 def summary(trades: Sequence[Trade]) -> dict[str, Any]:
@@ -199,16 +204,16 @@ def daily_mean(trades: Sequence[Trade]) -> float | None:
 
 
 def stock_days(parts: Iterable[pd.DataFrame | None], name: str) -> Iterable[tuple[dt.date, dict[str, Trade] | None]]:
-    """(day, its trades or None when the day is not usable) of one stock from its months, oldest first. The gap is taken from the last price of the session before; after an unread month (None) or a session whose prices stop before 15:00 there is none."""
-    before = float("nan")
+    """(day, its trades or None when the day is not usable) of one stock from its months, oldest first. Yesterday's last price needs a session that reaches 15:00, its high and low also one that begins by 9:20; after an unread month (None) nothing is known."""
+    yesterday = UNKNOWN
     for bars in parts:
         if bars is None:
-            before = float("nan")
+            yesterday = UNKNOWN
             continue
         for when, raw in bars.sort_index().groupby(pd.DatetimeIndex(bars.sort_index().index).date) if len(bars) else ():
             day = past.day_table(raw, MINUTES)
-            yield when, None if day is None else day_trades(day, before, name, when)
-            before = float(raw["Close"].iloc[-1]) if raw.index[-1].time() >= FULL else float("nan")
+            yield when, None if day is None else day_trades(day, yesterday, name, when)
+            yesterday = UNKNOWN if raw.index[-1].time() < FULL else (float(raw["Close"].iloc[-1]), *((float(raw["High"].max()), float(raw["Low"].min())) if raw.index[0].time() <= EARLY else UNKNOWN[1:]))
 
 
 def study(keys: Mapping[str, str], read: Callable[[str, dt.date, dt.date], pd.DataFrame | None], first: dt.date, last: dt.date) -> dict[str, Any]:
@@ -263,9 +268,9 @@ def day_row(found: Mapping[str, Mapping[str, Trade]], when: dt.date) -> list[dic
     return rows
 
 
-def run_day(repo: Any, keys: Mapping[str, str], minutes: Callable[[str], pd.DataFrame], closes: Mapping[str, float], today: dt.date, now: dt.datetime) -> str:
+def run_day(repo: Any, keys: Mapping[str, str], minutes: Callable[[str], pd.DataFrame], yesterday: Callable[[str], Yesterday], today: dt.date, now: dt.datetime) -> str:
     """Trade today's session and store it. Returns what happened: STORED, ALREADY STORED or NO SESSION; RuntimeError when too few stocks could be read."""
-    found, failed, empty = {}, 0, 0
+    found, failed, empty, blank = {}, 0, 0, 0
     for name, key in keys.items():
         try:
             bars = minutes(key)
@@ -279,15 +284,24 @@ def run_day(repo: Any, keys: Mapping[str, str], minutes: Callable[[str], pd.Data
             empty += 1
             continue
         day = past.day_table(bars, MINUTES)
-        if day is not None:
-            found[name] = day_trades(day, closes.get(name, float("nan")), name, today)
+        if day is None:
+            continue
+        before = UNKNOWN
+        try:
+            before = yesterday(key)
+        except PermissionError:
+            raise
+        except Exception as exc:
+            log.warning("one stock's yesterday was not read (%s)", type(exc).__name__)
+        blank += any(np.isnan(before))
+        found[name] = day_trades(day, before, name, today)
     if empty == len(keys):
         return "NO SESSION"
     log.info("%s stocks traded, %s not read, %s without minutes, of %s", len(found), failed, empty, len(keys))
     if len(found) < MIN_SHARE * len(keys):
         raise RuntimeError("too few stocks had a usable day: nothing is stored")
-    if sum(name in closes for name in found) < MIN_SHARE * len(found):
-        raise RuntimeError("too few of yesterday's closes: nothing is stored")
+    if blank > (1.0 - MIN_SHARE) * len(found):
+        raise RuntimeError("too few of yesterday's prices: nothing is stored")
     with repo.connect() as conn:
         with conn.cursor() as cur:
             cur.execute(rl.INSERT_SQL, (LANE, VERSION, today, json.dumps(day_row(found, today)), json.dumps([len(found), len(keys)]), now))
@@ -296,18 +310,27 @@ def run_day(repo: Any, keys: Mapping[str, str], minutes: Callable[[str], pd.Data
     return "STORED" if stored else "ALREADY STORED"
 
 
-def read_minutes(token: str, key: str, today: dt.date, *, sleep: Callable[[float], None] = time.sleep) -> pd.DataFrame:
-    """One stock's finished minutes of today, one request a second; a failed read is asked twice more, a rejected token never."""
+def asked(read: Callable[[], pd.DataFrame], *, sleep: Callable[[float], None] = time.sleep) -> pd.DataFrame:
+    """One provider request, one second after the last; a failed one is asked twice more, a rejected token never."""
     for attempt in range(TRIES):
         sleep(past.WAIT if attempt else past.PAUSE)
         try:
-            return orb.fetch_minutes(None, token, key, today, now=dt.datetime.now(iv.IST))
+            return read()
         except PermissionError:
             raise
         except Exception:
             if attempt == TRIES - 1:
                 raise
     raise AssertionError("unreachable")
+
+
+def last_session(daily: pd.DataFrame, today: dt.date) -> Yesterday:
+    """The newest daily bar before today: close, high, low; UNKNOWN when there is none in the ten days before."""
+    bars = daily_index(daily) if len(daily) else daily
+    bars = bars[bars.index < pd.Timestamp(today)] if len(bars) else bars
+    if not len(bars) or bars.index[-1] < pd.Timestamp(today) - pd.Timedelta(days=10):
+        return UNKNOWN
+    return tuple(float(bars[n].iloc[-1]) for n in ("Close", "High", "Low"))          # type: ignore[return-value]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -339,27 +362,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 log.info("ALREADY STORED")
                 return 0
 
-        quotes = iv.fetch(token, keys)
-        if "error" in quotes:
-            raise RuntimeError(f"yesterday's closes were not read ({quotes['error']}): nothing is stored")
-        log.info("%s", run_day(repo, keys, lambda key: read_minutes(token, key, now.date()), last_closes(quotes["quotes"]), now.date(), now))
+        log.info("%s", run_day(repo, keys, lambda key: asked(lambda: orb.fetch_minutes(None, token, key, now.date(), now=dt.datetime.now(iv.IST))),
+                               lambda key: last_session(asked(lambda: fetch_daily_candles(requests, token, key, 30, today=now.date())), now.date()), now.date(), now))
     except Exception as exc:          # a driver's text could carry the address
         log.error("broke off: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
         return 1
     return 0
-
-
-def last_closes(quotes: Mapping[str, Mapping[str, Any]]) -> dict[str, float]:
-    """{stock: yesterday's official close} from today's quotes: the last price less the day's change."""
-    out = {}
-    for name, quote in quotes.items():
-        try:
-            close = float(quote["last_price"]) - float(quote["net_change"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if close > 0:
-            out[name] = close
-    return out
 
 
 if __name__ == "__main__":

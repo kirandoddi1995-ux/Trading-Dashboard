@@ -34,9 +34,14 @@ def random_day(seed, step=0.08):
                         index=pd.date_range(f"{DAY} 09:15", periods=pm.MINUTES, freq="min"))
 
 
+def known(before=NAN, high=NAN, low=NAN):
+    """What is known of yesterday."""
+    return before, high, low
+
+
 def first(changes, before=NAN, **kw):
-    """The rules' first signals of a built day."""
-    out = pm.signals(pm.candles(day(changes, **kw)), before, 1)
+    """The rules' first signals of a built day; `before` is yesterday's last price or (last, high, low)."""
+    out = pm.signals(pm.candles(day(changes, **kw)), before if isinstance(before, tuple) else known(before), 1)
     out.pop("coin")
     return out
 
@@ -48,6 +53,16 @@ def test_five_minute_candles_and_vwap():
     assert len(k["C"]) == 71 and k["O"][2] == bars["Open"].iloc[10] and k["C"][2] == bars["Close"].iloc[14] and k["H"][2] == bars["High"].iloc[10:15].max() and k["L"][2] == bars["Low"].iloc[10:15].min()
     typical = (bars["High"] + bars["Low"] + bars["Close"]) / 3
     assert k["V"][2] == pytest.approx(np.average(typical[:15], weights=bars["Volume"][:15]))
+
+
+def turn(changes):
+    """The changes mirrored around 100."""
+    return {k: (200 - o, 200 - l, 200 - h, 200 - c) for k, (o, h, l, c) in changes.items()}
+
+
+def turned_day(before):
+    """Yesterday mirrored: its high becomes its low."""
+    return tuple(200 - x for x in (before[0], before[2], before[1])) if isinstance(before, tuple) else 200 - before
 
 
 FLAT = {k: (100, 100.1, 99.9, 100) for k in range(80)}
@@ -62,6 +77,7 @@ FALL = {8: (100, 100.05, 99.9, 99.95), 9: (99.95, 99.96, 99.85, 99.9), 10: (99.9
     ("stretch_back", {20: (100, 100, 97.9, 97.9)}, NAN, 20),
     ("gap_go", {5: (100, 100.1, 99.9, 100.05)}, 98.9, 5),
     ("gap_fade", {5: (100, 100.1, 99.9, 100.05)}, 101.5, 5),
+    ("day_trap", {10: (100, 100, 99.4, 99.6)}, known(100, 101, 99.5), 10), ("day_trap", {10: (100, 100, 99.4, 99.45), 11: (99.45, 99.5, 99.4, 99.48), 12: (99.48, 99.6, 99.48, 99.6)}, known(100, 101, 99.5), 12),
     ("morning_trend", {11: (100, 101.1, 100, 101.0)}, NAN, 11),
     ("engulfing", {**FALL, 11: (99.79, 99.95, 99.78, 99.92)}, NAN, 11),
     ("hammer", {**FALL, 11: (99.8, 99.82, 99.6, 99.81)}, NAN, 11),
@@ -71,8 +87,7 @@ FALL = {8: (100, 100.05, 99.9, 99.95), 9: (99.95, 99.96, 99.85, 99.9), 10: (99.9
 def test_every_rule_buys_where_it_says_and_sells_in_the_mirror(rule, changes, before, at):
     """One built day a rule; the same day mirrored around 100 sells at the same candle."""
     assert first(changes, before)[rule] == (at, 1)
-    turned = {k: (200 - o, 200 - l, 200 - h, 200 - c) for k, (o, h, l, c) in changes.items()}
-    assert first(turned, 200 - before)[rule] == (at, -1)
+    assert first(turn(changes), turned_day(before))[rule] == (at, -1)
 
 
 @pytest.mark.parametrize("rule, changes, before", [
@@ -80,14 +95,15 @@ def test_every_rule_buys_where_it_says_and_sells_in_the_mirror(rule, changes, be
     ("hammer", {**FALL, 11: (99.8, 99.82, 99.6, 99.72)}, NAN), ("inside_break", {10: (100, 100.08, 99.85, 100), 11: (100, 100.3, 100, 100.2)}, NAN), ("three_in_a_row", {8: (100, 100.05, 100, 100.04), 9: (100, 100.06, 100, 100.02), 10: (100.02, 100.08, 100.02, 100.06)}, NAN),
     ("range_break", {10: (100, 100.3, 100, 100.1)}, NAN), ("range_break", {4: (100, 100.3, 100, 100.2)}, NAN), ("range_break", {63: (100, 100.3, 100, 100.2)}, NAN), ("failed_break", {9: (100, 100, 99.7, 99.8), 10: (99.8, 99.85, 99.7, 99.8), 11: (99.8, 99.9, 99.8, 99.85)}, NAN),
     ("stretch_back", {20: (100, 100, 98.1, 98.1)}, NAN), ("gap_go", {5: (100, 100.1, 99.9, 100.05)}, 99.1), ("gap_go", {5: (100, 100.1, 99.9, 100.05)}, NAN), ("gap_go", {6: (100, 100.1, 99.9, 100.05)}, 99.0), ("gap_fade", {5: (100, 100.1, 99.9, 100.05)}, 100.9),
+    ("day_trap", {10: (100, 100, 99.5, 99.6)}, known(100, 101, 99.5)), ("day_trap", {10: (100, 100, 99.4, 99.5)}, known(100, 101, 99.5)), ("day_trap", {0: (99.4, 100, 99.4, 100), 10: (100, 100, 99.3, 99.6)}, known(100, 101, 99.5)), ("day_trap", {10: (100, 100, 99.4, 99.6)}, NAN),
+    ("day_trap", {3: (100, 100, 99.4, 99.45), 4: (99.45, 99.6, 99.6, 99.6), 5: (99.6, 99.7, 99.6, 99.6), 6: (99.6, 99.7, 99.6, 99.6)}, (100, 101, 99.7)),
     ("morning_trend", {12: (100, 101.1, 100, 101.0)}, NAN), ("morning_trend", {11: (100, 101.1, 100, 100.9)}, NAN), ("engulfing", {**FALL, 11: (99.79, 99.95, 99.78, 99.89)}, NAN), ("engulfing", {**FALL, 9: (99.95, 100.0, 99.85, 99.97), 11: (99.79, 99.95, 99.78, 99.92)}, NAN),
     ("hammer", {**FALL, 11: (99.8, 99.95, 99.6, 99.81)}, NAN), ("hammer", {11: (99.8, 99.82, 99.6, 99.81)}, NAN), ("inside_break", {10: (100, 100.08, 99.95, 100), 11: (100, 100.3, 100, 100.1)}, NAN), ("inside_break", {10: (100, 100.12, 99.95, 100), 11: (100, 100.3, 100, 100.2)}, NAN),
     ("three_in_a_row", {8: (100, 100.05, 100, 100.02), 9: (100.02, 100.06, 100.02, 100.04)}, NAN), ("big_candle", {10: (100, 100.45, 100, 100.45)}, NAN), ("big_candle", {10: (100, 100.6, 100, 100.45)}, NAN), ("vwap_pullback", {**{k: (100.05, 100.09, 100.05, 100.08) for k in range(7, 12)}, 12: (100.08, 100.09, 99.95, 100.08)}, NAN)])
 def test_a_near_miss_is_no_signal(rule, changes, before):
     """Exactly at the line, one candle too early or late, a missing part: the rule stays silent, for a buy and for the mirrored sale."""
     assert first(changes, before).get(rule, (None, 0))[0] not in changes
-    turned = {k: (200 - o, 200 - l, 200 - h, 200 - c) for k, (o, h, l, c) in changes.items()}
-    assert first(turned, 200 - before).get(rule, (None, 0))[0] not in changes
+    assert first(turn(changes), turned_day(before)).get(rule, (None, 0))[0] not in changes
 
 
 def test_a_candle_that_says_buy_and_sell_says_nothing():
@@ -101,12 +117,12 @@ def test_nothing_after_the_entry_minute_changes_a_signal_or_what_happened_before
     checked = 0
     for seed in range(40):
         bars = random_day(seed)
-        found = pm.day_trades(bars, 99.0, "X", DAY)
+        found = pm.day_trades(bars, (99.0, 100.4, 99.7), "X", DAY)
         for model, t in found.items():
             for cut, same in ((t["in"], ("side", "in", "entry")), (t["out"], ("side", "in", "entry", "out", "exit", "why", "pct"))):
                 changed = bars.copy()
                 changed.iloc[cut + 1:] = other.iloc[cut + 1:]
-                again = pm.day_trades(changed, 99.0, "X", DAY)[model]
+                again = pm.day_trades(changed, (99.0, 100.4, 99.7), "X", DAY)[model]
                 assert all(again[x] == t[x] for x in same)
                 checked += 1
     assert checked > 600
@@ -143,8 +159,8 @@ def test_the_risk_follows_the_days_candles_between_its_limits():
 def test_the_coin_is_fixed_by_day_and_name_and_fair():
     """Same day and name: same coin. Over many names both sides and the whole window come up."""
     k = pm.candles(day())
-    coins = [pm.signals(k, NAN, pm._seed(DAY, n))["coin"] for n in range(3000)]
-    assert coins[0] == pm.signals(k, NAN, pm._seed(DAY, 0))["coin"] and {c for c, _ in coins} == set(range(5, 63)) and abs(np.mean([s for _, s in coins])) < 0.06
+    coins = [pm.signals(k, pm.UNKNOWN, pm._seed(DAY, n))["coin"] for n in range(3000)]
+    assert coins[0] == pm.signals(k, pm.UNKNOWN, pm._seed(DAY, 0))["coin"] and {c for c, _ in coins} == set(range(5, 63)) and abs(np.mean([s for _, s in coins])) < 0.06
 
 
 def test_the_gap_needs_a_session_that_reached_the_afternoon_and_no_unread_month():
@@ -227,7 +243,7 @@ class Repo:
 def test_the_day_is_stored_once_and_only_when_nearly_complete():
     """Twenty stocks with one failed read: stored, one entry a model, no NaN. Again: already stored. Two failed: refused. No minutes at all: no session."""
     keys = {f"S{i}": str(i) for i in range(20)}
-    now, closes = dt.datetime(2026, 12, 28, 16, 20), dict.fromkeys(keys, 100.0)
+    now, closes = dt.datetime(2026, 12, 28, 16, 20), lambda key: (100.0, 101.0, 99.0)
 
     def read(bad):
         """Minutes of one stock; the first `bad` fail."""
@@ -244,39 +260,53 @@ def test_the_day_is_stored_once_and_only_when_nearly_complete():
     assert [r["model"] for r in rows] == list(pm.MODELS) and json.loads(universe) == [19, 20] and rows[-1]["trades"] == 19 and len(rows[-1]["account"]) == 5 and len(members) < 12000
     with pytest.raises(RuntimeError, match="too few stocks"):
         pm.run_day(Repo(), keys, read(2), closes, DAY, now)
-    with pytest.raises(RuntimeError, match="yesterday's closes"):
-        pm.run_day(Repo(), keys, read(0), dict.fromkeys(list(keys)[:18], 100.0), DAY, now)
+    with pytest.raises(RuntimeError, match="yesterday's prices"):
+        pm.run_day(Repo(), keys, read(0), lambda key: pm.UNKNOWN if key == "3" else closes(key) if key != "4" else 1 / 0, DAY, now)
+    assert pm.run_day(Repo(), keys, read(0), lambda key: 1 / 0 if key == "4" else closes(key), DAY, now) == "STORED"
+    for minutes, yesterday in ((lambda key: (_ for _ in ()).throw(PermissionError("x")), closes), (read(0), lambda key: (_ for _ in ()).throw(PermissionError("x")))):
+        with pytest.raises(PermissionError):
+            pm.run_day(Repo(), keys, minutes, yesterday, DAY, now)
     empty = Repo()
-    assert pm.run_day(empty, keys, lambda key: pd.DataFrame(), {}, DAY, now) == "NO SESSION" and not empty.rows
-    with pytest.raises(PermissionError):
-        pm.run_day(empty, keys, lambda key: (_ for _ in ()).throw(PermissionError("x")), {}, DAY, now)
+    assert pm.run_day(empty, keys, lambda key: pd.DataFrame(), closes, DAY, now) == "NO SESSION" and not empty.rows
 
 
-def test_a_failed_read_is_asked_again_but_not_a_rejected_token(monkeypatch):
+def test_a_failed_read_is_asked_again_but_not_a_rejected_token():
     """Two failures, then the bars; three failures raise; a rejected token raises at once."""
     answers, waits = [], []
 
-    def fetch(client, token, key, day, *, now):
+    def read():
         """The next answer."""
         answer = answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
         return answer
-    monkeypatch.setattr(pm.orb, "fetch_minutes", fetch)
     answers += [ConnectionError(), ConnectionError(), "bars"]
-    assert pm.read_minutes("t", "k", DAY, sleep=waits.append) == "bars" and waits == [past.PAUSE, past.WAIT, past.WAIT]
+    assert pm.asked(read, sleep=waits.append) == "bars" and waits == [past.PAUSE, past.WAIT, past.WAIT]
     answers += [ConnectionError()] * 3
     with pytest.raises(ConnectionError):
-        pm.read_minutes("t", "k", DAY, sleep=waits.append)
+        pm.asked(read, sleep=waits.append)
     answers += [PermissionError(), "never"]
     with pytest.raises(PermissionError):
-        pm.read_minutes("t", "k", DAY, sleep=waits.append)
+        pm.asked(read, sleep=waits.append)
     assert answers == ["never"]
 
 
-def test_yesterdays_close_comes_from_the_quote():
-    """Last price less the change; a broken quote gives none."""
-    assert pm.last_closes({"A": {"last_price": 101.0, "net_change": 1.0}, "B": {"last_price": None, "net_change": 1}, "C": {}, "D": {"last_price": 1, "net_change": 1}}) == {"A": 100.0}
+def test_yesterday_is_the_newest_daily_bar_before_today():
+    """Today's own bar is passed over; a bar older than ten days, or none, is no yesterday."""
+    def daily(*days):
+        """Daily bars on these days, the close being the day of the month."""
+        return pd.DataFrame({"Open": 1.0, "High": 200.0, "Low": 1.0, "Close": [float(d.day) for d in days], "Volume": 1}, index=pd.DatetimeIndex(days))
+    fri, mon = pd.Timestamp("2026-12-24"), pd.Timestamp(DAY)
+    assert pm.last_session(daily(fri, mon), DAY) == (24.0, 200.0, 1.0) == pm.last_session(daily(fri), DAY)
+    assert pm.last_session(daily(mon), DAY) is pm.UNKNOWN and pm.last_session(daily(pd.Timestamp("2026-12-10")), DAY) is pm.UNKNOWN and pm.last_session(pd.DataFrame(), DAY) is pm.UNKNOWN
+
+
+def test_yesterdays_high_and_low_need_the_whole_session():
+    """Yesterday 97.9 to 98.1. The day opens at 100 and dips to 98: below yesterday's high only from above, so no sale; a day at 98 that dips to 97.8 and closes at 98 is a trap, unless yesterday began at 9:30."""
+    c = day({10: (98, 98, 97.8, 98)}, base=98.0)
+    later, before = c.set_axis(c.index + pd.Timedelta(days=1)), day(base=98.0)
+    assert list(pm.stock_days([before, later], "X"))[1][1]["day_trap"]["side"] == 1
+    assert "day_trap" not in list(pm.stock_days([before.iloc[15:], later], "X"))[1][1]
 
 
 def test_the_registered_numbers_are_in_the_rules_file():
@@ -296,7 +326,7 @@ def test_the_daily_job_starts_after_the_exchange_files_and_waits_for_the_close(m
     import fundamental_load
     monkeypatch.setenv("DATABASE_URL", "x"), monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
     monkeypatch.setattr(past, "stock_keys", lambda repo, today: {"A": "a"})
-    monkeypatch.setattr(pm.iv, "fetch", lambda *a, **k: pytest.fail("read"))
+    monkeypatch.setattr(pm, "run_day", lambda *a: pytest.fail("read"))
     asked = []
 
     class Db:
@@ -326,13 +356,12 @@ def test_the_daily_job_starts_after_the_exchange_files_and_waits_for_the_close(m
     at(19)
     assert pm.main([]) == 0 and asked == [(pm.LANE, pm.VERSION, DAY)]
     Db.connect = contextmanager(lambda self: iter([SimpleNamespace(execute=lambda sql, args: SimpleNamespace(fetchone=lambda: None))]))
-    monkeypatch.setattr(pm.iv, "fetch", lambda *a, **k: {"error": "HTTP_500"})
-    assert pm.main([]) == 1          # yesterday's closes are needed
-    monkeypatch.setattr(pm.iv, "fetch", lambda *a, **k: {"quotes": {"A": {"last_price": 101.0, "net_change": 1.0}}})
-    monkeypatch.setattr(pm, "read_minutes", lambda token, key, today: (token, key, today))
+    monkeypatch.setattr(pm, "asked", lambda read: read())
+    monkeypatch.setattr(pm.orb, "fetch_minutes", lambda client, token, key, today, *, now: (token, key, today))
+    monkeypatch.setattr(pm, "fetch_daily_candles", lambda client, token, key, days, *, today: pd.DataFrame({"High": 101.0, "Low": 99.0, "Close": 100.0}, index=pd.DatetimeIndex(["2026-12-24"])))
     ran = []
-    monkeypatch.setattr(pm, "run_day", lambda repo, keys, minutes, closes, today, now: ran.append((minutes("a"), closes, today)) or "STORED")
-    assert pm.main([]) == 0 and ran == [(("t", "a", DAY), {"A": 100.0}, DAY)]
+    monkeypatch.setattr(pm, "run_day", lambda repo, keys, minutes, yesterday, today, now: ran.append((minutes("a"), yesterday("a"), today)) or "STORED")
+    assert pm.main([]) == 0 and ran == [(("t", "a", DAY), (100.0, 101.0, 99.0), DAY)]
     capsys.readouterr()
     monkeypatch.setattr(pm, "study", lambda keys, read, first, last: {"look": {}, "period": f"{first} {last}"})
     assert pm.main(["--study"]) == 0 and "2024-01-01 2025-12-31" in capsys.readouterr().out and pm.main(["--confirm"]) == 0 and "2026-01-01 2026-12-23" in capsys.readouterr().out

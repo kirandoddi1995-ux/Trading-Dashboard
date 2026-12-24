@@ -1,4 +1,4 @@
-# PREREG8: which simple intraday model is worth following, and do candle patterns help? (v2, 24 Dec 2026 15:10 IST, before any return was computed)
+# PREREG8: which simple intraday model is worth following, and do candle patterns help? (v2, 24 Dec 2026 15:02 IST, before any return was computed)
 
 ## Why
 Kiran wants the program to paper-trade by itself, to see how the market moves, which model is better and what candles are worth. Three trades by hand (24 Dec) cannot answer that. No return of any model below was computed before this file was committed. Known beforehand: PREREG7 (2024 and 2025): crosses of VWAP and of the first 15 minutes, held until 15:00, lost about 0.04% before costs.
@@ -58,7 +58,7 @@ Described, never judged: trades, share that reached target, stop or 15:10, share
 - Yesterday's last price needs a session whose prices reach 15:00 and no unread month in between; otherwise the gap models have no signal that day.
 - A forward day is stored only when at least 95% of the stocks have a usable day and 95% of those a close of yesterday.
 
-## v2 (24 Dec 2026, 15:10 IST)
+## v2 (24 Dec 2026, 15:02 IST)
 One model added on Kiran's request, before the first look was started and before any day was stored: `day_trap`, the trap around yesterday's high (sale) and low (buy). Nothing else changed. In the past years yesterday's high and low come from its one-minute prices and need a session from 9:20 or earlier to 15:00 or later, with no unread month in between; otherwise the model has no signal that day.
 
 ## Limits

@@ -19,6 +19,7 @@ NAMES = {
     "stretch_back": ("Too far from VWAP", "2% or more below VWAP: bets on a return"),
     "gap_go": ("Gap that holds", "opened 1% or more up and is still above the open at 9:45"),
     "gap_fade": ("Gap that fades", "opened 1% or more down but is above the open at 9:45"),
+    "day_trap": ("Trap at yesterday's low", "dips below yesterday's low, then closes back above it"),
     "morning_trend": ("Morning trend", "1% or more above the open at 10:15"),
     "engulfing": ("Candle: engulfing", "after three falling closes, a green candle covers the last red one"),
     "hammer": ("Candle: hammer", "after three falling closes, a candle with a long lower wick"),
