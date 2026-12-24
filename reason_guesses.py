@@ -276,13 +276,13 @@ def run_day(repo: Any, bars: Mapping[str, Frame], wanted: int, industry: Mapping
 
 
 def forward(days: Sequence[tuple[dt.date, Sequence[Mapping[str, Any]]]]) -> dict[str, dict[str, Any]]:
-    """Per reason, from the stored days: how many scored days count (guesses from START on), and once there are LOOK of them the registered verdict on exactly the first LOOK. Before that no average."""
+    """Per reason, from the stored days: how many scored days count (guesses from START on), and once there are LOOK of them the registered verdict on exactly the first LOOK, with the guesses and right ones of those same days. Before that no average."""
     scores = sorted((r for _, members in days for r in members if "scored" in r and r["scored"] >= str(START)), key=lambda r: r["scored"])
     out: dict[str, dict[str, Any]] = {}
     for name in FORWARD:
         mine = [s for r in scores if (s := r["of"].get(name)) and s["guesses"] >= least(name)][:LOOK]
         found = verdict(np.asarray([s["mean"] for s in mine], dtype=float), sum(s["guesses"] for s in mine), LOOK)
-        out[name] = found if found["status"] != "TOO FEW DAYS" else {"status": "COUNTING", "days": len(mine)}
+        out[name] = found | {"right": sum(s["right"] for s in mine)} | ({"status": "COUNTING"} if found["status"] == "TOO FEW DAYS" else {})
     return out
 
 
