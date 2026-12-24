@@ -114,6 +114,7 @@ def test_ledger_pages_split_at_the_stored_byte_budget_and_stay_stable(pg, monkey
 
 @needs_sql
 def test_ledger_export_needs_the_read_grant_and_no_write_grant(pg):
+    """Reading needs its grant, writing is never allowed, deleting only behind both row guards."""
     _ledger(pg)
     pg.execute('REVOKE SELECT ON quant_app.evidence_ledger_events FROM quant_archive_worker')
     pg.execute('SET ROLE quant_archive_worker')
