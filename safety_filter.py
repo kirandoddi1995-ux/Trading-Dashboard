@@ -248,8 +248,9 @@ def near_expiry(facts: Iterable[Mapping[str, Any]], symbol: str, today: dt.date)
     return notes
 
 
-def _banned(symbol: str, facts: Sequence[Mapping[str, Any]], fresh: dt.date) -> bool | None:
-    """Whether the newest ban file names the stock; None when there is no recent file."""
+def _banned(symbol: str, facts: Sequence[Mapping[str, Any]], today: dt.date) -> bool | None:
+    """Whether the newest ban file names the stock; None when there is no recent file, or on a trading day none for that very day: the list changes every day."""
+    fresh = today if _sessions_left(today, today) else today - dt.timedelta(days=FRESH_DAYS)
     files = [r["trade_date"] for r in facts if r["kind"] == "fo_ban_file"]
     if not files or max(files) < fresh:
         return None
@@ -263,7 +264,7 @@ def check(row: Mapping[str, Any], stored: Mapping[str, Sequence[Mapping[str, Any
     notes, gaps = listed(symbol, stored, today)
     days = delivery_days(r for r in facts if r["kind"] == "delivery" and r["symbol"] == symbol)
     crore = _turnover_crore(days, [r for r in stored["volumes"] if r["instrument_key"] == key], entry, fresh)
-    banned = _banned(symbol, facts, fresh)
+    banned = _banned(symbol, facts, today)
     seen = footprint(days) if days and days[-1]["day"] >= fresh else None
     gaps += [name for name, missing in (("turnover", crore is None), ("F&O ban", banned is None), ("delivery", seen is None)) if missing]
     if crore is not None and crore < TURNOVER_FLOOR_CR:
