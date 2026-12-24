@@ -58,12 +58,12 @@
       {
         "predecessor_legacy_sha256": "2f3556819b2e4cff27fdf37f057cd00e7e3411f8958adf5dac3769d863b827e2",
         "reason": "STORAGE_RETENTION_2026-12-24.md",
-        "successor_raw_sha256": "43c71ea8db586d8f16d818a8dbf6642c1e79537de6ee84ed32af12abc419b33b"
+        "successor_raw_sha256": "fb490d6724b8ac7ce205d7bc4ddec7e81ef2a6b1722839efe83d0e4f0b02cbed"
       },
       {
         "predecessor_legacy_sha256": "5728339976de8131701b2b4ae432c61c298f2e32ab1106e7984056889e754d2b",
         "reason": "STORAGE_RETENTION_2026-12-24.md",
-        "successor_raw_sha256": "43c71ea8db586d8f16d818a8dbf6642c1e79537de6ee84ed32af12abc419b33b"
+        "successor_raw_sha256": "fb490d6724b8ac7ce205d7bc4ddec7e81ef2a6b1722839efe83d0e4f0b02cbed"
       }
     ],
     "tests/test_drive_archive.py": [

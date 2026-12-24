@@ -98,7 +98,8 @@ def test_a_kept_scan_row_holds_its_own_stock_not_the_whole_day(pg):
     pg.execute('SET ROLE quant_archive_worker')
     repo, cutoff = ArchiveRepository('postgres://test'), dt.date(2026, 9, 16)
     with pytest.raises(RuntimeError, match='protected'):
-        pg.execute("DELETE FROM quant_app.universe_membership WHERE instrument_key='KEY'")
+        pg.execute("DELETE FROM quant_app.universe_membership WHERE instrument_key='KEY' "
+                   "AND snapshot_date='2020-01-01'")
     result = run_batch(repo, MemoryDrive(), 'universe_membership', cutoff, delete=True)
     assert result['selected'] == result['deleted'] == 2
     assert pg.execute('SELECT snapshot_date::text,instrument_key FROM quant_app.universe_membership ORDER BY 1').fetchall() == [

@@ -14,7 +14,7 @@ The collectors stop at 476 MB; the database had grown from 318 MB (9 Dec) to 420
 4. Nobody else can delete ledger events, and nobody can change one.
 
 ## Order of release
-Apply `sql/storage_retention_2026-12-24.sql` together with the merge: the old job refuses to run while its role may delete ledger events, the new one refuses until it may. `ProductionRepository` in migrate mode would put the old trigger back; the nightly run then stops with `ARCHIVE_LEDGER_DELETE_GUARD_REQUIRED` until the script is applied again.
+Apply `sql/storage_retention_2026-12-24.sql` together with the merge: the old job refuses to run while its role may delete ledger events, the new one refuses until it may. Every run of `scheduled_collector.py --migrate` (only when someone ticks `apply_migrations` in the collector workflow; scheduled runs skip it) puts the old trigger back. That is the safe side: nothing can be deleted, and the nightly run stops with `ARCHIVE_LEDGER_DELETE_GUARD_REQUIRED` and a phone alert. **After each migrate, apply the script again.**
 
 ## Effects to know
 - Decision counts on the main page's evidence panel fall by the decisions that were pruned; none of them had an outcome.
