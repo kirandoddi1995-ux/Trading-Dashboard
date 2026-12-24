@@ -411,7 +411,7 @@ with exits:
                     st.warning("The exit could not have been made on its day under: " + ", ".join(stuck) + ". The real exit would have been later and probably worse.")
                 st.dataframe(replay["table"].round(2), hide_index=True, width="stretch")
                 if replay["results"]:
-                    st.write("Held over results after the close of " + ", ".join(f"{d:%d %b %Y}" for d in replay["results"]) + ": the last two rows show a tighter stop, and getting out, before them.")
+                    st.write("Results came after the close of " + ", ".join(f"{d:%d %b %Y}" for d in replay["results"]) + ". A row that was still open then was held over them; the last two rows show a tighter stop, and getting out, before them.")
                 if replay["into_results"]:
                     st.warning("The entry was the last close before results: the first night was already a bet on them.")
                 st.caption(told[1])
