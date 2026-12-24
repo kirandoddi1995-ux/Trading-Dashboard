@@ -1,5 +1,5 @@
 """More free NSE daily files for `exchange_daily`: surveillance lists and series, circuit bands, short selling, stock lending, position limits, F&O figures per underlying, margin parameters,
-FII / DII cash flows, large-holder filings, results dates, corporate actions (ex-dates) and the pre-open auction.
+index closes, FII / DII cash flows, large-holder filings, results dates, corporate actions (ex-dates) and the pre-open auction.
 
 Stored, not traded on. Parsers are pure and strict like `exchange_daily`'s: a changed header, a wrong day or an impossible figure raises FactError and nothing of that file is stored.
 Lists that cover many stocks are stored as ONE row (symbol '*') whose detail maps symbol -> value, so a day costs a few kilobytes. A list that is empty is stored with value 0: a recorded 'nobody', not a gap.
@@ -22,6 +22,7 @@ from typing import Any
 
 import exchange_daily as ed
 import fo_chain
+import index_analytics as ia
 import span_margin as margin
 
 log = logging.getLogger("exchange_extras")
@@ -40,6 +41,8 @@ ACTION_DAYS_AHEAD, ACTION_RECENT = 45, 7
 MEETING = re.compile(r"(annual|extra\W*ordinary) general meeting", re.I)          # on its own it pays and changes nothing
 MIN_ACTIONS = 500                # a year holds over 2,000; fewer means a partial answer
 MAX_ACTION_YEARS = 10
+MIN_INDICES = 80                # NSE publishes about 140
+MAX_INDEX_DAYS = 400            # one small file a day: a year and a half of closes in about two megabytes
 MAX_DAYS_BACK = 60              # about 0.2 MB a day
 
 
@@ -256,6 +259,28 @@ def parse_pre_open(raw: bytes, *, observed_at: datetime) -> list[dict[str, Any]]
     return [_map_row("pre_open", day, "FO", gaps, source="nse-api/market-data-pre-open", observed_at=observed_at)]
 
 
+def index_url(day: date) -> str:
+    """NSE's closing figures of every index."""
+    return f"{A}content/indices/ind_close_all_{day:%d%m%Y}.csv"
+
+
+def parse_indices(raw: bytes, day: date, *, observed_at: datetime) -> list[dict[str, Any]]:
+    """One row: index name -> [close, change %, P/E, P/B, dividend yield %], None where NSE prints none. On some holidays NSE posts the day before once more: nothing to store."""
+    rows, dropped = ia.parse_counted(raw.decode("utf-8", errors="replace"))
+    if rows and all(r["date"] < day for r in rows):
+        log.warning("index file of %s repeats an earlier day", day)
+        return []
+    listed = {r["name"]: [r[k] for k in ia.STORED] for r in rows if r["date"] == day}
+    if len(listed) < MIN_INDICES or ia.BENCHMARK not in map(ia.key, listed):
+        raise ed.FactError(f"index file: {len(listed)} indices of that day, {dropped} unreadable rows")
+    return [_map_row("index_close", day, "", listed, source="nse-archives/ind_close_all", observed_at=observed_at)]
+
+
+def index_plan(day: date, *, observed_at: datetime) -> Plan:
+    """The index file of one day."""
+    return [("indices", index_url(day), lambda raw: parse_indices(raw, day, observed_at=observed_at))]
+
+
 Plan = list[tuple[str, str, Callable[[bytes], list[dict[str, Any]]]]]
 
 
@@ -268,7 +293,8 @@ def day_plan(day: date, *, observed_at: datetime) -> Plan:
             ("limits", f"{A}archives/nsccl/mwpl/combineoi_{day:%d%m%Y}.zip", lambda raw: parse_limits(raw, day, observed_at=observed_at)),
             ("fo_chain", fo_chain.url(day), lambda raw: parse_chain(raw, day, observed_at=observed_at)),
             ("margin_scan", margin.scan_url(day), lambda raw: margin.parse_scan(raw, day, observed_at=observed_at)),
-            ("margin_elm", margin.elm_url(day), lambda raw: margin.parse_elm(raw, day, observed_at=observed_at))]
+            ("margin_elm", margin.elm_url(day), lambda raw: margin.parse_elm(raw, day, observed_at=observed_at)),
+            *index_plan(day, observed_at=observed_at)]
 
 
 def latest_plan(today: date, *, observed_at: datetime, action_years: int = 1) -> Plan:
@@ -281,11 +307,11 @@ def latest_plan(today: date, *, observed_at: datetime, action_years: int = 1) ->
             *actions_plan(today, action_years, observed_at=observed_at)]
 
 
-def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, today: date, action_years: int = 1) -> dict[str, Any]:
+def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, today: date, action_years: int = 1, index_days: Sequence[date] = ()) -> dict[str, Any]:
     """Read every file of every day, then the present-only answers, storing each day as it is done (`repo` None: a dry run, nothing written). One bad or missing file never costs another:
-    bad ones are listed in `errors` and unanswered ones counted in `unavailable`, after everything else was stored. A 404 is a holiday or a file not posted yet."""
+    bad ones are listed in `errors` and unanswered ones counted in `unavailable`, after everything else was stored. A 404 is a holiday or a file not posted yet. `index_days`: days of which only the index file is read."""
     out: dict[str, Any] = {"days": len(days), "rows_offered": 0, "rows_new": 0, "unavailable": 0, "dry_run": repo is None, "per_kind": {}, "files": {}, "errors": []}
-    for label, plan in [*((str(d), day_plan(d, observed_at=now)) for d in days), ("latest", latest_plan(today, observed_at=now, action_years=action_years))]:
+    for label, plan in [*((str(d), day_plan(d, observed_at=now)) for d in days), *((str(d), index_plan(d, observed_at=now)) for d in index_days if d not in days), ("latest", latest_plan(today, observed_at=now, action_years=action_years))]:
         rows: list[dict[str, Any]] = []
         for name, url, parse in plan:
             code, body = get(url)
@@ -312,19 +338,20 @@ def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, t
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI: `--days-back N` (weekdays ending today IST), `--action-years N` (corporate-action history), `--dry-run`. A real run needs DATABASE_URL. Exit 1 when any file was bad or did not answer."""
+    """CLI: `--days-back N` (weekdays ending today IST), `--action-years N` (corporate-action history), `--index-days N` (weekdays of index closes), `--dry-run`. A real run needs DATABASE_URL. Exit 1 when any file was bad or did not answer."""
     import exchange_probe as ep
     import fundamental_load as fl
     import nse_fundamental_load as nfl
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--days-back", type=int, default=1)
     parser.add_argument("--action-years", type=int, default=1)
+    parser.add_argument("--index-days", type=int, default=1)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     url = os.environ.get("DATABASE_URL", "")
-    if not 1 <= args.days_back <= MAX_DAYS_BACK or not 1 <= args.action_years <= MAX_ACTION_YEARS or not (args.dry_run or url):
-        log.error("--days-back must be 1..%d, --action-years 1..%d, and a real run needs DATABASE_URL", MAX_DAYS_BACK, MAX_ACTION_YEARS)
+    if not 1 <= args.days_back <= MAX_DAYS_BACK or not 1 <= args.action_years <= MAX_ACTION_YEARS or not 1 <= args.index_days <= MAX_INDEX_DAYS or not (args.dry_run or url):
+        log.error("--days-back must be 1..%d, --action-years 1..%d, --index-days 1..%d, and a real run needs DATABASE_URL", MAX_DAYS_BACK, MAX_ACTION_YEARS, MAX_INDEX_DAYS)
         return 2
     try:
         get = nfl.make_get(ep.make_opener())
@@ -333,7 +360,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     now = datetime.now(timezone.utc)
     today = now.astimezone(ed.IST).date()
-    out = run(ed.weekdays_back(today, args.days_back), get=get, repo=None if args.dry_run else fl.Db(url), now=now, today=today, action_years=args.action_years)
+    out = run(ed.weekdays_back(today, args.days_back), get=get, repo=None if args.dry_run else fl.Db(url), now=now, today=today, action_years=args.action_years,
+              index_days=ed.weekdays_back(today, args.index_days))
     print(json.dumps(out, sort_keys=True))
     return 1 if out["errors"] or out["unavailable"] else 0
 
