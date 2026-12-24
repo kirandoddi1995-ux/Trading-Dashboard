@@ -159,12 +159,28 @@ def test_a_planted_pattern_is_found_and_noise_is_not():
 
 @pytest.mark.parametrize("shift, status", [(0.6, "PAYS"), (0.2, "RIGHT"), (0.0, "NOT SHOWN"), (-0.3, "WRONG WAY")])
 def test_the_verdict_words(monkeypatch, shift, status):
-    """Above the cost, above nothing, unclear, below nothing; too few days or guesses give no verdict; `days` takes only the first."""
+    """Above the cost, above nothing, unclear, below nothing; too few days or guesses give no verdict."""
     monkeypatch.setattr(rg.rl, "DRAWS", 300)
     x = np.tile([0.1, -0.1], 100)[:, None] + shift + np.zeros((200, 6))
     table = pd.DataFrame(x, index=pd.bdate_range("2024-01-01", periods=200))
     assert rg.judge(table, 5)["status"] == status
-    assert rg.judge(table.iloc[:119], 5)["status"] == rg.judge(table.iloc[:, :4], 5)["status"] == "TOO FEW DAYS" and rg.judge(table, 5, days=125)["days"] == 125
+    assert rg.judge(table.iloc[:119], 5)["status"] == rg.judge(table.iloc[:, :4], 5)["status"] == "TOO FEW DAYS"
+
+
+def test_the_forward_verdict_comes_once_on_the_first_125_counted_days(monkeypatch):
+    """Trial days and days with too few guesses do not count, 124 days give only the count, later days change nothing."""
+    monkeypatch.setattr(rg.rl, "DRAWS", 300)
+    first = rg.START - dt.timedelta(days=3)
+
+    def day(i, mean=1.0, guesses=6):
+        """A stored day with the score of the guesses of day i; results had two."""
+        when = first + dt.timedelta(days=i)
+        return when, [{"reason": "news", "up": [], "down": []}, {"scored": str(when), "of": {"news": {"guesses": guesses, "right": 4, "mean": mean + (i % 2) / 10}, "results": {"guesses": 2, "right": 1, "mean": 0.1 * (-1) ** i}, "money": {"guesses": 0, "right": 0, "mean": None}}}]
+    days = [day(i, 9.0) for i in range(3)] + [day(3, guesses=4)] + [day(i) for i in range(4, 128)]
+    got = rg.forward(days)
+    assert got["news"] == {"status": "COUNTING", "days": 124} and got["results"]["days"] == 125 and got["results"]["status"] == "NOT SHOWN" and got["money"] == {"status": "COUNTING", "days": 0}
+    full = rg.forward([*days, day(128)])
+    assert full["news"]["status"] == "PAYS" and full["news"]["mean"] == pytest.approx(1.05, abs=0.01) and full["news"] == rg.forward([*reversed([*days, day(128)]), day(129, -50.0)])["news"]
 
 
 def test_the_session_that_reacts_to_results():
