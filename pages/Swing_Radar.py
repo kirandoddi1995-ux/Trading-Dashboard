@@ -21,6 +21,7 @@ import company_news  # noqa: E402
 import momentum_paper as paper  # noqa: E402
 import nse_industry  # noqa: E402
 import page_stocks  # noqa: E402
+import scan_guard as guard  # noqa: E402
 import swing_setups as setups  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
 
@@ -88,7 +89,7 @@ elif st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} pric
             st.stop()
         except Exception as exc:  # NIFTY unreadable or stale: no setup can be dated, so none is shown
             st.session_state.pop("radar", None)   # a failed scan leaves no older tables behind
-            st.error(f"NIFTY's daily prices could not be read or are stale ({type(exc).__name__}): no radar now.")
+            st.error(f"NIFTY's daily prices could not be read or are stale ({guard.reason(exc)}): no radar now.")
             st.stop()
 kept = st.session_state.get("radar")
 result = kept[1] if members and token and kept and kept[0] == today else None

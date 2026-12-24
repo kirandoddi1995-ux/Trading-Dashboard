@@ -606,7 +606,7 @@ def test_opening_ranges_are_read_on_a_click_for_the_stocks_shown_only(monkeypatc
     assert asked == []
     click_opening(out)
     shown = next(d.value for d in out.dataframe if "state" in d.value.columns)
-    assert not out.exception and len(asked) == 2 and list(shown["stock"]) == [names[0]] and shown.iloc[0]["state"] == "broke up" and any("Could not be read: " + names[1] in w.value for w in out.warning)
+    assert not out.exception and len(asked) == 2 and list(shown["stock"]) == [names[0]] and shown.iloc[0]["state"] == "broke up" and any(f"Could not be read: {names[1]}. Why: ConnectionError." == w.value for w in out.warning)
     out.selectbox(key="intraday_side").set_value("Above").run()
     assert any("of the 2 stocks shown at" in m.value for m in out.markdown)          # the earlier result says what it covers
     click_opening(out)
