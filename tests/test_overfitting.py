@@ -191,14 +191,14 @@ def test_cpcv_purges_overlapping_labels_and_embargoes():
 
 
 def test_cpcv_label_window_starting_before_a_block_is_purged():
-    """A training sample just before a test block whose label reaches into it is dropped, one that stops short is kept."""
+    """A training sample whose label shares a day with a test label is dropped, before the block and after it; the next one is kept."""
     n = 60
     ends = np.arange(n) + 2
     ends = np.minimum(ends, n - 1)
     train, test = next(ov.combinatorial_purged_splits(n, 6, 1, label_end=ends))      # test = group 0: samples 0..9
-    assert test.tolist() == list(range(10)) and 10 in train.tolist()
+    assert test.tolist() == list(range(10)) and train[0] == 12          # sample 9 looks as far as 11
     train, test = list(ov.combinatorial_purged_splits(n, 6, 1, label_end=ends))[1]   # test = 10..19
-    assert 8 not in train and 9 not in train and 7 in train
+    assert 8 not in train and 9 not in train and 7 in train and 21 not in train and 22 in train
 
 
 @pytest.mark.parametrize("args, kw", [
@@ -306,3 +306,16 @@ def test_psr_refuses_any_non_finite_input(args):
     """A NaN or infinite sharpe, benchmark, n_obs, skew or kurtosis raises instead of returning a NaN probability."""
     with pytest.raises(ValueError, match="finite"):
         ov.probabilistic_sharpe_ratio(*args)
+
+
+def test_cpcv_no_training_label_shares_a_day_with_a_test_label():
+    """Labels look 5 days ahead, so those of a test block end after it: training starts again 6 days after the block, then waits out the embargo. Labels past the data's end are allowed."""
+    n = 60
+    ends = np.arange(n) + 5
+    for train, test in ov.combinatorial_purged_splits(n, 6, 2, label_end=ends):
+        assert not any(i <= ends[t] and ends[i] >= t for i in train for t in test)
+    for wait, first in ((0, 15), (3, 18)):
+        train, _ = next(ov.combinatorial_purged_splits(n, 6, 1, label_end=ends, embargo=wait))
+        assert train[0] == first and len(train) == n - first
+    ends[4] = 30          # the longest label of the block is not its last one
+    assert next(ov.combinatorial_purged_splits(n, 6, 1, label_end=ends))[0][0] == 31
