@@ -62,6 +62,12 @@ def _pledges(_repo: ProductionRepository, identity: str) -> list:
 
 
 @st.cache_data(ttl=900, show_spinner=False)
+def _ex_dates(_repo: ProductionRepository, identity: str) -> list:
+    """NSE's ex-dates, cached like `_filings`."""
+    return fv.read_ex_dates(_repo)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
 def _quarters(_repo: ProductionRepository, identity: str) -> tuple:
     """(the screen of newest quarters, all stored rows): worked out once for every viewer."""
     rows = fv.read_quarters(_repo)
@@ -115,7 +121,7 @@ def _show_banks(filed: list) -> None:
         else:
             st.session_state["bank_closes"] = (today, {s: q.get("last_price") for s, q in answer["quotes"].items()})
     kept = st.session_state.get("bank_closes")
-    table = fv.bank_table(filed, kept[1] if kept and kept[0] == today else None, dt.datetime.now(dt.timezone.utc))
+    table = fv.bank_table(filed, kept[1] if kept and kept[0] == today and ex_dates is not None else None, dt.datetime.now(dt.timezone.utc), ex_dates or (), dt.date.fromisoformat(today))
     st.caption(f"The latest year of {len(table)} finance companies from NSE's filings, in INR crore, by kind and name: a description, not a ranking. Debt and margins mean something else here than for a factory, so these companies have their own table. "
                "Where a bank's group figures leave out bad loans or core capital they come from the bank's own file of the same year, when there is one (named under 'from the bank alone'). 'other finance' are brokers, fund houses and exchanges: interest figures are left blank. Insurers are not covered.")
     st.dataframe(table.round(2), width="stretch")
@@ -230,6 +236,14 @@ except Exception as exc:     # an extra table: its failure must not take the sta
     LOGGER.exception("pledge read failed")
     pledge_note = f"The pledge figures could not be read ({type(exc).__name__}). See the server log."
 
+ex_dates = None
+try:
+    ex_dates = _ex_dates(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
+except Exception as exc:     # without it a P/E after a bonus would be wrong, so prices are not used at all
+    LOGGER.exception("bonus and split read failed")
+    st.warning(f"Bonuses and splits could not be read ({type(exc).__name__}): valuation columns stay blank.")
+
+
 def _without_annual() -> None:
     """The tables that need no company's annual statement: banks, pledges, quarters and ownership."""
     st.subheader("Banks and lenders")
@@ -276,7 +290,9 @@ for label, names in (("No NIFTY 500 instrument key for", closes["missing"]), ("N
     if names:
         st.warning(f"{label} {len(names)} stocks: " + ", ".join(names[:20]))
 
-table, skipped = fv.ratio_table(rows, basis, {s: v["price"] for s, v in closes["prices"].items()})
+table, skipped = fv.ratio_table(rows, basis, {s: v["price"] for s, v in closes["prices"].items()} if ex_dates is not None else {}, ex_dates=ex_dates or (), until=dt.date.fromisoformat(today))
+if ex_dates is None and not table.empty:
+    table["eps"] = float("nan")          # a filed EPS may be from before a bonus: blank like the rest
 if table.empty:
     st.info(f"No {basis} annual statements are stored.")
     _without_annual()
@@ -299,14 +315,14 @@ with screen:
     st.dataframe(ranked, width="stretch")
     if group.startswith("Valuation"):
         st.caption("Valuation pairs the last close with the last FILED annual year, so it is trailing and can be months stale after a quarter's results. "
-                   "Blank where no price was read or the ratio is undefined (for example P/E on a loss).")
+                   "Blank where no price was read or the ratio is undefined (for example P/E on a loss). Per-share figures count the new shares of any bonus or split since the results.")
     if "altman_z" in cols:
         st.caption("Altman Z is the original manufacturing formula: it needs a price, is blank for non-manufacturing industries, and uses all reserves (securities premium included) "
                    "because retained earnings are not filed separately, so it can look safer than it is.")
     st.subheader("Percentile inside the same NSE industry")
     st.caption(f"0-100, 100 = best of its industry (lower-is-better ratios are flipped). Needs at least {fv.fr.MIN_PEERS} companies of the industry in the stored set, "
                "and the same latest fiscal year (a company on another year is left blank), so most cells are blank until more companies are loaded. Financial Services are never ranked (banks, NBFCs and insurers are not comparable). "
-               "The composite is the plain average of the seven quality ratios: a description, not a score to act on.")
+               "The composite is the plain average of the six quality ratios: a description, not a score to act on.")
     st.dataframe(peer.round(1).sort_values(["industry", "quality_composite"], ascending=[True, False], na_position="last", kind="stable"), width="stretch")
 with company:
     symbol = st.selectbox("Company", list(table.index), format_func=lambda s: f"{s}: {members.get(s, {}).get('name', '')}".rstrip(": "))
@@ -318,8 +334,7 @@ with company:
     else:
         st.success("No context rule flagged on the latest year (a missing ratio raises no flag).")
     cols = st.columns(4)
-    for slot, (name, label, unit) in zip(cols, (("roce", "ROCE", "%"), ("net_margin", "Net margin", "%"), ("debt_to_equity", "Debt / equity", "x"),
-                                                ("piotroski_f", "Piotroski F (0-9)", ""))):
+    for slot, (name, label, unit) in zip(cols, (("roce", "ROCE", "%"), ("roe", "ROE", "%"), ("net_margin", "Net margin", "%"), ("debt_to_equity", "Debt / equity", "x"))):
         value = latest.get(name)
         slot.metric(label, "n/a" if pd.isna(value) else f"{value:.2f}{unit}")
     if symbol in pledges.index:

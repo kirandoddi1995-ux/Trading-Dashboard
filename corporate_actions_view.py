@@ -20,6 +20,7 @@ TOLERANCE = 0.10
 SMALL = (0.8, 1.25)              # a combined factor strictly inside this range is too close to a normal day's move to judge
 BUY_BACK = re.compile(r"buy\W*back", re.I)
 AMOUNT = re.compile(r"\b(?:rs|re)\b|[^a-z]", re.I)          # what a rewritten dividend may change: figures, currency sign, spacing
+SHARE_COUNT = re.compile(r"\bbonus\b|split|sub\W*division|consolidation", re.I)          # actions that change how many shares there are
 SAME_DAYS = 7                    # two sources can put one action on neighbouring days
 SMALL_MOVE = "too small to tell from a normal day"
 MISSED = "MISSED by the price history: corrected on this page"
@@ -68,6 +69,20 @@ def combine(stored: Iterable[Mapping[str, Any]], listed: Iterable[Mapping[str, A
         day, (parsed, kind) = pd.Timestamp(row["ex_date"]), what(purpose(row))
         return any((when == day and k == kind) or (parsed is not None and kind != "DIVIDEND" and p == parsed and abs((when - day).days) <= SAME_DAYS) for when, p, k in known)
     return [*kept.values(), *(r for r in stored if not BUY_BACK.search(purpose(r)) and not told(r))]
+
+
+def shares_after(listed: Iterable[Mapping[str, Any]], since, until) -> float | None:
+    """How many shares one share became by the bonuses, splits and consolidations with an ex-date after `since` and up to `until` (1.0: none).
+    None when one of them cannot be read. A bonus paid in debentures or preference shares changes nothing."""
+    first, last, out = pd.Timestamp(since), pd.Timestamp(until), 1.0
+    for row in combine([], listed):
+        if not first < pd.Timestamp(row["ex_date"]) <= last or not SHARE_COUNT.search(row["purpose"]) or ex.NOT_SHARES.search(row["purpose"]):
+            continue
+        factor = _factor(ex.parse_purpose(row["purpose"]))
+        if factor is None:
+            return None
+        out /= factor
+    return out
 
 
 def _factor(parsed: Mapping[str, Any] | None) -> float | None:

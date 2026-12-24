@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-25 (#233): audit fixes for the live app
+# deploy-restart 2026-12-25 (#235): failed lists are not kept, P/E after a bonus
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.
