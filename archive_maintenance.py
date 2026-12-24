@@ -229,11 +229,12 @@ class ArchiveRepository:
                         raise ArchiveError('ARCHIVE_LEDGER_SELECT_GRANT_MISSING')
                     may_delete = conn.execute("""SELECT has_table_privilege(current_user,%s,'DELETE')""",
                                               (RELATIONS[table],)).fetchone()[0]
-                    guarded = conn.execute("""SELECT EXISTS (SELECT 1 FROM pg_trigger t
+                    guarded = conn.execute("""SELECT count(*) = 2 FROM pg_trigger t
                         JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace n ON n.oid=p.pronamespace
-                        WHERE t.tgrelid=%s::regclass AND t.tgname='evidence_ledger_no_delete' AND t.tgtype=11
-                          AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal
-                          AND n.nspname='quant_app' AND p.proname='guard_ledger_archive_delete')""",
+                        WHERE t.tgrelid=%s::regclass AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal
+                          AND n.nspname='quant_app' AND (t.tgname, t.tgtype, p.proname) IN (
+                            ('evidence_ledger_no_delete', 11, 'guard_ledger_archive_delete'),
+                            ('evidence_ledger_no_update', 19, 'reject_evidence_ledger_mutation'))""",
                                            (RELATIONS[table],)).fetchone()[0]
                     if may_delete and not guarded or table in deletable and not may_delete:
                         raise ArchiveError('ARCHIVE_LEDGER_DELETE_GUARD_REQUIRED')

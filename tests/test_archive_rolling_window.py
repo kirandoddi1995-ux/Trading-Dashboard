@@ -137,6 +137,14 @@ def test_ledger_export_needs_the_read_grant_and_no_write_grant(pg):
     pg.send({'script': RETENTION_SQL.read_text(encoding='utf-8')})
     pg.execute('SET ROLE quant_archive_worker')
     repo.check(readable=(LEDGER,), deletable=(LEDGER,))
+    for trigger in ('evidence_ledger_no_delete', 'evidence_ledger_no_update'):
+        pg.execute('RESET ROLE')
+        pg.execute(f'ALTER TABLE quant_app.evidence_ledger_events DISABLE TRIGGER {trigger}')
+        pg.execute('SET ROLE quant_archive_worker')
+        with pytest.raises(ArchiveError, match='ARCHIVE_LEDGER_DELETE_GUARD_REQUIRED'):
+            repo.check(readable=(LEDGER,), deletable=(LEDGER,))
+        pg.execute('RESET ROLE')
+        pg.execute(f'ALTER TABLE quant_app.evidence_ledger_events ENABLE TRIGGER {trigger}')
     pg.execute('RESET ROLE')
     pg.execute('GRANT UPDATE ON quant_app.evidence_ledger_events TO quant_archive_worker')
     pg.execute('SET ROLE quant_archive_worker')

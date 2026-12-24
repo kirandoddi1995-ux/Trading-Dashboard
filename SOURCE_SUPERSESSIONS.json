@@ -11,7 +11,7 @@
       {
         "predecessor_legacy_sha256": "7715add8c1c9893a875dc54db75110aa3be5d17f9b6f6ae6aec20bbce6baf46f",
         "reason": "STORAGE_RETENTION_2026-12-24.md",
-        "successor_raw_sha256": "fa3e5675fbdb51cf6eb47db8cf42e4679f7aba101493a8916a9812f557268a8c"
+        "successor_raw_sha256": "a523cb66ecb473afd93c503f811f1b4d9094f4463f991de9a8979fd4ec7c40a4"
       }
     ],
     "drive_archive.py": [
