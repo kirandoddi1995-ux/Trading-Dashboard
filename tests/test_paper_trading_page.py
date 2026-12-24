@@ -95,7 +95,7 @@ def test_a_stored_day_and_its_trades(monkeypatch):
     out = run(monkeypatch, [(pm.TRIAL, members(rupees=9999), [210, 217]), *sessions(2)])
     assert not out.exception and [str(o)[-25:] for o in out.selectbox[0].options][-1].endswith("(trial, not counted)") and out.selectbox[0].value == pm.START + dt.timedelta(days=1)
     table = next(d.value for d in out.dataframe if "paper account, rupees" in d.value.columns)
-    assert len(table) == 13 and table["paper account, rupees"].iloc[0] == 200 and table["hit stop %"].iloc[0] == 50 and any("210 of 217" in c.value for c in out.caption) and any("2 of 125 counted days" in c.value for c in out.caption)
+    assert len(table) == 14 and table["paper account, rupees"].iloc[0] == 200 and table["hit stop %"].iloc[0] == 50 and any("210 of 217" in c.value for c in out.caption) and any("2 of 125 counted days" in c.value for c in out.caption)
     assert any("shares" in d.value.columns for d in out.dataframe) and any("has not been run" in i.value for i in out.info)
     out.selectbox[1].set_value("hammer").run()
     assert not out.exception and any("No signal that day" in m.value for m in out.markdown)
@@ -132,11 +132,11 @@ def test_the_verdict_comes_once_at_125_days(monkeypatch):
     late = [(d, m if i < 125 else members(result=5.0)) for i, (d, m) in enumerate(days)]
     out = view.forward_look(late)
     assert out["status"] == "LOOK" and out["look"]["morning_trend"]["mean"] == pytest.approx(-0.2) and out["look"]["hammer"]["status"] == "TOO FEW DAYS" and out == view.forward_look(days[:125])
-    assert len(view.look_table(out["look"])) == 13
+    assert len(view.look_table(out["look"])) == 14
 
 
 def test_every_model_has_a_name_and_the_look_file_reads(tmp_path):
     """No model without words; a missing file is None."""
-    assert set(view.NAMES) == set(pm.MODELS) and len(view.models_table()) == 13 and view.past_look(tmp_path / "none.json") is None
+    assert set(view.NAMES) == set(pm.MODELS) and len(view.models_table()) == 14 and view.past_look(tmp_path / "none.json") is None
     (tmp_path / "look.json").write_text(json.dumps(look_file()))
     assert view.past_look(tmp_path / "look.json")["days"] == 105000
