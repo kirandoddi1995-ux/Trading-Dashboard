@@ -63,7 +63,7 @@ def _news(symbol: str, company: str, quarter_hour: str) -> dict:
 
 st.title("Swing radar (research)")
 st.caption("VCP tightening break (market-lab's swing setup, pre-registered 6 Dec 2026). NOT validated. Our replay of "
-           "7 Dec 2026 over 3,000 days (4,563 entries) did not show an edge: the typical entry ended 1.6% behind after costs, 46% ended ahead, "
+           "7 Dec 2026 over 3,000 days (4,563 entries) did not show an edge: the typical entry ended 1.6% behind the market after costs, 46% ended ahead of it, "
            "and the average rests on a few large winners. Research display only: no orders, no Buy label.")
 
 members = nse_industry.members()
