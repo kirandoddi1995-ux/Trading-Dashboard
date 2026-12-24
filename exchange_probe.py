@@ -240,9 +240,39 @@ def probe(opener: Opener) -> dict[str, Any]:
     return {"nse_home": fetch(opener, NSE_HOME), "nse": [probe_symbol(opener, symbol) for symbol in SAMPLES]}
 
 
+def coverage() -> dict[str, Any]:
+    """Which years NSE answers for company news and quarterly results: counts, field names and times only."""
+    opener = make_opener()
+    out: dict[str, Any] = {"home": fetch(opener, NSE_HOME).get("status")}
+
+    def ask(name: str, path: str, stamps: tuple[str, ...]) -> None:
+        """One address: how many records, how many stocks, first and last time."""
+        got = fetch(opener, "https://www.nseindia.in/api/" + path, referer=NSE_HOME, timeout=60, keep_body=True)
+        body = got.pop("body", b"")
+        try:
+            data = json.loads(body) if body else []
+        except ValueError:
+            data = []
+        records = data if isinstance(data, list) else data.get("data") or []
+        times = {k: sorted(str(r.get(k)) for r in records) for k in stamps}
+        out[name] = {"status": got.get("status"), "error": got.get("error"), "bytes": got.get("bytes"), "records": len(records), "stocks": len({r.get("symbol") for r in records}),
+                     "fields": sorted(records[0]) if records else [], "sample": {k: [v[0], v[-1]] for k, v in times.items() if v},
+                     "kinds": sorted(tally(records, "desc").items(), key=lambda x: -x[1])[:25] if records and "desc" in records[0] else None}
+        time.sleep(2)
+    for year, month in ((2019, 2), (2022, 1), (2022, 2), (2022, 8), (2023, 2), (2023, 11)):
+        ask(f"news {year}-{month:02d} week", f"corporate-announcements?index=equities&from_date=07-{month:02d}-{year}&to_date=11-{month:02d}-{year}", ("an_dt", "exchdisstime"))
+    ask("news month 2022-02", "corporate-announcements?index=equities&from_date=01-02-2022&to_date=28-02-2022", ("an_dt",))
+    ask("news one stock two years", "corporate-announcements?index=equities&symbol=RELIANCE&from_date=01-01-2022&to_date=31-12-2023", ("an_dt",))
+    for year in (2016, 2018, 2020, 2022, 2024):
+        ask(f"results {year}-02", f"corporates-financial-results?index=equities&period=Quarterly&from_date=01-02-{year}&to_date=14-02-{year}", ("broadCastDate", "filingDate", "exchdisstime"))
+    ask("results one stock", "corporates-financial-results?index=equities&period=Quarterly&symbol=INFY", ("broadCastDate", "filingDate", "toDate"))
+    ask("board meetings 2022-02", "corporate-board-meetings?index=equities&from_date=01-02-2022&to_date=14-02-2022", ("bm_date", "bm_timestamp"))
+    return out
+
+
 def main() -> int:
-    """Print the report as JSON; exit 0 whatever the exchanges answered (the answers are the result)."""
-    print(json.dumps(probe(make_opener()), indent=1, sort_keys=True))
+    """Print the coverage report."""
+    print(json.dumps(coverage(), indent=1, sort_keys=True))
     return 0
 
 
