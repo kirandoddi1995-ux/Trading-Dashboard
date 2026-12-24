@@ -1,0 +1,93 @@
+"""Paper trading page: what twelve simple intraday models and a coin toss would have made each session (PREREG8, `paper_models.py`). Pretend money: no orders, no advice, nothing written.
+
+Security: Streamlit runs each page as its own script, so this page signs the user in itself, with the app's own gate, before reading anything."""
+import streamlit as st
+
+st.set_page_config(layout="wide", page_title="Paper trading")
+
+from deployment_security import require_streamlit_auth  # noqa: E402
+
+require_streamlit_auth(st)
+
+import hashlib  # noqa: E402
+import logging  # noqa: E402
+import os  # noqa: E402
+
+import paper_models as pm  # noqa: E402
+import paper_models_view as view  # noqa: E402
+
+LOGGER = logging.getLogger("paper_page")
+
+
+def _secret(name: str) -> str:
+    """A server-side value (environment first, then Streamlit secrets); never shown."""
+    try:
+        return str(os.environ.get(name) or st.secrets.get(name, "") or "")
+    except Exception:
+        return ""
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _days(_url: str, identity: str) -> list:
+    """Every stored day (date, models, [stocks traded, stocks]), oldest first, kept ten minutes. `identity` (a one-way tag of the database URL) is the cache key; a failure raises and is not cached."""
+    from production_repository import ProductionRepository
+    repo = ProductionRepository(_url, schema_mode="validate", enforce_restricted_role=True)
+    repo.ensure_schema()
+    with repo.connect() as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        return [tuple(r) for r in conn.execute(pm.PAGE_SQL, (pm.LANE, pm.VERSION)).fetchall()]
+
+
+st.title("Paper trading (pretend money)")
+st.caption("The program trades twelve simple models and a coin toss on every F&O stock, each session, after the close. No order is placed. Nothing here is advice.")
+
+old = view.past_look()
+st.header("What two past years say")
+if old is None:
+    st.info("The test on 2024 and 2025 has not been run yet.")
+else:
+    good = [view.NAMES[m][0] for m, r in old["look"].items() if r["status"] == "CANDIDATE"]
+    if good:
+        st.success("Paid after costs and beat the coin: " + ", ".join(good) + ". Next: one check on 2026, which was kept aside.")
+    else:
+        st.warning("No model paid after costs. Following any of them blindly would have lost money.")
+    st.dataframe(view.look_table(old["look"], old["described"]).round(3), hide_index=True, width="stretch")
+    st.caption(f"{old['days']:,} stock-days, {old['period']}, 0.20% costs a trade. 'At worst' and 'at best' is the range the average may lie in. A model is only useful when 'at worst' is above zero.")
+
+st.header("Every session from now on")
+url = _secret("DATABASE_URL")
+if not url.startswith(("postgresql://", "postgres://")):
+    st.info("The database is not configured: stored days cannot be shown.")
+    st.stop()
+try:
+    stored = _days(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
+except Exception as exc:
+    LOGGER.warning("the stored days could not be read (%s)", type(exc).__name__)
+    st.error(f"The stored days could not be read ({type(exc).__name__}).")
+    st.stop()
+if not stored:
+    st.info("No session is stored yet. The program trades after the close, at about 19:30 IST.")
+    st.stop()
+days = [(d, members) for d, members, _ in stored]
+chosen = st.selectbox("Day", [d for d, _ in reversed(days)], format_func=lambda d: f"{d:%a %d %b %Y}" + (" (trial, not counted)" if d < pm.START else ""))
+members, universe = next((m, u) for d, m, u in stored if d == chosen)
+st.dataframe(view.day_table(members).round(2), hide_index=True, width="stretch")
+st.caption(f"{universe[0]} of {universe[1]} stocks traded. Averages are over every signal of the day; the account takes only a model's first five signals, 2,00,000 rupees each, after costs. One day is mostly luck: compare with the coin.")
+model = st.selectbox("Show the account's trades of", pm.MODELS, format_func=lambda m: view.NAMES[m][0])
+trades = view.account_table(members, model)
+if trades.empty:
+    st.write("No signal that day.")
+else:
+    st.dataframe(trades, hide_index=True, width="stretch")
+
+progress = view.forward_look(days)
+if progress["days"]:
+    st.subheader("Running account of each model, rupees")
+    st.line_chart(view.running(days))
+if progress["status"] == "COUNTING":
+    st.caption(f"{progress['days']} of {progress['needed']} counted days. Until then a leading model is probably only lucky; the verdict is worked out once, at {progress['needed']}.")
+else:
+    st.dataframe(view.look_table(progress["look"]).round(3), hide_index=True, width="stretch")
+with st.expander("The models in words"):
+    st.dataframe(view.models_table(), hide_index=True, width="stretch")
+    st.caption("Five-minute candles. In one minute after the candle closes; the stop follows the size of the day's candles (0.4% to 1.5%), the target is twice as far, everything is out at 15:10. Rules: PREREG8_PAPER_MODELS_2026-12-24.md.")

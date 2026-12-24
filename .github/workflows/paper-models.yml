@@ -1,0 +1,52 @@
+name: Paper models (PREREG8, unproven)
+
+# paper_models.py: twelve simple intraday models and a coin, paper-traded on the day's one-minute prices of the F&O stocks -> one row a session in quant_app.ranked_lists (lane 'models', insert-only). No order, no advice; the log gets no price.
+# Starts when the exchange files' job ends (that one is started on time by Supabase Cron at 19:13 and 21:17 IST; the 07:17 run finds no finished session). A second start finds the stored row and stops. No GitHub `schedule`: it starts runs here 1-8 h late.
+# `study` = the first look on 2024 and 2025, ONCE (about two hours, one request a second; not while a live scan runs). `confirm` = 2026, only after a CANDIDATE.
+on:
+  workflow_run:
+    workflows: ["Exchange daily facts (research data)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: day, or a registered look (once)
+        required: true
+        default: day
+        type: choice
+        options: [day, study, confirm]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-models-${{ inputs.mode || 'day' }}
+  cancel-in-progress: false
+
+jobs:
+  paper:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode || 'day' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read-only storage admission before any write
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python collector_storage_preflight.py --check
+      - name: Trade on paper, or take the registered look
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: if [ "$MODE" = "day" ]; then python paper_models.py; else python paper_models.py "--$MODE"; fi
