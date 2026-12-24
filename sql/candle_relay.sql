@@ -1,4 +1,4 @@
--- NOT APPLIED YET (24 Dec 2026): waits for the owner's approval. See candle_relay.py.
+-- Applied 24 Dec 2026 with the owner's approval (migration candle_relay). See candle_relay.py.
 -- One provider, one endpoint: a stock's days or minutes, or an index's days (index minutes stay sealed). No token, nothing stored.
 -- Undo: DROP FUNCTION quant_app.read_candles(text); DROP EXTENSION http;
 CREATE EXTENSION IF NOT EXISTS http WITH SCHEMA extensions;
