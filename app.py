@@ -79,6 +79,7 @@ import numpy as np
 import requests
 import re
 import datetime
+import functools
 import time
 import os
 import json
@@ -3367,7 +3368,41 @@ def enrich_point_in_time_fundamentals(token, batch_size=10):
             summary["failed"] += 1
     return summary
 
-@st.cache_data(ttl=86400, show_spinner=False)
+LIST_DAY_STARTS = datetime.timedelta(hours=7)  # IST; Upstox replaces its contract files at about 6
+FAILED_LOAD_WAIT = 60  # seconds before a list that failed is asked for again
+
+
+@st.cache_resource(show_spinner=False)
+def _failed_loads():
+    """{(loader, arguments): when it last failed}, shared by every page run."""
+    return {}
+
+
+def kept_for_the_day(empty):
+    """Keep a loader's answer until the next morning's contract files. A failure gives `empty()` and is tried again after FAILED_LOAD_WAIT, never kept.
+
+    The plain day-long cache also kept a failure: one bad download left the app without stocks, futures and options for 24 hours."""
+    def wrap(loader):
+        @st.cache_data(ttl=86400, max_entries=8, show_spinner=False)  # one cache for all of them: yesterday's big files must not stay beside today's
+        def kept(name, day, *args):  # the name and day are only the key: every loader here shares this source text
+            return loader(*args)
+
+        @functools.wraps(loader)
+        def load(*args):
+            failed, key = _failed_loads(), (loader.__name__, args)
+            if time.monotonic() - failed.get(key, float("-inf")) < FAILED_LOAD_WAIT:
+                return empty()
+            try:
+                return kept(loader.__name__, (datetime.datetime.now(IST) - LIST_DAY_STARTS).date(), *args)
+            except Exception as exc:
+                failed[key] = time.monotonic()
+                LOGGER.warning("%s failed, tried again in %d s: %s", loader.__name__, FAILED_LOAD_WAIT, exc)
+                return empty()
+        return load
+    return wrap
+
+
+@kept_for_the_day(pd.DataFrame)
 def get_upstox_instrument_master(exchange="NSE"):
     """Load one exchange's supported JSON instrument master.
 
@@ -3380,37 +3415,33 @@ def get_upstox_instrument_master(exchange="NSE"):
     if exchange not in {"NSE", "BSE", "MCX"}:
         raise ValueError("Unsupported instrument-master exchange")
     url = f"https://assets.upstox.com/market-quote/instruments/exchange/{exchange}.json.gz"
-    try:
-        with get_robust_session(total_retries=1) as session:
-            response = observability.observed_request(session, "GET", url, timeout=(3, 15))
-        response.raise_for_status()
-        payload = response.content
-        if payload[:2] == b"\x1f\x8b":
-            payload = gzip.decompress(payload)
-        records = json.loads(payload.decode("utf-8"))
-        df = pd.DataFrame(records)
-        if df.empty:
-            return df
-        if "trading_symbol" in df.columns and "tradingsymbol" not in df.columns:
-            df["tradingsymbol"] = df["trading_symbol"]
-        if "segment" in df.columns:
-            df["source_exchange"] = df.get("exchange")
-            df["exchange"] = df["segment"]
-        if "expiry" in df.columns:
-            raw_expiry = df["expiry"]
-            numeric_expiry = pd.to_numeric(raw_expiry, errors="coerce")
-            parsed_expiry = pd.to_datetime(numeric_expiry, unit="ms", errors="coerce")
-            missing = parsed_expiry.isna()
-            if missing.any():
-                parsed_expiry.loc[missing] = pd.to_datetime(raw_expiry.loc[missing], errors="coerce")
-            df["expiry"] = parsed_expiry
-        return df
-    except Exception as exc:
-        LOGGER.warning("Instrument master download failed: %s", exc)
-        return pd.DataFrame()
+    with get_robust_session(total_retries=1) as session:
+        response = observability.observed_request(session, "GET", url, timeout=(3, 15))
+    response.raise_for_status()
+    payload = response.content
+    if payload[:2] == b"\x1f\x8b":
+        payload = gzip.decompress(payload)
+    records = json.loads(payload.decode("utf-8"))
+    df = pd.DataFrame(records)
+    if df.empty:
+        raise ValueError("the file holds no instruments")
+    if "trading_symbol" in df.columns and "tradingsymbol" not in df.columns:
+        df["tradingsymbol"] = df["trading_symbol"]
+    if "segment" in df.columns:
+        df["source_exchange"] = df.get("exchange")
+        df["exchange"] = df["segment"]
+    if "expiry" in df.columns:
+        raw_expiry = df["expiry"]
+        numeric_expiry = pd.to_numeric(raw_expiry, errors="coerce")
+        parsed_expiry = pd.to_datetime(numeric_expiry, unit="ms", errors="coerce")
+        missing = parsed_expiry.isna()
+        if missing.any():
+            parsed_expiry.loc[missing] = pd.to_datetime(raw_expiry.loc[missing], errors="coerce")
+        df["expiry"] = parsed_expiry
+    return df
 
 
-@st.cache_data(ttl=86400)
+@kept_for_the_day(dict)
 def get_full_nse_instrument_dictionary():
     # SAFETY NET (Section 3): a genuinely complete NSE equity universe has
     # numbered in the thousands for many years — this floor is a sanity check
@@ -3420,7 +3451,7 @@ def get_full_nse_instrument_dictionary():
     # it is never used to pad, fabricate, or select which instruments load.
     MIN_EXPECTED_NSE_UNIVERSE = 1000
     try:
-        df = get_upstox_instrument_master()
+        df = get_upstox_instrument_master("NSE")
         if df.empty:
             raise RuntimeError("Upstox instrument master is unavailable")
 
@@ -3529,12 +3560,8 @@ def get_full_nse_instrument_dictionary():
         return result_dict
     except Exception as e:
         LOGGER.warning("NSE_UNIVERSE_DIAG: EXCEPTION during instrument load/filter: %s", e)
-        LOGGER.debug("Suppressed exception: %s", e)
-        global NSE_INSTRUMENT_LOAD_EXCEPTION
-        NSE_INSTRUMENT_LOAD_EXCEPTION = True
-        return {}
+        raise
 
-NSE_INSTRUMENT_LOAD_EXCEPTION = False  # set True only if the loader itself threw — distinct from "loaded fine but small"
 _needs_nse_master = (
     selected_tab in {"Equities Screener & Risk", "SMC & Technical Analysis", "AI Copilot"}
     or (primary_section == "Settings" and st.session_state.get("settings_symbols_requested", False))
@@ -3544,6 +3571,7 @@ _needs_nse_master = (
     )
 )
 instrument_dict = get_full_nse_instrument_dictionary() if _needs_nse_master else {}
+NSE_INSTRUMENT_LOAD_EXCEPTION = _needs_nse_master and not instrument_dict  # the load itself failed — distinct from "loaded fine but small"
 # REMOVED: the previous 5-stock fallback (["RELIANCE","TCS","HDFCBANK","INFY","SBIN"])
 # silently made a total load failure look like a valid, if tiny, universe — that's
 # exactly the "fake Full NSE universe" failure mode this fix exists to prevent.
@@ -4457,24 +4485,16 @@ def compute_historical_setup_probability(df, horizon_days=15, min_samples=20, tr
 # ==========================================
 # MCX COMMODITIES ENGINE
 # ==========================================
-@st.cache_data(ttl=86400)
+@kept_for_the_day(dict)
 def get_mcx_instrument_dictionary():
-    try:
-        df = get_upstox_instrument_master("MCX")
-        mcx_df = df[(df['exchange'] == 'MCX_FO') & (df['instrument_type'] == 'FUT')]
-        return dict(zip(mcx_df['tradingsymbol'], mcx_df['instrument_key']))
-    except Exception as e:
-        LOGGER.debug("Suppressed exception: %s", e)
-        return {}
+    df = get_upstox_instrument_master("MCX")
+    mcx_df = df[(df['exchange'] == 'MCX_FO') & (df['instrument_type'] == 'FUT')]
+    return dict(zip(mcx_df['tradingsymbol'], mcx_df['instrument_key']))
 
-@st.cache_data(ttl=86400)
+@kept_for_the_day(pd.DataFrame)
 def get_mcx_futures_instruments():
-    try:
-        df = get_upstox_instrument_master("MCX")
-        return df[(df['exchange'] == 'MCX_FO') & (df['instrument_type'] == 'FUT')]
-    except Exception as e:
-        LOGGER.debug("Suppressed exception: %s", e)
-        return pd.DataFrame()
+    df = get_upstox_instrument_master("MCX")
+    return df[(df['exchange'] == 'MCX_FO') & (df['instrument_type'] == 'FUT')]
 
 # ==========================================
 # WATCHLIST PERSISTENCE
@@ -4482,7 +4502,7 @@ def get_mcx_futures_instruments():
 # ==========================================
 # OPTIONS CHAIN & CONTRACT ENGINE (Upstox v2)
 # ==========================================
-@st.cache_data(ttl=86400)
+@kept_for_the_day(list)
 def get_fo_stock_symbols():
     """Returns the list of NSE F&O-eligible stock underlying symbols.
 
@@ -4491,35 +4511,27 @@ def get_fo_stock_symbols():
     latter does not exist as a key in instrument_dict (which is keyed by
     tradingsymbol from the NSE_EQ instrument list) and silently breaks every
     lookup for any stock whose display name differs from its trading symbol."""
-    try:
-        df = get_upstox_instrument_master("NSE")
-        fo_df = df[(df['exchange'] == 'NSE_FO') & (df['instrument_type'] == 'FUT')].copy()
-        if 'underlying_type' in fo_df.columns:
-            fo_df = fo_df[fo_df['underlying_type'].astype(str).str.upper() == 'EQUITY']
-        symbols = sorted(set(fo_df['underlying_symbol'].dropna().astype(str).str.upper()))
-        # Only keep symbols that actually resolve in instrument_dict — anything
-        # left over is a parsing edge case, not something safe to show as pickable.
-        if instrument_dict:
-            symbols = [s for s in symbols if s in instrument_dict]
-        return symbols
-    except Exception as e:
-        LOGGER.debug("Suppressed exception: %s", e)
-        return []
+    df = get_upstox_instrument_master("NSE")
+    fo_df = df[(df['exchange'] == 'NSE_FO') & (df['instrument_type'] == 'FUT')].copy()
+    if 'underlying_type' in fo_df.columns:
+        fo_df = fo_df[fo_df['underlying_type'].astype(str).str.upper() == 'EQUITY']
+    symbols = sorted(set(fo_df['underlying_symbol'].dropna().astype(str).str.upper()))
+    # Only keep symbols that actually resolve in instrument_dict — anything
+    # left over is a parsing edge case, not something safe to show as pickable.
+    if instrument_dict:
+        symbols = [s for s in symbols if s in instrument_dict]
+    return symbols
 
 
-@st.cache_data(ttl=86400)
+@kept_for_the_day(pd.DataFrame)
 def get_futures_instruments():
     """Returns all current NSE futures contracts from the JSON master."""
-    try:
-        df = get_upstox_instrument_master("NSE")
-        fut_df = df[(df['exchange'] == 'NSE_FO') & (df['instrument_type'] == 'FUT')].copy()
-        if 'expiry' in fut_df.columns:
-            fut_df['expiry'] = pd.to_datetime(fut_df['expiry'], errors='coerce')
-            fut_df = fut_df.sort_values('expiry')
-        return fut_df
-    except Exception as e:
-        LOGGER.debug("Suppressed exception: %s", e)
-        return pd.DataFrame()
+    df = get_upstox_instrument_master("NSE")
+    fut_df = df[(df['exchange'] == 'NSE_FO') & (df['instrument_type'] == 'FUT')].copy()
+    if 'expiry' in fut_df.columns:
+        fut_df['expiry'] = pd.to_datetime(fut_df['expiry'], errors='coerce')
+        fut_df = fut_df.sort_values('expiry')
+    return fut_df
 
 
 def get_nearest_future_row(fut_df, symbol_regex):
@@ -4534,8 +4546,8 @@ def get_nearest_future_row(fut_df, symbol_regex):
         if matched.empty:
             return None
         if 'expiry' in matched.columns:
-            matched = matched.sort_values('expiry')
-        return matched.iloc[0]
+            matched = matched[matched['expiry'].dt.date >= datetime.datetime.now(IST).date()].sort_values('expiry')
+        return None if matched.empty else matched.iloc[0]
     except Exception as e:
         LOGGER.debug("Suppressed exception: %s", e)
         return None
@@ -5875,16 +5887,6 @@ else:
 
 HAS_FRAGMENT = hasattr(st, "fragment")
 
-@st.cache_data(ttl=300, show_spinner=False)
-def _get_prev_close(key, token):
-    """Yesterday's close, used as a change-% reference when the live quote
-    itself doesn't carry ohlc.close (common on REST-only quotes before the
-    WebSocket fully connects). Cached for 5 min since it only changes once a day."""
-    df = fetch_upstox_history(key, token, days=5)
-    if not df.empty:
-        return float(df.iloc[-1]['Close'])
-    return 0.0
-
 def _render_ticker_tape():
     render_started = time.perf_counter()
     if not selected_indices:
@@ -6048,7 +6050,7 @@ if selected_tab == "Settings":
     st.markdown("**Production security requirements**")
     st.markdown(
         "- Keep `.streamlit/secrets.toml`, databases, caches, exports and token notes out of Git.\n"
-        "- Keep the Streamlit deployment private and share access only with trusted users; this build has no application login.\n"
+        "- Keep the Streamlit deployment private and share access only with trusted users; signing in with Google is required, and the allowed addresses are set in the server secrets.\n"
         "- Store persistent personal data in a managed database with encrypted backups if the application later becomes multi-user.\n"
         "- Restrict deployment and cache-management operations to administrators; review access logs and rotate keys regularly."
     )
