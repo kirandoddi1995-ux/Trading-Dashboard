@@ -45,10 +45,10 @@ PAUSE, TRIES, WAIT, MAX_UNREAD = 1.0, 5, 30.0, 0.02
 Events = dict[tuple[str, str], dict[tuple[dt.date, int], list[float]]]          # (condition, line) -> (day, direction) -> returns in %
 
 
-def day_table(bars: pd.DataFrame) -> pd.DataFrame | None:
-    """The 346 minutes of one day from 9:15; None when the day is not usable."""
+def day_table(bars: pd.DataFrame, minutes: int = MINUTES) -> pd.DataFrame | None:
+    """The first `minutes` minutes of one day from 9:15; None when the day is not usable."""
     start = bars.index[0].normalize() + pd.Timedelta(hours=9, minutes=15)
-    grid = pd.date_range(start, periods=MINUTES, freq="min")
+    grid = pd.date_range(start, periods=minutes, freq="min")
     day = bars.reindex(grid)
     if day["Close"].isna().sum() > MISSING or pd.isna(day["Close"].iloc[0]) or day["Volume"].iloc[0] <= 0:
         return None
@@ -179,6 +179,16 @@ def fetch(token: str, key: str, first: dt.date, last: dt.date, *, get: Callable[
     return None
 
 
+def stock_keys(repo: Any, today: dt.date) -> dict[str, str]:
+    """{stock: instrument key} of the newest F&O file's stocks that are in the stored NIFTY 500 list, with today's share codes."""
+    import nse_industry
+    import share_codes
+    with repo.connect() as conn:
+        stocks = [r[0] for r in conn.execute(iv.STOCKS_SQL).fetchall()]
+    codes = share_codes.current(nse_industry.members(), share_codes.read(repo, today))
+    return {s: "NSE_EQ|" + codes[s]["isin"] for s in stocks if s in codes}
+
+
 def study(keys: Mapping[str, str], read: Callable[[str, dt.date, dt.date], pd.DataFrame | None], first: dt.date, last: dt.date) -> dict[str, Any]:
     """All stocks one after the other, then the look; {"status": "NO VERDICT"} when too many months are missing."""
     events: Events = defaultdict(lambda: defaultdict(list))
@@ -209,16 +219,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         log.error("DATABASE_URL and UPSTOX_ANALYTICS_TOKEN are required")
         return 2
     import fundamental_load as fl
-    import nse_industry
     import requests
-    import share_codes
     try:
         repo, today = fl.Db(url), dt.datetime.now(iv.IST).date()
-        with repo.connect() as conn:
-            stocks = [r[0] for r in conn.execute(iv.STOCKS_SQL).fetchall()]
-        codes = share_codes.current(nse_industry.members(), share_codes.read(repo, today))
-        keys = {s: "NSE_EQ|" + codes[s]["isin"] for s in stocks if s in codes}
-        out = study(keys, lambda key, a, b: fetch(token, key, a, b, get=requests.get), *(CONFIRM if args.confirm else (FIRST, LAST)))
+        out = study(stock_keys(repo, today), lambda key, a, b: fetch(token, key, a, b, get=requests.get), *(CONFIRM if args.confirm else (FIRST, LAST)))
     except Exception as exc:          # a driver's text could carry the address
         log.error("the study broke off: %s", type(exc).__name__)
         return 1
