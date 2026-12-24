@@ -55,6 +55,7 @@ def test_the_request_has_a_time_limit_a_size_limit_and_plain_errors(monkeypatch)
     def opener(result):
         """An `urlopen` with this result."""
         def urlopen(request, timeout):
+            """Notes the time limit, then answers or fails."""
             seen.append(timeout)
             if isinstance(result, Exception):
                 raise result
