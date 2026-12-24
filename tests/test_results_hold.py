@@ -171,6 +171,16 @@ def test_an_ex_date_without_a_session_falls_on_the_next_and_a_missing_price_wait
     assert step["A"].iloc[1:].tolist() == [0.0] * 5 and step["B"].iloc[1:].round(6).tolist() == [0.0, 0.0, 0.0, -0.1, 0.0]
 
 
+def test_an_action_during_a_halt_waits_for_the_next_trade():
+    """Two actions in a halt: a dividend of 5 a share, then a 1:1 bonus. Nothing while it lasts; then 100 is two times 47.50 and 5. One that cannot be read blanks that day. After the last trade nothing counts."""
+    close = pd.DataFrame({"A": [100.0, np.nan, np.nan, 47.5, 47.5], "B": [100.0, np.nan, np.nan, 47.5, 47.5], "C": [100.0, 100.0, np.nan, np.nan, np.nan], "D": [100.0, np.nan, np.nan, np.nan, 24.0]}, index=DAYS[:5])
+    step = rh.returns(close, {"A": [act("2016-01-05", "Dividend - Rs 5 Per Share"), act("2016-01-06", "Bonus 1:1")], "B": [act("2016-01-05", "Demerger"), act("2016-01-06", "Bonus 1:1")], "C": [act("2016-01-06", "Bonus 1:1")],
+                              "D": [act("2016-01-05", "Bonus 1:1"), act("2016-01-06", "Dividend - Rs 2 Per Share"), act("2016-01-07", "Bonus 1:1")]})
+    assert step["D"].iloc[1:].round(9).tolist() == [0.0] * 4          # four of 24 and two times 2
+    assert step["A"].iloc[1:].tolist() == [0.0] * 4 and step["C"].iloc[1:].tolist() == [0.0] * 4
+    assert step["B"].iloc[1:].isna().tolist() == [False, False, True, False]
+
+
 def market(seed=1, react=0.0, on=80, after=0.0):
     """70 members with small noise; S000 filed before session `on` and moves by `react` more; then it drifts `after` a session."""
     rng = np.random.default_rng(seed)

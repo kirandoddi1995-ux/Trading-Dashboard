@@ -197,26 +197,23 @@ def read_actions(get: Get, companies: Companies, first: dt.date, last: dt.date) 
 
 
 def returns(close: Frame, actions: Mapping[str, Sequence[Mapping[str, Any]]]) -> Frame:
-    """Each session's return with bonuses, splits and dividends worked in; blank on a day whose action cannot be. A session without a trade has 0, and the next one the whole move."""
+    """Each session's return with bonuses, splits and dividends worked in; blank on a day whose action cannot be. A session without a trade has 0, and the next one the whole move: an action during a halt waits for that day too."""
     held = close.ffill()
-    before = held.shift()
-    now = held.copy()
-    broken = pd.DataFrame(False, index=close.index, columns=close.columns)
+    shares, paid = pd.DataFrame(1.0, index=close.index, columns=close.columns), pd.DataFrame(0.0, index=close.index, columns=close.columns)
     for name, rows in actions.items():
         if name not in close.columns:
             continue
+        traded = close.index[close[name].notna()]
         for day in sorted({r["ex_date"] for r in rows}):
-            n = close.index.searchsorted(pd.Timestamp(day))
-            if n >= len(close.index):
+            n = traded.searchsorted(pd.Timestamp(day))
+            if n >= len(traded):
                 continue
-            at, today = close.index[n], cav.combine([], [r for r in rows if r["ex_date"] == day])          # a corrected dividend counts once
+            at, today = traded[n], cav.combine([], [r for r in rows if r["ex_date"] == day])          # a corrected dividend counts once
             grown = cav.shares_after(today, day - dt.timedelta(days=1), day)
-            if grown is None or any(BREAKS.search(r["purpose"]) for r in today):
-                broken.loc[at, name] = True
-                continue
-            paid = sum(p["amount"] for r in today if (p := adj.parse_purpose(r["purpose"])) and p["kind"] == "DIVIDEND")
-            now.loc[at, name] = now.loc[at, name] * grown + paid
-    return (now / before - 1.0).mask(broken)
+            unread = grown is None or any(BREAKS.search(r["purpose"]) for r in today)
+            paid.loc[at, name] += shares.loc[at, name] * sum(p["amount"] for r in today if (p := adj.parse_purpose(r["purpose"])) and p["kind"] == "DIVIDEND")
+            shares.loc[at, name] *= np.nan if unread else grown
+    return (held * shares + paid) / held.shift() - 1.0
 
 
 def guesses(step: Frame, members: Frame, announced: Frame) -> tuple[Frame, Frame]:
