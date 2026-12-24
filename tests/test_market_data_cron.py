@@ -19,7 +19,7 @@ def _field(text, top):
 
 
 def test_jobs_have_the_exact_schedule_and_target_and_send_nothing_else():
-    """Eight jobs; each body carries only a target and a label, never a workflow, an input or a secret value."""
+    """Nine jobs; each body carries only a target and a label, never a workflow, an input or a secret value."""
     blocks = re.findall(r"select cron\.schedule\(\s*'([^']+)',\s*'([^']+)',\s*\$job\$(.*?)\$job\$", SQL, re.S)
     assert {name: (cron, re.search(r'"target":"([^"]+)"', body).group(1)) for name, cron, body in blocks} == JOBS and len(blocks) == 9
     for _, _, body in blocks:
