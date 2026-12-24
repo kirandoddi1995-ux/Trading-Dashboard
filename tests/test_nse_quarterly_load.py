@@ -387,6 +387,12 @@ def test_a_year_in_the_wrong_unit_is_refused_by_the_companys_other_years():
         state = [("MAKER", date(year, 3, 31), "consolidated", None, sales * times, None) for year in (2024, 2025)] + [("MAKER", MARCH, "consolidated", None, sales, None)]
         assert len(go(lists, files, kind="annual", state=state)[1]) == stored
     assert go(lists, files, kind="annual", state=[("MAKER", date(2025, 3, 31), "consolidated", None, sales * 60, None)])[1] == []          # one other year, 60 times: the file's own year must not soften that
+    lists = {"MAKER": (200, body(*(result(f"31-MAR-{year}", at=f"08-May-{year} 10:00:00") for year in (2025, 2026))))}
+    small = {"31-MAR-2025": (200, year_xml({**YEAR_OF, "RevenueFromOperations": 1.0}, LAST_DAY, end="2025-03-31", start="2024-04-01")), **files}
+    state = [("MAKER", date(year, 3, 31), "consolidated", None, sales, None) for year in (2025, 2026)]
+    assert {r["period_end"] for _, r in go(lists, small, kind="annual", state=state)[1]} == {MARCH}          # the wrong year is refused by what is on file and does not take the right one with it
+    small["31-MAR-2025"] = (200, year_xml({**YEAR_OF, "RevenueFromOperations": 0}, LAST_DAY, end="2025-03-31", start="2024-04-01"))
+    assert {r["period_end"] for _, r in go(lists, small, kind="annual", state=state)[1]} == {MARCH}          # a revenue of 0 is as odd
     banks = ({"BANK": (200, body(*(result("31-MAR-2026", b, at="08-May-2026 10:00:00", name=b[0]) for b in ("Consolidated", "Standalone"))))}, {"C": (200, year_xml({**BANK_YEAR, "CET1Ratio": 0}, BANK_DAY)), "S": (200, year_xml(BANK_YEAR, BANK_DAY))})
     for wrong in ("consolidated", "standalone"):          # a bank is judged by its income of 11,000, its own file by its own years
         state = [("BANK", date(2025, 3, 31), b, None, 11000.0 * (100 if b == wrong else 1), None) for b in ("consolidated", "standalone")]
@@ -405,6 +411,8 @@ def test_a_silent_group_file_sends_the_run_to_the_banks_own_file():
     _, stored, asked = go(lists(), {"C26": silent, "S26": full}, kind="annual")
     assert len(asked) == 3 and [(r["basis"], r["period_end"], "gnpa" in r["lines"]) for _, r in stored] == [("consolidated", MARCH, False), ("standalone", MARCH, True)]
     assert len(go(lists(), {"C26": full, "S26": full}, kind="annual")[2]) == 2 and go(lists(), {"C26": silent, "S26": full}, kind="annual", dry=True)[0]["judged"] == 2
+    counts = go(lists(), {"C26": silent, "S26": (200, b"<html>")}, kind="annual", dry=True)[0]
+    assert (counts["judged"], counts["judged_unusable"]) == (2, 1)          # published in the same second: the readable file does not vouch for the other
     assert len(go(lists(), {"C26": (200, year_xml({**BANK_YEAR, "CET1Ratio": 0}, BANK_DAY)), "S26": full}, kind="annual")[2]) == 3
     assert len(go(lists(), {"C26": (200, year_xml(LENDER_YEAR, LENDER_DAY)), "S26": full}, kind="annual")[2]) == 2
     seen = datetime(2026, 5, 8, 4, 30, tzinfo=timezone.utc)

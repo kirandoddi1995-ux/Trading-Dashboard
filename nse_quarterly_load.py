@@ -310,12 +310,12 @@ def _sales(found: Mapping[str, Mapping[str, float]] | None) -> float | None:
 def year_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], stored: Mapping[date, float], now: datetime) -> list[dict[str, Any]]:
     """The rows of one company's newly read years, one a statement; `stored` = revenue of its years on file, from any source, on the same basis."""
     years = {f: year_statements(xml, f.end) for f, xml in read}
-    revenue = {**stored, **{f.end: sales for f, found in years.items() if (sales := _sales(found))}}
+    revenue = {**{f.end: sales for f, found in years.items() if (sales := _sales(found))}, **stored}          # a figure on file is the measure, not one of these files
     rows = []
     for f, found in years.items():
         if found is None:
             log.warning("%s %s %s: no usable year in the file, skipped", symbol, f.end, f.basis)
-        elif (sales := _sales(found)) and odd(sales, [v for end, v in revenue.items() if end != f.end]):
+        elif (sales := _sales(found)) is not None and odd(sales, [v for end, v in revenue.items() if end != f.end]):
             log.warning("%s %s %s: revenue is out of line with its other years (wrong unit?), skipped", symbol, f.end, f.basis)
             continue
         rows += [fi.filing_row(symbol, f.end, f.basis, statement, lines, observed_at=now, available_at=f.seen, source=f"{ANNUAL}#{f.seen:%Y%m%dT%H%M%S}") for statement, lines in (found or {}).items() if lines]
@@ -409,10 +409,10 @@ def run(kind: Kind, symbols: Sequence[str], *, get: nfl.Get, repo: Any | None, d
             out["failed"] += 1
             continue
         out["done"] += 1
-        good = {r["available_at"] for r in rows}
+        good = {(r.get("period_end") or r["quarter_end"], r.get("basis", ""), r["available_at"]) for r in rows}
         judged = [f for f in read if dry_run or now - f.seen <= RECENT]
         out["judged"] += len(judged)
-        out["judged_unusable"] += sum(f.seen not in good for f in judged)
+        out["judged_unusable"] += sum((f.end, f.basis, f.seen) not in good for f in judged)
         out["with_new_rows"] += bool(rows)
         out["rows_offered"] += len(rows)
         for r in rows:
