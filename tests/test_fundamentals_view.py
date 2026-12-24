@@ -1065,6 +1065,6 @@ def test_a_quarters_announcement_is_its_first_filing_unless_that_came_too_late(m
     """65 days after the quarter is the last day that counts; a later one is a corrected filing. Dates stay oldest first."""
     end = date(2026, 6, 30)
     at = lambda days: datetime(2026, 6, 30, 12, tzinfo=timezone.utc) + timedelta(days=days)          # noqa: E731
-    rows = [{"symbol": "A", "period_end": end, "announced": at(20)}, {"symbol": "A", "period_end": date(2026, 9, 30), "announced": at(92 + 65)}, {"symbol": "B", "period_end": end, "announced": at(66)}]
+    rows = [{"symbol": "A", "period_end": end, "announced": at(20)}, {"symbol": "A", "period_end": date(2026, 9, 30), "announced": at(92 + 65)}, {"symbol": "B", "period_end": end, "announced": at(66)}, {"symbol": "C", "period_end": end, "announced": datetime(2026, 9, 3, 19, 30, tzinfo=timezone.utc)}, {"symbol": "D", "period_end": end, "announced": datetime(2026, 9, 3, 18, 29, tzinfo=timezone.utc)}]          # C: 1 a.m. IST of day 66, D: 23:59 of day 65
     monkeypatch.setattr(fv, "_read", lambda repo, sql: rows if "min(available_at)" in sql and "nse-xbrl/" in sql else [])
-    assert fv.read_announced(None) == {"A": [at(20), at(157)]}
+    assert fv.read_announced(None) == {"A": [at(20), at(157)], "D": [datetime(2026, 9, 3, 18, 29, tzinfo=timezone.utc)]}

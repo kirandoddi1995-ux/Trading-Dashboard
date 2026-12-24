@@ -623,4 +623,4 @@ def test_the_replay_is_told_when_results_were_published(monkeypatch, known, word
     out = run_page(monkeypatch, loader=lambda k: stock_bars())
     next(b for b in out.button if b.label == "Replay the trade").click().run()
     assert not out.exception and any(words in c.value for c in out.caption) and seen == [[when] if known == "this stock" else []] and not any("secret" in c.value for c in out.caption)
-    assert any("Held over results after the close of 15 Oct 2026" in m.value for m in out.markdown) is (known == "this stock") is any("already a bet" in w.value for w in out.warning)
+    assert any("Results came after the close of 15 Oct 2026" in m.value for m in out.markdown) is (known == "this stock") is any("already a bet" in w.value for w in out.warning)
