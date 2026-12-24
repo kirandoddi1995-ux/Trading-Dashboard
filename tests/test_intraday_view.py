@@ -55,6 +55,13 @@ def test_an_old_or_impossible_quote_is_left_out_and_named(bad, why):
     assert list(rows["stock"]) == ["B"] and left == {why: ["A"], "no quote": ["C"]}
 
 
+@pytest.mark.parametrize("last, place", [(105.5, 100.0), (100.5, 0.0), (105.6, None), (100.4, None)])
+def test_a_price_just_past_the_days_range_is_a_new_high_or_low(last, place):
+    """High 105, low 101: the provider files a new end of the range a moment late. Within half a percent the stock stays, at the end of its range; further away it is a bad quote."""
+    rows, left = iv.table({"A": quote(last_price=last)}, ["A"], {}, DAY)
+    assert (left == {} and rows.iloc[0]["price"] == last and rows.iloc[0]["price in range"] == place) if place is not None else left == {"bad quote": ["A"]}
+
+
 def test_the_first_trade_of_the_session_counts_and_a_flat_stock_has_no_place_in_its_range():
     """9:15 exactly is in. High equal to low: blank, no division by zero. An empty table keeps its columns."""
     flat = quote(last_trade_time=stamp(9, 15), last_price=102.0, average_price=102.0, net_change=2.0, ohlc={"open": 102.0, "high": 102.0, "low": 102.0})
