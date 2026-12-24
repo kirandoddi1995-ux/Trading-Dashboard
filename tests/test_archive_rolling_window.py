@@ -1,4 +1,5 @@
-"""Rolling window (ROLLING_WINDOW_2026-11-07.md): ledger export (never deleted), incremental proof,
+"""Rolling window (ROLLING_WINDOW_2026-11-07.md, STORAGE_RETENTION_2026-12-24.md): ledger export and its
+guarded pruning, incremental proof,
 and a time-bounded prune scoped to the batches that proof deep-checked.
 
 Synthetic Drive and the PGlite harness only; no hosted connection.
@@ -23,12 +24,14 @@ needs_sql = pytest.mark.skipif(not os.environ.get('EQUITY_TEST_PGLITE_MODULE'),
                                reason='Local SQL harness not configured')
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = 'evidence_ledger_events'
+RETENTION_SQL = ROOT / 'sql/storage_retention_2026-12-24.sql'
 CUTOFF = dt.date(2026, 9, 13)
 TODAY = CUTOFF + dt.timedelta(days=maintenance.HOT_RETENTION_DAYS)
 
 
-def _ledger(pg):
-    """Replace the harness placeholder with the real ledger shape and its append-only triggers."""
+def _ledger(pg, retention=False):
+    """Replace the harness placeholder with the real ledger shape and its append-only triggers;
+    `retention` then applies the reviewed retention script."""
     columns = ','.join(f'{name} {kind}' for name, kind in SPECS[LEDGER].items())
     pg.send({'script': f"""
         DROP TABLE quant_app.evidence_ledger_events;
@@ -42,13 +45,15 @@ def _ledger(pg):
             FOR EACH ROW EXECUTE FUNCTION quant_app.reject_evidence_ledger_mutation();
     """})
     pg.send({'script': (ROOT / 'sql/drive_archive_ledger_export_draft.sql').read_text()})
+    if retention:
+        pg.send({'script': RETENTION_SQL.read_text(encoding='utf-8')})
 
 
-def _event(pg, n, recorded, size=10):
+def _event(pg, n, recorded, size=10, kind='DECISION_EVALUATED', aggregate='agg'):
     pg.execute("""INSERT INTO quant_app.evidence_ledger_events VALUES
-        (%s::uuid,%s,%s,'DECISION_EVALUATED',%s::timestamptz,%s::timestamptz,'test','actor',%s,
+        (%s::uuid,%s,%s,%s,%s::timestamptz,%s::timestamptz,'test','actor',%s,
          %s::jsonb,%s,%s,'sha256',1,NULL)""",
-               (f'00000000-0000-0000-0000-{n:012d}', 'agg', n, recorded, recorded, f'idem-{n}',
+               (f'00000000-0000-0000-0000-{n:012d}', aggregate, n, kind, recorded, recorded, f'idem-{n}',
                 json.dumps({'n': n, 'pad': 'x' * size, 'price': 1.123456789123456789}),
                 f'prev-{n}', f'hash-{n}'))
 
@@ -63,7 +68,8 @@ def _archived_ledger_rows(pg):
 
 
 @needs_sql
-def test_ledger_exports_closed_days_once_each_and_is_never_deleted(pg):
+def test_ledger_exports_closed_days_once_each_and_an_export_deletes_nothing(pg):
+    """A page is one closed UTC day, archived once; exporting leaves every event in place."""
     _ledger(pg)
     for n, stamp in enumerate(['2026-09-01T08:00:00+00', '2026-09-01T20:00:00+00',
                                '2026-09-02T09:00:00+00', '2026-09-03T09:00:00+00'], 1):
@@ -81,10 +87,10 @@ def test_ledger_exports_closed_days_once_each_and_is_never_deleted(pg):
     assert _archived_ledger_rows(pg) == 3
     assert maintenance.export_batches(repo, drive, LEDGER, dt.date(2026, 9, 3), 500, 10) == []
     assert _count(pg, 'SELECT count(*) FROM quant_app.evidence_ledger_events') == 4
-    # Deletion is refused before any proof, custody or connection is consulted.
+    # Without an active restore proof a deletion is refused like any other table's.
     texts = repo.select(LEDGER, dt.date(2026, 9, 2), 500)
     manifest = {'batch_id': first[0]['batch_id'], 'source_table': LEDGER, 'rows': 2}
-    with pytest.raises(ArchiveError, match='APPEND_ONLY_NEVER_DELETED'):
+    with pytest.raises(ArchiveError):
         repo.acknowledge(manifest, texts, dt.date(2026, 9, 2), True)
     assert _count(pg, 'SELECT count(*) FROM quant_app.evidence_ledger_events') == 4
 
@@ -118,8 +124,110 @@ def test_ledger_export_needs_the_read_grant_and_no_write_grant(pg):
     pg.execute('RESET ROLE')
     pg.execute('GRANT SELECT,DELETE ON quant_app.evidence_ledger_events TO quant_archive_worker')
     pg.execute('SET ROLE quant_archive_worker')
+    # DELETE without the row guard, or a pruning run without DELETE, never starts.
+    with pytest.raises(ArchiveError, match='ARCHIVE_LEDGER_DELETE_GUARD_REQUIRED'):
+        repo.check()
+    pg.execute('RESET ROLE')
+    pg.execute('REVOKE DELETE ON quant_app.evidence_ledger_events FROM quant_archive_worker')
+    pg.execute('SET ROLE quant_archive_worker')
+    repo.check()
+    with pytest.raises(ArchiveError, match='ARCHIVE_LEDGER_DELETE_GUARD_REQUIRED'):
+        repo.check(deletable=(LEDGER,))
+    pg.execute('RESET ROLE')
+    pg.send({'script': RETENTION_SQL.read_text(encoding='utf-8')})
+    pg.execute('SET ROLE quant_archive_worker')
+    repo.check(readable=(LEDGER,), deletable=(LEDGER,))
+    pg.execute('RESET ROLE')
+    pg.execute('GRANT UPDATE ON quant_app.evidence_ledger_events TO quant_archive_worker')
+    pg.execute('SET ROLE quant_archive_worker')
     with pytest.raises(ArchiveError, match='ARCHIVE_APPEND_ONLY_WRITE_GRANT_FORBIDDEN'):
         repo.check()
+
+
+# id: (recorded, type, aggregate, may go). The oldest stored scan day is 5 Nov, so 4 Nov is protected.
+LEDGER_CASES = {
+    1: ('2026-09-01T08:00:00+00', 'DECISION_BATCH_EVALUATED', 'scan:1', True),
+    2: ('2026-09-01T09:00:00+00', 'DECISION_EVALUATED', 'decision:2', True),
+    3: ('2026-09-01T09:30:00+00', 'FEATURE_QUALITY_OBSERVED', 'feature-quality:3', False),
+    4: ('2026-09-01T10:00:00+00', 'FEATURE_DEFINITION_REGISTERED', 'feature:4', False),
+    5: ('2026-09-01T11:00:00+00', 'DECISION_EVALUATED', 'decision:shared', False),
+    6: ('2026-12-01T11:00:00+00', 'OUTCOME_MATURED', 'decision:shared', False),
+    7: ('2026-11-03T23:59:59+00', 'RISK_DECISION', 'safety:7', True),
+    8: ('2026-11-04T00:00:00+00', 'DECISION_BATCH_EVALUATED', 'scan:8', False),
+}
+
+
+@needs_sql
+def test_old_ledger_records_go_only_when_no_stored_scan_can_need_them(pg):
+    """The job's rule and the database's guard agree on every row; the copy on Drive comes first."""
+    _ledger(pg, retention=True)
+    for n, (stamp, kind, aggregate, _) in LEDGER_CASES.items():
+        _event(pg, n, stamp, kind=kind, aggregate=aggregate)
+    pg.execute('SET ROLE quant_archive_worker')
+    repo, drive, today = ArchiveRepository('postgres://test-only'), ListedDrive(), dt.date(2030, 1, 1)
+    cutoff = maintenance.cutoff_for(LEDGER, today)
+    assert cutoff == today - dt.timedelta(days=60)
+    # No scan row is stored: the floor is unknown, so nothing may go.
+    assert repo.preview(LEDGER, cutoff, True) == 0 and repo.select(LEDGER, cutoff, 500, deleting=True) == []
+    with pytest.raises(RuntimeError, match='protected'):
+        pg.execute("DELETE FROM quant_app.evidence_ledger_events WHERE aggregate_id='scan:1'")
+    pg.execute('RESET ROLE')
+    sql_harness.scanner(pg, 'oldest', day='2026-11-05', passed=True)
+    # The guard's own clock must also be past the 60 days, whatever today is.
+    guard = _count(pg, "SELECT pg_get_functiondef('quant_app.guard_ledger_archive_delete()'::regprocedure)")
+    assert guard.count('statement_timestamp()') == 1 and '- 60;' in guard
+    pg.send({'script': guard.replace('statement_timestamp()', "'2030-01-01Z'::timestamptz")})
+    pg.execute('SET ROLE quant_archive_worker')
+    wanted = {n for n, case in LEDGER_CASES.items() if case[3]}
+    assert repo.preview(LEDGER, cutoff, True) == len(wanted) and repo.preview(LEDGER, cutoff) == len(LEDGER_CASES)
+    for n, case in LEDGER_CASES.items():
+        if not case[3]:
+            with pytest.raises(RuntimeError, match='protected'):
+                pg.execute('DELETE FROM quant_app.evidence_ledger_events WHERE event_id=%s::uuid',
+                           (f'00000000-0000-0000-0000-{n:012d}',))
+    maintenance.export_batches(repo, drive, LEDGER, today, 500, 10)
+    proof = restore_check.prove(repo, drive, today=today, everything=True)
+    try:
+        _activate(proof)
+        deleted = []
+        while (result := maintenance.run_batch(repo, drive, LEDGER, cutoff, 500, True))['selected']:
+            assert result['retained'] == 0
+            deleted.append(result['deleted'])
+    finally:
+        maintenance._ACTIVE_PROOF = None
+    assert deleted == [2, 1]  # a page never crosses a day
+    left = {int(row[0][-12:]) for row in pg.execute('SELECT event_id::text FROM quant_app.evidence_ledger_events').fetchall()}
+    assert left == set(LEDGER_CASES) - wanted
+    # Everything that ever existed is on Drive, and the two copies of a pruned row do not conflict.
+    assert restore_check.prove(repo, drive, today=today, everything=True).valid_now()
+
+
+@needs_sql
+@pytest.mark.parametrize('role', ['quant_app_runtime', None])
+def test_nobody_else_deletes_or_changes_the_ledger(pg, role):
+    """The app's role and even the owner still meet 'immutable'; the archive role cannot update."""
+    _ledger(pg, retention=True)
+    _event(pg, 1, '2020-01-01T08:00:00+00')
+    sql_harness.scanner(pg, 'oldest', day='2026-11-05', passed=True)
+    pg.execute('GRANT SELECT,DELETE ON quant_app.evidence_ledger_events TO quant_app_runtime')
+    if role:
+        pg.execute(f'SET ROLE {role}')
+    with pytest.raises(RuntimeError, match='immutable'):
+        pg.execute('DELETE FROM quant_app.evidence_ledger_events')
+    pg.execute('RESET ROLE')
+    with pytest.raises(RuntimeError, match='append only'):
+        pg.execute("UPDATE quant_app.evidence_ledger_events SET source='x'")
+    pg.execute('SET ROLE quant_archive_worker')
+    with pytest.raises(RuntimeError):
+        pg.execute("UPDATE quant_app.evidence_ledger_events SET source='x'")
+
+
+def test_the_guard_and_the_job_name_the_same_events_and_days():
+    """One list and one number of days in both places."""
+    text = ' '.join(RETENTION_SQL.read_text(encoding='utf-8').split())
+    listed = text.split("OLD.event_type IN (", 1)[1].split(')', 1)[0]
+    assert {name.strip(" '") for name in listed.split(',')} == set(maintenance.LEDGER_PRUNABLE_EVENTS)
+    assert f'::date - {maintenance.LEDGER_RETENTION_DAYS};' in text and f'::date - {maintenance.HOT_RETENTION_DAYS};' in text
 
 
 @needs_sql
@@ -226,8 +334,7 @@ def test_prune_starts_no_batch_after_its_deadline(pg):
 
 @pytest.mark.parametrize('argv,code', [
     (['--mode', 'prune-preserved', '--table', LEDGER, '--preserved-before', '2026-11-09T01:00:00+00:00',
-      '--preserved-batches', '3', '--preserved-sha256', 'a' * 64], 'APPEND_ONLY_NEVER_DELETED'),
-    (['--mode', 'delete', '--table', LEDGER], 'APPEND_ONLY_NEVER_DELETED'),
+      '--preserved-batches', '3', '--preserved-sha256', 'a' * 64], 'LEDGER_PRUNED_IN_DELETE_MODE_ONLY'),
     (['--mode', 'export', '--table', 'growing', '--proven-after', '2026-11-05T00:00:00+00:00'],
      'PROVEN_AFTER_RESTORE_CHECK_OR_PRUNE_ONLY'),
     (['--mode', 'restore-check', '--proven-after', '2026-11-05T00:00:00'], 'PRESERVED_GENERATION_REQUIRED'),
@@ -236,6 +343,7 @@ def test_prune_starts_no_batch_after_its_deadline(pg):
     (['--mode', 'prune-preserved', '--table', 'growing', '--max-minutes', '171'], 'INVALID_MAX_MINUTES'),
 ])
 def test_rolling_inputs_are_refused_before_any_connection(argv, code, capsys, monkeypatch):
+    """Wrong combinations end with their code before a connection is opened."""
     monkeypatch.setenv('ARCHIVE_DELETE_ENABLED', 'true')
     monkeypatch.delenv('ARCHIVE_DATABASE_URL', raising=False)
     assert maintenance.main(argv) == 1
@@ -243,14 +351,12 @@ def test_rolling_inputs_are_refused_before_any_connection(argv, code, capsys, mo
         'status': 'FAILED', 'error_category': code}
 
 
-def test_the_ledger_is_append_only_and_not_in_the_growing_prune_set():
-    assert APPEND_ONLY == {LEDGER} and LEDGER not in maintenance.GROWING_TABLES
+def test_the_ledger_is_exported_by_closed_day_and_pruned_last_after_60_days():
+    """Export bound yesterday, deletion bound 60 days, last of the nightly tables."""
+    assert APPEND_ONLY == {LEDGER} and maintenance.GROWING_TABLES[-1] == LEDGER
     assert maintenance.export_cutoff(LEDGER, TODAY) == TODAY - dt.timedelta(days=1)
     assert maintenance.ORDER_COLUMNS[LEDGER] == ('recorded_at', 'event_id')
-    # No deletion retention exists for it at all.
-    for policy in (lambda: maintenance.cutoff_for(LEDGER, TODAY), lambda: maintenance.predicate(LEDGER)):
-        with pytest.raises(ArchiveError, match='UNSUPPORTED_TABLE'):
-            policy()
+    assert maintenance.cutoff_for(LEDGER, TODAY) == TODAY - dt.timedelta(days=60)
 
 
 def test_recovery_review_mirrors_every_deletable_archive_table():
