@@ -9,6 +9,7 @@ Rules (from the 20 Dec 2026 gap list; every number is a named constant of `ExitR
   * quick profit (off by default): the whole trade is sold when it reaches +`fast_r` R within the first `fast_bars` bars
   * closing stop (`hard_mult` set): the stop counts only when a bar CLOSES at or below it, sold at that close; a hard stop sits (`hard_mult` - 1) x the initial risk lower for a crash inside the day
   * average exit (`average_exit`): once +`breakeven_r` R has been reached, a close below the bar's `AVERAGE` column ends the trade at that close
+  * results (needs a `RESULTS` column, true on the last bar that closes before a results announcement): `results_mult` lifts the stop at that close to the close minus so many ATRs; `results_exit` ends the trade at that close
   * time stop: after `time_stop_bars` bars with the best profit under `time_stop_min_r` R, exit at the close
 A short trade is the same trade in a mirror: its prices are negated, so highs become lows and every rule above works the other way round (`simulate_short`).
 No look-ahead: the stop used on bar t is the one set after bar t-1 closed. A bar that gaps through the stop fills at its OPEN, not at the stop.
@@ -42,6 +43,8 @@ class ExitRules:
     fast_bars: int = 1
     hard_mult: float | None = None
     average_exit: bool = False
+    results_mult: float | None = None
+    results_exit: bool = False
 
     def __post_init__(self) -> None:
         """Refuse any rule value that is not finite, positive and in order."""
@@ -61,6 +64,8 @@ class ExitRules:
             raise ValueError("fast_r must be a positive finite number")
         if isinstance(self.fast_bars, bool) or not isinstance(self.fast_bars, int) or self.fast_bars < 1:
             raise ValueError("fast_bars must be a whole number of at least 1")
+        if self.results_mult is not None and not (math.isfinite(self.results_mult) and self.results_mult > 0):
+            raise ValueError("results_mult must be a positive finite number")
         if self.hard_mult is not None and not (math.isfinite(self.hard_mult) and self.hard_mult > 1):
             raise ValueError("hard_mult must be above 1")
         if not math.isfinite(self.time_stop_min_r):
@@ -72,7 +77,7 @@ def _check(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules, side
     needed = NEEDED + (("AVERAGE",) if rules.average_exit else ())
     if not isinstance(bars, pd.DataFrame) or bars.empty:
         raise ValueError("bars must be a non-empty DataFrame")
-    missing = [c for c in needed if c not in bars.columns]
+    missing = [c for c in (*needed, *(("RESULTS",) if rules.results_exit or rules.results_mult else ())) if c not in bars.columns]
     if missing:
         raise ValueError(f"bars lack columns {missing}")
     for value, name in ((entry, "entry"), (stop, "stop")):
@@ -103,6 +108,8 @@ def simulate_short(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRul
     mirror = pd.DataFrame({"Open": -bars["Open"], "High": -bars["Low"], "Low": -bars["High"], "Close": -bars["Close"], "ATR": bars["ATR"]})
     if rules.average_exit:
         mirror["AVERAGE"] = -bars["AVERAGE"]
+    if "RESULTS" in bars:
+        mirror["RESULTS"] = bars["RESULTS"]
     out = _run(mirror, -entry, -stop, rules, -1.0)
     level = {"stop_level": -out["stop_level"]} if "stop_level" in out else {}
     return out | level | {"exit_price": -out["exit_price"], "reason": out["reason"].replace("BELOW", "ABOVE"), "fills": [(bar, part, -price) for bar, part, price in out["fills"]]}
@@ -115,6 +122,7 @@ def _run(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules, side: 
     target = entry + rules.partial_r * risk
     slack = 0.0 if rules.hard_mult is None else (rules.hard_mult - 1.0) * risk
     averages = bars["AVERAGE"].astype(float).to_numpy() if rules.average_exit else None
+    due = bars["RESULTS"].to_numpy(dtype=bool) if rules.results_exit or rules.results_mult else None
     held = 0
     for held, (o, h, l, c, a) in enumerate(bars[list(NEEDED)].astype(float).itertuples(index=False, name=None), start=1):
         if l <= current - slack:
@@ -131,6 +139,10 @@ def _run(bars: pd.DataFrame, entry: float, stop: float, rules: ExitRules, side: 
         gain = (highest - entry) / risk
         if averages is not None and gain >= rules.breakeven_r and c < averages[held - 1]:
             return _done(entry, risk, booked, c, "CLOSED_BELOW_AVERAGE", held)
+        if due is not None and due[held - 1]:
+            if rules.results_exit:
+                return _done(entry, risk, booked, c, "OUT_BEFORE_RESULTS", held)
+            current = max(current, c - (rules.results_mult or 0.0) * a)
         current = _next_stop(current, highest, gain, entry, risk, a, rules, side)
         if rules.time_stop_bars is not None and held >= rules.time_stop_bars and gain < rules.time_stop_min_r:
             return _done(entry, risk, booked, c, "TIME", held)

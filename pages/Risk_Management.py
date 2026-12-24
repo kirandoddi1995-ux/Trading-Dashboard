@@ -94,6 +94,23 @@ def _parameters(_url: str, identity: str, today_iso: str) -> dict:
     return margin.read(_repository(_url), dt.date.fromisoformat(today_iso))
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _announced(_url: str, identity: str) -> dict:
+    """When each company's stored quarters were published, kept an hour; a failure raises, so it is never cached."""
+    import fundamentals_view
+    return fundamentals_view.read_announced(_repository(_url))
+
+
+def _results_days(symbol: str) -> tuple[list, str]:
+    """(when this stock's results were published, what to say about it)."""
+    url = _secret("DATABASE_URL")
+    try:
+        known = _announced(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]).get(symbol, []) if url.startswith(("postgresql://", "postgres://")) else []
+    except Exception as exc:
+        return [], f"Results dates could not be read ({type(exc).__name__}): nights before results are not marked."
+    return known, "Results dates known here: " + ", ".join(f"{d.astimezone(IST):%d %b %Y}" for d in known) + "." if known else "No results dates are stored for this stock: nights before results are not marked."
+
+
 def _margin(legs: list, spot: float, days: float, volatility: float) -> None:
     """The margin estimate under the position, or why there is none."""
     url = _secret("DATABASE_URL")
@@ -368,7 +385,7 @@ with exits:
                 replay = lab.option_replay(history, entry_day, multiple, kind="CE" if kind.endswith("call") else "PE", sold=kind.startswith("Sell"), strike=float(strike) or None, days=days, volatility_pct=float(vol_then),
                                            cost_pct=float(trip_cost), time_stop_bars=flat_bars)
             else:
-                replay = lab.exit_replay(history, entry_day, multiple, short=trade == "Short the stock", band_pct=band, cost_pct=float(trip_cost), time_stop_bars=flat_bars)
+                replay = lab.exit_replay(history, entry_day, multiple, short=trade == "Short the stock", band_pct=band, cost_pct=float(trip_cost), time_stop_bars=flat_bars, announced=(told := _results_days(chosen))[0])
         except guard.ScanWindowOpen:
             st.info("The live scan is about to start or running, so the read was stopped. Try again after it ends.")
         except PermissionError:
@@ -393,6 +410,11 @@ with exits:
                 if stuck:
                     st.warning("The exit could not have been made on its day under: " + ", ".join(stuck) + ". The real exit would have been later and probably worse.")
                 st.dataframe(replay["table"].round(2), hide_index=True, width="stretch")
+                if replay["results"]:
+                    st.write("Held over results after the close of " + ", ".join(f"{d:%d %b %Y}" for d in replay["results"]) + ": the last two rows show a tighter stop, and getting out, before them.")
+                if replay["into_results"]:
+                    st.warning("The entry was the last close before results: the first night was already a bet on them.")
+                st.caption(told[1])
                 if replay["gaps"]:
                     _gap_days(replay["gaps"], "NSE_EQ|" + members[chosen]["isin"], trade == "Short the stock")
                 if trade == "Short the stock":
