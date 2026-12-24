@@ -1,21 +1,11 @@
-"""Throwaway: why a live quote is called bad (yes/no and counts only, no prices)."""
-import collections, datetime as dt, os, time
-import intraday_view as iv, market_home as mh, nse_industry
-M = nse_industry.members(); names = sorted(M)[:]; keys = {s: "NSE_EQ|" + M[s]["isin"] for s in names}
-t = collections.Counter(); who = collections.defaultdict(set)
-for turn in range(4):
-    a = iv.fetch(os.environ["UPSTOX_ANALYTICS_TOKEN"], keys)
-    if "error" in a: print("P", a["error"]); break
-    day = dt.datetime.now(iv.IST).date()
-    for s, q in a["quotes"].items():
-        r = iv._figures(q, day)
-        if r != "bad quote": t[r if isinstance(r, str) else "ok"] += 1; continue
-        o = q.get("ohlc") or {}; f = lambda v: mh._finite(v)
-        last, vwap, lo, hi, op, ch, vol = f(q.get("last_price")), f(q.get("average_price")), f(o.get("low")), f(o.get("high")), f(o.get("open")), f(q.get("net_change")), f(q.get("volume"))
-        why = [w for w, bad in (("missing", None in (last, vwap, lo, hi, op, ch, vol)),) if bad]
-        if not why:
-            why = [w for w, bad in (("last above high", last > hi), ("last below low", last < lo), ("vwap above high", vwap > hi), ("vwap below low", vwap < lo), ("open outside", not lo <= op <= hi), ("zero", min(last, vwap, lo, hi, op, vol) <= 0)) if bad]
-            by = max(last / hi - 1, lo / last - 1) * 1e4; why.append(f"by {'under 5' if by < 5 else 'under 20' if by < 20 else 'over 20'} bp")
-        t[", ".join(why)] += 1; who[", ".join(why)].add(s)
-    time.sleep(40)
-print("P", dict(t)); [print("P", k, sorted(v)[:12]) for k, v in who.items()]
+"""Throwaway: status codes of the daily candle request by length and end day (no prices)."""
+import datetime as dt, os, urllib.parse, requests
+T = os.environ["UPSTOX_ANALYTICS_TOKEN"]; today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+for key in ("NSE_INDEX|Nifty 50", "NSE_EQ|INE263A01024"):
+    for days in (30, 400, 1000, 1500, 3000):
+        for back in (0, 1):
+            end = today - dt.timedelta(days=back); start = today - dt.timedelta(days=days)
+            r = requests.get(f"https://api.upstox.com/v3/historical-candle/{urllib.parse.quote(key, safe='')}/days/1/{end}/{start}", headers={"Accept": "application/json", "Authorization": f"Bearer {T}"}, timeout=30)
+            try: j = r.json(); n = len((j.get("data") or {}).get("candles") or []); err = [e.get("errorCode") or e.get("error_code") for e in j.get("errors") or []]
+            except ValueError: n, err = -1, "not json"
+            print("P", key.split("|")[0], days, "end", -back, r.status_code, "bars", n, err)
