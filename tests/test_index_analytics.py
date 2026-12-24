@@ -188,7 +188,8 @@ def test_the_page_shows_the_stored_closes_without_a_file(monkeypatch):
     assert not out.exception and list(out.dataframe[0].value["index"]) == ["Nifty Bank"] and any("2 of 2 indices up" in s.value for s in out.subheader) and not out.warning and out.file_uploader
     out.checkbox(key="stored_sectors").uncheck().run()
     assert list(out.dataframe[0].value["index"]) == ["Nifty 50", "Nifty Bank"] and out.multiselect(key="stored_lines").value == ["Nifty 50", "Nifty Bank"]
-    assert any("6 days old" in w.value for w in page(lambda repo, since: stored(80, last=now - timedelta(days=6))).warning) or (now - timedelta(days=6)).weekday() > 4
+    for back, said in ((9, True), (0, False)):          # nine days back or up to eleven when that is a weekend
+        assert any("days old" in w.value for w in page(lambda repo, since, back=back: stored(80, last=now - timedelta(days=back))).warning) is said
     out = page(lambda repo, since: 1 / 0)
     assert not out.exception and any("ZeroDivisionError" in w.value for w in out.warning) and out.file_uploader and not any("hidden" in w.value for w in out.warning)
     assert any("No stored index closes" in i.value for i in page(lambda repo, since: []).info)

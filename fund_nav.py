@@ -48,7 +48,7 @@ def _json(body: bytes) -> Any:
         raise FundError("the fund service sent something unreadable") from None
 
 
-def _order(name: str) -> tuple[bool, bool, str]:
+def order(name: str) -> tuple[bool, bool, str]:
     """Direct plans first, growth options first among them, then by name."""
     words = name.casefold()
     return "direct" not in words, "growth" not in words, words
@@ -63,7 +63,7 @@ def search(text: str, *, get: Get = get) -> tuple[dict[str, str], bool]:
     if not isinstance(found, list):
         raise FundError("the fund service sent something unreadable")
     names = {str(f["schemeCode"]): " ".join(f["schemeName"].split()) for f in found if isinstance(f, dict) and str(f.get("schemeCode", "")).isdigit() and isinstance(f.get("schemeName"), str)}
-    return {code: names[code] for code in sorted(names, key=lambda code: _order(names[code]))}, len(found) >= SERVICE_SENDS
+    return {code: names[code] for code in sorted(names, key=lambda code: order(names[code]))}, len(found) >= SERVICE_SENDS
 
 
 def history(code: str, *, get: Get = get) -> bytes:
