@@ -2,6 +2,7 @@ name: Paper models (PREREG8, unproven)
 
 # paper_models.py: thirteen simple intraday models and a coin, paper-traded on the day's one-minute prices of the F&O stocks -> one row a session in quant_app.ranked_lists (lane 'models', insert-only). No order, no advice; the log gets no price.
 # Starts when the exchange files' job ends (that one is started on time by Supabase Cron at 19:13 and 21:17 IST; the 07:17 run finds no finished session). A second start finds the stored row and stops. No GitHub `schedule`: it starts runs here 1-8 h late.
+# The same run stores PREREG9's guesses (reason_guesses.py): the 07:17 start has yesterday's daily bars and is before the open; the evening starts stop at once, too late for it.
 # `study` = the first look on 2024 and 2025, ONCE (about two hours, one request a second; not while a live scan runs). `confirm` = 2026, only after a CANDIDATE.
 # The look is one JSON line in the log (counts and averages, no price). It is committed by hand, unchanged and whatever it says, as paper_models_look.json, which the Paper trading page reads.
 on:
@@ -11,11 +12,15 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: day, or a registered look (once)
+        description: day, or a registered look (once). reasons-study = PREREG9's first look, reasons-confirm = its years kept aside
         required: true
         default: day
         type: choice
-        options: [day, study, confirm]
+        options: [day, study, confirm, reasons-study, reasons-confirm]
+      reasons:
+        description: reasons-confirm only - the reasons that were RIGHT, comma-separated
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -50,4 +55,11 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
-        run: if [ "$MODE" = "day" ]; then python paper_models.py; else python paper_models.py "--$MODE"; fi
+          REASONS: ${{ inputs.reasons }}
+        run: |
+          case "$MODE" in
+            day) a=0; python paper_models.py || a=$?; python reason_guesses.py || a=$?; exit $a ;;
+            reasons-study) python reason_guesses.py --study ;;
+            reasons-confirm) python reason_guesses.py --confirm "${REASONS:?name the reasons}" ;;
+            *) python paper_models.py "--$MODE" ;;
+          esac

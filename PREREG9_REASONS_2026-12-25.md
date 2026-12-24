@@ -1,4 +1,4 @@
-# PREREG9: do the reasons behind a move let us guess the next one? (v1, 25 Dec 2026, before any result was computed)
+# PREREG9: do the reasons behind a move let us guess the next one? (v1, first committed 24 Dec 2026 23:48 IST, before any result was computed)
 
 ## Why
 PREREG8 showed that simple intraday models and candles do not pay. Kiran asked: if we know the reasons why stocks move, use them, guess, and check whether the guess is right. This does that, one reason at a time and all together.
@@ -51,3 +51,10 @@ Before 09:00 on the next session the program stores its guesses of the last clos
 - Fills at the open and the close are assumed. DOWN needs a futures sale.
 - news and money can both fire on one move, so "together" can be one event counted twice.
 - No rule, limit or horizon is changed and run again on a period that was read.
+
+## Clarified (still before any result was computed)
+- A results filing published before 15:00 IST of a session belongs to that session, a later one to the next.
+- The top fifth is a rank above 80% of the usable stocks, the bottom fifth at or below 20%. Industries are ranked only when at least 5 of them can be used; a tie goes by name.
+- A stock is usable on a day when it has an own move that day and all 60 before.
+- "together" counts sector, news, money, noise and trend only, in the past and forward, so that both mean the same.
+- Forward, a day is stored only when at least 95% of the stocks were read.
