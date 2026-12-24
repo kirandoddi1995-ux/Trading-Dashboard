@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import sys
+import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
@@ -28,6 +29,7 @@ import pandas as pd
 
 import alert_rule_study as past
 import intraday_view as iv
+import opening_range as orb
 import ranked_lists as rl
 
 log = logging.getLogger("paper_models")
@@ -42,7 +44,7 @@ RISK, RISK_MIN, RISK_MAX, REWARD, BIG = 1.5, 0.004, 0.015, 2.0, 2.5
 COST_PCT, MIN_TRADES, MIN_DAYS, LOOK = 0.20, 5, 120, 125
 BLOCKS, SEED = (5, 21, 63), 20261224
 CAPITAL, SLOTS = 1_000_000, 5
-MIN_SHARE = 0.95
+MIN_SHARE, TRIES = 0.95, 3
 RULES = ("range_break", "failed_break", "vwap_pullback", "stretch_back", "gap_go", "gap_fade", "morning_trend", "engulfing", "hammer", "inside_break", "three_in_a_row", "big_candle")
 MODELS = (*RULES, "coin")
 Trade = dict[str, Any]
@@ -288,6 +290,20 @@ def run_day(repo: Any, keys: Mapping[str, str], minutes: Callable[[str], pd.Data
     return "STORED" if stored else "ALREADY STORED"
 
 
+def read_minutes(token: str, key: str, today: dt.date, *, sleep: Callable[[float], None] = time.sleep) -> pd.DataFrame:
+    """One stock's finished minutes of today, one request a second; a failed read is asked twice more, a rejected token never."""
+    for attempt in range(TRIES):
+        sleep(past.WAIT if attempt else past.PAUSE)
+        try:
+            return orb.fetch_minutes(None, token, key, today, now=dt.datetime.now(iv.IST))
+        except PermissionError:
+            raise
+        except Exception:
+            if attempt == TRIES - 1:
+                raise
+    raise AssertionError("unreachable")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI. Needs DATABASE_URL and UPSTOX_ANALYTICS_TOKEN."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -300,10 +316,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not (url and token):
         log.error("DATABASE_URL and UPSTOX_ANALYTICS_TOKEN are required")
         return 2
-    import time
-
     import fundamental_load as fl
-    import opening_range as orb
     import requests
     try:
         repo, now = fl.Db(url), dt.datetime.now(iv.IST)
@@ -320,22 +333,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 log.info("ALREADY STORED")
                 return 0
 
-        def minutes(key: str) -> pd.DataFrame:
-            """Today's minutes, one request a second, a failed read asked twice more."""
-            for attempt in range(3):
-                time.sleep(past.PAUSE if not attempt else past.WAIT)
-                try:
-                    return orb.fetch_minutes(None, token, key, now.date(), now=dt.datetime.now(iv.IST))
-                except PermissionError:
-                    raise
-                except Exception:
-                    if attempt == 2:
-                        raise
-            raise AssertionError("unreachable")
         quotes = iv.fetch(token, keys)
         if "error" in quotes:
             raise RuntimeError(f"yesterday's closes were not read ({quotes['error']}): nothing is stored")
-        log.info("%s", run_day(repo, keys, minutes, last_closes(quotes["quotes"]), now.date(), now))
+        log.info("%s", run_day(repo, keys, lambda key: read_minutes(token, key, now.date()), last_closes(quotes["quotes"]), now.date(), now))
     except Exception as exc:          # a driver's text could carry the address
         log.error("broke off: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
         return 1

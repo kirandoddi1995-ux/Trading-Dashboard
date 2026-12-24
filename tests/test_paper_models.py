@@ -249,6 +249,28 @@ def test_the_day_is_stored_once_and_only_when_nearly_complete():
         pm.run_day(empty, keys, lambda key: (_ for _ in ()).throw(PermissionError("x")), {}, DAY, now)
 
 
+def test_a_failed_read_is_asked_again_but_not_a_rejected_token(monkeypatch):
+    """Two failures, then the bars; three failures raise; a rejected token raises at once."""
+    answers, waits = [], []
+
+    def fetch(client, token, key, day, *, now):
+        """The next answer."""
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(pm.orb, "fetch_minutes", fetch)
+    answers += [ConnectionError(), ConnectionError(), "bars"]
+    assert pm.read_minutes("t", "k", DAY, sleep=waits.append) == "bars" and waits == [past.PAUSE, past.WAIT, past.WAIT]
+    answers += [ConnectionError()] * 3
+    with pytest.raises(ConnectionError):
+        pm.read_minutes("t", "k", DAY, sleep=waits.append)
+    answers += [PermissionError(), "never"]
+    with pytest.raises(PermissionError):
+        pm.read_minutes("t", "k", DAY, sleep=waits.append)
+    assert answers == ["never"]
+
+
 def test_yesterdays_close_comes_from_the_quote():
     """Last price less the change; a broken quote gives none."""
     assert pm.last_closes({"A": {"last_price": 101.0, "net_change": 1.0}, "B": {"last_price": None, "net_change": 1}, "C": {}, "D": {"last_price": 1, "net_change": 1}}) == {"A": 100.0}
@@ -300,5 +322,16 @@ def test_the_daily_job_starts_after_the_exchange_files_and_waits_for_the_close(m
     assert pm.main([]) == 0 and asked == []
     at(19)
     assert pm.main([]) == 0 and asked == [(pm.LANE, pm.VERSION, DAY)]
+    Db.connect = contextmanager(lambda self: iter([SimpleNamespace(execute=lambda sql, args: SimpleNamespace(fetchone=lambda: None))]))
+    monkeypatch.setattr(pm.iv, "fetch", lambda *a, **k: {"error": "HTTP_500"})
+    assert pm.main([]) == 1          # yesterday's closes are needed
+    monkeypatch.setattr(pm.iv, "fetch", lambda *a, **k: {"quotes": {"A": {"last_price": 101.0, "net_change": 1.0}}})
+    monkeypatch.setattr(pm, "read_minutes", lambda token, key, today: (token, key, today))
+    ran = []
+    monkeypatch.setattr(pm, "run_day", lambda repo, keys, minutes, closes, today, now: ran.append((minutes("a"), closes, today)) or "STORED")
+    assert pm.main([]) == 0 and ran == [(("t", "a", DAY), {"A": 100.0}, DAY)]
+    capsys.readouterr()
+    monkeypatch.setattr(pm, "study", lambda keys, read, first, last: {"look": {}, "period": f"{first} {last}"})
+    assert pm.main(["--study"]) == 0 and "2024-01-01 2025-12-31" in capsys.readouterr().out and pm.main(["--confirm"]) == 0 and "2026-01-01 2026-12-23" in capsys.readouterr().out
     monkeypatch.delenv("DATABASE_URL")
     assert pm.main([]) == 2
