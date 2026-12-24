@@ -922,13 +922,15 @@ def test_prices_are_read_only_outside_the_nse_session_and_one_click_reads_at_mos
     assert len(served) == 3
 
 
-def test_nse_session_is_weekday_0915_to_1530_ist_and_refuses_a_naive_clock():
+def test_nse_session_is_0915_to_1530_ist_on_open_days_and_refuses_a_naive_clock():
     """Edges: 09:14 closed, 09:15 open, 15:29 open, 15:30 closed, Saturday closed, and the same instant given in UTC gives the same answer."""
     import datetime as dt
     ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
     mon = lambda h, m: dt.datetime(2026, 12, 21, h, m, tzinfo=ist)
     assert [fv.in_nse_session(mon(h, m)) for h, m in ((9, 14), (9, 15), (15, 29), (15, 30))] == [False, True, True, False]
     assert not fv.in_nse_session(dt.datetime(2026, 12, 19, 11, 0, tzinfo=ist))
+    assert not fv.in_nse_session(dt.datetime(2026, 12, 25, 11, 0, tzinfo=ist))          # Christmas, a Friday
+    assert not fv.in_nse_session(dt.datetime(2026, 12, 24, 20, 0, tzinfo=dt.timezone.utc))          # already the 25th in India
     assert fv.in_nse_session(mon(11, 0).astimezone(dt.timezone.utc))
     with pytest.raises(ValueError):
         fv.in_nse_session(dt.datetime(2026, 12, 21, 11, 0))
