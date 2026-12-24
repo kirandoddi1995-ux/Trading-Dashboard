@@ -213,13 +213,13 @@ def needed_keys(reviews: Sequence[Mapping[str, Any]]) -> dict[str, str]:
 
 
 def upstox_loader(token: str, *, today: dt.date, days: int, attempts: int = LOAD_ATTEMPTS,
-                  pause: float = 1.0) -> Callable[[str], pd.DataFrame]:
+                  pause: float = 1.0, client: Any = None) -> Callable[[str], pd.DataFrame]:
     """Daily bars as the app reads them (fetch_daily_candles), indexed by IST date; a failed request is retried
-    once after `pause` seconds (a rejected token never is) and the last failure is raised."""
+    once after `pause` seconds (a rejected token never is) and the last failure is raised. `client` is a requests-like object (candle_relay)."""
     import requests
     from daily_candles import daily_index, fetch_daily_candles
 
-    session = requests.Session()
+    session = client or requests.Session()
 
     def load(key: str) -> pd.DataFrame:
         """One key's bars."""

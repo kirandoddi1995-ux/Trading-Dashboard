@@ -18,6 +18,7 @@ import os  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import corporate_actions_view as cav  # noqa: E402
+import candle_relay  # noqa: E402
 import nse_industry  # noqa: E402
 import opening_range as orb  # noqa: E402
 import page_stocks  # noqa: E402
@@ -81,13 +82,13 @@ def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
     """One instrument's cleaned daily bars, kept for 15 minutes (the token is left out of the cache key)."""
     import momentum_paper as paper
     today = dt.date.fromisoformat(today_iso)
-    return tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS, attempts=1), key))
+    return tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS, attempts=1, client=candle_relay.client(_secret("DATABASE_URL"))), key))
 
 
 @st.cache_data(ttl=60, show_spinner=False)
 def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
     """One stock's minute bars of one day, kept a minute; read only outside the live scans."""
-    return guard.guarded(lambda k: orb.fetch_minutes(None, _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key)
+    return guard.guarded(lambda k: orb.fetch_minutes(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key)
 
 
 st.title("Technical analysis (research)")
