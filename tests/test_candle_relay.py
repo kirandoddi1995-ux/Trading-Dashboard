@@ -15,11 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def reader(monkeypatch, first, row=(200, '{"data": 1}')):
     """(client, what the database was asked) with the provider answering `first` and the database `row` (an exception is raised)."""
-    asked = []
+    asked, opened = [], []
 
     @contextmanager
     def connect():
         """One connection whose only statement is noted."""
+        opened.append(1)
         def execute(sql, args):
             """The relay's row, or its failure."""
             asked.append((sql, args))
@@ -28,7 +29,9 @@ def reader(monkeypatch, first, row=(200, '{"data": 1}')):
             return SimpleNamespace(fetchone=lambda: row)
         yield SimpleNamespace(execute=execute)
     monkeypatch.setattr(requests, "get", lambda url, **kw: SimpleNamespace(status_code=first, text="first"))
-    return relay.Candles(SimpleNamespace(connect=connect)), asked
+    client = relay.Candles(SimpleNamespace(connect=connect))
+    client.opened = opened
+    return client, asked
 
 
 def test_a_429_is_read_through_the_database_without_the_token(monkeypatch):
@@ -49,7 +52,7 @@ def test_no_other_answer_is_repeated(monkeypatch, first):
 def test_only_the_candle_address_is_relayed(monkeypatch):
     """A 429 of another endpoint is not sent to the database."""
     client, asked = reader(monkeypatch, 429)
-    assert client.get("https://api.upstox.com/v2/user/profile").status_code == 429 and asked == []
+    assert client.get("https://api.upstox.com/v2/user/profile").status_code == 429 and asked == client.opened == []
 
 
 @pytest.mark.parametrize("row", [(429, "x"), (500, ""), (None, None), None, RuntimeError("function does not exist")])

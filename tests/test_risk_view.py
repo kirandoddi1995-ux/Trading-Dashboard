@@ -586,3 +586,19 @@ def test_no_margin_figure_without_the_exchange_files(monkeypatch, stored, url, s
     """Nothing stored, a failed read, no database: a sentence instead of a number."""
     out = margin_page(monkeypatch, stored, url)
     assert not out.exception and any(said in x.value for x in [*out.info, *out.warning]) and not any(m.label == "SPAN margin" for m in out.metric)
+
+
+def test_a_day_that_opened_past_the_stop_is_read_minute_by_minute(monkeypatch):
+    """The replay finds one such day: its minutes are asked once, through the page's own client, and what waiting would have done is shown."""
+    import candle_relay
+    import risk_lab
+    import opening_range as orb
+    asked, day = [], dt.date(2026, 12, 1)
+    monkeypatch.setattr(candle_relay, "client", lambda url: "the client")
+    monkeypatch.setattr(orb, "fetch_minutes", lambda client, token, key, when, *, now: asked.append((client, when)) or pd.DataFrame())
+    monkeypatch.setattr(orb, "gap_wait", lambda bars, stop, opened, *, short: {"what": "kept", "at": "09:30", "price": 95.0, "better_pct": 1.0})
+    table = pd.DataFrame({"rules": ["First stop only"], "exit_possible": ["OK"]})
+    monkeypatch.setattr(risk_lab, "exit_replay", lambda *a, **k: {"entry": 100.0, "entry_date": day, "stop": 96.0, "entry_fill": "OK", "table": table, "gaps": [("First stop only", day, 96.0, 94.0)]})
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    next(b for b in out.button if b.label == "Replay the trade").click().run()
+    assert not out.exception and asked == [("the client", day)] and any("what" in d.value.columns and list(d.value["what"]) == ["kept"] for d in out.dataframe)

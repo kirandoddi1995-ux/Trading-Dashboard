@@ -14,9 +14,5 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION quant_app.read_candles(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION quant_app.read_candles(text) TO quant_app_runtime;
--- the extension's own functions could call any address: nobody but the owner may use them
-DO $$ DECLARE f regprocedure; BEGIN
-  FOR f IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_depend d ON d.objid = p.oid AND d.classid = 'pg_proc'::regclass AND d.deptype = 'e'
-           JOIN pg_extension e ON e.oid = d.refobjid WHERE e.extname = 'http' LOOP
-    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated, service_role', f);
-  END LOOP; END $$;
+-- Supabase owns the extension's functions and always puts them in `extensions`, so they cannot be revoked here. The app's role has no use of that schema,
+-- and the web API does not serve it (checked 24 Dec 2026); pg_net was already there with the same reach.
