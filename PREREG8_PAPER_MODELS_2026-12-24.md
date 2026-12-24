@@ -53,6 +53,10 @@ Described, never judged: trades, share that reached target, stop or 15:10, share
 - The page shows each day and the running account from the start. Those are luck until the verdict; the verdict is the same two questions at 125 stored days, once.
 - A changed rule is a new version with its own count.
 
+## Clarified (24 Dec 2026, still before any return was computed)
+- Yesterday's last price needs a session whose prices reach 15:00 and no unread month in between; otherwise the gap models have no signal that day.
+- A forward day is stored only when at least 95% of the stocks have a usable day and 95% of those a close of yesterday.
+
 ## Limits
 - Fills at the stop, the target and the open are assumed; the flat cost stands for spread and slippage. Shorts in every stock at every time are assumed.
 - One exit was chosen for all; a model could do better with its own. That would be a new test.

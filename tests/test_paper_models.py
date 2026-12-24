@@ -147,13 +147,14 @@ def test_the_coin_is_fixed_by_day_and_name_and_fair():
     assert coins[0] == pm.signals(k, NAN, pm._seed(DAY, 0))["coin"] and {c for c, _ in coins} == set(range(5, 63)) and abs(np.mean([s for _, s in coins])) < 0.06
 
 
-def test_the_gap_uses_the_session_before_even_an_unusable_one():
-    """Three days: the second has too few minutes and gives no trades, but its last price is the third day's yesterday."""
-    a, c = day(), day({5: (100, 100.1, 99.9, 100.05)})
-    b = day(base=98.0).iloc[:40]
-    bars = pd.concat([x.set_axis(x.index + pd.Timedelta(days=i)) for i, x in enumerate((a, b, c))])
-    out = list(pm.stock_days(bars, "X"))
-    assert [found is None for _, found in out] == [False, True, False] and "gap_go" not in out[0][1] and out[2][1]["gap_go"]["side"] == 1
+def test_the_gap_needs_a_session_that_reached_the_afternoon_and_no_unread_month():
+    """The day after opens 1% above. The session before: complete (with six minutes missing, so without trades itself): a gap. Stopping at 9:54, or an unread month between: no gap."""
+    c = day({5: (100, 100.1, 99.9, 100.05)})
+    later = c.set_axis(c.index + pd.Timedelta(days=1))
+    holes = day(base=98.0).drop(day().index[30:36])
+    for parts, gap in (([pd.concat([holes, later])], True), ([holes, later], True), ([holes, pd.DataFrame(), later], True), ([holes.iloc[:40], later], False), ([holes, None, later], False), ([later], False)):
+        out = [found for _, found in pm.stock_days(parts, "X")]
+        assert ("gap_go" in out[-1]) is gap and (len(out) == 1 or out[0] is None)
 
 
 def days_of(values):
@@ -226,7 +227,7 @@ class Repo:
 def test_the_day_is_stored_once_and_only_when_nearly_complete():
     """Twenty stocks with one failed read: stored, one entry a model, no NaN. Again: already stored. Two failed: refused. No minutes at all: no session."""
     keys = {f"S{i}": str(i) for i in range(20)}
-    now = dt.datetime(2026, 12, 28, 16, 20)
+    now, closes = dt.datetime(2026, 12, 28, 16, 20), dict.fromkeys(keys, 100.0)
 
     def read(bad):
         """Minutes of one stock; the first `bad` fail."""
@@ -237,12 +238,14 @@ def test_the_day_is_stored_once_and_only_when_nearly_complete():
             return random_day(int(key))
         return minutes
     repo = Repo()
-    assert pm.run_day(repo, keys, read(1), {}, DAY, now) == "STORED" and pm.run_day(repo, keys, read(1), {}, DAY, now) == "ALREADY STORED"
+    assert pm.run_day(repo, keys, read(1), closes, DAY, now) == "STORED" and pm.run_day(repo, keys, read(1), closes, DAY, now) == "ALREADY STORED"
     members, universe, _ = repo.rows["models", pm.VERSION, DAY]
     rows = json.loads(members, parse_constant=lambda x: pytest.fail(x))
     assert [r["model"] for r in rows] == list(pm.MODELS) and json.loads(universe) == [19, 20] and rows[-1]["trades"] == 19 and len(rows[-1]["account"]) == 5 and len(members) < 12000
-    with pytest.raises(RuntimeError, match="too few"):
-        pm.run_day(Repo(), keys, read(2), {}, DAY, now)
+    with pytest.raises(RuntimeError, match="too few stocks"):
+        pm.run_day(Repo(), keys, read(2), closes, DAY, now)
+    with pytest.raises(RuntimeError, match="yesterday's closes"):
+        pm.run_day(Repo(), keys, read(0), dict.fromkeys(list(keys)[:18], 100.0), DAY, now)
     empty = Repo()
     assert pm.run_day(empty, keys, lambda key: pd.DataFrame(), {}, DAY, now) == "NO SESSION" and not empty.rows
     with pytest.raises(PermissionError):

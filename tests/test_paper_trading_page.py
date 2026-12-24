@@ -105,10 +105,10 @@ def test_the_first_look_is_told_in_words(monkeypatch):
     """A candidate is named; without one the page warns."""
     out = run(monkeypatch, old=look_file())
     table = next(d.value for d in out.dataframe if "verdict" in d.value.columns).set_index("model")["verdict"]
-    assert any("Candle: engulfing" in s.value for s in out.success) and table["Candle: hammer"] == "beats the coin, but loses after costs" and table["Gap that holds"] == "too few days" and table["Morning trend"] == "no use shown" and table["Coin toss (control)"] == "control"
+    assert any("Candle: engulfing" in s.value for s in out.success) and table["Candle: hammer"] == "beats the coin, not shown to pay after costs" and table["Gap that holds"] == "too few days" and table["Morning trend"] == "no use shown" and table["Coin toss (control)"] == "control"
     none = look_file()
     none["look"]["engulfing"] = none["look"]["hammer"]
-    assert any("No model paid" in w.value for w in run(monkeypatch, old=none).warning)
+    assert any("No model passed" in w.value for w in run(monkeypatch, old=none).warning)
 
 
 @pytest.mark.parametrize("stored, url, where, words", [((), "postgresql://x/y", "info", "No session is stored yet"), ((), "", "info", "not configured"), (RuntimeError("secret"), "postgresql://x/y", "error", "(RuntimeError)")])
