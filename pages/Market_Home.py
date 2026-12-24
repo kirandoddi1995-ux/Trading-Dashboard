@@ -373,7 +373,7 @@ def _opening_ranges(picked: list, keys: dict, normal: dict, now: dt.datetime) ->
         st.caption(f"To check opening ranges, filter to between 1 and {iv.MAX_OPENING} stocks.")
     elif st.button("Check the first 15 minutes of the stocks shown", key="intraday_opening"):
         st.session_state.pop("intraday_ranges", None)
-        found, failed = [], []
+        found, failed, why = [], [], set()
         for name in picked:
             try:
                 bars = _minutes(keys[name], now.date().isoformat(), token)
@@ -384,18 +384,19 @@ def _opening_ranges(picked: list, keys: dict, normal: dict, now: dt.datetime) ->
                 st.error("Upstox rejected the token: renew it.")
                 return
             except Exception as exc:
-                LOGGER.warning("minute bars failed for %s (%s)", name, type(exc).__name__)
+                LOGGER.warning("minute bars failed for %s (%s)", name, guard.reason(exc))
                 failed.append(name)
+                why.add(guard.reason(exc))
                 continue
             found.append(iv.opening(name, bars, normal.get(name), over=now.time() >= orb.CLOSE))
-        st.session_state["intraday_ranges"] = (now, found, failed)
+        st.session_state["intraday_ranges"] = (now, found, failed, sorted(why))
     kept = st.session_state.get("intraday_ranges")
     if kept and kept[0].date() == now.date():          # stays while the table above refreshes; says when it was read
         st.write(f"First 15 minutes and after, of the {len(kept[1]) + len(kept[2])} stocks shown at {kept[0]:%H:%M:%S} IST; the table above may have changed since.")
         if kept[1]:
             st.dataframe(pd.DataFrame(kept[1]).round(2), hide_index=True, use_container_width=True)
         if kept[2]:
-            st.warning("Could not be read: " + ", ".join(kept[2]) + ".")
+            st.warning(f"Could not be read: {', '.join(kept[2])}. Why: {'; '.join(kept[3])}.")
         st.caption("A breakout is a minute that closes outside the range by 14:30; the stop is the other side, and 'over' means that stop or the 15:10 exit has come. Unproven, before costs. "
                    "The Technical Analysis page replays one stock's day in full.")
 
@@ -458,7 +459,7 @@ with swing_tab:
                 st.error("Upstox rejected the token: renew it.")
             except Exception as exc:
                 st.session_state.pop("home_swing", None)
-                st.error(f"NIFTY's daily prices could not be read or are stale ({type(exc).__name__}): no radar now.")
+                st.error(f"NIFTY's daily prices could not be read or are stale ({guard.reason(exc)}): no radar now.")
     kept = st.session_state.get("home_swing")
     result = kept[1] if members and token and kept and kept[0] == today else None
     if result is not None:
