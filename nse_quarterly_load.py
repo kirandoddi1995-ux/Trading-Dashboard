@@ -10,8 +10,9 @@ Failure model (written before the code):
 - The files state money in rupees. A filer who sent crores or lakhs as rupees would be wrong by 100,000 times or more: a quarter whose revenue is over 50 times away from the company's other quarters is refused, and so is one whose profit and EPS
   give an impossible number of shares (EPS is never in crores: that catches a company that is wrong in every quarter).
 - Many groups fill in the owners' share of the profit wrongly (0, or another line's figure; seen 23 Dec 2026 in 20 of 99 files). EPS times the number of shares says what it must be: of the figures the file offers the nearest is
-  taken, and when none is within 15% of it the profit is left blank. Without EPS or a believable share count the figures are taken in the order of LINES, a 0 beside a real EPS excepted.
-- A bank's consolidated file often holds 0 for bad loans and capital ratios: not filled in, so left out, never shown as zero. A balance sheet that does not balance, or a profit that contradicts the EPS, is not stored.
+  taken, and when none is within 15% of it the profit is left blank. An owners' share that adds up with the minority's to the whole profit is
+  kept when it is within 40%: the share count is the year-end's, and an issue of shares in the year moves it (8 of 334 yearly files, 24 Dec 2026). Without EPS or a believable share count the figures are taken in the order of LINES, a 0 beside a real EPS excepted.
+- A bank's consolidated file often holds 0 for bad loans and capital ratios: not filled in, so left out, never shown as zero, and the bank's own file of that year is read beside it as a standalone row. A balance sheet that does not balance, or a profit that contradicts the EPS, is not stored.
 - A company that reports consolidated figures now is read consolidated, else standalone: the two are never mixed in one row.
 - Two filings for one quarter: the newest speaks, even when it restores the figures of the first. A stopped run keeps what it stored.
 - NSE changes the form of its files: every file would be skipped one by one and nothing said. A run in which over half of the recent files are unusable ends red.
@@ -40,7 +41,7 @@ import nse_xbrl as nx
 
 log = logging.getLogger("nse_quarterly_load")
 API = "https://www.nseindia.in/api/"
-SOURCE = "nse-xbrl/integrated-filing-v2"          # v2: the profit is checked against the EPS; a new number makes every filing be read again, and the row observed last speaks
+SOURCE = "nse-xbrl/integrated-filing-v3"          # v3: the owners' profit stands when the file adds up, see `_profit`; a new number makes every filing be read again, and the row observed last speaks
 QUARTERS = 9                             # a year of year-on-year changes and one more quarter
 RESULTS_SINCE, OWNERS_SINCE = date(2025, 3, 31), date(2025, 6, 30)          # the first quarters filed in the forms read here; older ownership files name their tables differently
 CRORE = 1e-7                             # the files are in rupees
@@ -48,6 +49,7 @@ OUTLIER = 50.0
 RECENT = timedelta(days=30)              # an old unusable file is read again every run and says nothing about today's form
 MIN_JUDGED = 5
 PROFIT_FIT = 0.15                        # share issues, treasury shares and payments on perpetual bonds move profit / EPS by up to about an eighth
+SUMS_FIT, SUMS_ERROR = 0.4, 0.01         # an owners' profit that adds up with the minority's to the whole may be this far from EPS x year-end shares: a big share issue in the year does that
 SHARES = (2e6, 1e12)                     # profit / EPS must give a number of shares a listed company can have: the smallest count in the NIFTY 500 is about 4 million
 QUARTER_DAYS = (80, 100)
 # line -> elements, the first one present wins; the names differ between companies, banks, life and general insurers
@@ -62,8 +64,12 @@ OWNERS = {"promoter": "ShareholdingOfPromoterAndPromoterGroup", "public": "Publi
 WHOLE = "ShareholdingPattern"
 
 RESULTS_STATE = f"SELECT symbol, period_end, basis, max(available_at), (array_agg((lines->>'revenue')::float8 ORDER BY available_at DESC))[1] FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' AND source LIKE '{SOURCE}#%' GROUP BY 1, 2, 3"
-ANNUAL = "nse-xbrl/integrated-annual-v1"
-ANNUAL_STATE = f"SELECT symbol, period_end, basis, max(available_at), NULL FROM quant_app.fundamental_filings WHERE period_type = 'annual' AND source LIKE '{ANNUAL}#%' GROUP BY 1, 2, 3"
+ANNUAL = "nse-xbrl/integrated-annual-v2"          # v2: see `_profit`; the readers leave v1 out
+NEVER = datetime(2000, 1, 1, tzinfo=timezone.utc)          # when this source has no filing of that year yet
+# one row a year: when NSE's filing was seen, the revenue any source states (the scale check), and 1 for a bank whose group year leaves figures out
+ANNUAL_STATE = (f"SELECT symbol, period_end, basis, max(available_at) FILTER (WHERE source LIKE '{ANNUAL}#%'), (array_agg(coalesce((lines->>'revenue')::float8, (lines->>'interest_earned')::float8 + (lines->>'other_income')::float8) ORDER BY available_at DESC) FILTER (WHERE lines ? 'revenue' OR statement = 'bank'))[1], "
+                f"max(CASE WHEN source LIKE '{ANNUAL}#%' AND statement = 'bank' AND (lines->>'kind')::float8 = 0 AND NOT lines ?& ARRAY['gnpa', 'cet1'] THEN 1 END) "
+                "FROM quant_app.fundamental_filings WHERE period_type = 'annual' AND source NOT LIKE 'nse-xbrl/integrated-annual-v1#%' GROUP BY 1, 2, 3")
 YEAR_DAYS = (350, 380)
 LENDER_LOANS = 0.4                       # a finance company with at least this share of its assets lent out is a lender; the others are brokers, fund houses, exchanges
 BANK, LENDER, OTHER = 0.0, 1.0, 2.0      # `kind` in a 'bank' row
@@ -79,7 +85,7 @@ class Filing:
     seen: datetime
 
 
-State = Mapping[tuple[str, date, str], tuple[datetime, "float | None"]]
+State = Mapping[tuple[str, date, str], tuple[Any, ...]]          # (symbol, end, basis): when the stored filing was seen, its revenue, and what the kind adds
 
 
 def _day(text: Any) -> date | None:
@@ -112,11 +118,16 @@ def _newest(found: Sequence[Filing], since: date) -> list[Filing]:
     return sorted(best.values(), key=lambda f: f.end, reverse=True)[:QUARTERS]
 
 
+def _listed(body: bytes) -> list[Filing]:
+    """Every financial filing of the answer, both bases."""
+    records = json.loads(body).get("data") or []
+    return [Filing(end, basis, r["xbrl"], seen) for r in records if "Financials" in str(r.get("type")) and (end := _day(r.get("qe_Date"))) and (seen := _seen(r.get("broadcast_Date")))
+             and (basis := str(r.get("consolidated")).lower()) in ("consolidated", "standalone") and ep.nse_url(r.get("xbrl"))]
+
+
 def listed_results(body: bytes) -> list[Filing]:
     """The financial filings to read, on one basis: consolidated when the newest quarter has it, else standalone."""
-    records = json.loads(body).get("data") or []
-    found = [Filing(end, basis, r["xbrl"], seen) for r in records if "Financials" in str(r.get("type")) and (end := _day(r.get("qe_Date"))) and (seen := _seen(r.get("broadcast_Date")))
-             and (basis := str(r.get("consolidated")).lower()) in ("consolidated", "standalone") and ep.nse_url(r.get("xbrl"))]
+    found = _listed(body)
     if not found:
         return []
     newest = max(f.end for f in found)
@@ -130,7 +141,7 @@ def listed_owners(body: bytes) -> list[Filing]:
 
 
 def _profit(inst: nx.Instance, first: float, eps: float | None, quarter: Callable[..., bool]) -> tuple[float, bool | None]:
-    """The owners' profit in crore and whether the file's own EPS and share count confirm it. They confirm the nearest figure offered (True) or none (False, with that figure); None: they cannot say, `first` (in the order of LINES) stands."""
+    """The owners' profit in crore and whether the file's own EPS and share count confirm it. They confirm the owners' figure when it and the minority's add up to the whole and the EPS is roughly right for it, else the nearest figure offered (True), or none (False, with that figure); None: they cannot say, `first` (in the order of LINES) stands."""
     paid, face, minority = (nx._pick(inst, name, quarter) for name in ("PaidUpValueOfEquityShareCapital", "FaceValueOfEquityShareCapital", "ProfitOrLossAttributableToNonControllingInterests"))
     whole, shares = nx._first(inst, LINES["net_profit"][2:], quarter), paid / face if paid and face else 0.0
     if not (eps and abs(eps) >= 0.1 and SHARES[0] <= shares <= SHARES[1]):
@@ -139,6 +150,9 @@ def _profit(inst: nx.Instance, first: float, eps: float | None, quarter: Callabl
     if whole is not None and minority is not None:
         offered.append(whole - minority)
     wanted = eps * shares
+    owners = nx._pick(inst, LINES["net_profit"][0], quarter)
+    if owners and whole is not None and minority is not None and abs(owners + minority - whole) <= SUMS_ERROR * abs(whole) and abs(owners / wanted - 1.0) <= SUMS_FIT:
+        return owners * CRORE, True
     best = min(offered, key=lambda v: abs(v - wanted))
     return best * CRORE, abs(best / wanted - 1.0) <= PROFIT_FIT
 
@@ -277,13 +291,33 @@ def listed_years(body: bytes) -> list[Filing]:
     return [f for f in listed_results(body) if f.end.month == 3]
 
 
-def year_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], _stored: Mapping[date, float], now: datetime) -> list[dict[str, Any]]:
-    """The rows of one company's newly read years, one a statement."""
+def listed_own_years(body: bytes) -> list[Filing]:
+    """The March filings of the company alone, without its subsidiaries."""
+    return [f for f in _newest([f for f in _listed(body) if f.basis == "standalone"], RESULTS_SINCE) if f.end.month == 3]
+
+
+def _silent(row: Mapping[str, Any]) -> bool:
+    """A bank's group year that leaves out its bad loans or its core capital: the bank's own file states them."""
+    return row["basis"] == "consolidated" and row["statement"] == "bank" and (lines := json.loads(row["lines"]))["kind"] == BANK and not {"gnpa", "cet1"} <= set(lines)
+
+
+def _sales(found: Mapping[str, Mapping[str, float]] | None) -> float | None:
+    """The year's revenue, for a bank or lender its income: what the scale of a file is judged by."""
+    bank = (found or {}).get("bank")
+    return bank["interest_earned"] + bank["other_income"] if bank else (found or {}).get("profit-loss", {}).get("revenue")
+
+
+def year_rows(symbol: str, read: Sequence[tuple[Filing, bytes]], stored: Mapping[date, float], now: datetime) -> list[dict[str, Any]]:
+    """The rows of one company's newly read years, one a statement; `stored` = revenue of its years on file, from any source, on the same basis."""
+    years = {f: year_statements(xml, f.end) for f, xml in read}
+    revenue = {**{f.end: sales for f, found in years.items() if (sales := _sales(found))}, **stored}          # a figure on file is the measure, not one of these files
     rows = []
-    for f, xml in read:
-        found = year_statements(xml, f.end)
+    for f, found in years.items():
         if found is None:
             log.warning("%s %s %s: no usable year in the file, skipped", symbol, f.end, f.basis)
+        elif (sales := _sales(found)) is not None and odd(sales, [v for end, v in revenue.items() if end != f.end]):
+            log.warning("%s %s %s: revenue is out of line with its other years (wrong unit?), skipped", symbol, f.end, f.basis)
+            continue
         rows += [fi.filing_row(symbol, f.end, f.basis, statement, lines, observed_at=now, available_at=f.seen, source=f"{ANNUAL}#{f.seen:%Y%m%dT%H%M%S}") for statement, lines in (found or {}).items() if lines]
     return rows
 
@@ -308,10 +342,11 @@ class Kind:
     rows: Callable[..., list[dict[str, Any]]]
     state: str
     insert: str
+    own: Callable[[bytes], list[Filing]] | None = None          # what else to read for a bank whose group file is silent on bad loans or capital
 
 
 KINDS = {"results": Kind(API + "integrated-filing-results?type=Integrated%20Filing-%20Financials&page=1&size=60&symbol=", listed_results, result_rows, RESULTS_STATE, fi.FILINGS_SQL),
-         "annual": Kind(API + "integrated-filing-results?type=Integrated%20Filing-%20Financials&page=1&size=60&symbol=", listed_years, year_rows, ANNUAL_STATE, fi.FILINGS_SQL),
+         "annual": Kind(API + "integrated-filing-results?type=Integrated%20Filing-%20Financials&page=1&size=60&symbol=", listed_years, year_rows, ANNUAL_STATE, fi.FILINGS_SQL, listed_own_years),
          "ownership": Kind(API + "corporate-share-holdings-master?index=equities&symbol=", listed_owners, owner_rows, OWNERS_STATE, fi.HOLDINGS_SQL)}
 
 
@@ -320,30 +355,44 @@ def load_company(kind: Kind, symbol: str, get: nfl.Get, state: State, now: datet
     status, body = get(kind.address + urllib.parse.quote(symbol, safe=""))
     if status != 200:
         raise RuntimeError(f"the list answered {status}")
-    filings, read = kind.listed(body), []
-    for f in filings:
-        known = state.get((symbol, f.end, f.basis))
-        if known and known[0] >= f.seen:
-            continue
-        status, xml = get(f.url)
-        if status == 200:
-            read.append((f, xml))
-        elif nfl.RETRYABLE(status):
-            raise RuntimeError(f"the filing of {f.end} answered {status}")
-        else:
-            log.warning("%s %s: the filing answered %s, skipped", symbol, f.end, status)
-    basis = filings[0].basis if filings else ""
-    return kind.rows(symbol, read, {end: v[1] for (s, end, b), v in state.items() if s == symbol and b == basis and v[1] is not None}, now) if read else [], [f for f, _ in read]
+
+    def fetch(filings: Sequence[Filing]) -> list[tuple[Filing, bytes]]:
+        """The files of the filings that are newer than the store."""
+        read = []
+        for f in filings:
+            known = state.get((symbol, f.end, f.basis))
+            if known and known[0] >= f.seen:
+                continue
+            status, xml = get(f.url)
+            if status == 200:
+                read.append((f, xml))
+            elif nfl.RETRYABLE(status):
+                raise RuntimeError(f"the filing of {f.end} answered {status}")
+            else:
+                log.warning("%s %s: the filing answered %s, skipped", symbol, f.end, status)
+        return read
+    filings = kind.listed(body)
+    read, basis = fetch(filings), filings[0].basis if filings else ""
+
+    def sales(basis: str) -> dict[date, float]:
+        """The stored revenue of the company's periods on this basis."""
+        return {end: v[1] for (s, end, b), v in state.items() if s == symbol and b == basis and v[1] is not None}
+    rows = kind.rows(symbol, read, sales(basis), now) if read else []
+    if kind.own:
+        silent = {end for (s, end, b), v in state.items() if s == symbol and b == "consolidated" and v[2:] == (1,)} | {r["period_end"] for r in rows if _silent(r)}
+        more = fetch([f for f in kind.own(body) if f.end in silent])
+        rows, read = rows + kind.rows(symbol, more, sales("standalone"), now), read + more
+    return rows, [f for f, _ in read]
 
 
 def run(kind: Kind, symbols: Sequence[str], *, get: nfl.Get, repo: Any | None, dry_run: bool, now: datetime, deadline: float, clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
     """Every company once, those with nothing stored first. Counts only. One company's failure is logged and the run goes on; a database refusal or NSE refusing altogether stops it."""
-    state: dict[tuple[str, date, str], tuple[datetime, float | None]] = {}
+    state: dict[tuple[str, date, str], tuple[Any, ...]] = {}
     if repo is not None:
         with repo.connect() as conn, conn.cursor() as cur:
             cur.execute(kind.state)
-            state = {(s, end, basis): (seen, revenue) for s, end, basis, seen, revenue in cur.fetchall()}
-    have = {s for s, _, _ in state}
+            state = {(s, end, basis): (seen or NEVER, *rest) for s, end, basis, seen, *rest in cur.fetchall()}
+    have = {s for (s, _, _), v in state.items() if v[0] is not NEVER}
     out: dict[str, Any] = {"companies": len(symbols), "done": 0, "with_new_rows": 0, "failed": 0, "rows_offered": 0, "rows_new": 0, "judged": 0, "judged_unusable": 0, "dry_run": dry_run, "by_quarter": {}}
     for symbol in sorted(symbols, key=lambda s: (s in have, s)):
         if clock() >= deadline:
@@ -360,10 +409,10 @@ def run(kind: Kind, symbols: Sequence[str], *, get: nfl.Get, repo: Any | None, d
             out["failed"] += 1
             continue
         out["done"] += 1
-        good = {r["available_at"] for r in rows}
+        good = {(r.get("period_end") or r["quarter_end"], r.get("basis", ""), r["available_at"]) for r in rows}
         judged = [f for f in read if dry_run or now - f.seen <= RECENT]
         out["judged"] += len(judged)
-        out["judged_unusable"] += sum(f.seen not in good for f in judged)
+        out["judged_unusable"] += sum((f.end, f.basis, f.seen) not in good for f in judged)
         out["with_new_rows"] += bool(rows)
         out["rows_offered"] += len(rows)
         for r in rows:

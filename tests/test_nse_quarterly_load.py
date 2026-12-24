@@ -90,13 +90,16 @@ def test_the_profit_is_the_figure_that_fits_the_eps():
     assert q.quarter_lines(xml(crores), END) is None          # money in crore beside a share capital in rupees: the revenue is as wrong as the profit
     small = q.quarter_lines(xml({**MAKER, "PaidUpValueOfEquityShareCapital": 2e7, "FaceValueOfEquityShareCapital": 10, owners: 2.2e7, "ProfitLossForPeriod": 2.2e7}), END)
     assert small is not None and small["net_profit"] == 2.2          # 2 million shares, 12% under the EPS: confirmed, so the quarter stays
-    assert "'nse-xbrl/integrated-filing-v2#%'" in q.RESULTS_STATE          # rows of the first reading do not count as read
+    assert "'nse-xbrl/integrated-filing-v3#%'" in q.RESULTS_STATE          # rows of the first reading do not count as read
     assert told(**{owners: 9e8, "FaceValueOfEquityShareCapital": None}) == 90.0 and told(**{owners: 9e8, "PaidUpValueOfEquityShareCapital": 0}) == 90.0 and told(**{owners: 9e8, basic: 0.09, "BasicEarningsLossPerShareFromContinuingOperations": None}) == 90.0
     assert told(**{owners: 9e8, "PaidUpValueOfEquityShareCapital": 472}) == 90.0          # a share capital filed in crore says nothing about the shares
     assert told(**{owners: 0, "FaceValueOfEquityShareCapital": None}) == 600.0 and told(**{owners: 0, "FaceValueOfEquityShareCapital": None, "ProfitLossForPeriod": None}) == 0.0
     assert told(**{owners: 0, "FaceValueOfEquityShareCapital": None, basic: None, "BasicEarningsLossPerShareFromContinuingOperations": None}) == 0.0          # nothing contradicts the 0
     loss = {k: -v for k, v in {owners: 0, "ProfitLossForPeriod": 6e9, minority: 1e8, basic: 12.5}.items()}
     assert told(**loss) == -590.0
+    shared = lambda own, others: told(**{owners: own, minority: others})          # noqa: E731
+    assert shared(4e9, 2e9) == 400.0 and shared(4e9, 2.05e9) == 400.0 and shared(3.54e9, 2.46e9) == 354.0          # adds up to the whole 600, within 1% and within 40% of 590: the owners' line stands, though the whole is nearer to the EPS
+    assert shared(4e9, 2.07e9) == 600.0 and shared(3.53e9, 2.47e9) == 600.0          # does not add up, or is too far off: the nearest figure
     bank = {"Income": 9e10, "ProfitLossForThePeriod": 6.4e9, "ProfitLossAfterTaxesMinorityInterestAndShareOfProfitLossOfAssociates": 5.9e9, "BasicEarningsPerShareAfterExtraordinaryItems": 12.5, **capital}
     assert q.quarter_lines(xml(bank), END)["net_profit"] == 590.0
 
@@ -375,6 +378,50 @@ def test_a_banks_year():
     assert q.year_statements(year_xml({**BANK_YEAR, "Income": 0}, BANK_DAY), MARCH) is None
 
 
+def test_a_year_in_the_wrong_unit_is_refused_by_the_companys_other_years():
+    """Another source has 100 times this file's revenue for the two years before: nothing is stored. At 50 times it is still believed, and the file's own year does not judge itself. A year known only from elsewhere is still read."""
+    lists = {"MAKER": (200, body(result("31-MAR-2026", at="08-May-2026 10:00:00")))}
+    files = {"31-MAR-2026": (200, year_xml(YEAR_OF, LAST_DAY))}
+    sales = json.loads(next(r["lines"] for _, r in go(lists, files, kind="annual")[1] if r["statement"] == "profit-loss"))["revenue"]
+    for times, stored in ((100, 0), (50, 3)):
+        state = [("MAKER", date(year, 3, 31), "consolidated", None, sales * times, None) for year in (2024, 2025)] + [("MAKER", MARCH, "consolidated", None, sales, None)]
+        assert len(go(lists, files, kind="annual", state=state)[1]) == stored
+    assert go(lists, files, kind="annual", state=[("MAKER", date(2025, 3, 31), "consolidated", None, sales * 60, None)])[1] == []          # one other year, 60 times: the file's own year must not soften that
+    lists = {"MAKER": (200, body(*(result(f"31-MAR-{year}", at=f"08-May-{year} 10:00:00") for year in (2025, 2026))))}
+    small = {"31-MAR-2025": (200, year_xml({**YEAR_OF, "RevenueFromOperations": 1.0}, LAST_DAY, end="2025-03-31", start="2024-04-01")), **files}
+    state = [("MAKER", date(year, 3, 31), "consolidated", None, sales, None) for year in (2025, 2026)]
+    assert {r["period_end"] for _, r in go(lists, small, kind="annual", state=state)[1]} == {MARCH}          # the wrong year is refused by what is on file and does not take the right one with it
+    small["31-MAR-2025"] = (200, year_xml({**YEAR_OF, "RevenueFromOperations": 0}, LAST_DAY, end="2025-03-31", start="2024-04-01"))
+    assert {r["period_end"] for _, r in go(lists, small, kind="annual", state=state)[1]} == {MARCH}          # a revenue of 0 is as odd
+    banks = ({"BANK": (200, body(*(result("31-MAR-2026", b, at="08-May-2026 10:00:00", name=b[0]) for b in ("Consolidated", "Standalone"))))}, {"C": (200, year_xml({**BANK_YEAR, "CET1Ratio": 0}, BANK_DAY)), "S": (200, year_xml(BANK_YEAR, BANK_DAY))})
+    for wrong in ("consolidated", "standalone"):          # a bank is judged by its income of 11,000, its own file by its own years
+        state = [("BANK", date(2025, 3, 31), b, None, 11000.0 * (100 if b == wrong else 1), None) for b in ("consolidated", "standalone")]
+        assert [r["basis"] for _, r in go(*banks, kind="annual", state=state)[1]] == ([] if wrong == "consolidated" else ["consolidated"])
+    two = {name: (200, body(result("31-MAR-2026", at="08-May-2026 10:00:00"))) for name in ("A", "B")}
+    asked = go(two, files, kind="annual", state=[("A", MARCH, "consolidated", SEEN, None, None), ("B", MARCH, "consolidated", None, sales, None)])[2]
+    assert [u[-1] for u in asked if "symbol=" in u] == ["B", "A"]          # B is known from another source only: it goes first
+
+
+def test_a_silent_group_file_sends_the_run_to_the_banks_own_file():
+    """The group's March file leaves bad loans at 0: the bank's own file of that year, and only of that year, is read too. A group file that states both figures, or a company that is no bank, costs no second file. A stored silent year is made good later."""
+    def lists(symbol="BANK"):
+        """March 2026 on both bases, and an own file of March 2025 without a group file."""
+        return {symbol: (200, body(*(result("31-MAR-2026", b, at="08-May-2026 10:00:00", name=f"{b[0]}26") for b in ("Consolidated", "Standalone")), result("31-MAR-2025", "Standalone", at="08-May-2025 10:00:00", name="S25")))}
+    silent, full = (200, year_xml({**BANK_YEAR, "GrossNonPerformingAssets": 0}, BANK_DAY)), (200, year_xml(BANK_YEAR, BANK_DAY))
+    _, stored, asked = go(lists(), {"C26": silent, "S26": full}, kind="annual")
+    assert len(asked) == 3 and [(r["basis"], r["period_end"], "gnpa" in r["lines"]) for _, r in stored] == [("consolidated", MARCH, False), ("standalone", MARCH, True)]
+    assert len(go(lists(), {"C26": full, "S26": full}, kind="annual")[2]) == 2 and go(lists(), {"C26": silent, "S26": full}, kind="annual", dry=True)[0]["judged"] == 2
+    counts = go(lists(), {"C26": silent, "S26": (200, b"<html>")}, kind="annual", dry=True)[0]
+    assert (counts["judged"], counts["judged_unusable"]) == (2, 1)          # published in the same second: the readable file does not vouch for the other
+    assert len(go(lists(), {"C26": (200, year_xml({**BANK_YEAR, "CET1Ratio": 0}, BANK_DAY)), "S26": full}, kind="annual")[2]) == 3
+    assert len(go(lists(), {"C26": (200, year_xml(LENDER_YEAR, LENDER_DAY)), "S26": full}, kind="annual")[2]) == 2
+    seen = datetime(2026, 5, 8, 4, 30, tzinfo=timezone.utc)
+    _, stored, asked = go(lists(), {"S26": full}, kind="annual", state=[("BANK", MARCH, "consolidated", seen, None, 1)])
+    assert len(asked) == 2 and [r["basis"] for _, r in stored] == ["standalone"]
+    known = [("BANK", MARCH, "consolidated", seen, None, 1), ("BANK", MARCH, "standalone", seen, None, None)]
+    assert len(go(lists(), {}, kind="annual", state=known)[2]) == 1 and len(go(lists(), {}, kind="annual", state=[("BANK", MARCH, "consolidated", seen, None, None)])[2]) == 1
+
+
 def test_a_lender_and_another_finance_company():
     """Running costs are what is left of the expenses after interest and bad loans. Under 40% of the assets lent out: neither bank nor lender."""
     got = q.year_statements(year_xml(LENDER_YEAR, LENDER_DAY), MARCH)["bank"]
@@ -391,9 +438,9 @@ def test_a_run_reads_march_filings_only_and_stores_one_row_a_statement():
     assert len(asked) == 2 and out["rows_new"] == 3 and out["with_new_rows"] == 1
     rows = [params for _, params in stored]
     assert {r["statement"] for r in rows} == {"profit-loss", "balance-sheet", "cash-flow"} and {(r["period_type"], r["period_end"], r["source"], r["available_at"]) for r in rows} == {
-        ("annual", MARCH, "nse-xbrl/integrated-annual-v1#20260508T043000", datetime(2026, 5, 8, 4, 30, tzinfo=timezone.utc))}
+        ("annual", MARCH, "nse-xbrl/integrated-annual-v2#20260508T043000", datetime(2026, 5, 8, 4, 30, tzinfo=timezone.utc))}
     seen = datetime(2026, 5, 8, 4, 30, tzinfo=timezone.utc)
-    out, stored, asked = go(lists, files, kind="annual", state=[("MAKER", MARCH, "consolidated", seen, None)])
-    assert len(asked) == 1 and stored == [] and "integrated-annual-v1#%" in q.ANNUAL_STATE
+    out, stored, asked = go(lists, files, kind="annual", state=[("MAKER", MARCH, "consolidated", seen, None, None)])
+    assert len(asked) == 1 and stored == [] and "integrated-annual-v2#%" in q.ANNUAL_STATE
     out, stored, _ = go(lists, {"31-MAR-2026": (200, year_xml({"Income": 1.0}, {"SourcesOfFunds": 1.0}))}, kind="annual")
     assert stored == [] and out["failed"] == 0

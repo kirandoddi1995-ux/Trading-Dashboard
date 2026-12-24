@@ -995,6 +995,21 @@ def test_the_bank_table_by_kind_and_name():
     assert fv.bank_table(rows, as_of=datetime(2026, 4, 1, tzinfo=UTC)).empty and fv.bank_table([]).empty and pd.isna(fv.bank_table([bank_row("N", 2026, equity=-5.0)]).at["N", "assets / equity"])
 
 
+def test_a_silent_group_figure_comes_from_the_banks_own_file():
+    """The group leaves out bad loans, not core capital: 3% and 1500 of 2100 covered come from the bank alone, 16% stays the group's, and so does everything else. Another year's own file is not used, and a lender gets none."""
+    silent = {"gnpa": None, "nnpa": None, "gross_advances": None, "provisions_held_npa": None}
+    own = {"basis": "standalone", "gnpa": 2100.0, "nnpa": 600.0, "provisions_held_npa": 1500.0, "cet1": 12.0, "net_profit": 1.0}
+    row = fv.bank_table([bank_row("Z", 2026, **silent), bank_row("Z", 2026, **own)]).loc["Z"]
+    assert (row["bad loans % (gross)"], row["core capital %"], row["net profit"], row["from the bank alone"]) == (pytest.approx(3.0), 16.0, 1500.0, "bad loans") and row["bad loans covered %"] == pytest.approx(1500 / 21)
+    old = fv.bank_table([bank_row("Z", 2026, **silent), bank_row("Z", 2025, **own)]).loc["Z"]
+    assert pd.isna(old["bad loans % (gross)"]) and old["from the bank alone"] == "" and fv.bank_table([bank_row("Z", 2026), bank_row("Z", 2026, **own)]).at["Z", "from the bank alone"] == ""
+    assert fv.bank_table([bank_row("L", 2026, kind=1.0, **silent), bank_row("L", 2026, **{**own, "kind": 1.0})]).at["L", "from the bank alone"] == ""
+    named = [fv.bank_table([bank_row("Z", 2026, **gaps), bank_row("Z", 2026, **own)]).at["Z", "from the bank alone"] for gaps in ({**silent, "cet1": None}, {"cet1": None})]
+    assert named == ["bad loans, core capital", "core capital"]
+    late = bank_row("Z", 2026, public=datetime(2026, 7, 1, tzinfo=UTC), **own)
+    assert fv.bank_table([bank_row("Z", 2026, **silent), late], as_of=datetime(2026, 6, 1, tzinfo=UTC)).at["Z", "from the bank alone"] == ""
+
+
 def test_bank_rows_never_reach_the_ordinary_ratios():
     """A bank's row alone is no company year."""
     table, skipped = fv.ratio_table([*rows_for("MAKER"), bank_row("BANK", 2026)])
