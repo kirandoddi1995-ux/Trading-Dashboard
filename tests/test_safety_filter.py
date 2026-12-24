@@ -97,8 +97,11 @@ def test_only_the_newest_and_recent_ban_file_counts():
     base = delivery(**BIG)
     assert run(base + ban_file(TODAY, "AAA"))[0] == "F&O ban: no new futures or options"
     assert run(base + ban_file(TODAY - dt.timedelta(days=1), "AAA") + ban_file(TODAY, "BBB")) == ("", "")
-    assert run(base + ban_file(TODAY - dt.timedelta(days=5), "AAA"))[0].startswith("F&O ban")
-    assert run(base + ban_file(TODAY - dt.timedelta(days=6), "AAA")) == ("", "F&O ban")
+    assert run(base + ban_file(TODAY - dt.timedelta(days=1), "AAA")) == ("", "F&O ban")          # a trading day has its own list: yesterday's does not count
+    saturday = dt.date(2026, 12, 26)
+    for back, answer in ((5, "banned"), (6, "not checked")):          # a closed day: the last list, up to five days back
+        note, missing = run(delivery(**BIG, end=saturday) + ban_file(saturday - dt.timedelta(days=back), "AAA"), today=saturday)
+        assert ("F&O ban" in note, "F&O ban" in missing) == ((True, False) if answer == "banned" else (False, True))
 
 
 def test_a_delivery_jump_matters_only_when_the_price_did_not_rise():

@@ -8,7 +8,7 @@ import intraday_ltp as il
 ROOT = Path(__file__).resolve().parents[1]
 SQL = (ROOT / "supabase/market-data-cron.sql").read_text(encoding="utf-8")
 JOBS = {"intraday-ltp-open-ist": ("45-55/5 3 * * 1-5", "intraday-ltp"), "intraday-ltp-day-ist": ("*/5 4-9 * * 1-5", "intraday-ltp"), "intraday-ltp-close-ist": ("0 10 * * 1-5", "intraday-ltp"), "intraday-list-1001-ist": ("31 4 * * 1-5", "intraday-list"), "shortlist-alerts-ist": ("50,55 3 * * 1-5", "shortlist-alerts"), "shortlist-alerts-day-ist": ("*/15 4-8 * * 1-5", "shortlist-alerts"),
-        "exchange-daily-1913-ist": ("43 13 * * 1-5", "exchange-daily"), "exchange-daily-2117-ist": ("47 15 * * 1-5", "exchange-daily")}
+        "exchange-daily-0717-ist": ("47 1 * * 1-5", "exchange-daily"), "exchange-daily-1913-ist": ("43 13 * * 1-5", "exchange-daily"), "exchange-daily-2117-ist": ("47 15 * * 1-5", "exchange-daily")}
 
 
 def _field(text, top):
@@ -21,7 +21,7 @@ def _field(text, top):
 def test_jobs_have_the_exact_schedule_and_target_and_send_nothing_else():
     """Eight jobs; each body carries only a target and a label, never a workflow, an input or a secret value."""
     blocks = re.findall(r"select cron\.schedule\(\s*'([^']+)',\s*'([^']+)',\s*\$job\$(.*?)\$job\$", SQL, re.S)
-    assert {name: (cron, re.search(r'"target":"([^"]+)"', body).group(1)) for name, cron, body in blocks} == JOBS and len(blocks) == 8
+    assert {name: (cron, re.search(r'"target":"([^"]+)"', body).group(1)) for name, cron, body in blocks} == JOBS and len(blocks) == 9
     for _, _, body in blocks:
         assert re.findall(r'"(\w+)":', body) == ["target", "schedule"] and "collector_dispatch_shared_secret" in body and "timeout_milliseconds := 10000" in body
 

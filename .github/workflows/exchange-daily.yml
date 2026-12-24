@@ -6,7 +6,7 @@ name: Exchange daily facts (research data)
 # A real run needs the repository secret DATABASE_URL (already used by the collector) and passes the read-only storage admission first. No orders, no app change.
 on:
   schedule:
-    # Late fallback only: Supabase Cron (supabase/market-data-cron.sql) starts the real 19:13 and 21:17 IST runs on time through workflow_dispatch.
+    # Late fallback only: Supabase Cron (supabase/market-data-cron.sql) starts the real 07:17, 19:13 and 21:17 IST runs on time through workflow_dispatch.
     # GitHub delays or drops runs scheduled on busy minutes (:00, :30). 13:43 UTC = 19:13 IST (after NSE posts the delivery file) on an odd minute, plus a backup two hours later.
     # Both are safe to repeat: each run re-reads the last 3 weekdays and writes insert-only, so the backup also repairs a file NSE posted late.
     - cron: '43 13 * * 1-5'
