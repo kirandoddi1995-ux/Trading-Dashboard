@@ -5,6 +5,8 @@ Failure model (written before the code):
 - One request covers every stock. A failed request is a code to show, never an old or empty table presented as now; the token is never logged or returned.
 - Before 9:15, on a holiday or for a halted stock the provider still sends an earlier day's figures: a stock whose last trade is not from today's session is left out and named.
 - A quote with a missing, non-finite or impossible number is left out and named, never read as zero.
+- At a new high or low the provider sends the new price a moment before it moves the day's high or low (seen 24 Dec 2026 on 6 of 218 stocks in one morning): a price up to NEW_EXTREME beyond the range becomes its new end, or a
+  stock would vanish just when it breaks out. Further away stays a bad quote.
 - `busy` compares rupees traded so far with the stock's own normal day, then with the same share for the middle F&O stock at the same moment: 1.0 is as busy as usual for this time of day IF the market as a whole is.
   Rupees, not shares, so a split does not look like a rush. No normal day on file, or too few or too old days: blank.
 - The previous close is the last price less the provider's own net change (equal to its previous-close field for 219 of 219 stocks on 23 Dec 2026). Its average price was within 0.04% of the VWAP of the minute bars.
@@ -26,6 +28,7 @@ QUOTES_URL = "https://api.upstox.com/v2/market-quote/quotes"          # 500 inst
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 CRORE, LACS = 1e7, 1e5
 NORMAL_DAYS, MIN_DAYS, FRESH_DAYS, LOOKBACK_DAYS = 20, 15, 5, 45
+NEW_EXTREME = 0.005             # how far, as a share of the price, the last price may run ahead of the day's range
 MIN_COMPARED = 20               # stocks needed before "the middle F&O stock" means anything
 MAX_OPENING = 20                # opening ranges read at once: one request a stock
 OPENING_MINUTES = 15
@@ -69,6 +72,8 @@ def _figures(quote: Mapping[str, Any], day: dt.date) -> dict[str, float] | str:
     raw = {"last": quote.get("last_price"), "vwap": quote.get("average_price"), "volume": quote.get("volume"), **{k: ohlc.get(k) for k in ("open", "high", "low")}}
     out = {k: mh._finite(v) for k, v in raw.items()}
     change = mh._finite(quote.get("net_change"))
+    if None not in (out["last"], out["low"], out["high"]) and out["low"] * (1.0 - NEW_EXTREME) <= out["last"] <= out["high"] * (1.0 + NEW_EXTREME):
+        out |= {"low": min(out["low"], out["last"]), "high": max(out["high"], out["last"])}
     if change is None or any(v is None or v <= 0 for v in out.values()) or out["last"] - change <= 0 or not out["low"] <= min(out["last"], out["open"], out["vwap"]) <= max(out["last"], out["open"], out["vwap"]) <= out["high"]:
         return "bad quote"
     return out | {"before": out["last"] - change}
