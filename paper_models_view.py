@@ -51,8 +51,8 @@ def _pct(share: float | None) -> float | None:
 
 
 def account_table(members: Sequence[Mapping[str, Any]], model: str) -> pd.DataFrame:
-    """The account's trades of one model that day."""
-    return pd.DataFrame(next((r["account"] for r in members if r["model"] == model), []))
+    """The account's trades of one model that day, in reading order: the database does not keep the order of the fields."""
+    return pd.DataFrame(next((r["account"] for r in members if r["model"] == model), []), columns=["stock", "side", "in_at", "in", "out_at", "out", "why", "shares", "rupees"])
 
 
 def running(days: Sequence[tuple[dt.date, Sequence[Mapping[str, Any]]]]) -> pd.DataFrame:

@@ -135,6 +135,13 @@ def test_the_verdict_comes_once_at_125_days(monkeypatch):
     assert len(view.look_table(out["look"])) == 14
 
 
+def test_the_trades_read_stock_side_in_out_whatever_order_the_database_gives():
+    """The stored fields come back in another order; a model without a trade is an empty table."""
+    stored = [r | {"account": [dict(sorted(t.items(), reverse=True)) for t in r["account"]]} for r in members()]
+    table = view.account_table(stored, "gap_go")
+    assert list(table.columns) == ["stock", "side", "in_at", "in", "out_at", "out", "why", "shares", "rupees"] and table["rupees"].tolist() == [100, 100] and view.account_table(stored, "hammer").empty
+
+
 def test_every_model_has_a_name_and_the_look_file_reads(tmp_path):
     """No model without words; a missing file is None."""
     assert set(view.NAMES) == set(pm.MODELS) and len(view.models_table()) == 14 and view.past_look(tmp_path / "none.json") is None
