@@ -21,7 +21,7 @@ class ScanWindowOpen(Exception):
 
 
 def blocked(now: dt.datetime) -> bool:
-    """True from LEAD_MINUTES before a live-scan window until it ends (weekdays, IST)."""
+    """True from LEAD_MINUTES before a live-scan window until it ends (days NSE is open, IST)."""
     return setups.in_scan_window(now) or setups.in_scan_window(now + dt.timedelta(minutes=LEAD_MINUTES))
 
 

@@ -96,3 +96,15 @@ archive deletes quotes after 14 days, so the job saved at most ~2 MB while rewri
 than 3 days each night (23 Nov: 44,054 rows written, 5,520 newly purged). Owner step: run
 `supabase/retire-purge-raw-quotes-cron.sql` once in the SQL Editor (pre-check, `cron.unschedule`,
 check; rollback in its header; a second run stops at the pre-check, as expected).
+
+## Stored data check (25 Dec 2026)
+
+The checks above watch three of the scheduled jobs. The others alert only from inside a run that started, so a dispatch that stopped (or a green run that stored nothing) was silent.
+`data_watch.py` counts the rows themselves, read-only, in its own job `data` of `run-watchdog.yml` (11:30 IST on weekdays, and on a manual run with `slot` empty):
+
+- the last session: twelve kinds of exchange facts, the evening swing and sector lists, the paper models, the reason guesses; the short-sale file of the session before;
+- this morning, on a regular session: the ten o'clock list, the start of the phone alert watch, at least 12 price snapshots;
+- a weekly load (Saturday 18:00) in the last 8 days.
+
+One Telegram message names what is missing. NSE holidays come from `nifty_session_calendar.py`; a year without a reviewed calendar alerts too. A new version of a watched list must change `EVENING` / `MORNING` (a test fails until it does).
+Not watched: option snapshots (they go to Drive, and their 17:00 audit alerts by itself once it runs), the futures and options lists (none near an expiry), the monthly quality list.

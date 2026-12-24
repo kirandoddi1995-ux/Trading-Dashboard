@@ -14,7 +14,7 @@ At a session's close (all values from that close and earlier, nothing after it):
 Trade: entry at the next session's open; stop = that 10-session low - 0.3 x ATR14; target = entry + 3 x
 risk; no trade when risk > 25% of entry; time exit after 40 sessions.
 
-Only numpy, pandas, technical_indicators and the standard library (the radar page runs on the release
+Only numpy, pandas, technical_indicators, nifty_session_calendar and the standard library (the radar page runs on the release
 branch, without the Stage-2 modules).
 """
 from __future__ import annotations
@@ -26,6 +26,7 @@ from collections.abc import Callable, Mapping
 import pandas as pd
 
 import technical_indicators as ta
+from nifty_session_calendar import cash_session
 
 WINDOW = 10            # the base: sessions before the signal day
 NEAR_HIGH = 0.92       # within 8% of the 52-week high
@@ -133,6 +134,14 @@ def radar(members: Mapping[str, Mapping[str, str]], load: Callable[[str], pd.Dat
     return {"triggered": triggered, "forming": forming, "failed": failed, "stale": stale}
 
 
+def closed_day(day: dt.date) -> bool:
+    """Whether NSE is shut all day: weekends and the reviewed holidays; in a year without a reviewed calendar only weekends."""
+    try:
+        return bool(cash_session(day)["kind"] == "CLOSED")
+    except ValueError:
+        return day.weekday() >= 5
+
+
 def in_scan_window(now_ist: dt.datetime) -> bool:
-    """The live collector's scan windows (weekdays, IST): the radar shares its Upstox history quota."""
-    return now_ist.weekday() < 5 and any(start <= now_ist.time() < end for start, end in SCAN_WINDOWS)
+    """The live collector's scan windows (days NSE is open, IST): the radar shares its Upstox history quota."""
+    return not closed_day(now_ist.date()) and any(start <= now_ist.time() < end for start, end in SCAN_WINDOWS)
