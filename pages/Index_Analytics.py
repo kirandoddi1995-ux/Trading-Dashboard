@@ -1,5 +1,5 @@
-"""Index analytics page: breadth, valuation context and period returns from NSE `ind_close_all` daily files the user uploads.
-Research display only: descriptive, nothing scored, no orders, no database, nothing stored (files are read in memory and dropped).
+"""Index analytics page: breadth, valuation context and period returns from the NSE index closes stored every evening, and from `ind_close_all` files the user uploads.
+Research display only: descriptive, nothing scored, no orders; the database is read in a READ ONLY transaction, uploaded files are read in memory and dropped.
 
 Security: Streamlit runs each page as its own script, so this page signs the user in itself, with the app's own gate, before reading anything."""
 import streamlit as st
@@ -10,15 +10,81 @@ from deployment_security import require_streamlit_auth  # noqa: E402
 
 require_streamlit_auth(st)
 
+import datetime as dt  # noqa: E402
+import hashlib  # noqa: E402
+import logging  # noqa: E402
+import os  # noqa: E402
+
 import pandas as pd  # noqa: E402
 
 import index_analytics as ia  # noqa: E402
 
+LOGGER = logging.getLogger("index_page")
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+DAYS_BACK = 400                 # calendar days: a year of sessions and a margin
+STALE_DAYS = 5
 MAX_FILES = 60
 MAX_BYTES = 2_000_000
 
+
+def _database_url() -> str:
+    """The configured address (environment first, then Streamlit secrets), or an empty text."""
+    value = os.environ.get("DATABASE_URL", "")
+    if not value:
+        try:
+            value = st.secrets.get("DATABASE_URL", "")
+        except Exception:
+            value = ""
+    return str(value) if str(value).startswith(("postgresql://", "postgres://")) else ""
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def _stored(identity: str, today_iso: str, _url: str) -> list:
+    """The stored closes of the last year, kept half an hour; a failure raises, so it is never kept."""
+    from production_repository import ProductionRepository
+    repo = ProductionRepository(_url, schema_mode="validate", enforce_restricted_role=True)
+    return ia.stored_rows(ia.read(repo, dt.date.fromisoformat(today_iso) - dt.timedelta(days=DAYS_BACK)))
+
+
+def _show_stored() -> bool:
+    """The tables from the stored closes; False when there is nothing to show."""
+    url, today = _database_url(), dt.datetime.now(IST).date()
+    if not url:
+        return False
+    try:
+        rows = _stored(hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], today.isoformat(), url)
+    except Exception as exc:
+        LOGGER.exception("stored index closes could not be read")
+        st.warning(f"The stored index closes could not be read ({type(exc).__name__}). See the server log.")
+        return False
+    table = pd.DataFrame(ia.trends(rows))
+    if table.empty:
+        return False
+    day = ia.latest_day(rows)
+    equity = [r for r in rows if r["date"] == day and ia.kind(r["name"]) == "equity"]
+    b = ia.breadth(equity)
+    st.subheader(f"{day:%d %b %Y}: {b['up']} of {b['indices']} indices up")
+    if (today - day).days > STALE_DAYS:
+        st.warning(f"The newest stored day is {(today - day).days} days old: the evening load may have stopped.")
+    if st.checkbox("Sector-like names only", value=True, key="stored_sectors"):
+        table = table[table["index"].map(ia.sector_like)]
+    st.dataframe(table, hide_index=True, width="stretch")
+    st.caption(f"By name, not a ranking; click a column to sort. Price indices, so dividends are left out. {len({r['date'] for r in rows})} days are stored; a longer return is blank until enough are. "
+               f"'P/E place in its own days': 100 = its highest P/E of the stored days, at least {ia.MIN_PE_DAYS} of them. Cheap can stay cheap.")
+    names = sorted({r["name"] for r in equity})
+    chosen = st.multiselect("Compare over the stored days (first shared day = 100)", names, default=[n for n in names if ia.key(n) in (ia.BENCHMARK, "nifty bank", "nifty it")], key="stored_lines")
+    lines = pd.DataFrame({n: {r["date"]: r["close"] for r in rows if r["name"] == n} for n in chosen}).sort_index().dropna()
+    if len(lines) > 1:
+        st.line_chart(lines / lines.iloc[0] * 100.0)
+    return True
+
+
 st.title("Index analytics")
-st.caption("Descriptive only. Upload NSE daily files named ind_close_all_<ddmmyyyy>.csv (niftyindices.com > Reports). Nothing is stored. Not a signal: a hypothesis must be pre-registered first.")
+st.caption("Descriptive only: NSE's own index closes, read every evening. Not a signal: a hypothesis must be pre-registered first.")
+if not _show_stored():
+    st.info("No stored index closes to show; the files below still work.")
+st.subheader("Files of your own")
+st.caption("For older days: NSE's daily files named ind_close_all_<ddmmyyyy>.csv (niftyindices.com > Reports). Nothing of them is stored.")
 uploads = st.file_uploader("Daily index files (CSV)", type=["csv"], accept_multiple_files=True)
 if not uploads:
     st.info("Upload one or more daily files to see the latest day and the returns across the days you upload.")

@@ -1,7 +1,8 @@
 """Index analytics from NSE `ind_close_all_<ddmmyyyy>.csv` daily files (all NSE indices, one row each).
 
+`exchange_extras` stores one row a day of them (kind `index_close`); the page can also read files the user uploads.
 Descriptive research display only: returns, breadth, valuation context and relative strength. Nothing here scores, ranks to a trade or feeds a model;
-a hypothesis must be pre-registered before any of it is read as a signal. Pure functions, no network, no database, no file written."""
+a hypothesis must be pre-registered before any of it is read as a signal. `read` is the only impure function (one READ ONLY transaction)."""
 from __future__ import annotations
 
 import csv
@@ -11,8 +12,14 @@ from datetime import date, datetime
 from statistics import median
 from typing import Any, Iterable, Mapping
 
+import fo_positioning as fop
+
 BENCHMARK = "nifty 50"
 NUMBERS = {"Closing Index Value": "close", "Change(%)": "change_pct", "P/E": "pe", "P/B": "pb", "Div Yield": "div_yield", "Turnover (Rs. Cr.)": "turnover_cr"}
+DAYS_SQL = "SELECT trade_date, detail FROM quant_app.exchange_daily_facts WHERE kind = 'index_close' AND symbol = '*' AND trade_date >= %s ORDER BY trade_date"
+STORED = ("close", "change_pct", "pe", "pb", "div_yield")          # the order of the figures in a stored row
+WINDOWS = {"1 week %": 5, "1 month %": 21, "3 months %": 63, "6 months %": 126, "1 year %": 250}          # sessions
+MIN_PE_DAYS = 60                  # fewer days say little about where a P/E usually is
 SECTOR_WORDS = ("bank", "it", "auto", "pharma", "fmcg", "metal", "realty", "energy", "media", "psu", "financial", "healthcare", "oil", "consumer", "infra", "services", "chemicals", "defence")
 
 
@@ -60,6 +67,50 @@ def merge(files: Iterable[list[dict[str, Any]]]) -> list[dict[str, Any]]:
         for r in rows:
             best[(r["key"], r["date"])] = r
     return sorted(best.values(), key=lambda r: (r["date"], r["key"]))
+
+
+def read(repo: Any, since: date) -> list[dict[str, Any]]:
+    """The stored days from `since` on."""
+    return fop._read(repo, {"days": (DAYS_SQL, (since,))})["days"]
+
+
+def stored_rows(days: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The same rows from stored days ({trade_date, detail: name -> figures in the order of STORED}); an index without a usable close is left out."""
+    return [{"name": name, "key": key(name), "date": d["trade_date"], "turnover_cr": None, **dict(zip(STORED, map(_finite, figures)))}
+            for d in days for name, figures in (d["detail"] or {}).items() if isinstance(figures, list) and len(figures) == len(STORED) and _finite(figures[0]) is not None]
+
+
+def _finite(value: Any) -> float | None:
+    """A finite float, None for anything else."""
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+
+
+def trends(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every equity index of the newest day by name: its change, its return over WINDOWS (sessions of Nifty 50; blank when it has no close on that very day), three months against Nifty 50, its P/E and
+    where that P/E stands among its own stored days (100 = the highest). Price indices: dividends are left out."""
+    closes: dict[str, dict[date, dict[str, Any]]] = {}
+    for r in rows:
+        closes.setdefault(r["key"], {})[r["date"]] = r
+    sessions = sorted(closes.get(BENCHMARK, {}))
+    if not sessions:
+        return []
+
+    def change(k: str, back: int) -> float | None:
+        """The return in % over the last `back` sessions."""
+        then = closes[k].get(sessions[-1 - back]) if len(sessions) > back else None
+        return round((closes[k][sessions[-1]]["close"] / then["close"] - 1.0) * 100.0, 2) if then and then["close"] > 0 else None
+    out = []
+    for k in sorted(closes):
+        now = closes[k].get(sessions[-1])
+        if now is None or kind(now["name"]) != "equity":
+            continue
+        moves = {label: change(k, back) for label, back in WINDOWS.items()}
+        market, own = change(BENCHMARK, WINDOWS["3 months %"]), moves["3 months %"]
+        ratios = [r["pe"] for r in closes[k].values() if r["pe"] is not None and r["pe"] > 0]
+        placed = now["pe"] is not None and now["pe"] > 0 and len(ratios) >= MIN_PE_DAYS
+        out.append({"index": now["name"], "close": now["close"], "day %": now["change_pct"], **moves, "3 months vs Nifty 50": None if own is None or market is None else round(own - market, 2),
+                    "P/E": now["pe"], "P/E place in its own days": round(100.0 * sum(p <= now["pe"] for p in ratios) / len(ratios)) if placed else None})
+    return out
 
 
 def breadth(day_rows: list[dict[str, Any]]) -> dict[str, float | int | None]:

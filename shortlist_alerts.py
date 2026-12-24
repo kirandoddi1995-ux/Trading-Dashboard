@@ -57,7 +57,7 @@ RULE = (f"A message goes to Telegram, once per stock and line a day, when a stoc
         f"stays there for a minute, and trades at least {RUSH:g} times the day's volume per minute.")
 TEN_LATER = "The ten o'clock list joins when it is stored. "
 NOTE = "Unproven lists, not advice. Tested on 2024 and 2025, such crosses did not carry on. Look at the chart before any trade."
-TESTED = ("Tested once, with rules fixed beforehand (PREREG7), on every such cross of 217 stocks in 2024 and 2025, 306,915 in all: until 15:00 the price moved 0.04% AGAINST the cross on average, a loss of about 0.24% after costs. "
+TESTED = ("Tested once, with rules fixed beforehand (PREREG7), on every such cross between 9:31 and 14:30 of 217 stocks in 2024 and 2025, 306,915 in all: until 15:00 the price moved 0.04% AGAINST the cross on average, a loss of about 0.24% after costs. "
           "Heavy volume (1.5, 2 or 3 times) made no difference: the condition stays only to keep the messages few. The test took every stock both ways, not only the listed ones in the list's direction.")
 
 LISTS_SQL = """SELECT DISTINCT ON (lane) lane, list_date, members FROM quant_app.ranked_lists
