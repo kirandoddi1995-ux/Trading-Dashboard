@@ -6,7 +6,7 @@ Failure model (written before the code):
 - A holiday must not alert: the last session comes from the reviewed NSE calendar, and this morning is checked only on a regular session. A year without a reviewed calendar is itself the alert.
 - 11:30 is after the 07:17 catch-up run, so a file NSE posted late has had its last chance. A run before READY (by hand, or GitHub's own start after midnight) judges as of the day before: this morning's rows cannot be there yet.
 - Not watched because their absence is normal: the futures and options lists (no list near an expiry), the monthly quality list, deals, filings and index changes.
-- A session with special hours is not judged: its files differ.
+- A session with special hours is passed over (its files differ), and the normal session before it is judged.
 - Zero rows because the role lost its rights looks like missing data: also worth an alert.
 - An unreadable database (one retry after RETRY_WAIT seconds) is one alert with a fixed code; no address or driver text leaves the run.
 One Telegram message names what is missing. Exits 0, or 1 when a needed alert was not delivered (the run turns red and the workflow's failure step tries once more).
@@ -48,16 +48,13 @@ def regular(day: date) -> bool:
     return bool(cash_session(day)["kind"] == "REGULAR")
 
 
-def last_sessions(today: date) -> tuple[date, date] | None:
-    """(the last session before `today`, the one before that); None when one of them had special hours."""
+def last_sessions(today: date) -> tuple[date, date]:
+    """(the last normal session before `today`, the one before that); days with special hours are passed over."""
     found: list[date] = []
     day = today
     while len(found) < 2:
         day -= timedelta(days=1)
-        kind = cash_session(day)["kind"]
-        if kind == "SPECIAL":
-            return None
-        if kind == "REGULAR":
+        if regular(day):
             found.append(day)
     return found[0], found[1]
 
@@ -106,8 +103,6 @@ def check(env: Mapping[str, str], *, measure_fn: Callable[[str, Mapping[str, Any
         sessions, open_today = last_sessions(today), regular(today)
     except ValueError:
         return tell("CHECK_FAILED CALENDAR_NOT_REVIEWED", f"CHECK FAILED: stored data ({today:%d %b}) - NSE's holiday list for this year is not loaded, so nothing was checked.")
-    if sessions is None:
-        return ["stored data: NOT_JUDGED special session"]
     last, before = sessions
     url = env.get("DATABASE_URL", "").strip()
     params = {"last": last, "before": before, "today": today, "days": [last, today], "kinds": list(FACTS)}

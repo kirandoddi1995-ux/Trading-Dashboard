@@ -92,10 +92,10 @@ def test_a_run_before_eleven_judges_the_day_before():
         assert sent == [] and asked[0]["today"] == today and lines == [f"stored data: OK for {last} and this morning"]
 
 
-def test_special_hours_are_not_judged_and_an_unreviewed_year_is_an_alert():
+def test_special_hours_are_passed_over_and_an_unreviewed_year_is_an_alert():
     """A Muhurat session has other files. A year without a calendar must not be read as no holidays."""
-    assert dw.last_sessions(dt.date(2026, 11, 9)) is None
-    assert run(AssertionError("must not read"), now=dt.datetime(2026, 11, 9, 6, 0, tzinfo=dt.timezone.utc))[:2] == (["stored data: NOT_JUDGED special session"], [])
+    assert dw.last_sessions(dt.date(2026, 11, 9)) == (dt.date(2026, 11, 6), dt.date(2026, 11, 5))          # Sunday the 8th was Muhurat trading
+    assert dw.last_sessions(dt.date(2026, 11, 11)) == (dt.date(2026, 11, 9), dt.date(2026, 11, 6))
     lines, sent, asked, _ = run(full(), now=dt.datetime(2028, 1, 5, 6, 0, tzinfo=dt.timezone.utc))
     assert lines[0] == "stored data: CHECK_FAILED CALENDAR_NOT_REVIEWED" and "holiday list" in sent[0] and asked == []
 
