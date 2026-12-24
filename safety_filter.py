@@ -249,8 +249,8 @@ def near_expiry(facts: Iterable[Mapping[str, Any]], symbol: str, today: dt.date)
 
 
 def _banned(symbol: str, facts: Sequence[Mapping[str, Any]], today: dt.date) -> bool | None:
-    """Whether the newest ban file names the stock; None when there is no recent file, or on a trading day none for that very day: the list changes every day."""
-    fresh = today if _sessions_left(today, today) else today - dt.timedelta(days=FRESH_DAYS)
+    """Whether the newest ban file names the stock; None when there is no recent file, or none for that very day unless the exchange is known to be closed: the list changes every day."""
+    fresh = today - dt.timedelta(days=FRESH_DAYS if _sessions_left(today, today) == 0 else 0)
     files = [r["trade_date"] for r in facts if r["kind"] == "fo_ban_file"]
     if not files or max(files) < fresh:
         return None

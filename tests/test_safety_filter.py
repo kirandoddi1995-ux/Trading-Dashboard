@@ -93,11 +93,13 @@ def test_a_low_price_is_named_at_the_line():
 
 
 def test_only_the_newest_and_recent_ban_file_counts():
-    """In today's file: named. Only in yesterday's file, gone today: not named. The newest file 5 days old still speaks; 6 days old does not."""
+    """In today's file: named. Only in yesterday's file, gone today: not named. On a trading day, or in a year without a calendar, only the day's own file counts; on a closed day the newest one does, up to 5 days back."""
     base = delivery(**BIG)
     assert run(base + ban_file(TODAY, "AAA"))[0] == "F&O ban: no new futures or options"
     assert run(base + ban_file(TODAY - dt.timedelta(days=1), "AAA") + ban_file(TODAY, "BBB")) == ("", "")
     assert run(base + ban_file(TODAY - dt.timedelta(days=1), "AAA")) == ("", "F&O ban")          # a trading day has its own list: yesterday's does not count
+    unknown = dt.date(2099, 1, 5)
+    assert [run(delivery(**BIG, end=unknown) + ban_file(unknown - dt.timedelta(days=back), "AAA"), today=unknown)[1] for back in (0, 1)] == ["", "F&O ban"]
     saturday = dt.date(2026, 12, 26)
     for back, answer in ((5, "banned"), (6, "not checked")):          # a closed day: the last list, up to five days back
         note, missing = run(delivery(**BIG, end=saturday) + ban_file(saturday - dt.timedelta(days=back), "AAA"), today=saturday)
