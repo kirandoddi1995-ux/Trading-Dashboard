@@ -3,6 +3,7 @@ import technical_indicators as ta
 import mf_research as mfr
 import app_runtime as runtime
 import nifty_session_calendar as nse_calendar
+import nse_industry
 from history_freshness import HISTORY_FRESHNESS
 from live_governance import release_expectation_presence
 from release_expectations import NAMES as RELEASE_EXPECTATION_NAMES, resolve as resolve_release_expectations
@@ -591,6 +592,19 @@ def _expected_latest_completed_session_date(now=None, instrument_key=None):
     return now.date()
 
 
+def _stored_on_old_basis(conn, instrument_key, rows):
+    """Whether the stored closes stand on another price basis than these new ones (a bonus or a split was adjusted).
+
+    Compared on the days both have, without the newest stored day (it can be a session still running): more than 1% apart on most of them.
+    """
+    stored = dict(conn.execute("SELECT dt, close FROM candles WHERE instrument_key = ? AND dt >= ? ORDER BY dt",
+                               (instrument_key, min(row[1] for row in rows))).fetchall())
+    if stored:
+        stored.pop(max(stored))
+    apart = [abs(row[5] / stored[row[1]] - 1.0) > 0.01 for row in rows if row[5] and stored.get(row[1])]
+    return sum(apart) * 2 > len(apart)
+
+
 def _serialize_history(instrument_key, df, db_path=DEFAULT_DB_PATH):
     if df is None or df.empty:
         return 0
@@ -628,6 +642,10 @@ def _serialize_history(instrument_key, df, db_path=DEFAULT_DB_PATH):
         last_exc = None
         for attempt in range(3):
             try:
+                if _stored_on_old_basis(conn, instrument_key, rows):
+                    # Prices of two bases side by side would look like a crash on the ex-date.
+                    LOGGER.warning("Stored candles of %s dropped: the provider's price basis changed", instrument_key)
+                    conn.execute("DELETE FROM candles WHERE instrument_key = ?", (instrument_key,))
                 conn.executemany("""
                     INSERT INTO candles(instrument_key, dt, open, high, low, close, volume, oi)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -776,6 +794,12 @@ def get_cached_history(instrument_key, token, days=365, fetch_fn=None, db_path=D
             # since _serialize_history's upsert already merges the new rows
             # in with everything previously cached.
             result = _read_cached_history(instrument_key, days, db_path)
+            if incremental_fetch_days is not None and len(result) < len(cached):
+                # The older rows were dropped (another price basis): the short refresh is not enough.
+                full = fetch_fn(instrument_key, token, days=days)
+                if full is not None and not full.empty:
+                    _serialize_history(instrument_key, full, db_path)
+                    result = _read_cached_history(instrument_key, days, db_path)
             OBSERVABILITY.record("cache", "sqlite_history", time.perf_counter() - cache_started, cache_hit=False)
             return result
     except Exception as exc:
@@ -1335,13 +1359,14 @@ NSE_SECTOR_MAP = {
 }
 
 def get_ticker_sector(ticker):
-    return NSE_SECTOR_MAP.get(ticker.upper(), "Unclassified")
+    """NSE's own industry for a NIFTY 500 stock; the short map above only for stocks that list does not name."""
+    ticker = str(ticker or "").upper()
+    return nse_industry.industry(ticker) or NSE_SECTOR_MAP.get(ticker, "Unclassified")
 
 
 def get_sector_bucket(ticker):
     """Cap unknown exposure without inventing industry classifications."""
-    ticker = str(ticker or "").upper()
-    return NSE_SECTOR_MAP.get(ticker, "Unclassified")
+    return get_ticker_sector(ticker)
 
 
 # ==========================================
@@ -1808,7 +1833,7 @@ def compute_relative_strength_pct(price_now, price_prev, benchmark_pct):
 @st.cache_data(ttl=60, show_spinner=False)
 def compute_sector_strength(token):
     """Aggregates Relative Strength (vs NIFTY) across the liquid stock universe,
-    grouped by sector via NSE_SECTOR_MAP, to show which sectors are genuinely
+    grouped by NSE industry (get_ticker_sector), to show which sectors are genuinely
     LEADING or LAGGING the market right now — not just which single stocks moved
     most. Reuses the same RS methodology already built for F&O auto-scan.
     Falls back to the last completed session if live quotes are unavailable
@@ -3534,13 +3559,13 @@ NSE_UNIVERSE_VALIDATION_FAILED = len(all_nse_tickers) < 1000
 LIQUID_CORE_TICKERS = [
     "RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK", "BHARTIARTL", "SBIN", "ITC", "LT",
     "AXISBANK", "KOTAKBANK", "BAJFINANCE", "BAJAJFINSV", "HINDUNILVR", "ASIANPAINT", "MARUTI",
-    "M&M", "TATAMOTORS", "TATASTEEL", "JSWSTEEL", "HINDALCO", "VEDL", "COALINDIA", "ONGC",
+    "M&M", "TMPV", "TATASTEEL", "JSWSTEEL", "HINDALCO", "VEDL", "COALINDIA", "ONGC",
     "NTPC", "POWERGRID", "ADANIENT", "ADANIPORTS", "DRREDDY", "CIPLA", "SUNPHARMA", "APOLLOHOSP",
     "BRITANNIA", "NESTLEIND", "TITAN", "ULTRACEMCO", "GRASIM", "SHREECEM", "DIVISLAB", "WIPRO",
-    "TECHM", "HCLTECH", "LTIM", "BEL", "HAL", "BHEL", "RVNL", "IRFC", "IRCTC", "CONCOR", "SAIL",
+    "TECHM", "HCLTECH", "LTM", "BEL", "HAL", "BHEL", "RVNL", "IRFC", "IRCTC", "CONCOR", "SAIL",
     "NMDC", "ETERNAL", "PAYTM", "INDIGO", "TATAPOWER", "TATACONSUM", "DABUR", "GODREJCP", "MARICO",
     "HAVELLS", "VOLTAS", "POLYCAB", "DIXON", "PIDILITIND", "DLF", "GODREJPROP", "PNB", "BANKBARODA",
-    "INDUSINDBK", "FEDERALBNK", "IDFCFIRSTB", "SBILIFE", "HDFCLIFE", "ICICIPRULI", "PFC", "RECLTD",
+    "INDUSINDBK", "FEDERALBNK", "IDFCFIRSTB", "SBILIFE", "HDFCLIFE", "ICICILIFE", "PFC", "RECLTD",
     "CHOLAFIN", "MUTHOOTFIN", "EICHERMOT", "TVSMOTOR", "BAJAJ-AUTO", "HEROMOTOCO", "ASHOKLEY",
     "TRENT", "DMART", "JUBLFOOD", "MAZDOCK", "SUZLON", "IREDA", "NHPC", "KPITTECH", "PERSISTENT",
     "COFORGE", "MPHASIS", "NAUKRI", "INDIAMART"

@@ -117,7 +117,7 @@ def test_persisted_freshness_marker_requires_reviewed_calendar_and_real_last_bar
     with sqlite3.connect(path) as conn:
         conn.execute('CREATE TABLE candles(instrument_key TEXT, dt TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL, oi REAL, PRIMARY KEY(instrument_key,dt))')
         conn.execute('CREATE TABLE sync_meta(instrument_key TEXT PRIMARY KEY, last_sync_date TEXT)')
-    scope = functions('_expected_latest_completed_session_date', '_previous_weekday', '_serialize_history',
+    scope = functions('_expected_latest_completed_session_date', '_previous_weekday', '_stored_on_old_basis', '_serialize_history',
         datetime=SimpleNamespace(datetime=Clock, timedelta=dt.timedelta, time=dt.time),
         _cache_connect=lambda name: sqlite3.connect(name))
     frame = pd.DataFrame({'Close': [100]}, index=pd.DatetimeIndex([last]))

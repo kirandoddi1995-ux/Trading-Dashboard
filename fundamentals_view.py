@@ -15,6 +15,7 @@ import pandas as pd
 
 import fundamental_ingest as fi
 import fundamental_ratios as fr
+from swing_setups import closed_day
 
 FILINGS_SQL = ("SELECT symbol, period_end, period_type, basis, statement, available_at, lines FROM quant_app.fundamental_filings "
                "WHERE period_type = 'annual' AND source NOT LIKE 'nse-xbrl/integrated-annual-v1#%' ORDER BY symbol, period_end")          # v1: 2,443 rows of 23 Dec 2026 with the wrong profit line for companies that issued shares and one file in the wrong unit
@@ -237,11 +238,11 @@ def implied_shares(lines: Mapping[str, Any]) -> float | None:
 
 
 def in_nse_session(now: datetime) -> bool:
-    """True on weekdays from SESSION_OPEN to SESSION_CLOSE IST (holidays are not looked up: a holiday only keeps the read closed longer). A naive time is refused."""
+    """True from SESSION_OPEN to SESSION_CLOSE IST on days NSE is open. A naive time is refused."""
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("session clock must be timezone-aware")
     local = now.astimezone(timezone(timedelta(hours=5, minutes=30)))
-    return local.weekday() < 5 and SESSION_OPEN <= local.time() < SESSION_CLOSE
+    return not closed_day(local.date()) and SESSION_OPEN <= local.time() < SESSION_CLOSE
 
 
 def last_close(frame: pd.DataFrame, today: date, max_age_days: int = 10) -> tuple[float, date] | None:
