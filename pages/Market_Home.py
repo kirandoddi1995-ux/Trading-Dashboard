@@ -31,6 +31,7 @@ import opening_range as orb  # noqa: E402
 import page_stocks  # noqa: E402
 import ranked_lists as ranked  # noqa: E402
 import safety_filter as safety  # noqa: E402
+import candle_relay  # noqa: E402
 import scan_guard as guard  # noqa: E402
 import swing_setups as setups  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
@@ -134,7 +135,7 @@ def _quotes(keys: tuple, slot: str, _token_value: str) -> dict:
 @st.cache_data(ttl=60, show_spinner=False)
 def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
     """One stock's minute bars of today, kept a minute for every viewer; read only outside the live scans."""
-    return guard.guarded(lambda k: orb.fetch_minutes(None, _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key, attempts=1)
+    return guard.guarded(lambda k: orb.fetch_minutes(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key, attempts=1)
 
 
 def _with_notes(rows: list, today: dt.date) -> list:
