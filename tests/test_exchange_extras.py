@@ -196,11 +196,17 @@ def corporate(count=600, last=DAY, **over):
     return json.dumps(rows + ([{"symbol": "AAA", "series": "EQ", "exDate": "24-Dec-2026", "subject": "Bonus 1:1", **over}] if over else [])).encode()
 
 
+def index_file(day=DAY, n=80, first="Nifty 50"):
+    """NSE's index file of a day with `n` indices, the first named `first`."""
+    lines = [f"{first if i == 0 else f'Index {i}'},{day:%d-%m-%Y},1,1,1,{25000 + i},5,.25,-,10,{20 + i / 10},3.1,1.2" for i in range(n)]
+    return ("Index Name,Index Date,Open Index Value,High Index Value,Low Index Value,Closing Index Value,Points Change,Change(%),Volume,Turnover (Rs. Cr.),P/E,P/B,Div Yield\n" + "\n".join(lines) + "\n").encode()
+
+
 def answers(day=DAY, **over):
     """Every address answered well, unless overridden by plan name."""
     good = {"surveillance": surveillance(), "bands": bands(), "short_sales": b'"Security Name","Symbol Name","Trade Date","Quantity"\n"A","AAA","21-Dec-2026","1"\n',
             "lending": b"Sr no,Security,Series,Exp Dt,Outstanding Quantity at the end of the day\n1,AAA,X1,05-JAN-2027,100\n", "limits": limits("22-DEC-2026,INE1,A,AAA,1000,1,500,x\n"),
-            "fo_chain": pack([future()]), "margin_scan": span_zip(day), "margin_elm": elm_csv(day), "cash_flows": flows(), "holder_filings": json.dumps({"data": [filing()]}).encode(), "results_dates": FUND_RAISING, "pre_open": auction(), "corporate_actions": corporate()}
+            "fo_chain": pack([future()]), "margin_scan": span_zip(day), "margin_elm": elm_csv(day), "cash_flows": flows(), "holder_filings": json.dumps({"data": [filing()]}).encode(), "results_dates": FUND_RAISING, "pre_open": auction(), "indices": index_file(day), "corporate_actions": corporate()}
     table = {url: over.get(name, (200, good[name])) for name, url, _ in ex.day_plan(day, observed_at=NOW) + ex.latest_plan(DAY, observed_at=NOW)}
     return lambda url: table.get(url, (404, b""))
 
@@ -263,10 +269,10 @@ def test_the_corporate_action_requests_cover_the_years_without_a_gap_or_an_overl
 
 
 def test_a_run_stores_each_day_and_then_the_present():
-    """Monday is a holiday here (all 404): nothing stored for it. Tuesday's eight files make 13 rows, the present answers 606 more (600 ex-dates and their calendar): two inserts, dates as text, details as objects."""
+    """Monday is a holiday here (all 404): nothing stored for it. Tuesday's nine files make 14 rows, the present answers 606 more (600 ex-dates and their calendar): two inserts, dates as text, details as objects."""
     repo = Repo()
     out = ex.run([dt.date(2026, 12, 21), DAY], get=answers(), repo=repo, now=NOW, today=DAY)
-    assert out["errors"] == [] and out["unavailable"] == 0 and out["rows_new"] == out["rows_offered"] == 619 and [len(s) for s in repo.stored] == [13, 606] and repo.commits == 2
+    assert out["errors"] == [] and out["unavailable"] == 0 and out["rows_new"] == out["rows_offered"] == 620 and [len(s) for s in repo.stored] == [14, 606] and repo.commits == 2
     assert out["files"]["bands"] == {"missing": 1, "ok": 1} and out["per_kind"]["surveillance"] == 6
     first = next(r for r in repo.stored[0] if r["kind"] == "mwpl")
     assert first["detail"] == {"AAA": 50.0} and first["trade_date"] == "2026-12-22" and first["observed_at"] == NOW.isoformat()
@@ -277,9 +283,9 @@ def test_one_bad_and_one_silent_file_cost_only_themselves():
     repo = Repo()
     out = ex.run([DAY], get=answers(fo_chain=(200, b"x"), bands=(503, b""), cash_flows=(200, b"x")), repo=repo, now=NOW, today=DAY)
     assert len(out["errors"]) == 2 and "2026-12-22 fo_chain" in out["errors"][0] and "latest cash_flows" in out["errors"][1] and out["unavailable"] == 1 and out["files"]["fo_chain"] == {"bad": 1} and out["files"]["bands"] == {"unavailable": 1}
-    assert {r["kind"] for s in repo.stored for r in s} == {"surveillance", "short_sale", "lending", "mwpl", "margin", "holder_filing", "pre_open", "results_date", "ex_date"}
+    assert {r["kind"] for s in repo.stored for r in s} == {"surveillance", "short_sale", "lending", "mwpl", "margin", "holder_filing", "pre_open", "results_date", "ex_date", "index_close"}
     dry = ex.run([DAY], get=answers(), repo=None, now=NOW, today=DAY)
-    assert dry["dry_run"] and dry["rows_new"] == 0 and dry["rows_offered"] == 619
+    assert dry["dry_run"] and dry["rows_new"] == 0 and dry["rows_offered"] == 620
 
 
 def test_an_answer_of_another_shape_is_refused_and_costs_only_itself(monkeypatch):
@@ -293,7 +299,7 @@ def test_an_answer_of_another_shape_is_refused_and_costs_only_itself(monkeypatch
     monkeypatch.setattr(ex, "parse_bands", lambda *a, **k: 1 / 0)
     repo = Repo()
     out = ex.run([DAY], get=answers(), repo=repo, now=NOW, today=DAY)
-    assert out["errors"] == ["2026-12-22 bands: ZeroDivisionError"] and out["rows_new"] == 618
+    assert out["errors"] == ["2026-12-22 bands: ZeroDivisionError"] and out["rows_new"] == 619
 
 
 def test_nothing_to_store_makes_no_request():
@@ -312,6 +318,7 @@ def test_the_command_checks_its_input_and_its_exit_code(monkeypatch, capsys):
     monkeypatch.setattr(nfl, "make_get", lambda opener: (lambda url: (404, b"")))
     assert ex.main(["--dry-run"]) == 0 and json.loads(capsys.readouterr().out)["dry_run"] is True
     assert ex.main(["--dry-run", "--action-years", "4"]) == 0 and json.loads(capsys.readouterr().out)["files"]["corporate_actions"] == {"missing": 4}
+    assert ex.main(["--dry-run", "--index-days", "3"]) == 0 and json.loads(capsys.readouterr().out)["files"]["indices"] == {"missing": 3}
     monkeypatch.setattr(nfl, "make_get", lambda opener: (lambda url: (200, b"x")))
     assert ex.main(["--dry-run"]) == 1
     monkeypatch.setattr(nfl, "make_get", lambda opener: (lambda url: (None, b"")))
@@ -327,5 +334,31 @@ def test_the_command_checks_its_input_and_its_exit_code(monkeypatch, capsys):
 def test_the_database_list_and_the_code_allow_the_same_kinds():
     """The applied SQL names exactly the kinds the code may write."""
     import re
-    sql = (Path(__file__).resolve().parents[1] / "sql" / "exchange_daily_facts_alert_kind_applied_2026-12-23.sql").read_text(encoding="utf-8")
+    sql = (Path(__file__).resolve().parents[1] / "sql" / "exchange_daily_facts_index_close_kind_applied_2026-12-24.sql").read_text(encoding="utf-8")
     assert set(re.findall(r"'([a-z_]+)'", sql)) == set(ed.KINDS)
+
+
+def test_the_index_closes_of_a_day_are_one_row():
+    """80 indices with Nifty 50 among them. 79, no Nifty 50, or a page of text: refused. The day before once more (a holiday): nothing; a later day: refused."""
+    row, = ex.parse_indices(index_file(), DAY, observed_at=NOW)
+    assert (row["kind"], row["symbol"], row["trade_date"], row["value"], detail(row)["Nifty 50"]) == ("index_close", "*", DAY, 80.0, [25000.0, 0.25, 20.0, 3.1, 1.2])
+    for raw in (index_file(n=79), index_file(first="Nifty 500"), b"<html>", index_file(DAY + dt.timedelta(days=1))):
+        with pytest.raises(ed.FactError, match="index file"):
+            ex.parse_indices(raw, DAY, observed_at=NOW)
+    assert ex.parse_indices(index_file(DAY - dt.timedelta(days=1)), DAY, observed_at=NOW) == []
+
+
+def test_older_index_days_read_the_index_file_only():
+    """Three weekdays of closes, one of them also a full day: the full day is read once, the others with one request each."""
+    asked = []
+    files = {ex.index_url(d): (200, index_file(d)) for d in ed.weekdays_back(DAY, 3)}
+    full = answers()
+
+    def get(url):
+        """The whole of today, the index files of the days before."""
+        asked.append(url)
+        return files.get(url) or full(url)
+    repo = Repo()
+    out = ex.run([DAY], get=get, repo=repo, now=NOW, today=DAY, index_days=ed.weekdays_back(DAY, 3))
+    assert out["per_kind"]["index_close"] == 3 and out["errors"] == [] and len(asked) == len(set(asked)) == len(ex.day_plan(DAY, observed_at=NOW)) + 2 + len(ex.latest_plan(DAY, observed_at=NOW))
+    assert ex.main(["--index-days", "0", "--dry-run"]) == 2 and ex.main(["--index-days", str(ex.MAX_INDEX_DAYS + 1), "--dry-run"]) == 2

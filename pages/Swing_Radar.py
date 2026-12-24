@@ -1,6 +1,6 @@
 """Swing radar: NIFTY 500 stocks whose VCP setup (swing_setups.py) is forming or fired at the last close.
 Research display only: no orders, no Buy label, no database. The setup is NOT validated: the pre-registered
-replay (SWING_SETUP_PREREG_2026-12-06.md, swing-setup-replay workflow) decides whether it is worth anything.
+replay (SWING_SETUP_PREREG_2026-12-06.md, swing-setup-replay workflow) did not show an edge on 7 Dec 2026.
 
 Security: Streamlit runs each page as its own script, so this page signs the user in itself, with the app's
 own gate, before reading anything (a page without it would be open to anyone with the link)."""
@@ -62,8 +62,9 @@ def _news(symbol: str, company: str, quarter_hour: str) -> dict:
 
 
 st.title("Swing radar (research)")
-st.caption("VCP tightening break (market-lab's swing setup, pre-registered 6 Dec 2026). NOT validated: our replay "
-           "decides. Research display only: no orders, no Buy label.")
+st.caption("VCP tightening break (market-lab's swing setup, pre-registered 6 Dec 2026). NOT validated. Our replay of "
+           "7 Dec 2026 over 3,000 days (4,563 entries) did not show an edge: the typical entry ended 1.6% behind the market after costs, 46% ended ahead of it, "
+           "and the average rests on a few large winners. Research display only: no orders, no Buy label.")
 
 members = nse_industry.members()
 token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
