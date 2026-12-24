@@ -496,12 +496,22 @@ class FakeCursor:
         return self._rows
 
 
+EX_COLS = ("symbol", "ex_date", "purpose", "observed_at")
+
+
+def ex_row(symbol, day, purpose, seen=1):
+    """One stored ex-date in NSE's words."""
+    return {"symbol": symbol, "ex_date": date.fromisoformat(day), "purpose": purpose, "observed_at": datetime(2026, 12, seen, tzinfo=UTC)}
+
+
 class FakeRepo:
     """Stand-in for ProductionRepository: serves invented filings, or raises when `fail` is set."""
     rows: list = []
     pledges: list = []
     quarters: list = []
     quarters_fail: Exception | None = None
+    ex_dates: list = []
+    ex_dates_fail: Exception | None = None
     pledge_fail: Exception | None = None
     fail: Exception | None = None
     schema_fail: Exception | None = None
@@ -536,6 +546,10 @@ class FakeRepo:
                     if FakeRepo.quarters_fail:
                         raise FakeRepo.quarters_fail
                     return FakeCursor([tuple(r[c] for c in QUARTER_COLS) for r in FakeRepo.quarters], QUARTER_COLS)
+                if sql == fv.EX_DATES_SQL:
+                    if FakeRepo.ex_dates_fail:
+                        raise FakeRepo.ex_dates_fail
+                    return FakeCursor([tuple(r[c] for c in EX_COLS) for r in FakeRepo.ex_dates], EX_COLS)
                 return FakeCursor([tuple(r[c] for c in COLS) for r in FakeRepo.rows])
 
         @contextmanager
@@ -544,7 +558,7 @@ class FakeRepo:
         return cm()
 
 
-def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, window=lambda now: False, session=lambda now: False, pledges=(), pledge_fail=None, quarters=(), quarters_fail=None):
+def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, window=lambda now: False, session=lambda now: False, pledges=(), pledge_fail=None, quarters=(), quarters_fail=None, ex_dates=(), ex_dates_fail=None):
     """Run the page with a fake repository and a patched live-scan window (default: closed); returns the AppTest after the first run."""
     import streamlit as st
     from streamlit.testing.v1 import AppTest
@@ -555,6 +569,7 @@ def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="",
     FakeRepo.rows, FakeRepo.fail, FakeRepo.schema_fail, FakeRepo.made_with, FakeRepo.events = list(rows), fail, schema_fail, [], []
     FakeRepo.pledges, FakeRepo.pledge_fail = list(pledges), pledge_fail
     FakeRepo.quarters, FakeRepo.quarters_fail = list(quarters), quarters_fail
+    FakeRepo.ex_dates, FakeRepo.ex_dates_fail = list(ex_dates), ex_dates_fail
     monkeypatch.setattr(production_repository, "ProductionRepository", FakeRepo)
     monkeypatch.setattr(swing_setups, "in_scan_window", window)
     monkeypatch.setattr("fundamentals_view.in_nse_session", session)     # the real clock must not decide a test
@@ -833,7 +848,7 @@ def test_a_schema_or_role_refusal_stops_the_page_before_any_filing_is_read(monke
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], schema_fail=RepositoryUnavailable("runtime role is privileged"))
     assert any("runtime role is privileged" in e.value for e in out.error) and FakeRepo.events == ["ensure_schema"] and not out.dataframe
     ok = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
-    assert FakeRepo.events == ["ensure_schema", "connect"] * 3 and not ok.error   # filings, pledges, quarters
+    assert FakeRepo.events == ["ensure_schema", "connect"] * 4 and not ok.error   # filings, pledges, ex-dates, quarters
 
 
 def test_a_different_database_is_never_served_the_previous_ones_rows(monkeypatch):
@@ -1054,6 +1069,13 @@ def test_the_banks_tab_shows_banks_and_reads_prices_in_one_request(monkeypatch):
     monkeypatch.setattr(iv, "fetch", lambda token, keys: {"read_at": 1.0, "error": "HTTP_500"})
     out.button(key="bank_prices").click().run()
     assert any("HTTP_500" in e.value for e in out.error) and pd.isna(next(d.value for d in out.dataframe if "P/B" in d.value.columns).at[bank, "P/B"])
+    monkeypatch.setattr(iv, "fetch", fetch)
+    ex_day = (datetime.now(UTC).date() - timedelta(days=5)).isoformat()
+    for kw, wanted in (({"ex_dates": [ex_row(bank, ex_day, "Bonus 1:1")]}, 3.0), ({"ex_dates_fail": RuntimeError("down")}, None)):          # twice the shares at the same price; no list, no price
+        out = run_page(monkeypatch, rows=rows, token="T", **kw)
+        out.button(key="bank_prices").click().run()
+        shown = next(d.value for d in out.dataframe if "P/B" in d.value.columns).at[bank, "P/B"]
+        assert pd.isna(shown) if wanted is None else shown == wanted
 
 
 def test_banks_show_when_no_company_has_a_year(monkeypatch):
@@ -1070,3 +1092,61 @@ def test_a_quarters_announcement_is_its_first_filing_unless_that_came_too_late(m
     rows = [{"symbol": "A", "period_end": end, "announced": at(20)}, {"symbol": "A", "period_end": date(2026, 9, 30), "announced": at(92 + 65)}, {"symbol": "B", "period_end": end, "announced": at(66)}, {"symbol": "C", "period_end": end, "announced": datetime(2026, 9, 3, 19, 30, tzinfo=timezone.utc)}, {"symbol": "D", "period_end": end, "announced": datetime(2026, 9, 3, 18, 29, tzinfo=timezone.utc)}]          # C: 1 a.m. IST of day 66, D: 23:59 of day 65
     monkeypatch.setattr(fv, "_read", lambda repo, sql: rows if "min(available_at)" in sql and "nse-xbrl/" in sql else [])
     assert fv.read_announced(None) == {"A": [at(20), at(157)], "D": [datetime(2026, 9, 3, 18, 29, tzinfo=timezone.utc)]}
+
+
+# ---------------------------------------------------------------- bonuses and splits after the results
+
+SPLIT_5 = "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"
+
+
+def test_a_bonus_after_the_results_counts_and_one_before_or_still_to_come_does_not():
+    """Results out on 1 June. A 3:1 bonus and a 10 to 2 split in December make 20 shares of one. An ex-date on the day itself, before it, or tomorrow counts nothing; neither does a dividend or a bonus in preference shares."""
+    until = date(2026, 12, 25)
+    assert fv.share_growth(rows_for("A"), [ex_row("A", "2026-12-23", "Bonus 3:1"), ex_row("A", "2026-12-23", SPLIT_5)], until) == {"A": pytest.approx(20.0)}
+    assert fv.share_growth(rows_for("A"), [ex_row("A", "2026-12-25", "Bonus 1:1")], until) == {"A": 2.0}
+    for day, words in (("2026-06-01", "Bonus 1:1"), ("2026-05-01", "Bonus 1:1"), ("2026-12-26", "Bonus 1:1"), ("2026-08-01", "Dividend - Rs 5 Per Share"), ("2026-08-01", "Scheme Of Arrangement - Bonus Ncrps 4:1")):
+        assert fv.share_growth(rows_for("A"), [ex_row("A", day, words)], until) == {}
+    assert fv.share_growth(rows_for("A"), [ex_row("B", "2026-12-23", "Bonus 1:1")], until) == {}
+    reworded = [ex_row("A", "2026-12-23", "Bonus 1:1"), ex_row("A", "2026-12-23", "Bonus 2:1", seen=2)]
+    assert fv.share_growth(rows_for("A"), reworded, until) == {"A": pytest.approx(3.0)}
+
+
+def test_the_first_publication_of_the_newest_year_decides():
+    """NSE had the results on 20 April; another source's copy is dated 1 July. A bonus of June came after them. The year before, whenever published, decides nothing."""
+    rows = rows_for("A", available=datetime(2026, 7, 1, tzinfo=UTC)) + rows_for("A", years=(2026,), available=datetime(2026, 4, 20, tzinfo=UTC))
+    assert fv.share_growth(rows, [ex_row("A", "2026-06-04", "Bonus 1:2")], date(2026, 12, 25)) == {"A": pytest.approx(1.5)}
+    late = datetime(2026, 5, 10, 20, 0, tzinfo=UTC)          # 01:30 on the 11th in India
+    assert fv.share_growth(rows_for("A", years=(2026,), available=late), [ex_row("A", "2026-05-11", "Bonus 1:1")], date(2026, 12, 25)) == {}
+
+
+def test_valuation_uses_todays_shares_and_is_blank_when_an_action_cannot_be_read():
+    """EPS 10 and a price of 200: P/E 20. After a 1:1 bonus the price is 100 and the P/E still 20, EPS 5, the book value the same. An unreadable consolidation blanks what needs the share count and nothing else."""
+    plain = fv.ratio_table(rows_for("A"), prices={"A": 200.0})[0].loc["A"]
+    after = fv.ratio_table(rows_for("A"), prices={"A": 100.0}, grown={"A": 2.0})[0].loc["A"]
+    assert after["eps"] == 5.0 and all(after[k] == pytest.approx(plain[k]) for k in ("pe", "pb", "ps", "ev_ebitda", "earnings_yield", "dividend_yield", "altman_z"))
+    odd = fv.share_growth(rows_for("A"), [ex_row("A", "2026-12-01", "Consolidation Of Equity Shares From Re 1 Per Share To Rs 10 Per Share")], date(2026, 12, 25))
+    blank = fv.ratio_table(rows_for("A"), prices={"A": 100.0}, grown=odd)[0].loc["A"]
+    assert odd == {"A": None} and all(blank[k] is None for k in ("pe", "pb", "ev_ebitda", "eps", "altman_z")) and blank["roe"] == plain["roe"]
+    bank = [fv.bank_table([bank_row("Z", 2026)], {"Z": price}, grown=grown).loc["Z"] for price, grown in ((150.0, None), (50.0, {"Z": 3.0}), (50.0, {"Z": None}))]
+    assert bank[1]["P/E"] == pytest.approx(bank[0]["P/E"]) and bank[1]["P/B"] == pytest.approx(bank[0]["P/B"]) and pd.isna(bank[2]["P/E"]) and pd.isna(bank[2]["P/B"])
+
+
+def test_the_page_corrects_a_bonus_and_uses_no_price_when_the_list_cannot_be_read(monkeypatch):
+    """Closes of 200 on an EPS of 10: P/E 20, and 40 for the company whose 1:1 bonus came after its results. A failed read names its class only and leaves P/E blank."""
+    import momentum_paper
+    _, names = one_industry(5)
+    rows = [r for s in names for r in rows_for(s)]
+    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: pd.DataFrame({"Close": [200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1)]))))
+    ex_day = (datetime.now(UTC).date() - timedelta(days=5)).isoformat()
+
+    def pe(**kw):
+        """The P/E column after the prices were read."""
+        out = run_page(monkeypatch, rows=rows, token="TOK", **kw)
+        out.button[0].click().run()
+        out.selectbox[0].select("Valuation (needs a price)").run()
+        assert not out.exception
+        return next(d.value for d in out.dataframe if "pe" in d.value.columns)["pe"], " ".join(w.value for w in out.warning)
+    found, _ = pe(ex_dates=[ex_row(names[0], ex_day, "Bonus 1:1")])
+    assert found[names[0]] == 40.0 and all(found[s] == 20.0 for s in names[1:])
+    found, said = pe(ex_dates_fail=RuntimeError("marker-db-host is down"))
+    assert found.isna().all() and "Bonuses and splits could not be read (RuntimeError)" in said and "marker-db-host" not in said

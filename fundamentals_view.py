@@ -13,6 +13,7 @@ from typing import AbstractSet as Set, Any, Mapping, Sequence
 
 import pandas as pd
 
+import corporate_actions_view as cav
 import fundamental_ingest as fi
 import fundamental_ratios as fr
 from swing_setups import closed_day
@@ -37,10 +38,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "Growth": ("revenue_growth", "profit_growth", "peg"),
     "Balance sheet": ("debt_to_equity", "net_debt_to_ebitda", "interest_coverage", "current_ratio", "quick_ratio"),
     "Efficiency": ("asset_turnover", "dso_days", "dio_days", "dpo_days", "ccc_days"),
-    "Cash flow and quality": ("cash_conversion_cfo_to_profit", "accruals_ratio", "dividend_payout", "piotroski_f", "altman_z"),
+    "Cash flow and quality": ("cash_conversion_cfo_to_profit", "accruals_ratio", "dividend_payout", "altman_z"),
     "Valuation (needs a price)": ("eps", "pe", "pb", "ps", "ev_ebitda", "earnings_yield", "dividend_yield"),
 }
-QUALITY = ("roce", "roe", "net_margin", "interest_coverage", "cash_conversion_cfo_to_profit", "debt_to_equity", "piotroski_f")
+QUALITY = ("roce", "roe", "net_margin", "interest_coverage", "cash_conversion_cfo_to_profit", "debt_to_equity")          # no Piotroski score: the filings hold neither a share count nor, for most companies, a gross profit
 TREND_LINES = ("revenue", "ebitda", "net_profit", "cfo", "total_debt", "equity")
 PRICE_READ_MAX = 60       # stocks priced per click: with one retry that is at most 120 requests, so a read cannot drain the collector's shared Upstox quota
 SESSION_OPEN, SESSION_CLOSE = clock(9, 15), clock(15, 30)   # IST; the collector also admits manual or delayed scans anywhere in its own 09:30-15:15 window
@@ -237,6 +238,27 @@ def implied_shares(lines: Mapping[str, Any]) -> float | None:
     return profit * 1e7 / eps
 
 
+def share_growth(rows: Sequence[Mapping[str, Any]], ex_dates: Sequence[Mapping[str, Any]], until: date) -> dict[str, float | None]:
+    """{symbol: how many shares one share became} by bonuses and splits after its newest yearly results were published, up to `until`; None when one cannot be read. Companies without any are left out.
+    Results published after a bonus already count the new shares; before it they do not, while today's price does: without this a P/E after a 1:1 bonus is half of the real one.
+    shortcut: a company with no NSE yearly file has an assumed publication date (90 days after the year's end), so a bonus inside those days is not seen."""
+    listed = _by_symbol([r for r in ex_dates if cav.SHARE_COUNT.search(r["purpose"])])
+    out = {}
+    for symbol, filed in _by_symbol([r for r in rows if r["symbol"] in listed]).items():
+        newest = max(r["period_end"] for r in filed)
+        published = min(r["available_at"] for r in filed if r["period_end"] == newest).astimezone(IST).date()
+        grown = cav.shares_after(listed[symbol], published, until)
+        if grown != 1.0:
+            out[symbol] = grown
+    return out
+
+
+def _shares_now(lines: Mapping[str, Any], grown: float | None) -> float | None:
+    """`implied_shares` after later bonuses and splits; None when one of them could not be read."""
+    shares = implied_shares(lines)
+    return None if shares is None or grown is None else shares * grown
+
+
 def in_nse_session(now: datetime) -> bool:
     """True from SESSION_OPEN to SESSION_CLOSE IST on days NSE is open. A naive time is refused."""
     if now.tzinfo is None or now.utcoffset() is None:
@@ -266,8 +288,9 @@ def _by_symbol(rows: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping[str,
 
 
 def ratio_table(rows: Sequence[Mapping[str, Any]], basis: str = "consolidated", prices: Mapping[str, float] | None = None,
-                as_of: datetime | None = None) -> tuple[pd.DataFrame, list[str]]:
+                as_of: datetime | None = None, grown: Mapping[str, float | None] | None = None) -> tuple[pd.DataFrame, list[str]]:
     """(one row per symbol with its latest fiscal year's ratios, symbols skipped because no annual year of `basis` was public at `as_of`).
+    `grown` is `share_growth`: with it every per-share figure is on today's shares.
     Columns: fy_end, years (annual years in an unbroken run), price, then every ratio of `fundamental_ratios.compute_ratios`."""
     prices = prices or {}
     records: dict[str, dict[str, Any]] = {}
@@ -281,7 +304,7 @@ def ratio_table(rows: Sequence[Mapping[str, Any]], basis: str = "consolidated", 
         price = _finite(prices.get(symbol))
         price = price if price and price > 0 else None
         ratios = fr.compute_ratios(lines[0], lines[1] if len(lines) > 1 else None, lines[2] if len(lines) > 2 else None,
-                                   price=price, shares=implied_shares(lines[0]))
+                                   price=price, shares=_shares_now(lines[0], (grown or {}).get(symbol, 1.0)))
         records[symbol] = {"fy_end": years[0][0].isoformat(), "years": len(years), "price": price, **ratios}
     return pd.DataFrame.from_dict(records, orient="index"), skipped
 
@@ -293,7 +316,7 @@ BANK_COLUMNS = {"bank_roe": "return on equity %", "bank_roa": "return on assets 
 OWN_FILE = ("gross_npa_pct", "net_npa_pct", "provision_coverage", "cet1")
 
 
-def bank_table(rows: Sequence[Mapping[str, Any]], prices: Mapping[str, float] | None = None, as_of: datetime | None = None) -> pd.DataFrame:
+def bank_table(rows: Sequence[Mapping[str, Any]], prices: Mapping[str, float] | None = None, as_of: datetime | None = None, grown: Mapping[str, float | None] | None = None) -> pd.DataFrame:
     """One row per bank, lender or other finance company, by kind and name: its latest year, size in INR crore, assets over equity and `fundamental_ratios.bank_ratios`. Interest figures of a company that is neither bank nor lender are blank.
     Bad loans and core capital that the group's figures leave out come from the bank's own file of the same year ('from the bank alone' names them)."""
     out = {}
@@ -304,7 +327,7 @@ def bank_table(rows: Sequence[Mapping[str, Any]], prices: Mapping[str, float] | 
         years = fi.ratio_years(rs, "consolidated" if "consolidated" in bases else "standalone", as_of, bank=True)
         cur = years[0][1]
         kind = BANK_KINDS[cur["kind"]]
-        found = fr.bank_ratios(cur, years[1][1] if len(years) > 1 else None, price=_finite((prices or {}).get(symbol)), shares=implied_shares(cur))
+        found = fr.bank_ratios(cur, years[1][1] if len(years) > 1 else None, price=_finite((prices or {}).get(symbol)), shares=_shares_now(cur, (grown or {}).get(symbol, 1.0)))
         filled: dict[str, float] = {}
         if kind == "bank" and "consolidated" in bases and (own := dict(fi.ratio_years(rs, "standalone", as_of, bank=True)).get(years[0][0])):
             alone = fr.bank_ratios(own, None)

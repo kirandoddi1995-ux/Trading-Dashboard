@@ -67,7 +67,7 @@ def test_a_complete_session_says_ok_and_sends_nothing():
 def test_each_gap_is_named_alone(changes, said):
     """One thing missing: that thing and nothing else, in one message."""
     lines, sent, _, _ = run(full(**changes))
-    assert lines == ["stored data: MISSING 1", "alert: RUN_ALERT_SENT"]
+    assert lines == [f"stored data: MISSING 1: {said}", "alert: RUN_ALERT_SENT"]
     assert sent == [f"MISSING DATA: session of 23 Dec, checked 24 Dec 11:30 IST - {said}. Check: https://github.com/owner/repo/actions"]
 
 

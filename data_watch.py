@@ -120,7 +120,7 @@ def check(env: Mapping[str, str], *, measure_fn: Callable[[str, Mapping[str, Any
         return tell(f"CHECK_FAILED {code}", f"CHECK FAILED: stored data ({today:%d %b}) - the database could not be read ({code}); nothing was checked.")
     if not found:
         return [f"stored data: OK for {last}" + (" and this morning" if open_today else "")]
-    return tell(f"MISSING {len(found)}", f"MISSING DATA: session of {last:%d %b}, checked {now.astimezone(alert.IST):%d %b %H:%M} IST - " + "; ".join(found) + f". Check: https://github.com/{env.get('GITHUB_REPOSITORY', '')}/actions")
+    return tell(f"MISSING {len(found)}: " + "; ".join(found), f"MISSING DATA: session of {last:%d %b}, checked {now.astimezone(alert.IST):%d %b %H:%M} IST - " + "; ".join(found) + f". Check: https://github.com/{env.get('GITHUB_REPOSITORY', '')}/actions")
 
 
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) -> int:
