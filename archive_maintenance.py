@@ -28,8 +28,14 @@ UTC = dt.timezone.utc
 HOT_RETENTION_DAYS = 14  # Eligibility below additionally protects live dependencies.
 
 
+# The ledger comes last: its floor is the oldest scan day still stored.
 GROWING_TABLES = ('market_quotes', 'scanner_observations', 'universe_membership_versions',
-                  'universe_membership')
+                  'universe_membership', 'evidence_ledger_events')
+LEDGER_RETENTION_DAYS = 60
+# One-event records only. Feature definitions and feature-quality chains are small and stay: a chain
+# must never lose its first events. Same list as guard_ledger_archive_delete() (tested).
+LEDGER_PRUNABLE_EVENTS = ('DECISION_BATCH_EVALUATED', 'DECISION_EVALUATED', 'RISK_DECISION',
+                          'CONTINUOUS_DECISION', 'SIGNAL_CREATED')
 _ACTIVE_PROOF: restore_check.RestoreProof | None = None
 ORDER_COLUMNS = {
     'mf_nav': ('nav_date', 'scheme_code'),
@@ -84,10 +90,11 @@ def batch_size_for(table, requested=None):
 
 
 def cutoff_for(table, today, nav_cutoff=None):
-    """Deletion retention cutoff. Append-only tables have none (see export_cutoff)."""
-    if table not in SPECS or table in APPEND_ONLY:
+    """Deletion retention cutoff."""
+    if table not in SPECS:
         raise ArchiveError('UNSUPPORTED_TABLE')
-    days = 7 if table == 'equity_research.outcomes' else HOT_RETENTION_DAYS
+    days = {'equity_research.outcomes': 7,
+            'evidence_ledger_events': LEDGER_RETENTION_DAYS}.get(table, HOT_RETENTION_DAYS)
     normal = today - dt.timedelta(days=days)
     if nav_cutoff is None:
         return normal
@@ -97,7 +104,7 @@ def cutoff_for(table, today, nav_cutoff=None):
 
 
 def export_cutoff(table, today, nav_cutoff=None):
-    """Export bound. The ledger has no retention cutoff (it is never deleted): any CLOSED UTC day."""
+    """Export bound. The ledger is copied long before it may be deleted: any CLOSED UTC day."""
     if table in APPEND_ONLY:
         if nav_cutoff is not None:
             raise ArchiveError('INVALID_ONE_TIME_NAV_CUTOFF')
@@ -106,13 +113,14 @@ def export_cutoff(table, today, nav_cutoff=None):
 
 
 def export_condition(table):
-    """Rows a run may READ for export. Append-only tables have no deletion predicate at all."""
+    """Rows a run may READ for export (a deleting run selects by `predicate`)."""
     if table in APPEND_ONLY:
         return "s.recorded_at < (%(cutoff)s::date::timestamp AT TIME ZONE 'UTC')"
     return predicate(table)
 
 
 def predicate(table):
+    """The rows of `table` that may be deleted; the database guards repeat it row by row."""
     if table == 'universe_membership':
         return """s.snapshot_date < %(cutoff)s
             AND s.observed_at < (%(cutoff)s::date::timestamp AT TIME ZONE 'UTC')
@@ -122,7 +130,18 @@ def predicate(table):
             AND s.snapshot_date < (SELECT max(snapshot_date) FROM quant_app.universe_snapshots)
             AND s.snapshot_date < (SELECT max(snapshot_date) FROM quant_app.universe_snapshots WHERE is_complete)
             AND NOT EXISTS (SELECT 1 FROM quant_app.scanner_observations o
-                WHERE o.universe_snapshot_date=s.snapshot_date)"""
+                WHERE o.universe_snapshot_date=s.snapshot_date
+                  AND o.instrument_key=s.instrument_key)"""
+    if table == 'evidence_ledger_events':
+        # Stored scan rows (and the registered tests on them) read their scan's events, so nothing
+        # from the day before the oldest stored scan day onwards may go. No stored scan: nothing goes.
+        events = ','.join(f"'{name}'" for name in LEDGER_PRUNABLE_EVENTS)
+        return f"""s.recorded_at < (%(cutoff)s::date::timestamp AT TIME ZONE 'UTC')
+            AND s.recorded_at < (((SELECT min(as_of_date) FROM quant_app.scanner_observations) - 1)::timestamp
+                                 AT TIME ZONE 'UTC')
+            AND s.event_type IN ({events})
+            AND NOT EXISTS (SELECT 1 FROM quant_app.evidence_ledger_events x
+                WHERE x.aggregate_id=s.aggregate_id AND x.event_id<>s.event_id)"""
     if table == 'equity_research.outcomes':
         # Match ResearchRepository.report's deterministic latest-row ordering.
         return """s.recorded_at < (%(cutoff)s::date::timestamp AT TIME ZONE 'UTC')
@@ -178,8 +197,9 @@ class ArchiveRepository:
                 raise ArchiveError('ARCHIVE_ROLE_MEMBERSHIP_FORBIDDEN')
             yield conn
 
-    def check(self, readable=()):
-        """Role shape and grants. `readable`: append-only tables this run will export (SELECT needed)."""
+    def check(self, readable=(), deletable=()):
+        """Role shape and grants. `readable`: append-only tables this run exports (SELECT needed);
+        `deletable`: append-only tables it also prunes (DELETE behind the database's own guard)."""
         with self.connection(readonly=True) as conn:
             forbidden = conn.execute("""SELECT EXISTS (
                 SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -199,14 +219,25 @@ class ArchiveRepository:
                 raise ArchiveError('ARCHIVE_ROLE_TOO_BROAD')
             for table in SPECS:
                 if table in APPEND_ONLY:
-                    # Never deletable by this role; SELECT only when this run exports it.
+                    # Never writable by this role; DELETE only behind the database's own row guard.
                     if conn.execute('SELECT has_table_privilege(current_user,%s,%s)',
-                                    (RELATIONS[table], 'DELETE,INSERT,UPDATE,TRUNCATE,TRIGGER')).fetchone()[0]:
+                                    (RELATIONS[table], 'INSERT,UPDATE,TRUNCATE,TRIGGER')).fetchone()[0]:
                         raise ArchiveError('ARCHIVE_APPEND_ONLY_WRITE_GRANT_FORBIDDEN')
                     if table in readable and not conn.execute(
                             'SELECT has_table_privilege(current_user,%s,%s)',
                             (RELATIONS[table], 'SELECT')).fetchone()[0]:
                         raise ArchiveError('ARCHIVE_LEDGER_SELECT_GRANT_MISSING')
+                    may_delete = conn.execute("""SELECT has_table_privilege(current_user,%s,'DELETE')""",
+                                              (RELATIONS[table],)).fetchone()[0]
+                    guarded = conn.execute("""SELECT count(*) = 2 FROM pg_trigger t
+                        JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace n ON n.oid=p.pronamespace
+                        WHERE t.tgrelid=%s::regclass AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal
+                          AND n.nspname='quant_app' AND (t.tgname, t.tgtype, p.proname) IN (
+                            ('evidence_ledger_no_delete', 11, 'guard_ledger_archive_delete'),
+                            ('evidence_ledger_no_update', 19, 'reject_evidence_ledger_mutation'))""",
+                                           (RELATIONS[table],)).fetchone()[0]
+                    if may_delete and not guarded or table in deletable and not may_delete:
+                        raise ArchiveError('ARCHIVE_LEDGER_DELETE_GUARD_REQUIRED')
                     continue
                 for permission in ('SELECT', 'DELETE'):
                     if not conn.execute('SELECT has_table_privilege(current_user,%s,%s)',
@@ -252,16 +283,17 @@ class ArchiveRepository:
             if guards != 2:
                 raise ArchiveError('RESEARCH_ARCHIVE_GUARDS_REQUIRED')
 
-    def preview(self, table, cutoff):
-        condition = export_condition(table)
+    def preview(self, table, cutoff, deleting=False):
+        """How many rows a run would read, or with `deleting` remove."""
+        condition = predicate(table) if deleting else export_condition(table)
         with self.connection(readonly=True) as conn:
             return conn.execute(f'SELECT count(*) FROM {RELATIONS[table]} s WHERE {condition}',
                                 {'cutoff': cutoff}).fetchone()[0]
 
-    def select(self, table, cutoff, limit, after=None):
+    def select(self, table, cutoff, limit, after=None, deleting=False):
         """Eligible rows in a stable order. `after` (the order key of the last row of the previous
         batch) pages forward without deleting, so bulk export never re-selects the same rows."""
-        condition = export_condition(table)
+        condition = predicate(table) if deleting else export_condition(table)
         columns = ORDER_COLUMNS[table]
         order = ','.join(f's.{column}' for column in columns)
         params = {'cutoff': cutoff, 'limit': limit}
@@ -351,8 +383,6 @@ class ArchiveRepository:
         A completed manifest is never reused to authorize unrelated source data.
         Unknown outcomes require read-only reconciliation, never automatic retry.
         """
-        if delete and manifest.get('source_table') in APPEND_ONLY:
-            raise ArchiveError('APPEND_ONLY_NEVER_DELETED')
         if delete:
             require_commissioned_delete()  # No active proof: denied before anything else.
             if not restore_check.valid_custody(custody, manifest):
@@ -403,6 +433,7 @@ class ArchiveRepository:
                 'universe_membership_versions': "s.snapshot_id=v.original->>'snapshot_id' AND s.instrument_key=v.original->>'instrument_key'",
                 'scanner_observations': "s.observation_id=v.original->>'observation_id'",
                 'equity_research.outcomes': "s.snapshot_id=v.original->>'snapshot_id'",
+                'evidence_ledger_events': "s.event_id=(v.original->>'event_id')::uuid",
             }[table]
             if table == 'market_quotes':
                 # Fail closed if compact history does not cover archived volumes.
@@ -450,9 +481,12 @@ def order_key(table, text):
 
 
 def run_batch(repo, drive, table, cutoff, limit=1000, delete=False):
+    """Select one batch, copy it to Drive and check it; with `delete`, remove exactly those rows."""
     if delete:
         require_commissioned_delete(restore_check.context_key(repo, drive))
-    texts = repo.select(table, cutoff, limit)
+    # Only the ledger is exported by a wider rule than it is deleted by.
+    texts = (repo.select(table, cutoff, limit, deleting=True) if delete and table in APPEND_ONLY
+             else repo.select(table, cutoff, limit))
     if not texts:
         return {'selected': 0, 'verified': 0, 'deleted': 0, 'retained': 0}
     return archive_texts(repo, drive, table, texts, cutoff, delete)
@@ -565,6 +599,7 @@ def prune_preserved(repo, drive, proof, *, before, expected_batches, expected_sh
 
 
 def main(argv=None):
+    """Command line of the archive job: every refusal is a safe code, never provider text or rows."""
     parser = argparse.ArgumentParser(description='Verified Drive archival, isolated from scans')
     parser.add_argument('--mode', choices=('preview', 'export', 'restore-check', 'delete', 'prune-preserved'),
                         default='preview')
@@ -612,15 +647,17 @@ def main(argv=None):
         deleting = args.mode == 'delete'
         if (deleting or pruning) and os.environ.get('ARCHIVE_DELETE_ENABLED') != 'true':
             raise ArchiveError('DELETION_NOT_ENABLED')
-        if (deleting or pruning) and args.table in APPEND_ONLY:
-            raise ArchiveError('APPEND_ONLY_NEVER_DELETED')
+        if pruning and args.table in APPEND_ONLY:
+            raise ArchiveError('LEDGER_PRUNED_IN_DELETE_MODE_ONLY')  # its export pages mix kept and prunable events
         today = dt.datetime.now(UTC).date()
-        cutoffs = {table: export_cutoff(table, today, args.nav_cutoff) for table in tables}
+        cutoffs = {table: (cutoff_for if deleting else export_cutoff)(table, today, args.nav_cutoff)
+                   for table in tables}
         repo = ArchiveRepository(os.environ.get('ARCHIVE_DATABASE_URL'))
-        repo.check(readable=tables if args.mode in ('preview', 'export') else ())
+        repo.check(readable=tables if args.mode in ('preview', 'export', 'delete') else (),
+                   deletable=tables if deleting else ())
         for table in tables:
             print(json.dumps({'mode': args.mode, 'table': table, 'cutoff': str(cutoffs[table]),
-                              'eligible': repo.preview(table, cutoffs[table])}), flush=True)
+                              'eligible': repo.preview(table, cutoffs[table], deleting)}), flush=True)
         if args.mode == 'preview':
             return 0
         creds = build_drive_credentials()
@@ -670,6 +707,11 @@ def main(argv=None):
             print(json.dumps({'status': 'SUCCESS'}), flush=True)
             return 0
         for table in tables:
+            if table in APPEND_ONLY:
+                # Every closed day reaches Drive the next night, long before any of it may be deleted.
+                exported = export_batches(repo, drive, table, export_cutoff(table, today), sizes[table],
+                                          args.max_batches)
+                print(json.dumps({'status': 'TABLE_EXPORTED', 'table': table, 'batches': len(exported)}), flush=True)
             for _ in range(args.max_batches):
                 if deleting:
                     # The proof may be minutes old: re-list Drive immediately before each batch.
@@ -681,7 +723,7 @@ def main(argv=None):
                 if result['retained']:
                     raise ArchiveError('SOURCE_CHANGED_OR_ALREADY_REMOVED_REVIEW_REQUIRED')
             print(json.dumps({'status': 'TABLE_DONE', 'table': table,
-                              'eligible_remaining': repo.preview(table, cutoffs[table])}), flush=True)
+                              'eligible_remaining': repo.preview(table, cutoffs[table], deleting)}), flush=True)
         if deleting:
             # Includes tonight's new batches: a copy lost right after deletion fails loudly.
             restore_check.recheck_presence(repo, drive, proof)

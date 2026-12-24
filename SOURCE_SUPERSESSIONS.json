@@ -10,15 +10,15 @@
     "archive_maintenance.py": [
       {
         "predecessor_legacy_sha256": "7715add8c1c9893a875dc54db75110aa3be5d17f9b6f6ae6aec20bbce6baf46f",
-        "reason": "ROLLING_WINDOW_2026-11-07.md",
-        "successor_raw_sha256": "92db9deefb42895663c26136bfd29ee9464778e4ae3d8179660b04c72401401a"
+        "reason": "STORAGE_RETENTION_2026-12-24.md",
+        "successor_raw_sha256": "a523cb66ecb473afd93c503f811f1b4d9094f4463f991de9a8979fd4ec7c40a4"
       }
     ],
     "drive_archive.py": [
       {
         "predecessor_legacy_sha256": "47bae109d49a43408fbe2cd3176a974d49e997442ddf1f1f9adcb8161caea38f",
-        "reason": "ROLLING_WINDOW_2026-11-07.md",
-        "successor_raw_sha256": "b3213be35626ffd8989b01f935eb2605076068fe94c0718732844d9db56f1374"
+        "reason": "STORAGE_RETENTION_2026-12-24.md",
+        "successor_raw_sha256": "f36ba1602c79b6996081d54aea395dd93d0ac19c1248ca38d7ea5b29662b94c6"
       }
     ],
     "nifty_session_calendar.py": [
@@ -57,20 +57,20 @@
     "tests/test_archive_storage_relief.py": [
       {
         "predecessor_legacy_sha256": "2f3556819b2e4cff27fdf37f057cd00e7e3411f8958adf5dac3769d863b827e2",
-        "reason": "ROLLING_WINDOW_2026-11-07.md",
-        "successor_raw_sha256": "4bf4fe2bfd2d4b4df5cd731ac022cbacc56705a2e9a6d80a6ff82ecfd59e0174"
+        "reason": "STORAGE_RETENTION_2026-12-24.md",
+        "successor_raw_sha256": "fb490d6724b8ac7ce205d7bc4ddec7e81ef2a6b1722839efe83d0e4f0b02cbed"
       },
       {
         "predecessor_legacy_sha256": "5728339976de8131701b2b4ae432c61c298f2e32ab1106e7984056889e754d2b",
-        "reason": "ROLLING_WINDOW_2026-11-07.md",
-        "successor_raw_sha256": "4bf4fe2bfd2d4b4df5cd731ac022cbacc56705a2e9a6d80a6ff82ecfd59e0174"
+        "reason": "STORAGE_RETENTION_2026-12-24.md",
+        "successor_raw_sha256": "fb490d6724b8ac7ce205d7bc4ddec7e81ef2a6b1722839efe83d0e4f0b02cbed"
       }
     ],
     "tests/test_drive_archive.py": [
       {
         "predecessor_legacy_sha256": "dcaeb0056b5b34dc81a235779f260e4e13feb3fc82cfdd0b8b4e56a2d1ae20d2",
-        "reason": "ARCHIVE_DELETION_RECOMMISSIONING_2026-11-04.md",
-        "successor_raw_sha256": "70aa5fad3e105f64f06db34b7cf97e769386049148d7a744ceeb95069165a046"
+        "reason": "STORAGE_RETENTION_2026-12-24.md",
+        "successor_raw_sha256": "51f8e15f9223dd79ec01db272b13bf46020551a5c70b1762f2dcf484baf66a0e"
       }
     ],
     "tests/test_research_forward_cohort.py": [

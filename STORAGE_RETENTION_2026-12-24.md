@@ -1,0 +1,22 @@
+# Storage retention, 24 Dec 2026
+
+Supersedes "Ledger never deleted" in ROLLING_WINDOW_2026-11-07.md. Approved by Kiran on 24 Dec 2026.
+
+## Measured
+The collectors stop at 476 MB; the database had grown from 318 MB (9 Dec) to 420 MB.
+- `universe_membership` was last pruned on 24 Nov: the rule kept a whole day's list (about 2,780 rows) while any scan row of that day existed, and 40 to 80 Stage-2 rows a day are kept for good.
+- `evidence_ledger_events` was 153 MB, about 2 MB more each trading day, never pruned, and last copied to Drive on 9 Nov.
+
+## Rules now
+1. **Daily stock lists**: older than 14 days, the row goes once no stored scan row of that day *and that stock* remains.
+2. **Evidence ledger**: an event goes when it is older than 60 days, was recorded before the day before the oldest stored scan day, is a one-event record (`LEDGER_PRUNABLE_EVENTS`), and is alone in its chain. Labels, reports and the registered forward tests read the events of stored scans, so those stay. Without a stored scan nothing goes. Feature definitions and feature-quality chains stay.
+3. The nightly run first copies every closed ledger day to Drive, then prunes, ledger last. As for every table: restore proof, upload, byte check, custody check, then the delete, whose conditions the database checks again row by row (`guard_canonical_archive_delete`, `guard_ledger_archive_delete`).
+4. Nobody else can delete ledger events, and nobody can change one.
+
+## Order of release
+Apply `sql/storage_retention_2026-12-24.sql` together with the merge: the old job refuses to run while its role may delete ledger events, the new one refuses until it may. Every run of `scheduled_collector.py --migrate` (only when someone ticks `apply_migrations` in the collector workflow; scheduled runs skip it) puts the old trigger back. That is the safe side: nothing can be deleted, and the nightly run stops with `ARCHIVE_LEDGER_DELETE_GUARD_REQUIRED` and a phone alert. **After each migrate, apply the script again.**
+
+## Effects to know
+- Decision counts on the main page's evidence panel fall by the decisions that were pruned; none of them had an outcome.
+- Events since 11 Nov 2026 stay while the Stage-2 rows of those days are stored, so the ledger still grows by about 2 MB a trading day. The next step is a smaller scan event, or releasing days after the registered tests are done.
+- Freed pages return to the disk only with `VACUUM FULL`.
