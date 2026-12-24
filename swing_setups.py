@@ -135,11 +135,13 @@ def radar(members: Mapping[str, Mapping[str, str]], load: Callable[[str], pd.Dat
 
 
 def closed_day(day: dt.date) -> bool:
-    """Whether NSE is shut all day: weekends and the reviewed holidays; in a year without a reviewed calendar only weekends."""
+    """Whether no normal session is expected: every weekend (a rare special session there has no scan) and the reviewed holidays; in a year without a reviewed calendar only weekends."""
+    if day.weekday() >= 5:
+        return True
     try:
         return bool(cash_session(day)["kind"] == "CLOSED")
     except ValueError:
-        return day.weekday() >= 5
+        return False
 
 
 def in_scan_window(now_ist: dt.datetime) -> bool:

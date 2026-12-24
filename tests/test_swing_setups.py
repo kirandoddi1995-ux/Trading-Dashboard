@@ -126,6 +126,7 @@ def test_scan_windows_are_the_live_collector_windows():
     assert not setups.in_scan_window(dt.datetime(2026, 12, 6, 10, 7, tzinfo=ist))
     assert not setups.in_scan_window(dt.datetime(2026, 12, 25, 10, 7, tzinfo=ist))
     assert [setups.closed_day(dt.date(2028, 1, d)) for d in (3, 8)] == [False, True]
+    assert setups.closed_day(dt.date(2026, 11, 8)) and not setups.closed_day(dt.date(2027, 10, 29))          # special sessions: a Sunday, and a Friday that keeps the scan's hours free
 
 
 def test_radar_page_signs_in_first():

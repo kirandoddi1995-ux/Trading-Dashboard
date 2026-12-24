@@ -591,6 +591,19 @@ def _expected_latest_completed_session_date(now=None, instrument_key=None):
     return now.date()
 
 
+def _stored_on_old_basis(conn, instrument_key, rows):
+    """Whether the stored closes stand on another price basis than these new ones (a bonus or a split was adjusted).
+
+    Compared on the days both have, without the newest stored day (it can be a session still running): more than 1% apart on most of them.
+    """
+    stored = dict(conn.execute("SELECT dt, close FROM candles WHERE instrument_key = ? AND dt >= ? ORDER BY dt",
+                               (instrument_key, min(row[1] for row in rows))).fetchall())
+    if stored:
+        stored.pop(max(stored))
+    apart = [abs(row[5] / stored[row[1]] - 1.0) > 0.01 for row in rows if row[5] and stored.get(row[1])]
+    return sum(apart) * 2 > len(apart)
+
+
 def _serialize_history(instrument_key, df, db_path=DEFAULT_DB_PATH):
     if df is None or df.empty:
         return 0
@@ -628,6 +641,10 @@ def _serialize_history(instrument_key, df, db_path=DEFAULT_DB_PATH):
         last_exc = None
         for attempt in range(3):
             try:
+                if _stored_on_old_basis(conn, instrument_key, rows):
+                    # Prices of two bases side by side would look like a crash on the ex-date.
+                    LOGGER.warning("Stored candles of %s dropped: the provider's price basis changed", instrument_key)
+                    conn.execute("DELETE FROM candles WHERE instrument_key = ?", (instrument_key,))
                 conn.executemany("""
                     INSERT INTO candles(instrument_key, dt, open, high, low, close, volume, oi)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -776,6 +793,12 @@ def get_cached_history(instrument_key, token, days=365, fetch_fn=None, db_path=D
             # since _serialize_history's upsert already merges the new rows
             # in with everything previously cached.
             result = _read_cached_history(instrument_key, days, db_path)
+            if incremental_fetch_days is not None and len(result) < len(cached):
+                # The older rows were dropped (another price basis): the short refresh is not enough.
+                full = fetch_fn(instrument_key, token, days=days)
+                if full is not None and not full.empty:
+                    _serialize_history(instrument_key, full, db_path)
+                    result = _read_cached_history(instrument_key, days, db_path)
             OBSERVABILITY.record("cache", "sqlite_history", time.perf_counter() - cache_started, cache_hit=False)
             return result
     except Exception as exc:
