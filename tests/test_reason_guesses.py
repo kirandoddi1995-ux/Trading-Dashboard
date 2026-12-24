@@ -178,7 +178,7 @@ def test_the_forward_verdict_comes_once_on_the_first_125_counted_days(monkeypatc
         return when, [{"reason": "news", "up": [], "down": []}, {"scored": str(when), "of": {"news": {"guesses": guesses, "right": 4, "mean": mean + (i % 2) / 10}, "results": {"guesses": 2, "right": 1, "mean": 0.1 * (-1) ** i}, "money": {"guesses": 0, "right": 0, "mean": None}}}]
     days = [day(i, 9.0) for i in range(3)] + [day(3, guesses=4)] + [day(i) for i in range(4, 128)]
     got = rg.forward(days)
-    assert got["news"] == {"status": "COUNTING", "days": 124} and got["results"]["days"] == 125 and got["results"]["status"] == "NOT SHOWN" and got["money"] == {"status": "COUNTING", "days": 0}
+    assert got["news"] == {"status": "COUNTING", "days": 124, "guesses": 744, "right": 496} and got["results"]["days"] == 125 and got["results"]["status"] == "NOT SHOWN" and got["money"] == {"status": "COUNTING", "days": 0, "guesses": 0, "right": 0}
     full = rg.forward([*days, day(128)])
     assert full["news"]["status"] == "PAYS" and full["news"]["mean"] == pytest.approx(1.05, abs=0.01) and full["news"] == rg.forward([*reversed([*days, day(128)]), day(129, -50.0)])["news"]
 

@@ -87,12 +87,12 @@ def test_guesses_scores_and_the_count_are_shown(monkeypatch):
     tables = [d.value for d in out.dataframe]
     past, newest, score, count = tables[1:]
     assert not out.exception and not out.error and any("Mon 04 Jan 2027" in h.value and "trial" not in h.value for h in out.header)
-    assert past.set_index("reason")["verdict"].to_dict()["Company news"] == view.WORDS["RIGHT"] and past.set_index("reason").loc["Strong for months", "verdict"] == "no better than luck" and past.iloc[-1]["verdict"] == "control"
+    assert past.set_index("reason")["verdict"].to_dict()["Company news"] == view.WORDS["RIGHT"] and past.set_index("reason").loc["Strong for months", "verdict"] == "no gain shown" and past.iloc[-1]["verdict"] == "control"
     assert past.set_index("reason").loc["Good results", "verdict"] == "too few days"
     assert newest.to_dict("records") == [{"reason": "Company news", "up": 2, "down": 1, "should do better than the average stock": "ABC, XYZ", "should do worse": "DEF"}]
     assert out.selectbox[0].value == str(start) and score.set_index("reason").loc["Company news", "right"] == 4 and score.set_index("reason")["right %"].isna()["Big buyers"]
     row = count.set_index("reason").loc["Company news"]
-    assert (row["counted days"], row["guesses so far"], round(row["right so far %"]), row["verdict"]) == (1, 6, 67, "still counting")
+    assert (row["counted days"], row["guesses"], round(row["right %"]), row["verdict"]) == (1, 6, 67, "still counting")
     out.selectbox[0].select(str(trial)).run()
     assert out.dataframe[3].value.set_index("reason").loc["Company news", "right"] == 1
 

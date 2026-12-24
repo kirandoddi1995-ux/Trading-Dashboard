@@ -83,5 +83,5 @@ if not scores:
 chosen = st.selectbox("Guesses made after", list(scores))
 st.dataframe(view.score_table(scores[chosen]).round(2), hide_index=True, width="stretch")
 st.subheader("So far")
-st.dataframe(view.progress_table(_verdicts(stored), scores).round(2), hide_index=True, width="stretch")
-st.caption(f"50% right is luck, and a good week proves nothing. The verdict of a reason is worked out once, at {rg.LOOK} counted days.")
+st.dataframe(view.progress_table(_verdicts(stored)).round(2), hide_index=True, width="stretch")
+st.caption(f"50% right is luck, and a good week proves nothing. The verdict of a reason is about its average gain and is worked out once, at {rg.LOOK} counted days.")

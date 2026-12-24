@@ -24,8 +24,8 @@ NAMES = {
     "futures": ("New futures positions", "open interest grew 5% or more, and it rose"),
     "coin": ("Coin toss (control)", "a fixed random side for every stock"),
 }
-WORDS = {"PAYS": "right, and pays after costs", "RIGHT": "right more often than luck, does not pay after costs", "WRONG WAY": "wrong more often than right", "NOT SHOWN": "no better than luck", "TOO FEW DAYS": "too few days",
-         "COUNTING": "still counting"}
+# The verdict is on the average gain, never on the share of right guesses.
+WORDS = {"PAYS": "gains, also after costs", "RIGHT": "gains, but not shown to pay after costs", "WRONG WAY": "loses: the opposite happened", "NOT SHOWN": "no gain shown", "TOO FEW DAYS": "too few days", "COUNTING": "still counting"}
 
 
 def past_look(path: Path = LOOK_FILE) -> dict[str, Any] | None:
@@ -72,11 +72,7 @@ def score_table(of: Mapping[str, Mapping[str, Any]]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def progress_table(found: Mapping[str, Mapping[str, Any]], scores: Mapping[str, Mapping[str, Mapping[str, Any]]]) -> pd.DataFrame:
-    """Per reason: counted days, right guesses so far, and the verdict once there is one."""
-    rows = []
-    for name, r in found.items():
-        mine = [of[name] for day, of in scores.items() if name in of and day >= str(rg.START)]
-        guessed, right = sum(s["guesses"] for s in mine), sum(s["right"] for s in mine)
-        rows.append({"reason": NAMES[name][0], "counted days": r["days"], "of": rg.LOOK, "guesses so far": guessed, "right so far %": _pct(right / guessed) if guessed else None, "average gain in 5 days %": r.get("mean"), "verdict": WORDS[r["status"]]})
-    return pd.DataFrame(rows)
+def progress_table(found: Mapping[str, Mapping[str, Any]]) -> pd.DataFrame:
+    """Per reason: counted days, the guesses of those days and how many were right, and the verdict once there is one."""
+    return pd.DataFrame([{"reason": NAMES[name][0], "counted days": r["days"], "of": rg.LOOK, "guesses": r["guesses"], "right %": _pct(r["right"] / r["guesses"]) if r["guesses"] else None,
+                          "average gain in 5 days %": r.get("mean"), "verdict": WORDS[r["status"]]} for name, r in found.items()])
