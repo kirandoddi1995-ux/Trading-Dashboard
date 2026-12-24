@@ -598,7 +598,29 @@ def test_a_day_that_opened_past_the_stop_is_read_minute_by_minute(monkeypatch):
     monkeypatch.setattr(orb, "fetch_minutes", lambda client, token, key, when, *, now: asked.append((client, when)) or pd.DataFrame())
     monkeypatch.setattr(orb, "gap_wait", lambda bars, stop, opened, *, short: {"what": "kept", "at": "09:30", "price": 95.0, "better_pct": 1.0})
     table = pd.DataFrame({"rules": ["First stop only"], "exit_possible": ["OK"]})
-    monkeypatch.setattr(risk_lab, "exit_replay", lambda *a, **k: {"entry": 100.0, "entry_date": day, "stop": 96.0, "entry_fill": "OK", "table": table, "gaps": [("First stop only", day, 96.0, 94.0)]})
+    monkeypatch.setattr(risk_lab, "exit_replay", lambda *a, **k: {"entry": 100.0, "entry_date": day, "stop": 96.0, "entry_fill": "OK", "table": table, "gaps": [("First stop only", day, 96.0, 94.0)], "results": [], "into_results": False})
     out = run_page(monkeypatch, loader=lambda k: stock_bars())
     next(b for b in out.button if b.label == "Replay the trade").click().run()
     assert not out.exception and asked == [("the client", day)] and any("what" in d.value.columns and list(d.value["what"]) == ["kept"] for d in out.dataframe)
+
+
+@pytest.mark.parametrize("known, words", [({}, "No results dates are stored"), (RuntimeError("secret"), "could not be read (RuntimeError)"), ("this stock", "Results dates known here: 15 Oct 2026")])
+def test_the_replay_is_told_when_results_were_published(monkeypatch, known, words):
+    """The stock's stored dates reach the replay and are named; a stock without any, and a failed read, say so and the replay still runs. A trade over results names the last close before them."""
+    import fundamentals_view
+    import risk_lab
+    seen, day, when = [], dt.date(2026, 10, 15), dt.datetime(2026, 10, 15, 14, 0, tzinfo=dt.timezone.utc)
+
+    def read(repo):
+        """The stored dates or a failure."""
+        if isinstance(known, Exception):
+            raise known
+        return {s: [when] for s in nse_industry.members()} if known else {}
+    monkeypatch.setattr(fundamentals_view, "read_announced", read)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x/y")
+    table = pd.DataFrame({"rules": ["First stop only"], "exit_possible": ["OK"]})
+    monkeypatch.setattr(risk_lab, "exit_replay", lambda *a, announced, **k: seen.append(list(announced)) or {"entry": 100.0, "entry_date": day, "stop": 96.0, "entry_fill": "OK", "table": table, "gaps": [], "results": [day] if announced else [], "into_results": bool(announced)})
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    next(b for b in out.button if b.label == "Replay the trade").click().run()
+    assert not out.exception and any(words in c.value for c in out.caption) and seen == [[when] if known == "this stock" else []] and not any("secret" in c.value for c in out.caption)
+    assert any("Results came after the close of 15 Oct 2026" in m.value for m in out.markdown) is (known == "this stock") is any("already a bet" in w.value for w in out.warning)

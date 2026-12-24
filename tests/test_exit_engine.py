@@ -259,3 +259,24 @@ def test_the_half_is_booked_on_the_first_day_that_reaches_it():
     assert out["fills"][0] == (1, 0.5, 110.0) and out["partial_bar"] == 1
     out = ee.simulate_short(bars((100, 100, 89, 91, 5), (88, 91, 87, 88, 5)), 100, 105)
     assert out["fills"][0] == (1, 0.5, 90.0)
+
+
+def test_the_stop_before_results_moves_at_that_close_only_and_never_down():
+    """Close 104 on the last bar before results, ATR 2, 1.5 ATR: the stop goes from 95 to 101 and acts from the next bar. A stop that is already higher stays. Without the mark nothing moves."""
+    off = {"chandelier_mult": 1e6, "breakeven_r": 1e6, "lock_r": 2e6, "tight_r": 3e6, "partial_r": 1e6}
+    run = bars((100, 104, 100, 104, 2), (103, 103, 100, 100.5, 2))
+    tight = ee.ExitRules(results_mult=1.5, **off)
+    assert ee.simulate_long(run.assign(RESULTS=[True, False]), 100, 95, tight)["exit_price"] == 101
+    assert ee.simulate_long(run.assign(RESULTS=[False, False]), 100, 95, tight)["reason"] == "OPEN"
+    assert ee.simulate_long(run.assign(RESULTS=[True, False], ATR=20.0), 100, 95, tight)["reason"] == "OPEN"
+    slump = bars((100, 100, 96, 96, 2), (96, 96.5, 94.5, 95.5, 2)).assign(RESULTS=[True, False])          # 96 less 3 is under the stop at 95: it stays
+    assert ee.simulate_long(slump, 100, 95, tight)["exit_price"] == 95
+    out = ee.simulate_long(run.assign(RESULTS=[True, False]), 100, 95, ee.ExitRules(results_exit=True, **off))
+    assert (out["exit_price"], out["reason"], out["bars_held"]) == (104, "OUT_BEFORE_RESULTS", 1)
+    down = bars((100, 100, 96, 96, 2), (97, 100, 97, 99.5, 2)).assign(RESULTS=[True, False])
+    assert ee.simulate_short(down, 100, 105, tight)["exit_price"] == 99 and ee.simulate_short(down, 100, 105, ee.ExitRules(results_exit=True, **off))["exit_price"] == 96
+    with pytest.raises(ValueError, match="RESULTS"):
+        ee.simulate_long(run, 100, 95, tight)
+    for bad in (0.0, float("nan")):
+        with pytest.raises(ValueError, match="results_mult"):
+            ee.ExitRules(results_mult=bad)

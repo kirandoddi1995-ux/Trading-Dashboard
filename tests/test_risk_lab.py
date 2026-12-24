@@ -575,3 +575,28 @@ def test_the_option_tab_works_out_the_default_spread(monkeypatch):
     out = run_page(monkeypatch, loader=lambda k: stock_bars())
     values = {m.label: m.value for m in out.metric}
     assert (values["Premium paid"], values["Most it can make"], values["Most it can lose"], values["Breaks even at"]) == ("200", "300", "200", "102.00") and out.calls == []
+
+
+def announced(day, clock):
+    """An IST time on `day` as the database gives it (UTC)."""
+    return pd.Timestamp(f"{day.date()} {clock}", tz="Asia/Kolkata").tz_convert("UTC").to_pydatetime()
+
+
+def test_the_last_close_before_results_is_the_session_before_an_announcement_in_market_hours():
+    """Announced at 13:00: the session before. At 15:30 or in the evening: that day. On a Sunday: Friday. Before the first session: nothing."""
+    index = pd.bdate_range("2026-09-01", periods=10)          # Tuesday 1 September to Monday 14
+    for when, expected in ((announced(index[3], "13:00"), [2]), (announced(index[3], "15:30"), [3]), (announced(index[3], "19:30"), [3]), (announced(pd.Timestamp("2026-09-06"), "12:00"), [3]), (announced(pd.Timestamp("2026-08-30"), "12:00"), []), (announced(pd.Timestamp("2026-10-30"), "12:00"), [9])):
+        assert [i for i, x in enumerate(lab.before_results(index, [when])) if x] == expected
+
+
+def test_results_during_the_trade_add_two_rule_sets():
+    """Two quiet sessions, results that evening, then a fall through both stops. Out before: 0 R. Tighter stop (1.5 ATR under 100 = about 97): a smaller loss than the first stop's 1 R. Results outside the trade add nothing; an entry just before them is said."""
+    b = trade_bars([(100.0, 100.5, 99.5, 100.0)] * 2 + [(99.0, 99.5, 95.0, 95.5)])
+    evening = announced(b.index[31], "19:00")
+    out = lab.exit_replay(b, b.index[29], 2.0, announced=[evening])
+    t = out["table"].set_index("rules")["result_R"]
+    assert out["results"] == [b.index[31].date()] and len(t) == 11 and not out["into_results"] and t["First stop only"] == pytest.approx(-1.0)
+    assert t["First stop, out at the last close before results"] == pytest.approx(0.0) and -0.8 < t["First stop, moved to 1.5 ATR at the last close before results"] < -0.6
+    for when, into in ((announced(b.index[10], "19:00"), False), (announced(b.index[29], "19:00"), True)):
+        other = lab.exit_replay(b, b.index[29], 2.0, announced=[when])
+        assert other["results"] == [] and len(other["table"]) == 9 and other["into_results"] is into
