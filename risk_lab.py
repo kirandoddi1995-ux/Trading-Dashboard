@@ -36,6 +36,7 @@ LUCK_LINE = 0.95
 MIN_PREMIUM = 0.05              # one tick
 VOLATILITY_SHOCK = 0.2          # the share by which volatility moves against an option in the second result column
 LOSS_CAP, GAIN_ARMS = 0.25, 0.30          # conventions from the 20 Dec 2026 research list, not tested rules
+RESULTS_ATRS = 1.5              # the same list: the stop before results, from the last close
 PREMIUM_RULE = "First stop, or premium down 25%, or half the gain given back after +30%"
 
 
@@ -112,6 +113,24 @@ def exit_variants(cost_pct: float, time_stop_bars: int, short: bool = False) -> 
             f"One night only: {'buy back' if short else 'sell'} at the next close, or at the stop": exit_engine.ExitRules(chandelier_mult=OFF, cost_pct=cost, time_stop_bars=1, time_stop_min_r=OFF, **never)}
 
 
+def results_variants(cost_pct: float) -> dict[str, exit_engine.ExitRules]:
+    """Added when results were announced during the trade: the first stop with a tighter one overnight, and no position over the results at all."""
+    never = {"chandelier_mult": OFF, "breakeven_r": OFF, "lock_r": 2 * OFF, "tight_r": 3 * OFF, "partial_r": OFF, "cost_pct": cost_pct / 100.0}
+    return {f"First stop, moved to {RESULTS_ATRS:g} ATR at the last close before results": exit_engine.ExitRules(results_mult=RESULTS_ATRS, **never),
+            "First stop, out at the last close before results": exit_engine.ExitRules(results_exit=True, **never)}
+
+
+def before_results(index: pd.DatetimeIndex, announced: Sequence[dt.datetime]) -> pd.Series:
+    """True on the last session that closed (15:30 IST) before each announcement. An announcement after the newest session's close, or before the first, marks nothing that could mislead: the first has no close before it, the newest is marked, its results came after it."""
+    closes = pd.DatetimeIndex(index).tz_localize("Asia/Kolkata") + pd.Timedelta(hours=15, minutes=30)
+    marks = pd.Series(False, index=index)
+    for when in announced:
+        at = int(closes.searchsorted(pd.Timestamp(when), side="right")) - 1
+        if at >= 0:
+            marks.iloc[at] = True
+    return marks
+
+
 def _entered(bars: pd.DataFrame, entry_day, atr_multiple: float | None, short: bool) -> tuple[pd.DataFrame, int, float, float]:
     """(the bars with their ATR and average, the entry bar's position, entry, first stop) of a trade entered at the close of the last session on or before `entry_day`.
     The stop is `atr_multiple` ATRs against the trade, or (None) just past the extreme of the last 20 sessions: under the lowest low of a long trade, over the highest high of a short one."""
@@ -135,9 +154,9 @@ def _entered(bars: pd.DataFrame, entry_day, atr_multiple: float | None, short: b
     return frame, at, entry, stop
 
 
-def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, short: bool = False, band_pct: float | None = None, cost_pct: float = 0.0, time_stop_bars: int = 10) -> dict:
+def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, short: bool = False, band_pct: float | None = None, cost_pct: float = 0.0, time_stop_bars: int = 10, announced: Sequence[dt.datetime] = ()) -> dict:
     """One trade entered at a close (see `_entered`), bought or, with `short`, sold short, replayed under every rule set.
-    Returns {"entry_date", "entry", "stop", "entry_fill", "table", "gaps"}; `gaps`: (rules, day, stop, open) of every exit forced by a day that opened past the stop; `entry_fill` is OK or the reason that order could not have been filled. `exit_possible` covers every exit of the
+    Returns {"entry_date", "entry", "stop", "entry_fill", "table", "gaps", "results"}; `results`: the last sessions before the results `announced` during the trade, each a warning that a night was held over them (two rule sets more are then compared); `into_results`: the entry itself was such a close; `gaps`: (rules, day, stop, open) of every exit forced by a day that opened past the stop; `entry_fill` is OK or the reason that order could not have been filled. `exit_possible` covers every exit of the
     trade, the half booked early included."""
     frame, at, entry, stop = _entered(bars, entry_day, atr_multiple, short)
     into, out_of = ("SELL", "BUY") if short else ("BUY", "SELL")
@@ -146,8 +165,11 @@ def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, sh
         """The band check of one bar against the close before it."""
         return price_bands.fill_check(side, frame.iloc[position].to_dict(), float(frame["Close"].iloc[position - 1]), band_pct)[1]
 
+    marks = before_results(frame.index, announced)
+    held = frame.iloc[at + 1:].assign(RESULTS=marks.iloc[at + 1:])
+    due = [d.date() for d in held.index[held["RESULTS"]]]
     rows, gaps = [], []
-    for name, out in exit_engine.compare(frame.iloc[at + 1:], entry, stop, exit_variants(cost_pct, time_stop_bars, short), short=short).items():
+    for name, out in exit_engine.compare(held, entry, stop, exit_variants(cost_pct, time_stop_bars, short) | (results_variants(cost_pct) if due else {}), short=short).items():
         open_trade = out["reason"] == "OPEN"
         last = at + out["bars_held"]
         if "stop_level" in out:
@@ -157,7 +179,7 @@ def exit_replay(bars: pd.DataFrame, entry_day, atr_multiple: float | None, *, sh
         rows.append({"rules": name, "result_R": out["r_multiple"] - cost_pct / 100.0 * entry / abs(entry - stop), "average_exit": out["exit_price"],
                      "ended": _ended(out["reason"]), "sessions": out["bars_held"],
                      "last_day": frame.index[last].date().isoformat(), "exit_possible": blocked[0] if blocked else "OK" if exits else "n/a"})
-    return {"entry_date": frame.index[at].date().isoformat(), "entry": entry, "stop": stop, "entry_fill": fill(into, at), "table": pd.DataFrame(rows), "gaps": gaps}
+    return {"entry_date": frame.index[at].date().isoformat(), "entry": entry, "stop": stop, "entry_fill": fill(into, at), "table": pd.DataFrame(rows), "gaps": gaps, "results": due, "into_results": bool(marks.iloc[at])}
 
 
 def _ended(reason: str) -> str:

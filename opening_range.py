@@ -44,8 +44,8 @@ def fetch_minutes(client: Any | None, token: str, key: str, day: dt.date, *, now
     return _session(client, token, f"intraday/{name}/minutes/1", day, now)
 
 
-def _session(client: Any | None, token: str, path: str, day: dt.date, now: dt.datetime) -> pd.DataFrame:
-    """One request: the finished minutes of `day` in the answer."""
+def candles(client: Any | None, token: str, path: str) -> pd.DataFrame:
+    """One request to the provider's candles: every bar of the answer on naive IST times. PermissionError for a rejected token, HistoryUnavailable for any other fault."""
     response = (client or requests).get(f"{UPSTOX_API}/v3/historical-candle/{path}", headers={"Accept": "application/json", "Authorization": f"Bearer {token}"}, timeout=(5, 25))
     if response.status_code in (401, 403):
         raise PermissionError("Upstox rejected the Analytics Token")
@@ -56,10 +56,15 @@ def _session(client: Any | None, token: str, path: str, day: dt.date, now: dt.da
     except ValueError as exc:
         raise HistoryUnavailable("minute candles returned a non-JSON body") from exc
     data = payload.get("data") if isinstance(payload, Mapping) else None
-    candles = data.get("candles") if isinstance(data, Mapping) else None
-    if not isinstance(candles, list):
+    found = data.get("candles") if isinstance(data, Mapping) else None
+    if not isinstance(found, list):
         raise HistoryUnavailable("minute candles response has no candle list")
-    bars = _history_to_dataframe(candles)
+    return _history_to_dataframe(found)
+
+
+def _session(client: Any | None, token: str, path: str, day: dt.date, now: dt.datetime) -> pd.DataFrame:
+    """One request: the finished minutes of `day` in the answer."""
+    bars = candles(client, token, path)
     if bars.empty:
         return bars
     stamps = pd.DatetimeIndex(bars.index)
