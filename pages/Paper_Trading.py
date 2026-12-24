@@ -1,4 +1,4 @@
-"""Paper trading page: what twelve simple intraday models and a coin toss would have made each session (PREREG8, `paper_models.py`). Pretend money: no orders, no advice, nothing written.
+"""Paper trading page: what thirteen simple intraday models and a coin toss would have made each session (PREREG8, `paper_models.py`). Pretend money: no orders, no advice, nothing written.
 
 Security: Streamlit runs each page as its own script, so this page signs the user in itself, with the app's own gate, before reading anything."""
 import streamlit as st
@@ -39,7 +39,7 @@ def _days(_url: str, identity: str) -> list:
 
 
 st.title("Paper trading (pretend money)")
-st.caption("The program trades twelve simple models and a coin toss on every F&O stock, each session, after the close. No order is placed. Nothing here is advice.")
+st.caption("The program trades thirteen simple models and a coin toss on every F&O stock, each session, after the close. No order is placed. Nothing here is advice.")
 
 old = view.past_look()
 st.header("What two past years say")
