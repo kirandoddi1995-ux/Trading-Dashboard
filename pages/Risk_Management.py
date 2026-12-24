@@ -345,7 +345,7 @@ with portfolio:
                 st.error(str(exc))
             else:
                 st.caption(f"{out['sessions']} common sessions to {rets.index[-1].date()}.")
-                p1, p2, p3, p4 = st.columns(4)
+                (p1, p2), (p3, p4) = st.columns(2), st.columns(2)  # four in a row cut the paired figures off
                 p1.metric("Volatility (annual)", f"{out['vol_annual_pct']:.1f}%")
                 p2.metric("1-day VaR 95 / 99", f"{out['var95_pct']:.2f}% / {out['var99_pct']:.2f}%")
                 p3.metric("1-day shortfall 95 / 99", f"{out['es95_pct']:.2f}% / {out['es99_pct']:.2f}%")
