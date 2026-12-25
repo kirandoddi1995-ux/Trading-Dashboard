@@ -128,7 +128,7 @@ def test_a_nightly_export_reads_only_the_new_days_from_the_database(pg, monkeypa
     old = repo.select(LEDGER, dt.date(2026, 6, 2), 500)
     pruned, _ = maintenance.upload_verified(drive, LEDGER, [text.replace('"idem-1"', '"idem-x"') for text in old])
     repo.acknowledge(pruned, old, dt.date(2026, 6, 2), False)
-    assert repo.newest_batches(LEDGER, 1)[0]['batch_id'] == pruned['batch_id']
+    assert repo.newest_batches(LEDGER)[0]['batch_id'] == pruned['batch_id']
     pg.execute('RESET ROLE')
     _event(pg, 5, '2026-09-02T09:00:00+00', aggregate='agg-5')
     pg.execute('SET ROLE quant_archive_worker')

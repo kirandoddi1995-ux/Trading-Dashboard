@@ -50,7 +50,6 @@ ORDER_COLUMNS = {
 # page never changes once exported and its Parquet file stays well under MAX_BYTES (single events
 # reach ~2.6 MB of JSON, ~0.6 MB stored).
 LEDGER_PAGE_STORED_BYTES = 6 * 1024 * 1024
-RESUME_LOOK_BACK = 300  # more than one night can prune after its last export
 PRUNE_MAX_MINUTES = 170  # the job limit is 180 minutes
 # Must stay byte-compatible with verify_local_archive_copy.INVENTORY_SET_SQL (tested).
 GENERATION_SQL = """SELECT count(*), encode(sha256(convert_to(coalesce(string_agg(
@@ -349,12 +348,12 @@ class ArchiveRepository:
             return conn.execute('SELECT 1 FROM quant_app.archive_manifests WHERE batch_id=%s',
                                 (batch_id,)).fetchone() is not None
 
-    def newest_batches(self, table, limit):
+    def newest_batches(self, table):
         """The table's latest catalog records, newest first."""
         names = ('batch_id', 'source_table', 'row_count', 'file_sha256', 'drive_file_id')
         with self.connection(readonly=True) as conn:
             rows = conn.execute(f"""SELECT {','.join(names)} FROM quant_app.archive_manifests
-                WHERE source_table=%s ORDER BY verified_at DESC,batch_id LIMIT %s""", (table, limit)).fetchall()
+                WHERE source_table=%s ORDER BY verified_at DESC,batch_id""", (table,)).fetchall()
         return [dict(zip(names, row)) for row in rows]
 
     def preserved_candidates(self, before, limit, expected, tables):
@@ -541,7 +540,7 @@ def last_exported(repo, drive, table, cutoff):
     from the database every night only to find the new pages used up the hosted plan's monthly transfer.
     Batches of a night's pruning are passed over: they hold only events past the retention period."""
     oldest = cutoff - dt.timedelta(days=LEDGER_RETENTION_DAYS - 1)  # the deletion cutoff of the same night
-    for record in repo.newest_batches(table, RESUME_LOOK_BACK):
+    for record in repo.newest_batches(table):
         texts = restore_check.archived_rows(drive.download(record['drive_file_id']), record)
         key = max((order_key(table, text) for text in texts), key=lambda k: (as_aware(k[0]), k[1]))
         if as_aware(key[0]).astimezone(UTC).date() >= oldest:
