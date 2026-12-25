@@ -228,12 +228,12 @@ def day_result(lane: str, day: dt.date, members: Sequence[Mapping[str, Any]], un
     return None if plus is None or minus is None else plus - minus
 
 
-def interval(x: np.ndarray, blocks: Sequence[int], seed: int) -> tuple[float, float]:
-    """Circular block bootstrap of the mean of `x`: the lowest 0.5% point and the highest 99.5% point over all block lengths."""
+def interval(x: np.ndarray, blocks: Sequence[int], seed: int, points: tuple[float, float] = (0.5, 99.5)) -> tuple[float, float]:
+    """Circular block bootstrap of the mean of `x`: the lowest and the highest of the two `points` (percent) over all block lengths."""
     ends = []
     for block in blocks:
         starts = np.random.default_rng(seed).integers(0, len(x), size=(DRAWS, math.ceil(len(x) / block)))
-        ends.append(np.percentile([x[(s[:, None] + np.arange(block)).ravel()[:len(x)] % len(x)].mean() for s in starts], [0.5, 99.5]))
+        ends.append(np.percentile([x[(s[:, None] + np.arange(block)).ravel()[:len(x)] % len(x)].mean() for s in starts], points))
     return float(min(e[0] for e in ends)), float(max(e[1] for e in ends))
 
 
