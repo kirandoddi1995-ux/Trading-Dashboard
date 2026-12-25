@@ -42,6 +42,7 @@ The first `--check` (Actions 51696100138) read 2,388 sessions and about 6,000 re
 - **The dates.** The first version took the times of the exchange's list of result filings. A probe of ten companies showed that these are the times of the data files, for years sent in days or weeks after the results were told (Reliance, June 2016 quarter: told 15 July, listed 29 September). The guess would have looked at the wrong day. Now: board meetings and announcements, as above.
   PREREG9's reason `results` uses filing times too (since March 2025, when the files are due within a day). Its 56% is therefore a hint only, and its forward count goes on by its own rule.
 - **Splits in shorthand** ("Fv Splt Frm Rs 10 To Rs 2", 2016 and 2017) read as falls of 80 to 90%. The shorthand is now written out; the check lists every wording that is still not read.
+- **A bad answer.** The second `--check` (51710924922) ended after 78 minutes at one announcement list that could not be read. Now such a list is asked for up to three more times, a stray character in a company's text does not spoil it, the error names the days, and the lists are read before the prices. No rule changed.
 Every other move of more than a third (34) is a known event: PSU banks in October 2017, DHFL and Infibeam in September 2018, Yes Bank in March 2020 and the like. They stay.
 
 ## Limits
