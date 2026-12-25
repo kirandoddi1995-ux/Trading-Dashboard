@@ -7,6 +7,7 @@ Failure model (written before the code):
 - Files kept from an earlier run could be half a quarter: nothing is kept, each run reads its year and a half anew (about 1,100 small files, 20 minutes).
 - A run that broke off in the evening must be repeated: started after each run of the exchange files' job (evening, night, morning); only the morning one, the last chance, reports a missing file as a failure.
 - Accounts published later must not count: only what was public at the time of the run.
+- The months kept aside must not be looked at early or twice in other ways: the first look refuses before LOOK_FROM, on any other number of months, and has no choices.
 - Few known accounts would make "cheap" mean "has accounts here": under MIN_KNOWN of the stocks there is no second list.
 """
 from __future__ import annotations
@@ -22,6 +23,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 import exchange_daily as ed
@@ -36,6 +38,8 @@ log = logging.getLogger("month_live")
 
 LANE, VERSIONS = "models", {"sum13": "prereg15-sum13", "sum14": "prereg15-sum14"}
 BACK_DAYS, MIN_KNOWN = 560, 0.70
+ASIDE, RANKED, MONTHS, LOOK_FROM = (dt.date(2024, 1, 1), dt.date(2027, 1, 8)), ("2025-02-01", "2026-11-30"), 22, dt.date(2027, 1, 2)          # prices read, rankings judged, how many, not before
+COST = {"large": 0.0025, "others": 0.0050}          # a side
 BEFORE_SQL = "SELECT list_date, members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s ORDER BY list_date DESC LIMIT 1"
 
 
@@ -124,14 +128,56 @@ def run(repo: Any, get: rh.Get, folder: Path, day: dt.date, now: dt.datetime, cl
     return out
 
 
+def lead(hold: pd.DataFrame, after: pd.DataFrame, inside: pd.DataFrame, large: pd.DataFrame) -> pd.DataFrame:
+    """By month, as fractions: what the held stocks made, the average stock, the share traded, and its cost at COST for the 100 most traded stocks of the month and for all others. The first purchase and the last sale are in it."""
+    weight = hold.div(hold.sum(axis=1), axis=0)
+    mine = (weight * after.where(hold)).sum(axis=1)
+    grown = (weight * (1.0 + after.where(hold, 0.0))).div(1.0 + mine, axis=0)
+    moved = (weight - grown.shift().fillna(0.0)).abs()
+    moved.iloc[-1] += grown.iloc[-1]
+    return pd.DataFrame({"mine": mine, "average": after.where(inside).mean(axis=1), "traded": moved.sum(axis=1), "cost": (moved * np.where(large, COST["large"], COST["others"])).sum(axis=1)})
+
+
+def first_look(step: pd.DataFrame, t: Mapping[str, pd.DataFrame], inside: pd.DataFrame) -> dict[str, Any]:
+    """PREREG15's first look at `sum13` on the rankings kept aside: closed at 0 or below after cost, otherwise it goes on. Nothing is shown by it either way."""
+    marks, after = mm.signals(step, t["value"], t["share"], inside), mm.month_returns(step, t["open"], t["close"], inside)
+    days = after.loc[slice(*RANKED)].index
+    if len(days) != MONTHS:
+        raise RuntimeError(f"{len(days)} months to judge, not {MONTHS}")
+    score = sum(sign * marks[name] for name, sign in mm.SIGNS.items()).where(inside).loc[days]
+    hold, usual = mm.held(score), t["value"].fillna(0.0).rolling(mm.HALF_YEAR, min_periods=mm.HALF_YEAR).median().loc[days]
+    large = usual.where(inside.loc[days]).rank(axis=1, ascending=False, method="first") <= mm.LARGE
+    months = lead(hold, after.loc[days], inside.loc[days], large)
+    net = (months["mine"] - months["average"] - months["cost"]) * 100.0
+    worst = months["average"].nsmallest(mm.WORST)
+    return {"version": VERSIONS["sum13"], "ranked": f"{days[0].date()} to {days[-1].date()}", "months": len(net), "after_cost": float(net.mean()), "status": "GOES ON" if net.mean() > 0 else "CLOSED",
+            "described": {**mm.big_and_small(hold, after.loc[days], inside.loc[days], t["value"]), "traded": float(months["traded"].mean()), "worst_months": [[str(d.date()), round(float(x) * 100.0, 2), round(float(net[d]), 2)] for d, x in worst.items()]}}
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI. Needs DATABASE_URL. On any day but a month's last session it says so and ends well; `--dry-run` takes the newest finished session and stores nothing."""
     import exchange_probe as ep
     import fundamental_load as fl
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dry-run", action="store_true")
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--dry-run", action="store_true")
+    which.add_argument("--first-look", action="store_true", help="the registered first look at sum13: once, in January 2027")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if args.first_look:
+        if dt.datetime.now(ed.IST).date() < LOOK_FROM:
+            log.error("the first look is not before %s", LOOK_FROM)
+            return 2
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                get = nse.make_get(ep.make_opener())
+                mm.collect(get, Path(folder), *ASIDE)
+                _, t, step, inside, _ = mm.ready(get, Path(folder), ASIDE)
+                print(json.dumps(first_look(step, t, inside), sort_keys=True))
+        except (RuntimeError, nse.NseBlocked, ed.FactError) as exc:
+            log.error("broke off: %s", exc)
+            return 1
+        return 0
     if not (url := os.environ.get("DATABASE_URL", "")):
         log.error("DATABASE_URL is required")
         return 2
