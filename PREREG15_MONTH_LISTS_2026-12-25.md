@@ -34,4 +34,4 @@ Everything described in PREREG12's result. The IIM Ahmedabad file was opened who
 Pretend money, assumed fills at the open. Yearly accounts can be more than a year old. No taxes on gains.
 
 ## v1.1, 26 December 2026, before the first list and before any result
-A dry run of 24 December knew the yearly accounts of 316 of the 500 stocks: the store holds NIFTY 500 companies only, and the month's stocks reach further. Under the rules above there would never have been a `sum14`. So the accounts of the other stocks are read from the exchange's own filings in the same run. Nothing else changes.
+A dry run of 24 December knew the yearly accounts of 316 of the 500 stocks: the store holds NIFTY 500 companies only, and the month's stocks reach further. Under the rules above there would never have been a `sum14`. So the accounts of the other stocks are read from the exchange's own filings in the same run. A year that ended before the year and a half of files a run reads is too old and counts as not known. Nothing else changes.

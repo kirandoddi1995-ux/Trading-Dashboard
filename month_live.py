@@ -13,6 +13,7 @@ Failure model (written before the code):
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime as dt
 import json
 import logging
@@ -52,9 +53,14 @@ def next_session(day: dt.date) -> dt.date:
     return day
 
 
+def window(day: dt.date) -> dt.date:
+    """The first day of the files and ex-dates a run reads."""
+    return pd.Period(day - dt.timedelta(days=BACK_DAYS), "Q").start_time.date()
+
+
 def read_prices(get: rh.Get, folder: Path, day: dt.date) -> tuple[Any, ...]:
     """`month_model.ready` for the year and a half up to `day`, which is its last ranking day."""
-    first = pd.Period(day - dt.timedelta(days=BACK_DAYS), "Q").start_time.date()
+    first = window(day)
     if mm.day_rows(get, day) is None:
         raise rl.NoList(f"the exchange's file of {day} is not there yet")
     mm.collect(get, folder, first, day)
@@ -67,6 +73,17 @@ def stored(repo: Any, day: dt.date) -> bool:
         return all((row := conn.execute(BEFORE_SQL, (LANE, version)).fetchone()) and row[0] >= day for version in VERSIONS.values())
 
 
+def newest_year(body: bytes) -> list[nq.Filing]:
+    """The company's newest yearly filing, the group's when it has one for that year. (The weekly load takes the basis of the newest quarter: a new group without a yearly file would have none here.)"""
+    years = [f for f in nq._listed(body) if f.end.month == 3]
+    last = [f for f in years if f.end == max(y.end for y in years)]
+    basis = "consolidated" if any(f.basis == "consolidated" for f in last) else "standalone"
+    return nq._newest([f for f in last if f.basis == basis], nq.RESULTS_SINCE)
+
+
+YEARLY = dataclasses.replace(nq.KINDS["annual"], listed=newest_year, own=None)
+
+
 def accounts(repo: Any, get: rh.Get, symbols: set[str], now: dt.datetime) -> list[dict[str, Any]]:
     """The yearly filings of these stocks: the stored ones and, for stocks without any, the exchange's own files, read now and not stored (the stored set feeds other counted lists)."""
     with repo.connect() as conn:
@@ -77,10 +94,10 @@ def accounts(repo: Any, get: rh.Get, symbols: set[str], now: dt.datetime) -> lis
     unread = []
     for symbol in missing:
         try:
-            found, _ = nq.load_company(nq.KINDS["annual"], symbol, get, {}, now)
+            found, _ = nq.load_company(YEARLY, symbol, get, {}, now)
         except nse.NseBlocked:
             raise
-        except (RuntimeError, ValueError, KeyError, TypeError) as exc:          # one company must not cost the others
+        except Exception as exc:          # noqa: BLE001 - one company must not cost the others
             log.warning("%s: accounts not read (%s)", symbol, type(exc).__name__)
             unread.append(symbol)
             continue
@@ -91,11 +108,12 @@ def accounts(repo: Any, get: rh.Get, symbols: set[str], now: dt.datetime) -> lis
 
 def cheap(repo: Any, get: rh.Get, close: Mapping[str, float], actions: Mapping[str, Sequence[Mapping[str, Any]]], now: dt.datetime) -> pd.Series:
     """{symbol: yearly profit per share for 100 rupees of price}, only accounts public at `now`, on today's shares (`actions`: {symbol: the exchange's ex-dates})."""
-    filed = accounts(repo, get, set(close), now)
+    today = now.astimezone(ed.IST).date()
+    filed = [r for r in accounts(repo, get, set(close), now) if r["period_end"] >= window(today) - dt.timedelta(days=1)]          # an older year may have had a bonus since then that `actions` does not reach
     ex_dates = [{"symbol": s, **r} for s in close for r in actions.get(s, ())]
-    group, own = (fv.ratio_table(filed, basis, dict(close), as_of=now, ex_dates=ex_dates, until=now.astimezone(ed.IST).date())[0] for basis in ("consolidated", "standalone"))
-    out = pd.concat([table["earnings_yield"].dropna() for table in (group, own) if "earnings_yield" in table])
-    return out[~out.index.duplicated()].astype(float)
+    group, own = (fv.ratio_table(filed, basis, dict(close), as_of=now, ex_dates=ex_dates, until=today)[0] for basis in ("consolidated", "standalone"))
+    found = {s: float(y) for table in (own, group) if "earnings_yield" in table for s, y in table["earnings_yield"].dropna().items()}          # the group last: it wins
+    return pd.Series(found, dtype=float)
 
 
 def sums(step: pd.DataFrame, t: Mapping[str, pd.DataFrame], inside: pd.DataFrame, value: pd.Series) -> dict[str, pd.Series]:
