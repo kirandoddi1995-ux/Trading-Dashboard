@@ -60,10 +60,17 @@ def _issue_rows(rows: Rows, key: str) -> tuple[dict[str, list[Any]], dt.date | N
     return (dict(row["detail"] or {}), row["trade_date"]) if row else ({}, None)
 
 
-def coming(rows: Rows, today: dt.date) -> tuple[pd.DataFrame, dt.date | None]:
-    """(issues still to open or open now, by first day; the day the list was read)."""
+def _times(bid: Mapping[str, Any] | None) -> dict[str, float | None]:
+    """How often the shares were asked for, in all and by group; blank without a bid page."""
+    asked = (bid["detail"] or {}) if bid else {}
+    return {"asked for, times": float(bid["value"]) if bid and bid["value"] is not None else None, **{f"{who}, times": asked.get(who) for who in ("institutions", "wealthy investors", "small investors")}}
+
+
+def coming(rows: Rows, bids: Rows, today: dt.date) -> tuple[pd.DataFrame, dt.date | None]:
+    """(issues still to open or open now, by first day, with the bids so far; the day the list was read)."""
+    asked = {r["symbol"]: r for r in bids}
     listed, day = _issue_rows(rows, "coming")
-    return pd.DataFrame([{"company": v[0], "symbol": s, "size": v[1], "opens": v[2], "closes": v[3], "price range": v[4], "kind": v[5]} for s, v in sorted(listed.items(), key=lambda i: (i[1][2], i[0])) if v[3] >= today.isoformat()]), day
+    return pd.DataFrame([{"company": v[0], "symbol": s, "size": v[1], "opens": v[2], "closes": v[3], "price range": v[4], "kind": v[5], **_times(asked.get(s))} for s, v in sorted(listed.items(), key=lambda i: (i[1][2], i[0])) if v[3] >= today.isoformat()]), day
 
 
 def past(rows: Rows, bids: Rows) -> tuple[pd.DataFrame, dt.date | None]:
@@ -72,11 +79,9 @@ def past(rows: Rows, bids: Rows) -> tuple[pd.DataFrame, dt.date | None]:
     asked = {r["symbol"]: r for r in bids}
     out = []
     for symbol, v in sorted(listed.items(), key=lambda i: (i[1][3], i[0]), reverse=True):
-        bid = asked.get(symbol)
-        times = (bid["detail"] or {}) if bid else {}
         issue, now = v[5], v[7]
         out.append({"company": v[0], "symbol": symbol, "size": v[1], "closed": v[3], "listed": v[6], "issue price": issue, "price now": now, "since the issue %": (now / issue - 1.0) * 100.0 if issue and now else None,
-                    "asked for, times": float(bid["value"]) if bid and bid["value"] is not None else None, **{f"{who}, times": times.get(who) for who in ("institutions", "wealthy investors", "small investors")}})
+                    **_times(asked.get(symbol))})
     return pd.DataFrame(out), day
 
 

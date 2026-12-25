@@ -360,5 +360,5 @@ def test_older_index_days_read_the_index_file_only():
         return files.get(url) or full(url)
     repo = Repo()
     out = ex.run([DAY], get=get, repo=repo, now=NOW, today=DAY, index_days=ed.weekdays_back(DAY, 3))
-    assert out["per_kind"]["index_close"] == 3 and out["errors"] == [] and len(asked) == len(set(asked)) == len(ex.day_plan(DAY, observed_at=NOW)) + 2 + len(ex.latest_plan(DAY, observed_at=NOW)) + 5          # and five lists of other segments
+    assert out["per_kind"]["index_close"] == 3 and out["errors"] == [] and len(asked) == len(set(asked)) == len(ex.day_plan(DAY, observed_at=NOW)) + 2 + len(ex.latest_plan(DAY, observed_at=NOW)) + 4 + ex.segments.FILE_DAYS          # and the lists of other segments
     assert ex.main(["--index-days", "0", "--dry-run"]) == 2 and ex.main(["--index-days", str(ex.MAX_INDEX_DAYS + 1), "--dry-run"]) == 2

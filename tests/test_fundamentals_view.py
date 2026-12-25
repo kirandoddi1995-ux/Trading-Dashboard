@@ -1171,7 +1171,7 @@ def test_the_page_corrects_a_bonus_and_uses_no_price_when_the_list_cannot_be_rea
 
 class Book:
     """The owner's journal in memory."""
-    held, stored, fail = [], {}, None
+    held, stored, fail, read_again_fails = [], {}, None, False
 
     def __init__(self, repository):
         """Any repository."""
@@ -1189,9 +1189,10 @@ class Book:
     def add_note(self, owner, ticker, **note):
         """Newest first, like the database."""
         Book.stored.setdefault(ticker, []).insert(0, {"ticker": ticker, "saved_at": datetime(2026, 12, 25, 6, tzinfo=UTC), **note})
+        Book.fail = RuntimeError("away") if Book.read_again_fails else None
 
 
-def notes_page(monkeypatch, held=(), stored=None, fail=None, key="k"):
+def notes_page(monkeypatch, held=(), stored=None, fail=None, key="k", **page):
     """The page with this journal."""
     import equity_positions
     from streamlit.testing.v1 import AppTest
@@ -1206,7 +1207,7 @@ def notes_page(monkeypatch, held=(), stored=None, fail=None, key="k"):
         return app
     monkeypatch.setattr(AppTest, "from_file", with_key)
     _, names = one_industry(5)
-    return run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)]), names
+    return run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], **page), names
 
 
 def test_a_held_stock_without_a_reason_is_named_and_a_note_can_be_saved(monkeypatch):
@@ -1222,6 +1223,24 @@ def test_a_held_stock_without_a_reason_is_named_and_a_note_can_be_saved(monkeypa
     next(b for b in out.button if b.label == "Save my note").click().run()
     assert not out.exception and any("Saved" in s.value for s in out.success) and Book.stored[names[3]][0]["reason"] == "cheap and growing" and any("cheap and growing" in t.value for t in out.text)
     assert not any("without a written reason" in w.value for w in out.run().warning)
+
+
+def test_a_stored_note_is_never_called_unsaved(monkeypatch):
+    """The database goes away after the note is in: it says saved, and that the list is old."""
+    monkeypatch.setattr(Book, "read_again_fails", True)
+    out, names = notes_page(monkeypatch)
+    for area in out.text_area:
+        area.set_value("words")
+    next(b for b in out.button if b.label == "Save my note").click().run()
+    assert not out.exception and any("Saved" in s.value for s in out.success) and not out.error and any("open the page again" in i.value for i in out.info) and len(Book.stored) == 1
+
+
+def test_an_older_pledge_never_stands_for_a_quarter_not_yet_filed(monkeypatch):
+    """The newest quarter is only filed by another company: this one's line says not known, not last quarter's 'good'."""
+    _, names = one_industry(5)
+    out, _ = notes_page(monkeypatch, held=[{"ticker": names[3], "entry_price": 200.0}], pledges=[pledge_row(names[3], "2026-06-30", 0.0), pledge_row(names[0], "2026-09-30", 1.0)])
+    lines = next(d.value for d in out.dataframe if "reading" in d.value.columns).set_index("check")["reading"]
+    assert not out.exception and lines["Promoter shares pledged"] == "not known"
 
 
 def test_a_note_whose_day_has_come_is_named_and_faults_are_said(monkeypatch):

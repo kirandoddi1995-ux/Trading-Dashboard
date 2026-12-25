@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -32,7 +33,7 @@ def test_a_missing_figure_is_not_known():
     """Nothing filed: every line says so, none says good."""
     got = readings()
     assert len(got) == 10 and set(got.values()) == {hn.UNKNOWN}
-    assert set(readings({"roe": float("nan")}, promoters=[50.0], pledged=[None]).values()) == {hn.UNKNOWN}
+    assert set(readings({"roe": float("nan")}, promoters=[float("nan"), 50.0], pledged=[float("nan"), 0.0]).values()) == {hn.UNKNOWN}
 
 
 def test_each_limit_from_both_sides():
@@ -107,8 +108,9 @@ const {PGlite}=require(process.argv[1]);let input='';process.stdin.on('data',c=>
  await db.query(add,[me,'TCS','a','b','2027-01-01','{"edge":"x"}']);await new Promise(done=>setTimeout(done,20));await db.query(add,[me,'TCS','c','d','2027-01-01','{}']);
  for(const v of [[other,'TCS','a','b'],[me,'tcs','a','b'],[me,'TCS','','b'],[me,'TCS','a','x'.repeat(2001)]])await denied(()=>db.query(add,[...v,'2027-01-01','{}']));
  await denied(()=>db.query(add,[me,'TCS','a','b','2027-01-01','[]']));
+ await db.query(add,[me,'M&M','a','b','2027-01-01',JSON.stringify(Object.fromEntries([1,2,3,4,5,6,7,8].map(i=>[i,Array.from({length:1000},(_,j)=>String.fromCodePoint(0x900+(j*7+i)%120)).join('')])))]);
  await denied(()=>db.exec("UPDATE equity_operations.holding_notes SET reason='z'"));await denied(()=>db.exec('DELETE FROM equity_operations.holding_notes'));
- if((await db.query('SELECT * FROM equity_operations.holding_notes')).rows.length!==2)throw Error('Own notes missing');
+ if((await db.query('SELECT * FROM equity_operations.holding_notes')).rows.length!==3)throw Error('Own notes missing');
  await db.query("SELECT set_config('app.position_owner',$1,false)",[other]);
  if((await db.query('SELECT * FROM equity_operations.holding_notes')).rows.length)throw Error('Owner leak');
  await db.exec('RESET ROLE;SET ROLE anon');await denied(()=>db.exec('SELECT * FROM equity_operations.holding_notes'));
@@ -118,5 +120,6 @@ const {PGlite}=require(process.argv[1]);let input='';process.stdin.on('data',c=>
 
 
 def test_every_question_can_be_stored():
-    """All answers at their longest still fit the table's limit for one stock written in plain text."""
-    assert len(json.dumps({k: "x" * 1000 for k in hn.QUESTIONS})) < 16384
+    """All answers at the longest the journal takes, in a script of four bytes a character, fit the table's limit."""
+    limit = int(re.search(r"pg_column_size\(answers\) <= (\d+)", (ROOT / "sql" / "holding_notes.sql").read_text(encoding="utf-8"))[1])
+    assert len(json.dumps({k: "\U0001F4C8" * 2000 for k in hn.QUESTIONS}, ensure_ascii=False).encode()) < limit

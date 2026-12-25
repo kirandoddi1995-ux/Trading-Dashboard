@@ -57,7 +57,7 @@ def checklist(latest: Mapping[str, Any], history: pd.DataFrame, promoters: Seque
     out.append(_row("Profit kept from each 100 of sales", "" if now is None or then is None else f"{now:.1f}, the year before {then:.1f}", "not falling", None if now is None or then is None else now >= then))
     held = [_number(v) for v in promoters]
     now, then = (held[0], held[-1]) if len(held) > 1 else (None, None)
-    out.append(_row("Promoters' share of the company", "" if now is None or then is None else f"{now:.1f}%, {len(held) - 1} quarters before {then:.1f}%", "not falling", None if now is None or then is None else now >= then - 0.05))
+    out.append(_row("Promoters' share of the company", "" if now is None or then is None else f"{now:.1f}%, in the oldest stored quarter {then:.1f}%", "not falling", None if now is None or then is None else now >= then - 0.05))
     v = _number(pledged[0]) if len(pledged) else None
     out.append(_row("Promoter shares pledged", "" if v is None else f"{v:.1f}%", "none", None if v is None else v == 0))
     return pd.DataFrame(out)

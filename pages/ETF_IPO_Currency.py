@@ -82,7 +82,7 @@ with fund_tab:
                    "The changes are NSE's own; it is not said whether they count a split, so check a large fall.")
 with issue_tab:
     st.subheader("Coming and open")
-    table, day = sv.coming(stored["issues"], today)
+    table, day = sv.coming(stored["issues"], stored["bids"], today)
     if _dated(day, today, "IPO lists"):
         if table.empty:
             st.info(f"No coming issue was listed on {day:%d %b %Y}.")
@@ -93,7 +93,7 @@ with issue_tab:
     table, day = sv.past(stored["issues"], stored["bids"])
     if _dated(day, today, "finished issues"):
         for size, f in sv.past_facts(table).items():
-            st.write(f"**{size}**: {f['listed']} listed; {f['above %']:.0f}% are now above their issue price; the middle one is at {f['middle %']:+.1f}%.")
+            st.write(f"**{size}**: {f['listed']} listed companies have both prices; {f['above %']:.0f}% of them are now above their issue price; the middle one is at {f['middle %']:+.1f}%.")
         st.dataframe(table.round(2), hide_index=True, width="stretch")
         st.caption("What happened, no forecast: buyers often get no shares in the issues that rise and all they ask for in those that fall, so nobody earned the middle figure. 'times': how often a group asked for the shares kept for it; "
                    "stored from 25 Dec 2026 on. Prices are not corrected for a bonus or split after the listing.")
@@ -102,7 +102,7 @@ with currency_tab:
     if _dated(day, today, "currency rates"):
         st.write(f"At the close of {day:%d %b %Y}.")
         st.dataframe(table.round(4), hide_index=True, width="stretch")
-        pick = st.selectbox("Rate by day", [p for p in sv.PAIR_NAMES if p in rate.columns], format_func=sv.PAIR_NAMES.get)
-        st.line_chart(rate[pick].dropna())
+        if pairs := [p for p in sv.PAIR_NAMES if p in rate.columns]:
+            st.line_chart(rate[st.selectbox("Rate by day", pairs, format_func=sv.PAIR_NAMES.get)].dropna())
         st.caption("'rate' is the reference rate in the exchange's own file. A higher dollar rate means a weaker rupee: it helps companies that sell abroad (IT, medicines) and hurts those that buy abroad (oil, airlines). "
                    "In India currency futures are meant for covering a real need in foreign money.")

@@ -37,6 +37,7 @@ def test_a_funds_worth_is_compared_with_the_price_of_its_own_day():
     assert (row["kind"], row["symbol"], row["trade_date"], row["value"]) == ("etf", "*", DAY, 150.0)
     assert d["AAA"] == [110.0, 100.0, 5.0, 1.5, 2.35, -3.0, 1.5, "Gold"] or d["AAA"] == [110.0, 100.0, 5.0, 1.5, 2.34, -3.0, 1.5, "Gold"]
     assert d["BBB"][1:3] == [None, None] and d["CCC"][2] is None and d["CCC"][5:7] == [None, None]
+    assert detail(seg.parse_funds(funds(fund("NAN", nav="NaN", ltP="inf")), observed_at=NOW)[0])["NAN"][:3] == [None, None, None]
     assert detail(seg.parse_funds(funds(told="24-Dec-2026"), observed_at=NOW)[0])["F000"][2] == 10.0
     for told in ("17-Dec-2026", "-", "25-Dec-2026"):
         assert detail(seg.parse_funds(funds(told=told), observed_at=NOW)[0])["F000"][2] is None
@@ -130,17 +131,33 @@ def test_the_plan_asks_for_the_bids_of_open_and_just_closed_issues_once():
     current = json.dumps([{"symbol": "NOW&1", "series": "EQ", "issueEndDate": "28-Dec-2026"}, {"symbol": "a/b?c", "series": "EQ", "issueEndDate": "28-Dec-2026"}]).encode()
     past = json.dumps([finished(), finished(symbol="NOW&1", ipoEndDate="24-DEC-2026", listingDate="-"), finished(symbol="TINY", securityType="SME", ipoEndDate="23-DEC-2026")]).encode()
     good = {"funds": funds(), "ipo_coming": b"[]", "ipo_current": current, "closes": shares(), "ipo_past": past, "ipo_bids": bids(("1", "Q", "2"), ("", "Total", "3"))}
-    asked, rows = [], []
-    for name, url, parse in seg.latest_plan(DAY, observed_at=NOW):
-        pass
-    for name, url, parse in (plan := seg.latest_plan(DAY, observed_at=NOW)):
-        asked.append((name, url.split("/")[-1]))
-        rows += parse(good[name])
-    assert [a for a in asked if a[0] == "ipo_bids"] == [("ipo_bids", "ipo-detail?symbol=NOW%261&series=EQ"), ("ipo_bids", "ipo-detail?symbol=TINY&series=SME")] and len(plan) == 7
+
+    def evening(today, files):
+        """(requests, rows) of a run on `today` when only these days have an equity file; a missing file is never parsed."""
+        asked, rows = [], []
+        for name, url, parse in seg.latest_plan(today, observed_at=NOW):
+            asked.append((name, url.split("/")[-1]))
+            if name != "closes" or any(url == seg.closes_url(d) for d in files):
+                rows += parse(shares(next(d for d in files if url == seg.closes_url(d)).isoformat()) if name == "closes" else good[name])
+        return asked, rows
+    asked, rows = evening(DAY, [DAY, DAY - dt.timedelta(days=1)])
+    assert [a for a in asked if a[0] == "ipo_bids"] == [("ipo_bids", "ipo-detail?symbol=NOW%261&series=EQ"), ("ipo_bids", "ipo-detail?symbol=TINY&series=SME")] and len(asked) == 4 + seg.FILE_DAYS + 2
     listed = detail(next(r for r in rows if r["key"] == "past"))
     assert listed["OLD"][7] == 500.0 and listed["TINY"][7] == 20.0 and listed["NOW&1"][7] is None and [r["symbol"] for r in rows if r["key"] == "bids"] == ["NOW&1", "TINY"]
-    with pytest.raises(ed.FactError, match="a row of"):
-        seg.parse_closes(shares("2026-12-23"), DAY, {})
+    morning = evening(DAY + dt.timedelta(days=1), [DAY])[1]          # no prices yet: the same day's lists once more, so the evening is never blocked by a list without prices
+    assert {r["trade_date"] for r in rows + morning if r["kind"] == "ipo"} == {DAY} and [r["key"] for r in morning if r["kind"] == "ipo"] == [r["key"] for r in rows if r["kind"] == "ipo"]
+    assert [r["kind"] for r in evening(DAY, [])[1]] == ["etf"]
+
+
+def test_a_broken_equity_file_gives_no_price_at_all():
+    """A good row before a row of another day: refused, and nothing of it is kept. No share in it: refused."""
+    kept = {}
+    columns = ["TradDt", "TckrSymb", "SctySrs", "ClsPric"]
+    row = {"TradDt": DAY.isoformat(), "TckrSymb": "OLD", "SctySrs": "EQ", "ClsPric": "5"}
+    for bad, words in ((pack([row, row | {"TradDt": "2026-12-23"}], columns), "a row of"), (pack([row | {"SctySrs": "N1"}], columns), "no share")):
+        with pytest.raises(ed.FactError, match=words):
+            seg.parse_closes(bad, DAY, kept)
+    assert kept == {}
 
 
 # the page's tables ----------------------------------------------------------------------------------------------------------------------------------------------
@@ -164,14 +181,14 @@ def test_the_issue_tables():
     soon = stored(seg.parse_coming(json.dumps([coming(), coming(symbol="GONE", issueStartDate="21-Dec-2026", issueEndDate="24-Dec-2026")]).encode(), DAY, observed_at=NOW)[0])
     done = stored(seg.parse_past(json.dumps([finished(), finished(symbol="DOWN", ipoEndDate="20-DEC-2026"), finished(symbol="WAIT", listingDate="-", issuePrice="-")]).encode(), DAY, {"OLD": 850.0, "DOWN": 212.5}, observed_at=NOW)[0])
     bid = {"symbol": "OLD", "trade_date": DAY, "value": 28.58, "detail": {"institutions": 1.3}}
-    table, day = sv.coming([soon, done], DAY + dt.timedelta(days=1))
-    assert day == DAY and table["symbol"].tolist() == ["NEW"]
+    table, day = sv.coming([soon, done], [bid | {"symbol": "NEW"}], DAY + dt.timedelta(days=1))
+    assert day == DAY and table["symbol"].tolist() == ["NEW"] and table["asked for, times"].tolist() == [28.58] and sv.coming([soon], [], DAY)[0]["asked for, times"].isna().all()
     table, day = sv.past([soon, done], [bid])
     t = table.set_index("symbol")
     assert list(t.index) == ["WAIT", "OLD", "DOWN"] and t.loc["OLD", "since the issue %"] == pytest.approx(100) and t.loc["OLD", "institutions, times"] == 1.3 and t.loc["OLD", "asked for, times"] == 28.58 and t.loc["WAIT"].isna()["since the issue %"]
     assert sv.past_facts(table) == {"Equity": {"listed": 2, "above %": 50.0, "middle %": pytest.approx(25.0)}}
     empty, none = sv.past([], [])
-    assert none is None and sv.past_facts(empty) == {} and sv.coming([], DAY)[1] is None
+    assert none is None and sv.past_facts(empty) == {} and sv.coming([], [], DAY)[1] is None
 
 
 def test_the_currency_table_looks_back_to_a_stored_day():

@@ -169,7 +169,7 @@ def _show_checklist(pick: str, latest: dict) -> None:
         st.info("No yearly figures of this kind are stored for this company. Banks and lenders have their own tab.")
         return
     promoters = owned[pick]["promoters"].tolist() if pick in owned else []
-    pledged = pledges.loc[pick].dropna().tolist()[::-1] if pick in pledges.index else []
+    pledged = pledges.loc[pick].tolist()[::-1] if pick in pledges.index else []
     st.dataframe(hn.checklist(latest, fv.history(rows, pick, basis), promoters, pledged), hide_index=True, width="stretch")
     st.caption(f"Fiscal year ended {latest['fy_end']}. The limits are rules of thumb, not proof: some good businesses miss one of them. 'not known' means that no filing here answers it.")
 
@@ -207,7 +207,6 @@ def _show_reason(pick: str, before: list, book, owner: str, day: dt.date) -> Non
     if sent:
         try:
             book.add_note(owner, pick, reason=reason, must_hold=must, look_again=again, answers=answers)
-            before = book.notes(owner).get(pick, [])
         except journal.PositionError as exc:
             st.error(str(exc))
         except Exception as exc:
@@ -215,6 +214,11 @@ def _show_reason(pick: str, before: list, book, owner: str, day: dt.date) -> Non
             st.error(f"The note was not saved ({type(exc).__name__}). See the server log.")
         else:
             st.success("Saved. Your earlier notes stay below, unchanged.")
+            try:
+                before = book.notes(owner).get(pick, [])
+            except Exception:          # stored all the same: 'not saved' would make him write it twice
+                LOGGER.exception("notes not read again")
+                st.info("The list below is from before: open the page again to see the new note.")
     for n in before:
         with st.expander(f"Note of {n['saved_at'].astimezone(IST):%d %b %Y, %H:%M}"):
             st.text(f"Why: {n['reason']}\n\nMust stay true: {n['must_hold']}\n\nLook again: {n['look_again']:%d %b %Y}")

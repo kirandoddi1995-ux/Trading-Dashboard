@@ -8,7 +8,7 @@ CREATE TABLE equity_operations.holding_notes (
     reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 2000),
     must_hold text NOT NULL CHECK (length(must_hold) BETWEEN 1 AND 2000),
     look_again date NOT NULL,
-    answers jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(answers) = 'object' AND pg_column_size(answers) <= 16384),
+    answers jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(answers) = 'object' AND pg_column_size(answers) <= 70000),
     PRIMARY KEY (owner_id, ticker, saved_at)
 );
 ALTER TABLE equity_operations.holding_notes ENABLE ROW LEVEL SECURITY;

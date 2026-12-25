@@ -64,7 +64,7 @@ def test_the_three_tabs(monkeypatch):
     """The dear fund carries its reason; words and the tick box narrow the list; the issues and the dollar are there."""
     out = run(monkeypatch, rows())
     assert not out.exception and not out.warning and len(out.tabs) == 3 and len(out.dataframe) == 4
-    assert out.dataframe[0].value.set_index("fund").loc["GOLDX", "look twice"] == "costs 10% more than it holds" and any("100% are now above" in m.value for m in out.markdown)
+    assert out.dataframe[0].value.set_index("fund").loc["GOLDX", "look twice"] == "costs 10% more than it holds" and any("100% of them are now above" in m.value for m in out.markdown)
     assert out.dataframe[2].value["asked for, times"].tolist() == [3.0] and out.dataframe[3].value["rate"].tolist() == [92.5]
     out.text_input[0].set_value("BANK").run()
     assert out.dataframe[0].value["fund"].tolist() == ["BANKX"]
@@ -76,6 +76,8 @@ def test_nothing_stored_an_old_day_and_a_failed_read(monkeypatch):
     """Each part names its own gap; an old day is marked; a failure shows its kind, never its text."""
     out = run(monkeypatch, {"funds": [], "issues": [], "bids": [], "currency": []})
     assert not out.exception and sum("stored yet" in i.value for i in out.info) == 4
+    out = run(monkeypatch, rows() | {"currency": [{"trade_date": TODAY, "detail": {}}]})
+    assert not out.exception and not out.selectbox
     out = run(monkeypatch, rows(TODAY - dt.timedelta(days=5)))
     assert not out.exception and sum("figures are old" in w.value for w in out.warning) == 4
     out = run(monkeypatch, RuntimeError("marker-db-host"))

@@ -4,7 +4,7 @@ Failure model (written before the code):
 - A fund's own value (NAV) is told a day late. It is compared with the price of the SAME day: with today's price only when the value is today's, with the close before when it is older. A value older than MAX_NAV_DAYS gives no comparison.
 - A fund without a value, a price or a 30-day change keeps a blank there, never zero.
 - An IPO without a fixed price yet has no price: blank. A company that listed long ago is left out (LISTED_DAYS), so its later splits cannot distort 'issue price against now'.
-- On a day without an equity file (holiday, not posted yet) the listed companies are stored without a price.
+- The load also runs in the morning, before the day's prices exist, and a stored row is never replaced: the IPO lists belong to the day of the newest equity file, so a morning or a holiday repeats the evening before and changes nothing. Without a file in FILE_DAYS days nothing is stored.
 - A bid page without bids (a small company, bids not open yet) stores nothing and is no error; a page of another shape is one.
 - Currency file of another day, or without a dollar future, is refused. Contracts nobody holds are left out: their closing prices are stale.
 """
@@ -13,6 +13,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import re
 import zipfile
 from collections.abc import Callable, Mapping
@@ -26,6 +27,7 @@ MIN_FUNDS = 150                  # NSE lists about 370; fewer means a partial an
 MAX_NAV_DAYS = 5
 LISTED_DAYS = 180
 SHARES = ("Equity", "SME")       # not bonds, REITs or InvITs
+FILE_DAYS = 5                    # a long weekend
 BID_DAYS = 1                     # the last bids are read on the evening of the last day and once more the day after
 BIDDERS = {"1": "institutions", "2": "wealthy investors", "3": "small investors"}
 PAIRS = ("USDINR", "EURINR", "GBPINR", "JPYINR", "EURUSD", "GBPUSD", "USDJPY")
@@ -52,9 +54,10 @@ def _records(answer: Any, what: str) -> list[dict[str, Any]]:
 def _num(value: Any) -> float | None:
     """A number the exchange wrote, None for its blanks ('-', '', null) and for words."""
     try:
-        return float(str(value).replace(",", "").strip())
+        number = float(str(value).replace(",", "").strip())
     except ValueError:
         return None
+    return number if math.isfinite(number) else None
 
 
 def _day(text: Any) -> date | None:
@@ -91,12 +94,16 @@ def parse_funds(raw: bytes, *, observed_at: datetime) -> Rows:
 
 
 def parse_closes(raw: bytes, day: date, into: dict[str, float]) -> Rows:
-    """Fill `into` with every share's close of `day` from the exchange's equity file; nothing is stored."""
+    """Fill `into` with every share's close of `day` from the exchange's equity file, all or none; nothing is stored."""
+    found = {}
     for r in _zipped(raw, ("TradDt", "TckrSymb", "ClsPric", "SctySrs"), "equity file"):
         if r["TradDt"] != day.isoformat():
             raise ed.FactError(f"equity file: a row of {r['TradDt']}")
         if r["SctySrs"] in ("EQ", "BE", "BZ", "SM", "ST", "SZ") and (close := _num(r["ClsPric"])):
-            into[r["TckrSymb"]] = close
+            found[r["TckrSymb"]] = close
+    if not found:
+        raise ed.FactError("equity file: no share")
+    into.update(found)
     return []
 
 
@@ -200,17 +207,25 @@ def parse_currency(raw: bytes, day: date, *, observed_at: datetime) -> Rows:
 
 
 def latest_plan(today: date, *, observed_at: datetime) -> Plan:
-    """The lists that only hold the present. The bid pages are added while the plan runs, because the lists before them name the open issues; the equity file comes before the past issues, which take its closes."""
+    """The lists that only hold the present. The bid pages are added while the plan runs, because the lists before them name the open issues; the equity files come first: the newest one gives the closes and the day of the IPO lists."""
     closes: dict[str, float] = {}
+    of: list[date] = []          # the day of the newest equity file, once it is read
     asked: set[str] = set()
     plan: Plan = []
 
+    def newest(raw: bytes, day: date) -> Rows:
+        """The closes of the first file that answers; older ones are passed over."""
+        if not of:
+            parse_closes(raw, day, closes)
+            of.append(day)
+        return []
+
     def bids(raw: bytes) -> None:
         """Ask for the bid page of each open issue once."""
-        for symbol, series in open_issues(raw, today):
+        for symbol, series in open_issues(raw, of[0]) if of else ():
             if symbol not in asked:
                 asked.add(symbol)
-                plan.append(("ipo_bids", f"{API}ipo-detail?symbol={symbol.replace('&', '%26')}&series={series}", lambda page, s=symbol: parse_bids(page, s, today, observed_at=observed_at)))
+                plan.append(("ipo_bids", f"{API}ipo-detail?symbol={symbol.replace('&', '%26')}&series={series}", lambda page, s=symbol: parse_bids(page, s, of[0], observed_at=observed_at)))
 
     def current(raw: bytes) -> Rows:
         """Open issues: only their bids are stored."""
@@ -219,12 +234,12 @@ def latest_plan(today: date, *, observed_at: datetime) -> Plan:
 
     def past(raw: bytes) -> Rows:
         """Finished issues, and the last bids of those that have just closed."""
-        rows = parse_past(raw, today, closes, observed_at=observed_at)
+        rows = parse_past(raw, of[0], closes, observed_at=observed_at) if of else []
         bids(raw)
         return rows
+    plan += [("closes", closes_url(day), lambda raw, d=day: newest(raw, d)) for day in ed.weekdays_back(today, FILE_DAYS)[::-1]]
     plan += [("funds", API + "etf", lambda raw: parse_funds(raw, observed_at=observed_at)),
-             ("ipo_coming", API + "all-upcoming-issues?category=ipo", lambda raw: parse_coming(raw, today, observed_at=observed_at)),
+             ("ipo_coming", API + "all-upcoming-issues?category=ipo", lambda raw: parse_coming(raw, of[0], observed_at=observed_at) if of else []),
              ("ipo_current", API + "ipo-current-issue", current),
-             ("closes", closes_url(today), lambda raw: parse_closes(raw, today, closes)),
              ("ipo_past", API + "public-past-issues", past)]
     return plan
