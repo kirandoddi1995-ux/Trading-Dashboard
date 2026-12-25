@@ -113,6 +113,38 @@ def test_ledger_pages_split_at_the_stored_byte_budget_and_stay_stable(pg, monkey
 
 
 @needs_sql
+def test_a_nightly_export_reads_only_the_new_days_from_the_database(pg, monkeypatch):
+    """The second night starts behind the last exported event, also when the same night pruned old events
+    after its export, and when old events are gone. Two events of one moment are both exported."""
+    _ledger(pg)
+    for n, stamp in enumerate(['2026-06-01T08:00:00+00', '2026-08-31T08:00:00+00', '2026-09-01T08:00:00+00',
+                               '2026-09-01T08:00:00+00'], 1):
+        _event(pg, n, stamp, aggregate=f'agg-{n}')
+    pg.execute('SET ROLE quant_archive_worker')
+    repo, drive = ArchiveRepository('postgres://test-only'), ListedDrive()
+    assert maintenance.last_exported(repo, drive, LEDGER, dt.date(2026, 9, 2)) is None
+    assert sum(r['selected'] for r in maintenance.export_batches(repo, drive, LEDGER, dt.date(2026, 9, 2), 500, 10)) == 4
+    # What a prune leaves in the catalog after the export: a batch of old events only.
+    old = repo.select(LEDGER, dt.date(2026, 6, 2), 500)
+    pruned, _ = maintenance.upload_verified(drive, LEDGER, [text.replace('"idem-1"', '"idem-x"') for text in old])
+    repo.acknowledge(pruned, old, dt.date(2026, 6, 2), False)
+    assert repo.newest_batches(LEDGER)[0]['batch_id'] == pruned['batch_id']
+    pg.execute('RESET ROLE')
+    _event(pg, 5, '2026-09-02T09:00:00+00', aggregate='agg-5')
+    pg.execute('SET ROLE quant_archive_worker')
+    read, select = [], repo.select
+
+    def counted(*args, **kwargs):
+        """The real query; what it sends is kept."""
+        texts = select(*args, **kwargs)
+        read.extend(json.loads(text)['sequence_no'] for text in texts)
+        return texts
+    monkeypatch.setattr(repo, 'select', counted)
+    night = maintenance.export_batches(repo, drive, LEDGER, dt.date(2026, 9, 3), 500, 10)
+    assert [r['selected'] for r in night] == [1] and read == [5]
+
+
+@needs_sql
 def test_ledger_export_needs_the_read_grant_and_no_write_grant(pg):
     """Reading needs its grant, writing is never allowed, deleting only behind both row guards."""
     _ledger(pg)

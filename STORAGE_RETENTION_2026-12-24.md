@@ -20,3 +20,11 @@ Apply `sql/storage_retention_2026-12-24.sql` together with the merge: the old jo
 - Decision counts on the main page's evidence panel fall by the decisions that were pruned; none of them had an outcome.
 - Events since 11 Nov 2026 stay while the Stage-2 rows of those days are stored, so the ledger still grows by about 2 MB a trading day. The next step is a smaller scan event, or releasing days after the registered tests are done.
 - Freed pages return to the disk only with `VACUUM FULL`.
+
+## 25 December 2026: the nightly copy reads only new ledger days
+
+The export started at the first ledger event every night and read the whole ledger (about 270 MB as text) from the
+database, only to pass over pages already on Drive. That was the biggest repeated read of the hosted plan's 5 GB monthly
+transfer. It now starts behind the last exported event, taken from the newest exported file on Drive
+(`archive_maintenance.last_exported`). Batches made by pruning are passed over. With no exported file found it starts at
+the first event, as before. The restore proof, the retention periods and the deletion guards are unchanged.
