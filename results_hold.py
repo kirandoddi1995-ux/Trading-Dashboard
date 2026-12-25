@@ -51,6 +51,7 @@ FUTURES = ("DERIVATIVES/{year}/{month}/fo{day}bhav.csv.zip", "fo/BhavCopy_NSE_FO
 TOLD = ("financial result updates", "outcome of board meeting")
 SHORT = {r"\bfv\b": "Face Value", r"\bsplt\b": "Split", r"\bfrm\b": "From", r"\bdiv(?:d|dend)?\b": "Dividend"}
 HARMLESS = re.compile(r"general meeting|\b[ae]gm\b|interest|redemption|buy\W*back|book closure|\belection", re.I)
+SHARES_OR_MONEY = re.compile(r"divid|bonus|split|consolid", re.I)
 ARCHIVE = "https://nsearchives.nseindia.com/content/"
 OLD_COLUMNS = {"SYMBOL": "symbol", "ISIN": "isin", "OPEN": "open", "CLOSE": "close"}
 NEW_COLUMNS = {"TckrSymb": "symbol", "ISIN": "isin", "OpnPric": "open", "ClsPric": "close"}
@@ -184,7 +185,7 @@ def read_results(get: Get, companies: Companies, first: dt.date, last: dt.date) 
             if name and re.search(r"\bresult", f"{r.get('bm_purpose')} {r.get('bm_desc')}", re.I):
                 meetings[name].add(ed._day(str(r.get("bm_date")), "board meetings"))
     told: dict[str, list[dt.datetime]] = defaultdict(list)
-    for a, b in _pieces(first, last, 7):
+    for a, b in _pieces(first, last + dt.timedelta(days=1), 7):
         for r in _ask(get, "corporate-announcements?index=equities", a, b):
             if str(r.get("desc")).strip().casefold() in TOLD and (name := companies.find({"isin": r.get("sm_isin"), "symbol": r.get("symbol")})) and (at := _stamp(r.get("an_dt"))):
                 told[name].append(at)
@@ -294,7 +295,7 @@ def check(step: Frame, close: Frame, members: Frame, announced: Frame, actions: 
     inside = members & close.notna()
     big = step.where(members)[(step <= -BIG) | (step >= BIG)].stack()
     years = close.index.year
-    odd = Counter(r["purpose"] for name in close.columns for r in actions.get(name, ()) if adj.parse_purpose(r["purpose"]) is None and not BREAKS.search(r["purpose"]) and not HARMLESS.search(r["purpose"]))
+    odd = Counter(r["purpose"] for name in close.columns for r in actions.get(name, ()) if adj.parse_purpose(r["purpose"]) is None and not BREAKS.search(r["purpose"]) and (SHARES_OR_MONEY.search(r["purpose"]) or not HARMLESS.search(r["purpose"])))
     return {"unread_purposes": odd.most_common(60), "sessions": {str(y): int((years == y).sum()) for y in sorted(set(years))}, "members": {str(y): round(float(members[years == y].sum(axis=1).mean()), 1) for y in sorted(set(years))},
             "without_price": int((members & ~inside).sum().sum()), "usable": {str(y): round(float(usable[years == y].sum(axis=1).mean()), 1) for y in sorted(set(years))},
             "reactions": {str(y): int(announced.where(members, False)[years == y].sum().sum()) for y in sorted(set(years))}, "guesses": {str(y): int(side[years == y].ne(0).sum().sum()) for y in sorted(set(years))},

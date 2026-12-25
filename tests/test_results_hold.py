@@ -139,9 +139,9 @@ def test_results_are_dated_by_the_meeting_and_the_first_announcement():
         """One announcement."""
         return {"symbol": symbol, "sm_isin": isin, "desc": kind, "an_dt": when}
     meetings = [met("AAA", "19-May-2016"), met("AAA", "19-May-2016", "Results/Dividend"), met("AAA", "25-May-2016", "Fund Raising"), met("AAA", "06-Jun-2016", "Other business", "to consider the Financial Results"),
-                met("OLD", "27-May-2016", "Financial Results", isin="INEBBB"), met("CCC", "27-May-2016"), met("ZZZ", "27-May-2016")]
+                met("OLD", "27-May-2016", "Financial Results", isin="INEBBB"), met("CCC", "27-May-2016"), met("CCC", "10-Jun-2016"), met("ZZZ", "27-May-2016")]
     announced = [said("AAA", "19-May-2016 16:05:00", "Outcome of Board Meeting"), said("AAA", "19-May-2016 14:59:00"), said("AAA", "19-May-2016 09:00:00", "Press Release"), said("AAA", "18-May-2016 14:00:00"), said("AAA", "25-May-2016 14:00:00", "Outcome of Board Meeting"),
-                 said("AAA", "07-Jun-2016 00:10:00", "Outcome of Board Meeting"), said("OLD", "28-May-2016 11:00:00", isin="INEBBB"), said("CCC", "29-May-2016 11:00:00"), said("CCC", "-"), said("ZZZ", "27-May-2016 11:00:00")]
+                 said("AAA", "07-Jun-2016 00:10:00", "Outcome of Board Meeting"), said("OLD", "28-May-2016 11:00:00", isin="INEBBB"), said("CCC", "29-May-2016 11:00:00"), said("CCC", "10-Jun-2016 11:00:00"), said("CCC", "-"), said("ZZZ", "27-May-2016 11:00:00")]
     seen = []
 
     def get(url):
@@ -149,8 +149,8 @@ def test_results_are_dated_by_the_meeting_and_the_first_announcement():
         seen.append(url)
         return 200, json.dumps(meetings if "board-meetings" in url else announced).encode()
     out = rh.read_results(get, known("AAA", "BBB", "CCC"), dt.date(2016, 5, 1), dt.date(2016, 6, 10))
-    assert {k: [t.strftime("%d %H:%M %z") for t in v] for k, v in out.items() if v} == {"AAA": ["19 14:59 +0530", "07 00:10 +0530"], "BBB": ["28 11:00 +0530"]}
-    assert [u.split("equities")[1] for u in seen if "meetings" in u] == ["&from_date=01-05-2016&to_date=28-05-2016", "&from_date=29-05-2016&to_date=10-06-2016"] and sum("announcements" in u for u in seen) == 6
+    assert {k: [t.strftime("%d %H:%M %z") for t in v] for k, v in out.items() if v} == {"AAA": ["19 14:59 +0530", "07 00:10 +0530"], "BBB": ["28 11:00 +0530"], "CCC": ["10 11:00 +0530"]}
+    assert [u.split("equities")[1] for u in seen if "meetings" in u] == ["&from_date=01-05-2016&to_date=28-05-2016", "&from_date=29-05-2016&to_date=10-06-2016"] and [u for u in seen if "announcements" in u][-1].endswith("to_date=11-06-2016")          # a day longer than the meetings
     with pytest.raises(RuntimeError, match="no answer"):
         rh.read_results(lambda url: (200, b"[]"), known("AAA"), dt.date(2016, 5, 1), dt.date(2016, 5, 1))
 
@@ -329,8 +329,8 @@ def test_the_check_shows_the_data_and_no_result():
     """Counts, and big moves with the ex-dates near them; nothing about what followed a guess."""
     step, opens, close, members, told = market(react=0.05)
     step.iloc[70, 3], step.iloc[71, 4] = -0.5, 0.4
-    out = rh.check(step, close, members, told, {"S003": [act(str(DAYS[70].date()), "Spin Off")], "S004": [act("2016-02-01", w) for w in ("Something New", "Annual General Meeting", "Bonus 1:1", "Demerger")], "GONE": [act("2016-02-01", "Else")]})
-    assert out["unread_purposes"] == [("Something New", 1)] and out["sessions"] == {"2016": 120} and out["members"] == {"2016": 70.0} and out["guesses"] == {"2016": 1} and out["reactions"] == {"2016": 1} and out["without_price"] == 0
+    out = rh.check(step, close, members, told, {"S003": [act(str(DAYS[70].date()), "Spin Off")], "S004": [act("2016-02-01", w) for w in ("Something New", "Annual General Meeting", "Annual General Meeting/Dividend", "Bonus 1:1", "Demerger")], "GONE": [act("2016-02-01", "Else")]})
+    assert out["unread_purposes"] == [("Something New", 1), ("Annual General Meeting/Dividend", 1)] and out["sessions"] == {"2016": 120} and out["members"] == {"2016": 70.0} and out["guesses"] == {"2016": 1} and out["reactions"] == {"2016": 1} and out["without_price"] == 0
     assert out["big_moves"] == [[str(DAYS[70].date()), "S003", -0.5, ["Spin Off"]], [str(DAYS[71].date()), "S004", 0.4, []]]
     assert set(out) == {"unread_purposes", "sessions", "members", "without_price", "usable", "reactions", "guesses", "blank_returns", "big_moves"}
 
