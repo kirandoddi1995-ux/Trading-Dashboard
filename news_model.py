@@ -51,7 +51,9 @@ def collect(get: rh.Get, folder: Path, first: dt.date, last: dt.date) -> None:
             continue
         begin, end = max(quarter.start_time.date(), first), min(quarter.end_time.date(), last)
         rows, unread = [], 0
-        for a, b in rh._pieces(begin, end, 7):
+        days = pd.date_range(begin, end)
+        for piece in np.array_split(days, max(1, len(days) // 7)):          # a week or a little more each: a rest of one Sunday has no announcements and reads like a broken list
+            a, b = pd.Timestamp(piece[0]).date(), pd.Timestamp(piece[-1]).date()
             for r in rh._ask(get, "corporate-announcements?index=equities", a, b):
                 if (at := rh._stamp(r.get("an_dt"))) is None:
                     unread += 1

@@ -33,7 +33,7 @@ def test_collect(tmp_path, monkeypatch):
     nm.collect(None, tmp_path, dt.date(2012, 6, 20), dt.date(2012, 7, 10))
     assert [p.name for p in sorted(tmp_path.glob("*"))] == ["2012Q2.parquet", "2012Q3.parquet"] and asked[0][0] == dt.date(2012, 6, 20) and asked[-1][1] == dt.date(2012, 7, 10)
     rows = pd.read_parquet(tmp_path / "2012Q3.parquet")
-    assert len(rows) == 2 and rows.loc[0, "text"] == "Updates has informed the Exchange" and rows["at"].iloc[0] == pd.Timestamp("2012-07-01 10:00")
+    assert len(rows) == 1 and rows.loc[0, "text"] == "Updates has informed the Exchange" and rows["at"].iloc[0] == pd.Timestamp("2012-07-01 10:00")
     asked.clear()
     nm.collect(None, tmp_path, dt.date(2012, 6, 20), dt.date(2012, 7, 10))
     assert not asked
@@ -41,6 +41,15 @@ def test_collect(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="without a readable time"):
         nm.collect(None, tmp_path / "b", dt.date(2012, 6, 20), dt.date(2012, 6, 22))
     assert not list((tmp_path / "b").glob("*.parquet"))
+
+
+def test_no_piece_is_a_lonely_sunday(tmp_path, monkeypatch):
+    """Every day of the quarter once, never fewer than 7 days at a time (30 September 2012 was a Sunday on its own)."""
+    asked = []
+    monkeypatch.setattr(rh, "_ask", lambda get, path, a, b: asked.append((a, b)) or [record(f"{a:%d-%b-%Y} 10:00:00")])
+    nm.collect(None, tmp_path, dt.date(2012, 7, 1), dt.date(2012, 9, 30))
+    assert all((b - a).days in (6, 7) for a, b in asked) and [a for a, _ in asked[1:]] == [b + dt.timedelta(days=1) for _, b in asked[:-1]]
+    assert asked[0][0] == dt.date(2012, 7, 1) and asked[-1][1] == dt.date(2012, 9, 30)
 
 
 def test_said_until_three_o_clock(tmp_path, monkeypatch):
