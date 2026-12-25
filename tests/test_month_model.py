@@ -255,6 +255,17 @@ def test_a_planted_signal_is_found_and_noise_is_not(small):
     json.dumps(found)
 
 
+def test_sorting():
+    """A perfect score, its mirror image, and stocks outside the month left out."""
+    day, names = pd.DatetimeIndex(["2016-01-29"]), [f"S{i}" for i in range(20)]
+    after = pd.DataFrame([np.arange(20) / 100], index=day, columns=names)
+    inside = after.notna()
+    assert mm.sorting(after * 3, after, inside, day) == pytest.approx({"order": 1.0, "order_months": 100.0, "best_less_worst_tenth": 18.0})
+    assert mm.sorting(-after, after, inside, day) == pytest.approx({"order": -1.0, "order_months": 0.0, "best_less_worst_tenth": -18.0})
+    inside.iloc[0, 10:] = False
+    assert mm.sorting(after, after, inside, day)["best_less_worst_tenth"] == pytest.approx(9.0)
+
+
 def test_the_check_shows_no_result(small):
     """Counts of the data, nothing the model or the average stock made."""
     t = market(end="2017-03-07")

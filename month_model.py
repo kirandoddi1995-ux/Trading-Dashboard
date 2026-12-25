@@ -285,6 +285,14 @@ def _described(months: Frame) -> dict[str, float]:
             "a_year": grown(months["mine"] - SIDE_COST * months["traded"]), "average_a_year": grown(months["average"])}
 
 
+def sorting(score: Frame, after: Frame, inside: Frame, days: pd.DatetimeIndex) -> dict[str, float]:
+    """How well a score sorts all the stocks of a month, not only the ones held: the mean rank correlation with what they did, the % of months above 0, and the best tenth less the worst tenth in % a month, before cost."""
+    marks, did = score.loc[days].where(inside.loc[days]), after.loc[days].where(inside.loc[days])
+    order, place = marks.corrwith(did, axis=1, method="spearman"), marks.rank(axis=1, pct=True)
+    spread = did.where(place > 0.9).mean(axis=1) - did.where(place <= 0.1).mean(axis=1)
+    return {"order": float(order.mean()), "order_months": float((order > 0).mean() * 100.0), "best_less_worst_tenth": float(spread.mean() * 100.0)}
+
+
 def study(step: Frame, t: Mapping[str, Frame], inside: Frame) -> dict[str, Any]:
     """The registered look and what is described beside it."""
     marks, after = signals(step, t["value"], t["share"], inside), month_returns(step, t["open"], t["close"], inside)
@@ -296,9 +304,8 @@ def study(step: Frame, t: Mapping[str, Frame], inside: Frame) -> dict[str, Any]:
     net, last_trade = result(months["model"]), t["close"].apply(pd.Series.last_valid_index)
     ends = pd.Series([*days[1:], days[-1] + pd.Timedelta(days=31)], index=days)
     gone = sum(int((last_trade[row.index[row]] <= ends[day]).sum()) for day, row in ways["model"].iterrows())
-    order = pd.Series({d: score.loc[d].corr(after.loc[d].where(inside.loc[d]), method="spearman") for d in days})
     return {"version": "prereg12-v1", "ranked": f"{days[0].date()} to {days[-1].date()}", "look": look(net),
-            "described": {**{name: _described(m) for name, m in months.items()}, "years": by_held_year(net), "order": float(order.mean()),
+            "described": {**{name: _described(m) for name, m in months.items()}, "years": by_held_year(net), **sorting(score, after, inside, days),
                           "stopped_trading": gone, "weights": {n: round(float(w), 4) for n, w in weights.loc[days[-1]].items()}}}
 
 

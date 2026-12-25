@@ -35,3 +35,4 @@ Described, never judged: the best 20 only, each year, the 25 best and 25 worst w
 
 ## Repaired before the look (25 Dec 2026, no return computed)
 - The first `--collect` (Actions 51780737256) ended at Sunday 30 September 2012, asked for on its own: no announcements that day. Each quarter is now read in pieces of a week or a little more.
+- Added to what is described, never judged: how well the score sorts all stocks of a month (rank correlation with what they did, months above 0, best tenth less worst tenth before cost). It shows whether a miss comes from the model or from the cost. The verdict does not change.
