@@ -51,3 +51,6 @@ Every other move of more than a third (34) is a known event: PSU banks in Octobe
 - Guesses of one season overlap; the block interval allows for it.
 - Saturday sessions are left out; their move falls into the next session.
 - Days weigh the same, with one guess or twenty.
+
+## Result (25 Dec 2026, looked at once)
+Third `--check` (51725606417) found the data sound; the look was taken once (51737494812, main 5fce120). **NOT SHOWN**: after cost -0.09% a guess-day, interval -0.72% to +0.45%, 993 days, 4,021 guesses; both halves below zero. Line unchanged in `results_hold_look.json`. This rule is closed on these years.
