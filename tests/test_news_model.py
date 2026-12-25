@@ -43,15 +43,19 @@ def test_collect(tmp_path, monkeypatch):
     assert not list((tmp_path / "b").glob("*.parquet"))
 
 
-def test_said_until_three_o_clock(tmp_path):
+def test_said_until_three_o_clock(tmp_path, monkeypatch):
     """15:00 of the ranking day counts, a second later belongs to the next one; the company's name and symbol are no news; unknown companies and those never among the stocks are left out."""
     days = pd.DatetimeIndex(["2020-01-31", "2020-02-28"])
     inside = pd.DataFrame([[True, False], [True, False]], index=days, columns=["INES001", "INES002"])
     companies = mm.Companies()
-    companies.day("1", [("S001", "INES001"), ("S002", "INES002")])
+    companies.day("2020-01-01", [("S001", "INES001"), ("S002", "INES002")])
     rows = [("S001", "INES001", "Acme Steel Limited", pd.Timestamp("2020-01-31 15:00:00"), "Acme wins ORDER order, 25 crore"), ("S001", "INES001", "Acme Steel Limited", pd.Timestamp("2020-01-31 15:00:01"), "fraud"),
             ("S001", "INES001", "Acme Steel Limited", pd.Timestamp("2020-03-02 10:00:00"), "late"), ("S002", "INES002", "B", pd.Timestamp("2020-01-15 10:00"), "never"), ("ZZZ", "INEZ", "Z", pd.Timestamp("2020-01-15 10:00"), "unknown")]
     pd.DataFrame(rows, columns=["symbol", "isin", "name", "at", "text"]).to_parquet(tmp_path / "2020Q1.parquet")
+    monkeypatch.setattr(nm, "NEWS", (dt.date(2020, 1, 1), dt.date(2020, 4, 1)))
+    with pytest.raises(RuntimeError, match="2020Q2 were never read"):
+        nm.said(tmp_path, companies, inside)
+    monkeypatch.setattr(nm, "NEWS", (dt.date(2020, 1, 1), dt.date(2020, 3, 31)))
     month, facts = nm.said(tmp_path, companies, inside)
     assert month == [{"INES001": {"wins", "order", "crore"}}, {"INES001": {"fraud"}}] and facts == {"announcements": {"2020": 5}, "of_no_known_company": 1}
     assert nm.windows(month, list(inside.columns), inside.to_numpy()) == [{0: {"wins", "order", "crore"}}, {0: {"wins", "order", "crore", "fraud"}}]

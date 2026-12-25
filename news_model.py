@@ -76,11 +76,13 @@ def said(folder: Path, companies: mm.Companies, inside: Frame) -> tuple[Said, di
     ever = set(inside.columns[inside.any()])
     out: list[dict[str, set[str]]] = [defaultdict(set) for _ in ends]
     by_year, unknown = Counter(), 0
-    for path in sorted(folder.glob("*.parquet")):
+    for quarter in pd.period_range(*NEWS, freq="Q"):
+        if not (path := folder / f"{quarter}.parquet").exists():
+            raise RuntimeError(f"the announcements of {quarter} were never read")
         rows = pd.read_parquet(path)
         at = np.searchsorted(ends, rows["at"].to_numpy(), side="left")          # told at the very minute still counts
-        for m, symbol, isin, name, text in zip(at, rows["symbol"], rows["isin"], rows["name"], rows["text"]):
-            company = companies.find({"isin": isin, "symbol": symbol})
+        for m, day, symbol, isin, name, text in zip(at, rows["at"].dt.strftime("%Y-%m-%d"), rows["symbol"], rows["isin"], rows["name"], rows["text"]):
+            company = companies.find({"isin": isin, "symbol": symbol, "day": day})
             unknown += company is None
             if m < len(ends) and company in ever:
                 out[m][company] |= words(text, f"{name} {symbol}")

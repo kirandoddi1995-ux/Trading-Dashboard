@@ -101,6 +101,7 @@ class Companies:
         self.by_symbol: dict[str, str] = {}
         self.last: dict[str, int] = {}                        # the session each company last traded in
         self.code: dict[str, str] = {}                        # each company's newest share code
+        self.past: dict[str, list[tuple[str, str]]] = {}      # whose each symbol and code was, and since when
         self.sessions = 0
         self.reused: dict[str, str] = {}                      # symbols that went to another company, and when
 
@@ -124,12 +125,20 @@ class Companies:
                 self.reused[symbol] = day
             self.by_symbol[symbol] = out[code]
         self.code |= {name: code for code, name in out.items()}
+        for symbol, code in pairs:
+            for name in (symbol, code):
+                if not (past := self.past.setdefault(name, [])) or past[-1][1] != out[code]:
+                    past.append((day, out[code]))
         self.last |= dict.fromkeys(out.values(), self.sessions)
         return [out[code] for _, code in pairs]
 
     def find(self, record: Mapping[str, Any]) -> str | None:
-        """The company of one of the exchange's records, None when no price file knows it."""
-        return self.by_code.get(str(record.get("isin") or "").strip()) or self.by_symbol.get(str(record.get("symbol") or "").strip())
+        """The company one of the exchange's records speaks of, as it was on the record's day (`day`, or the ex-date), by share code or else by symbol. None when no price file knows it."""
+        when = record.get("day") or pd.to_datetime(record.get("exDate"), format="%d-%b-%Y", errors="coerce")
+        for name in (str(record.get("isin") or "").strip(), str(record.get("symbol") or "").strip()):
+            if past := self.past.get(name):
+                return next((company for day, company in reversed(past) if day <= str(when)[:10]), past[0][1])
+        return None
 
 
 def tables(folder: Path) -> tuple[Companies, dict[str, Frame]]:

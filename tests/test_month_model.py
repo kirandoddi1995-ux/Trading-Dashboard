@@ -86,17 +86,19 @@ def test_collect_goes_on_where_it_stopped(tmp_path, monkeypatch):
 def test_who_is_who():
     """A new symbol, a new share code, a symbol taken over the day its owner is renamed, one taken over years later: never one company for two, and the past stays as it was."""
     c = mm.Companies()
-    a, b = c.day("1", [("A", "c1"), ("B", "c2")])
-    assert c.day("2", [("A2", "c1"), ("B", "c3")]) == [a, b]                          # renamed; new code after a split
-    assert c.day("3", [("A2", "c1"), ("A", "c4"), ("B", "c3")]) == [a, "c4", b]       # another company takes the old symbol
-    assert c.day("4", [("B2", "c5"), ("B", "c5b"), ("A", "c4")]) == ["c5", b, "c4"]
+    a, b = c.day("2020-01-01", [("A", "c1"), ("B", "c2")])
+    assert c.day("2020-01-02", [("A2", "c1"), ("B", "c3")]) == [a, b]                          # renamed; new code after a split
+    assert c.day("2020-01-03", [("A2", "c1"), ("A", "c4"), ("B", "c3")]) == [a, "c4", b]       # another company takes the old symbol
+    assert c.day("2020-01-04", [("B2", "c5"), ("B", "c5b"), ("A", "c4")]) == ["c5", b, "c4"]
     for n in range(5, 67):
-        c.day(str(n), [("A", "c4")])
-    assert c.day("67", [("B", "c9"), ("A", "c4")]) == ["c9", "c4"]                   # nobody traded as B for 62 sessions
+        c.day(f"2020-01-{n:02d}", [("A", "c4")])
+    assert c.day("2020-01-67", [("B", "c9"), ("A", "c4")]) == ["c9", "c4"]                   # nobody traded as B for 62 sessions
     old = mm.Companies()
-    assert old.day("1", [("P", "p1")]) == old.day("2", [("P", "p2")]) == ["p1"]
-    assert old.day("3", [("PX", "p1"), ("P", "p2")]) == ["p1 from 3", "p1"] == old.day("4", [("PX", "p1"), ("P", "p2")])          # both codes trade: the older one leaves
-    assert c.reused == {"A": "3", "B": "67"} and c.find({"isin": "c1", "symbol": "A"}) == a and c.find({"isin": "?", "symbol": "A"}) == "c4" and c.find({"symbol": "Z"}) is None
+    assert old.day("2020-01-01", [("P", "p1")]) == old.day("2020-01-02", [("P", "p2")]) == ["p1"]
+    assert old.day("2020-01-03", [("PX", "p1"), ("P", "p2")]) == ["p1 from 2020-01-03", "p1"] == old.day("2020-01-04", [("PX", "p1"), ("P", "p2")])          # both codes trade: the older one leaves
+    assert c.find({"symbol": "A", "day": "2020-01-02"}) == a == c.find({"symbol": "A", "exDate": "02-Jan-2020"}) and c.find({"symbol": "A", "exDate": "03-Jan-2020"}) == "c4"          # whose the symbol was that day
+    assert old.find({"isin": "p1", "day": "2020-01-02"}) == "p1" and old.find({"isin": "p1", "day": "2020-01-03"}) == "p1 from 2020-01-03" and old.find({"isin": "p2", "day": "2019-12-01"}) == "p1"
+    assert c.reused == {"A": "2020-01-03", "B": "2020-01-67"} and c.find({"isin": "c1", "symbol": "A"}) == a and c.find({"isin": "?", "symbol": "A", "day": "2020-01-04"}) == "c4" and c.find({"symbol": "Z"}) is None
 
 
 def market(seed=1, stocks=80, edge=0.0, start="2011-09-12", end="2025-03-07"):

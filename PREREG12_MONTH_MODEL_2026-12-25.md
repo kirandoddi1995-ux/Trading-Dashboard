@@ -64,3 +64,6 @@ Not a clean slate, said openly. Daily prices of 2015 to 2026 were read by earlie
 - Taxes on gains are not counted. Most sales here are short term.
 - The lead is against the average stock. In a falling market the portfolio falls too.
 - Stocks in series BE (trade for trade) are outside while they are there; a held one shows its last EQ price until it is back.
+
+## Repaired before the look (25 Dec 2026, no return computed)
+- A record of an ex-date is given to the company that had the share code or symbol on that day, not to its last owner.
