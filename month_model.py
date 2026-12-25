@@ -289,7 +289,7 @@ def _described(months: Frame) -> dict[str, float]:
 def sorting(score: Frame, after: Frame, inside: Frame, days: pd.DatetimeIndex) -> dict[str, float]:
     """How well a score sorts all the stocks of a month, not only the ones held: the mean rank correlation with what they did, that mean against its spread from month to month, the % of months above 0, and the best tenth less the worst tenth in % a month, before cost."""
     marks, did = score.loc[days].where(inside.loc[days]), after.loc[days].where(inside.loc[days])
-    order, place = marks.corrwith(did, axis=1, method="spearman"), marks.rank(axis=1, pct=True)
+    order, place = marks.corrwith(did, axis=1, method="spearman"), marks.rank(axis=1, pct=True, method="first")          # equal scores by name, as in held()
     spread = did.where(place > 0.9).mean(axis=1) - did.where(place <= 0.1).mean(axis=1)
     return {"order": float(order.mean()), "order_steady": float(order.mean() / order.std()), "order_months": float((order > 0).mean() * 100.0), "best_less_worst_tenth": float(spread.mean() * 100.0)}
 

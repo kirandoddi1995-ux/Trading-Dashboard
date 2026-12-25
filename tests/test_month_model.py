@@ -266,6 +266,7 @@ def test_sorting():
     mixed.iloc[1] = mixed.iloc[1].to_numpy()[[1, 0, *range(2, 20)]]
     order = np.array([1.0, 1 - 12 / 7980])
     assert mm.sorting(mixed, after, inside, day)["order_steady"] == pytest.approx(order.mean() / order.std(ddof=1))
+    assert mm.sorting(after.clip(lower=0.05, upper=0.15), after, inside, day)["best_less_worst_tenth"] == pytest.approx(18.0)          # many equal scores at both ends still give two tenths
     inside.iloc[:, 10:] = False
     assert mm.sorting(after, after, inside, day)["best_less_worst_tenth"] == pytest.approx(9.0)
 
