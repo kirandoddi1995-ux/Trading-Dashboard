@@ -26,6 +26,11 @@ GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
 )
 
 
+def look(st: Any) -> None:
+    """Dark words on the marigold buttons: Streamlit writes white there, which is hard to read, and has no setting for it."""
+    st.html("<style>[data-testid^='stBaseButton-primary'] {color: #17120A !important}</style>")
+
+
 def show(st: Any) -> None:
     """The grouped links."""
     st.session_state[SEEN] = True

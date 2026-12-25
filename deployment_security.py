@@ -98,6 +98,7 @@ def assess_database_role(role: Mapping) -> tuple[bool, list[str]]:
 def require_streamlit_auth(st_module, *, environ=None):
     """Authenticate and authorize before any application service is initialized."""
     environ = environ or os.environ
+    app_menu.look(st_module)
     secrets = st_module.secrets
     app_env = str(_value(secrets, "APP_ENV", environ.get("APP_ENV", "production"))).strip()
     auth_mode = str(_value(secrets, "APP_AUTH_MODE", environ.get("APP_AUTH_MODE", "oidc"))).strip()

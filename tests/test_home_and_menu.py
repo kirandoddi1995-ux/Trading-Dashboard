@@ -84,8 +84,9 @@ def test_the_tabs_and_views_named_on_home_exist():
     """Every tab and view a button of Home opens is spelled as on its page."""
     names = {n.id: ast.literal_eval(v) for node in ast.parse(PAGE.read_text(encoding="utf-8")).body if isinstance(node, ast.Assign) for n, v in [(node.targets[0], node.value)] if getattr(n, "id", "") == "MORE"}
     main, companies = (ROOT / "app.py").read_text(encoding="utf-8"), (ROOT / "pages" / "Fundamentals.py").read_text(encoding="utf-8")
-    assert names["MORE"] and all(f'"{section}": [' in main and f'"{view}"' in main for _, section, view in names["MORE"])
-    tabs = companies[companies.index("st.tabs(["):companies.index('default=st.session_state.get("fundamentals_tab")')]
+    sections = next(ast.literal_eval(n.value) for n in ast.walk(ast.parse(main)) if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "_section_pages")
+    assert names["MORE"] and all(view in sections[section] for _, section, view in names["MORE"])
+    tabs = companies[companies.index("st.tabs(["):companies.index('default=st.session_state.pop("fundamentals_tab"')]
     assert all(f'"{tab}"' in tabs for tab in ("My stocks and reasons", "Screen", "One company"))
 
 
