@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import html
 import json
 import logging
 import re
@@ -22,6 +21,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -67,10 +67,25 @@ def number(text: Any) -> float | None:
     return value if np.isfinite(value) else None
 
 
+class Words(HTMLParser):
+    """The text of a page in its order, without scripts and comments."""
+
+    def __init__(self) -> None:
+        """Nothing read yet."""
+        super().__init__()
+        self.found: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        """One piece of text; what stands in a script or style is none."""
+        if self.cdata_elem is None and data.strip():
+            self.found.append(" ".join(data.split()))
+
+
 def from_page(body: bytes) -> dict[str, float | None] | None:
     """The figures of an old result page (lakhs), None without a profit."""
-    words = re.sub(r"(?is)<script.*?</script>|<!--.*?-->", " ", body.decode("utf-8", "replace"))
-    words = re.sub(r"(?:\|\s*)+", "| ", re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " | ", words))))
+    reader = Words()
+    reader.feed(body.decode("utf-8", "replace"))
+    words = "| " + " | ".join(reader.found) + " |"
     found = next((m for p in PROFITS if (m := p.search(words))), None)
     if found is None:
         return None
