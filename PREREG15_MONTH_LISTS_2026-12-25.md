@@ -1,4 +1,4 @@
-# PREREG15: two plain monthly lists, counted forward (v1.1, 26 Dec 2026)
+# PREREG15: two plain monthly lists, counted forward (v1.2, 26 Dec 2026)
 
 Written before the first list exists and before any return after February 2025 was computed for it.
 
@@ -23,6 +23,7 @@ Each month's lead: the list less the average stock of the month, after cost.
 - Verdict of each, once, at 48 months (for `sum13` the 22 are counted in): SHOWN when the interval (as in PREREG12, seed 20261230 and 20261231) lies above 0 and both halves are above 0. Otherwise NOT SHOWN.
 Between the looks the app shows the names and the number of months, never a result.
 Described at each look: large and other stocks apart, the worst months, the share traded.
+Described at the 48 months, never the verdict (v1.2): what is left of the lead when the monthly returns of small against big, cheap against expensive and past winners against losers (IIM Ahmedabad library) are taken out by one regression, these three and no others. It tells whether the lists are more than these three known tilts, not whether they earn money.
 
 ## What this can and cannot do
 With a spread of 3.3% a month, 48 months find a true lead of 0.9% in fewer than half of all tries. `sum13` reaches 48 months in early 2029, `sum14` at the start of 2031. The stop date of 30 June 2027 stays: without something shown by then, the app is used for research and risk, not for signals. The count costs nothing and goes on beside it.
@@ -35,3 +36,6 @@ Pretend money, assumed fills at the open. Yearly accounts can be more than a yea
 
 ## v1.1, 26 December 2026, before the first list and before any result
 A dry run of 24 December knew the yearly accounts of 316 of the 500 stocks: the store holds NIFTY 500 companies only, and the month's stocks reach further. Under the rules above there would never have been a `sum14`. So the accounts of the other stocks are read from the exchange's own filings in the same run. A year that ended before the year and a half of files a run reads is too old and counts as not known. Nothing else changes.
+
+## v1.2, 26 December 2026, before the first list and before any result
+One description added for the 48 months (three known tilts taken out). It cannot shorten the count: the 13 signals and "cheap" are themselves such tilts, so the lead may go with the swings. Verdict, lists, cost and number of months unchanged.
