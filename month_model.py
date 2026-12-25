@@ -238,9 +238,22 @@ def result(months: Frame) -> pd.Series:
     return (months["mine"] - months["average"] - SIDE_COST * months["traded"]) * 100.0
 
 
-def look(net: pd.Series) -> dict[str, Any]:
+def span(after: Frame) -> pd.DatetimeIndex:
+    """The registered ranking days, all of them or none."""
+    days = after.loc[FIRST:LAST].index
+    if len(days) != MONTHS:
+        raise RuntimeError(f"{len(days)} months to judge, not {MONTHS}")
+    return days
+
+
+def by_held_year(net: pd.Series) -> dict[str, float]:
+    """The mean of the months held in each year (a ranking on the last session of a month is held the month after)."""
+    return {str(y): float(x.mean()) for y, x in net.groupby((net.index + pd.Timedelta(days=15)).year)}
+
+
+def look(net: pd.Series, seed: int = SEED) -> dict[str, Any]:
     """The registered look."""
-    low, high = rl.interval(net.to_numpy(), BLOCKS, SEED, POINTS)
+    low, high = rl.interval(net.to_numpy(), BLOCKS, seed, POINTS)
     halves = [float(net[net.index < HALF].mean()), float(net[net.index >= HALF].mean())]
     return {"months": len(net), "after_cost": float(net.mean()), "low": low, "high": high, "halves": halves, "status": "CANDIDATE" if low > 0 and all(h > 0 for h in halves) else "NOT SHOWN"}
 
@@ -257,19 +270,17 @@ def study(step: Frame, t: Mapping[str, Frame], inside: Frame) -> dict[str, Any]:
     """The registered look and what is described beside it."""
     marks, after = signals(step, t["value"], t["share"], inside), month_returns(step, t["open"], t["close"], inside)
     score, weights = scores(marks, after, inside)
-    span = after.loc[FIRST:LAST].index
-    if len(span) != MONTHS:
-        raise RuntimeError(f"{len(span)} months to judge, not {MONTHS}")
-    ways = {"model": held(score.loc[span]), "model_best_20": held(score.loc[span], 20, 40), "plain_sum": held(sum(sign * marks[n] for n, sign in SIGNS.items()).where(inside).loc[span]),
-            "year_strength": held(marks["strength_year"].where(inside).loc[span])}
-    months = {name: monthly(hold, after.loc[span], inside.loc[span]) for name, hold in ways.items()}
+    days = span(after)
+    ways = {"model": held(score.loc[days]), "model_best_20": held(score.loc[days], 20, 40), "plain_sum": held(sum(sign * marks[n] for n, sign in SIGNS.items()).where(inside).loc[days]),
+            "year_strength": held(marks["strength_year"].where(inside).loc[days])}
+    months = {name: monthly(hold, after.loc[days], inside.loc[days]) for name, hold in ways.items()}
     net, last_trade = result(months["model"]), t["close"].apply(pd.Series.last_valid_index)
-    ends = pd.Series([*span[1:], span[-1] + pd.Timedelta(days=31)], index=span)
+    ends = pd.Series([*days[1:], days[-1] + pd.Timedelta(days=31)], index=days)
     gone = sum(int((last_trade[row.index[row]] <= ends[day]).sum()) for day, row in ways["model"].iterrows())
-    order = pd.Series({d: score.loc[d].corr(after.loc[d].where(inside.loc[d]), method="spearman") for d in span})
-    return {"version": "prereg12-v1", "ranked": f"{span[0].date()} to {span[-1].date()}", "look": look(net),
-            "described": {**{name: _described(m) for name, m in months.items()}, "years": {str(y): float(x.mean()) for y, x in net.groupby((net.index + pd.Timedelta(days=15)).year)}, "order": float(order.mean()),
-                          "stopped_trading": gone, "weights": {n: round(float(w), 4) for n, w in weights.loc[span[-1]].items()}}}
+    order = pd.Series({d: score.loc[d].corr(after.loc[d].where(inside.loc[d]), method="spearman") for d in days})
+    return {"version": "prereg12-v1", "ranked": f"{days[0].date()} to {days[-1].date()}", "look": look(net),
+            "described": {**{name: _described(m) for name, m in months.items()}, "years": by_held_year(net), "order": float(order.mean()),
+                          "stopped_trading": gone, "weights": {n: round(float(w), 4) for n, w in weights.loc[days[-1]].items()}}}
 
 
 def check(step: Frame, t: Mapping[str, Frame], inside: Frame, reused: Mapping[str, str], actions: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, Any]:
@@ -285,6 +296,14 @@ def check(step: Frame, t: Mapping[str, Frame], inside: Frame, reused: Mapping[st
             "stocks": by_year(inside.loc[days].sum(axis=1)), "smallest_crore": by_year(usual.min(axis=1) / 1e7), "delivery_known": by_year((t["share"].notna() & now).sum(axis=1)[now.any(axis=1)] / now.sum(axis=1)[now.any(axis=1)]),
             "blank_days": int((step.isna() & now).sum().sum()), "in_the_middle": {n: round(float((x == 0).where(inside).loc[days].stack().mean()), 3) for n, x in signals(step, t["value"], t["share"], inside).items()}, "unread_purposes": odd.most_common(60),
             "big_moves": [[str(d.date()), name, round(float(x), 2), [r["purpose"] for r in actions.get(name, ()) if abs((r["ex_date"] - d.date()).days) <= 5]] for (d, name), x in big.items()]}
+
+
+def ready(get: rh.Get, folder: Path) -> tuple[Companies, dict[str, Frame], Frame, Frame, dict[str, list[dict[str, Any]]]]:
+    """(companies, prices, returns, the stocks of each month, ex-dates) from the quarter files and the exchange's list of ex-dates."""
+    listed = [r for a, b in rh._pieces(*PRICES, 182) for r in rh._ask(get, "corporates-corporateActions?index=equities", a, b)]
+    companies, t = tables(folder)
+    actions = rh.read_actions(companies, listed)
+    return companies, t, rh.returns(t["close"], actions), members(t["close"], t["value"], rankings(t["close"].index)), actions
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -303,11 +322,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.collect:
             collect(get, args.folder, *PRICES)
             return 0
-        listed = [r for a, b in rh._pieces(*PRICES, 182) for r in rh._ask(get, "corporates-corporateActions?index=equities", a, b)]
-        companies, t = tables(args.folder)
-        actions = rh.read_actions(companies, listed)
-        step = rh.returns(t["close"], actions)
-        inside = members(t["close"], t["value"], rankings(t["close"].index))
+        companies, t, step, inside, actions = ready(get, args.folder)
         out = check(step, t, inside, companies.reused, actions) if args.check else study(step, t, inside)
     except (RuntimeError, rh.ed.FactError) as exc:
         log.error("broke off: %s", exc)
