@@ -10,7 +10,7 @@ Only the exchange's own old files, 12 September 2011 (from about then on they na
 - the daily price file, series EQ, share codes that begin with INE (no funds, no bonds): open, close, rupees traded;
 - the daily delivery file: the share of the traded stock that was delivered. A day without the file stays, with blanks (at most 5 a quarter, otherwise the run ends);
 - the list of ex-dates: bonuses, splits and dividends are worked into the day's return (`results_hold.returns`).
-A renamed company, or one with a new share code, stays the same company. Where that puts two companies under one name on one day, both are left out. A weekday without a price file is a holiday only when the futures file is missing too; otherwise the run ends.
+A renamed company, or one with a new share code, stays the same company. The share code decides: a symbol that goes to another company, or comes back with a new code after more than 60 sessions, starts a new one. Saturdays and Sundays are asked for too (the exchange opened on some). A weekday without a price file is a holiday only when the futures file is missing too; otherwise the run ends.
 
 ## The stocks of a month
 On the last session of each month, the 500 stocks with the highest median traded value of the last 126 sessions, if they traded that day, on at least 240 of the last 252 sessions, and for at least Rs 1 crore on the median day.
@@ -37,7 +37,7 @@ Ridge regression, penalty 0.02, never tuned. It learns which signals went with a
 - In at the first open after the ranking, in equal parts. The best 50 by the model. A stock that is held stays while it is among the best 100; the free places go to the best of the rest.
 - Measured against all stocks of the month in equal parts, which pay no cost.
 - Cost: 0.25% a side on everything really bought or sold, the return to equal parts, the first purchase and the last sale included (about 0.11% taxes and fees, the rest for the price paid).
-- A stock that stops trading keeps its last price. A day whose ex-date cannot be read counts as the average stock's day.
+- A stock that stops trading keeps its last price. On a day whose ex-date cannot be read, the step from the last close to the open counts as the average stock's; what the stock did after that open is its own.
 
 ## The look (once)
 Rankings from 31 December 2015 to 31 January 2025: 110 months held, January 2016 to February 2025.
@@ -57,7 +57,7 @@ Described, never judged: the best 20 only, all 13 signals simply added with the 
 Not a clean slate, said openly. Daily prices of 2015 to 2026 were read by earlier studies: chart setups of swing trades, reasons for the next day (2019 to 2023), results held 20 sessions (2016 to February 2025). None ranked stocks by month, and none of their results was used to choose a signal, a number or a sign here. The signals are chosen because they are published, and parts of those publications rest on these years.
 
 ## Before the look
-`--collect` reads the files, `--check` prints only what the data is like: sessions, stocks, delivery known, moves of more than a third without an ex-date, names left out. Never a result. Faults found there are repaired before the look and written here.
+`--collect` reads the files, `--check` prints only what the data is like: sessions, stocks, delivery known, moves of more than a third without an ex-date, symbols used by two companies. Never a result. Faults found there are repaired before the look and written here.
 
 ## Limits
 - Fills at the open. In a small stock the open can be far from the price paid.

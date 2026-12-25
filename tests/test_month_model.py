@@ -13,6 +13,7 @@ import ranked_lists as rl
 import results_hold as rh
 from tests.test_results_hold import zipped
 
+OPEN_ON = (dt.date(2024, 1, 20),)
 RULES = Path(mm.__file__).with_name("PREREG12_MONTH_MODEL_2026-12-25.md")
 
 
@@ -20,7 +21,7 @@ def door(url, holidays=(), names=1000):
     """The exchange: `names` shares, one fund, one bond; half of all stock delivered."""
     found = re.search(r"(\d{2}[A-Z]{3}\d{4})bhav|_0_0_0_(\d{8})_F|_(\d{8})\.", url)
     day = dt.datetime.strptime(*((found[1].title(), "%d%b%Y") if found[1] else (found[2], "%Y%m%d") if found[2] else (found[3], "%d%m%Y"))).date()
-    if day in holidays:
+    if day in holidays or (day.weekday() > 4 and day not in OPEN_ON):
         return 404, b""
     shares = [f"AAA{i:04d}" for i in range(names)]
     if "MTO" in url:
@@ -39,6 +40,13 @@ def test_a_day_of_each_layout(day):
     assert len(rows) == 1000 and list(rows.iloc[0])[1:] == ["AAA0000", "INE000000011", 100.0, 101.0, 5e7, 0.5] and rows["share"].eq(0.5).all()
 
 
+def test_a_saturday_with_trading_counts(tmp_path):
+    """20 January 2024 was a session; the Sunday after it was not, and no futures file is asked for to know that."""
+    asked = []
+    mm.collect(lambda u: asked.append(u) or door(u), tmp_path, dt.date(2024, 1, 19), dt.date(2024, 1, 22))
+    assert sorted(d.day for d in pd.read_parquet(tmp_path / "2024Q1.parquet")["day"].unique()) == [19, 20, 22] and not any("/fo" in u for u in asked)
+
+
 def test_holiday_broken_and_short_files():
     """A holiday is none only when both files are missing; a short file ends the run; a day without a delivery file stays, with blanks."""
     day = dt.date(2012, 6, 12)
@@ -52,7 +60,7 @@ def test_holiday_broken_and_short_files():
 
 
 def test_collect_goes_on_where_it_stopped(tmp_path, monkeypatch):
-    """A quarter that is there is not asked for again; one that broke off leaves no quarter file. Two companies with one name on one day are left out."""
+    """A quarter that is there is not asked for again; one that broke off leaves no quarter file."""
     asked = []
 
     def broken(url):
@@ -68,14 +76,24 @@ def test_collect_goes_on_where_it_stopped(tmp_path, monkeypatch):
     mm.collect(lambda u: asked.append(u) or door(u), tmp_path, dt.date(2012, 6, 28), dt.date(2012, 7, 3))
     assert asked and not any("JUN2012" in u for u in asked)
     monkeypatch.setattr(mm, "PRICES", (dt.date(2012, 6, 28), dt.date(2012, 7, 3)))
-    extra = pd.read_parquet(tmp_path / "2012Q3.parquet")
-    extra.loc[extra["symbol"] == "AAA0001", "isin"] = "INE000002011"          # the code of AAA0002
-    extra.to_parquet(tmp_path / "2012Q3.parquet")
-    companies, t, left_out = mm.tables(tmp_path)
-    assert left_out == ["AAA0001", "AAA0002"] and t["close"].shape == (4, 998) and t["share"].eq(0.5).all().all() and companies.find({"symbol": "AAA0003"}) in t["close"].columns
+    companies, t = mm.tables(tmp_path)
+    assert t["close"].shape == (4, 1000) and t["close"].notna().all().all() and t["share"].eq(0.5).all().all() and companies.find({"symbol": "AAA0003"}) in t["close"].columns and not companies.reused
     monkeypatch.setattr(mm, "PRICES", (dt.date(2011, 6, 28), dt.date(2013, 7, 3)))
     with pytest.raises(RuntimeError, match="only 4 sessions in 2012"):
         mm.tables(tmp_path)
+
+
+def test_who_is_who():
+    """A new symbol, a new share code, a symbol taken over the day its owner is renamed, one taken over years later: never one company for two, and the past stays as it was."""
+    c = mm.Companies()
+    a, b = c.day("1", [("A", "c1"), ("B", "c2")])
+    assert c.day("2", [("A2", "c1"), ("B", "c3")]) == [a, b]                          # renamed; new code after a split
+    assert c.day("3", [("A2", "c1"), ("A", "c4"), ("B", "c3")]) == [a, "c4", b]       # another company takes the old symbol
+    assert c.day("4", [("B2", "c5"), ("B", "c5b"), ("A", "c4")]) == ["c5", b, "c4"]
+    for n in range(5, 67):
+        c.day(str(n), [("A", "c4")])
+    assert c.day("67", [("B", "c9"), ("A", "c4")]) == ["c9", "c4"]                   # nobody traded as B for 62 sessions
+    assert c.reused == {"A": "3", "B": "67"} and c.find({"isin": "c1", "symbol": "A"}) == a and c.find({"isin": "?", "symbol": "A"}) == "c4" and c.find({"symbol": "Z"}) is None
 
 
 def market(seed=1, stocks=80, edge=0.0, start="2011-09-12", end="2025-03-07"):
@@ -150,6 +168,27 @@ def test_an_unreadable_ex_date_counts_as_the_average_day():
     assert after.iloc[0].tolist() == pytest.approx([0.1, 0.1, 0.1])
 
 
+@pytest.mark.parametrize("action", ["2020-02-03", "2020-03-02"])
+def test_an_unreadable_ex_date_on_the_day_of_buying_or_selling(action):
+    """Bought at that open: what came after it counts. Sold at that open: what the stock did later that day changes nothing."""
+    days = pd.bdate_range("2020-01-30", "2020-03-31")
+    close = pd.DataFrame(100.0, index=days, columns=list("ABC"))
+    opens = close.copy()
+    close.loc[action:, "A"], opens.loc[action:, "A"] = 55.0, 55.0
+    opens.loc[action, "A"] = 50.0
+    step = rh.returns(close, {"A": [{"ex_date": dt.date.fromisoformat(action), "purpose": "Demerger", "observed_at": 0}]})
+    after = mm.month_returns(step, opens, close, pd.DataFrame(True, index=mm.rankings(days), columns=close.columns))
+    assert after.iloc[0].tolist() == pytest.approx([0.1 if action == "2020-02-03" else 0.0, 0.0, 0.0])
+
+
+def test_the_look_wants_all_its_months(small):
+    """A last quarter that was never read must not be judged as if it were there."""
+    t = market(end="2024-12-31")
+    step, inside = ready(t)
+    with pytest.raises(RuntimeError, match="107 months to judge, not 110"):
+        mm.study(step, t, inside)
+
+
 def test_the_future_changes_no_ranking(small):
     """Everything after a ranking day is replaced: the scores and weights up to that day stay the same to the last digit."""
     t = market(edge=0.0005, end="2017-03-07")
@@ -209,8 +248,8 @@ def test_the_check_shows_no_result(small):
     """Counts of the data, nothing the model or the average stock made."""
     t = market(end="2017-03-07")
     step, inside = ready(t)
-    out = mm.check(step, t, inside, ["X"], {"S000": [{"ex_date": dt.date(2015, 1, 5), "purpose": "Bonus strange", "observed_at": 0}]})
-    assert not {"look", "described", "after_cost"} & set(out) and out["unread_purposes"] == [("Bonus strange", 1)] and out["stocks"]["2014"] == 60 and out["left_out"] == ["X"] and set(out["in_the_middle"]) == set(mm.SIGNS)
+    out = mm.check(step, t, inside, {"X": "2015-01-01"}, {"S000": [{"ex_date": dt.date(2015, 1, 5), "purpose": "Bonus strange", "observed_at": 0}]})
+    assert not {"look", "described", "after_cost"} & set(out) and out["unread_purposes"] == [("Bonus strange", 1)] and out["stocks"]["2014"] == 60 and out["symbols_reused"] == {"X": "2015-01-01"} and set(out["in_the_middle"]) == set(mm.SIGNS)
     json.dumps(out)
 
 
@@ -243,7 +282,7 @@ def test_the_command_line(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(ep, "make_opener", lambda: None)
     monkeypatch.setattr(mm.nse, "make_get", lambda opener: None)
     monkeypatch.setattr(rh, "_ask", lambda *a: [])
-    monkeypatch.setattr(mm, "tables", lambda folder: (rh.Companies(), t, []))
+    monkeypatch.setattr(mm, "tables", lambda folder: (mm.Companies(), t))
     monkeypatch.setattr(mm, "study", lambda step, t, inside: {"rows": len(step)})
     assert mm.main(["--study", "--folder", str(tmp_path)]) == 0 and json.loads(capsys.readouterr().out) == {"rows": len(t["close"])}
     assert mm.main(["--check"]) == 0 and "stocks" in json.loads(capsys.readouterr().out)

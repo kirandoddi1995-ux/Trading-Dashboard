@@ -8,7 +8,7 @@ Failure model (written before the code):
 - A stock ranked at a close cannot be bought at that close: in and out at the first open of a month.
 - Trading eats the result: the cost is charged on what is really bought and sold, the drift of the weights included; the average stock it is measured against pays nothing.
 - A stock that stops trading keeps its last price and stays in the result; how many there were is counted.
-- Two companies that once used one symbol would melt into one: where that gives two prices on a day, both are left out and named by `--check`.
+- Two companies that used one symbol one after the other must not melt into one: the share code decides; `--check` names these symbols.
 - A quarter that broke off must not pass for a whole one: its file is written under another name first.
 """
 from __future__ import annotations
@@ -36,9 +36,9 @@ log = logging.getLogger("month_model")
 PRICES = (dt.date(2011, 9, 12), dt.date(2025, 3, 7))         # from about here on the files name each share code
 FIRST, LAST, HALF = pd.Timestamp("2015-12-01"), pd.Timestamp("2025-01-31"), pd.Timestamp("2020-07-01")     # days of the ranking; the month after is the one held
 MANY, LEAST_VALUE, BEST, KEEP = 500, 1e7, 50, 100
-YEAR, HALF_YEAR, MONTH, QUARTER, TRADED = 252, 126, 21, 63, 240
+YEAR, HALF_YEAR, MONTH, QUARTER, TRADED, AWAY = 252, 126, 21, 63, 240, 60
 PENALTY, SIDE_COST, LEARN = 0.02, 0.0025, 36
-BLOCKS, SEED, POINTS = (3, 6, 12), 20261227, (2.5, 97.5)
+MONTHS, BLOCKS, SEED, POINTS = 110, (3, 6, 12), 20261227, (2.5, 97.5)
 BUSY = 3.0                                                    # times the usual traded value
 DELIVERY, MOST_WITHOUT = "https://archives.nseindia.com/archives/equities/mto/MTO_{day}.DAT", 5          # days of a quarter that may lack it
 SIGNS = {"strength_year": 1, "strength_half": 1, "last_month": -1, "near_high": 1, "swings": -1, "biggest_day": -1, "hard_to_trade": 1, "size": -1,
@@ -60,10 +60,10 @@ def delivered(get: rh.Get, day: dt.date) -> dict[str, float]:
 
 
 def day_rows(get: rh.Get, day: dt.date) -> Frame | None:
-    """Every EQ share of the day: symbol, isin, open, close, value (rupees traded), share (delivered). None on a holiday."""
+    """Every EQ share of the day: symbol, isin, open, close, value (rupees traded), share (delivered). None when the exchange was closed."""
     rows = rh._file(get, "EQUITIES/{year}/{month}/cm{day}bhav.csv.zip", "cm/BhavCopy_NSE_CM_0_0_0_", day)
     if rows is None:
-        if rh._file(get, *rh.FUTURES, day) is not None:
+        if day.weekday() < 5 and rh._file(get, *rh.FUTURES, day) is not None:
             raise RuntimeError(f"{day} was no holiday: the futures file is there, the price file is not")
         return None
     new = day >= rh.NEW_FILES
@@ -77,9 +77,9 @@ def day_rows(get: rh.Get, day: dt.date) -> Frame | None:
 
 
 def collect(get: rh.Get, folder: Path, first: dt.date, last: dt.date) -> None:
-    """One file a quarter. A quarter that is there is left alone."""
+    """One file a quarter. A quarter that is there is left alone. Every day of the week is asked for: the exchange opened on some Saturdays and Sundays (budgets, Diwali, tests of its second site)."""
     folder.mkdir(parents=True, exist_ok=True)
-    days = pd.bdate_range(first, last)
+    days = pd.date_range(first, last)
     for quarter in days.to_period("Q").unique():
         if (path := folder / f"{quarter}.parquet").exists():
             continue
@@ -92,23 +92,50 @@ def collect(get: rh.Get, folder: Path, first: dt.date, last: dt.date) -> None:
         log.info("%s: %s sessions", quarter, len(found))
 
 
-def tables(folder: Path) -> tuple[rh.Companies, dict[str, Frame], list[str]]:
-    """(companies, {open, close, value, share: one row a session, one column a company}, symbols left out because two companies share a name)."""
-    rows = pd.concat([pd.read_parquet(p) for p in sorted(folder.glob("*.parquet"))], ignore_index=True)
-    companies = rh.Companies()
-    for symbol, isin in rows[["symbol", "isin"]].drop_duplicates().itertuples(index=False):
-        companies.join(symbol, isin)
-    names = {s: companies.of(s) for s in rows["symbol"].unique()}
-    rows["company"] = rows["symbol"].map(names)
-    twice = set(rows.loc[rows.duplicated(["day", "company"]), "company"])
-    left_out = sorted(s for s, name in names.items() if name in twice)
-    rows = rows[~rows["company"].isin(twice)]
+class Companies:
+    """Who is who, day by day: a share code keeps its company; a new code belongs to the company whose symbol it carries, unless that company trades under another symbol the same day or has not traded for AWAY sessions. Nothing later changes what was said before."""
+
+    def __init__(self) -> None:
+        """Nobody known yet."""
+        self.by_code: dict[str, str] = {}
+        self.by_symbol: dict[str, str] = {}
+        self.last: dict[str, int] = {}                        # the session each company last traded in
+        self.sessions = 0
+        self.reused: dict[str, str] = {}                      # symbols that went to another company, and when
+
+    def day(self, day: str, pairs: Sequence[tuple[str, str]]) -> list[str]:
+        """The company of each (symbol, share code) of the day; never the same one twice."""
+        self.sessions += 1
+        out = {code: self.by_code[code] for _, code in pairs if code in self.by_code}
+        taken = set(out.values())
+        for symbol, code in pairs:
+            if code not in out:
+                name = self.by_symbol.get(symbol, code)
+                out[code] = self.by_code[code] = code if name in taken or self.sessions - self.last.get(name, self.sessions) > AWAY else name
+                taken.add(out[code])
+        for symbol, code in pairs:
+            if self.by_symbol.get(symbol, out[code]) != out[code]:
+                self.reused[symbol] = day
+            self.by_symbol[symbol] = out[code]
+        self.last |= dict.fromkeys(out.values(), self.sessions)
+        return [out[code] for _, code in pairs]
+
+    def find(self, record: Mapping[str, Any]) -> str | None:
+        """The company of one of the exchange's records, None when no price file knows it."""
+        return self.by_code.get(str(record.get("isin") or "").strip()) or self.by_symbol.get(str(record.get("symbol") or "").strip())
+
+
+def tables(folder: Path) -> tuple[Companies, dict[str, Frame]]:
+    """(companies, {open, close, value, share: one row a session, one column a company})."""
+    rows = pd.concat([pd.read_parquet(p) for p in sorted(folder.glob("*.parquet"))], ignore_index=True).sort_values("day", kind="stable")
+    companies = Companies()
+    rows["company"] = [name for day, part in rows.groupby("day") for name in companies.day(str(day.date()), list(zip(part["symbol"], part["isin"])))]
     out = {k: rows.pivot(index="day", columns="company", values=k).sort_index() for k in ("open", "close", "value", "share")}
     years = out["close"].index.year
     for year in range(PRICES[0].year + 1, PRICES[1].year):
         if (n := int((years == year).sum())) < rh.MIN_SESSIONS:
             raise RuntimeError(f"only {n} sessions in {year}")
-    return companies, out | {k: out[k].where(out[k] > 0) for k in ("open", "close")}, left_out
+    return companies, out | {k: out[k].where(out[k] > 0) for k in ("open", "close")}
 
 
 # ---------------------------------------------------------------- one month's ranking
@@ -150,13 +177,14 @@ def ranked(x: Frame) -> Frame:
 
 
 def month_returns(step: Frame, opens: Frame, close: Frame, inside: Frame) -> Frame:
-    """What each stock did from the first open after a ranking day to the first open after the next one. A day whose ex-date cannot be read counts as the average stock's day."""
+    """What each stock did from the first open after a ranking day to the first open after the next one. On a day whose ex-date cannot be read, the step from the last close to the open counts as the average stock's."""
     sessions, days = step.index, inside.index
     now = inside.reindex(sessions).shift().ffill().eq(True)
-    whole = np.log1p(step.where(step.notna() | close.ffill().isna(), step.where(now).mean(axis=1), axis=0)).cumsum()
-    in_day = np.log(close / opens).fillna(0.0)                    # what the day did after its open: bought at the open, sold at the open
+    in_day = np.log(close / opens).fillna(0.0)
+    night = np.log1p(step) - in_day                               # from the last close to the open
+    night = night.where(night.notna() | close.ffill().isna(), np.log1p(np.expm1(night).where(now).mean(axis=1)), axis=0)
     at = sessions.get_indexer(days) + 1
-    level = (whole.ffill() - in_day).iloc[at]
+    level = ((night + in_day).cumsum().ffill() - in_day).iloc[at]          # at the open
     return pd.DataFrame(np.expm1(level.to_numpy()[1:] - level.to_numpy()[:-1]), index=days[:-1], columns=step.columns)
 
 
@@ -230,6 +258,8 @@ def study(step: Frame, t: Mapping[str, Frame], inside: Frame) -> dict[str, Any]:
     marks, after = signals(step, t["value"], t["share"], inside), month_returns(step, t["open"], t["close"], inside)
     score, weights = scores(marks, after, inside)
     span = after.loc[FIRST:LAST].index
+    if len(span) != MONTHS:
+        raise RuntimeError(f"{len(span)} months to judge, not {MONTHS}")
     ways = {"model": held(score.loc[span]), "model_best_20": held(score.loc[span], 20, 40), "plain_sum": held(sum(sign * marks[n] for n, sign in SIGNS.items()).where(inside).loc[span]),
             "year_strength": held(marks["strength_year"].where(inside).loc[span])}
     months = {name: monthly(hold, after.loc[span], inside.loc[span]) for name, hold in ways.items()}
@@ -242,7 +272,7 @@ def study(step: Frame, t: Mapping[str, Frame], inside: Frame) -> dict[str, Any]:
                           "stopped_trading": gone, "weights": {n: round(float(w), 4) for n, w in weights.loc[span[-1]].items()}}}
 
 
-def check(step: Frame, t: Mapping[str, Frame], inside: Frame, left_out: Sequence[str], actions: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, Any]:
+def check(step: Frame, t: Mapping[str, Frame], inside: Frame, reused: Mapping[str, str], actions: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, Any]:
     """What the data is like; no result."""
     close, days = t["close"], inside.index[inside.any(axis=1)]
     now = inside.reindex(step.index).shift().ffill().eq(True)
@@ -251,7 +281,7 @@ def check(step: Frame, t: Mapping[str, Frame], inside: Frame, left_out: Sequence
     big = step.where(now)[(step <= -rh.BIG) | (step >= rh.BIG)].stack()
     odd = Counter(r["purpose"] for name in used for r in actions.get(name, ()) if adj.parse_purpose(r["purpose"]) is None and not rh.BREAKS.search(r["purpose"]) and (rh.SHARES_OR_MONEY.search(r["purpose"]) or not rh.HARMLESS.search(r["purpose"])))
     usual = t["value"].fillna(0.0).rolling(HALF_YEAR, min_periods=HALF_YEAR).median().loc[days].where(inside.loc[days])
-    return {"sessions": {str(y): int(n) for y, n in Counter(close.index.year).items()}, "companies": int(close.shape[1]), "left_out": list(left_out), "first_ranking": str(days[0].date()), "last_ranking": str(days[-1].date()),
+    return {"sessions": {str(y): int(n) for y, n in Counter(close.index.year).items()}, "companies": int(close.shape[1]), "symbols_reused": dict(reused), "first_ranking": str(days[0].date()), "last_ranking": str(days[-1].date()),
             "stocks": by_year(inside.loc[days].sum(axis=1)), "smallest_crore": by_year(usual.min(axis=1) / 1e7), "delivery_known": by_year((t["share"].notna() & now).sum(axis=1)[now.any(axis=1)] / now.sum(axis=1)[now.any(axis=1)]),
             "blank_days": int((step.isna() & now).sum().sum()), "in_the_middle": {n: round(float((x == 0).where(inside).loc[days].stack().mean()), 3) for n, x in signals(step, t["value"], t["share"], inside).items()}, "unread_purposes": odd.most_common(60),
             "big_moves": [[str(d.date()), name, round(float(x), 2), [r["purpose"] for r in actions.get(name, ()) if abs((r["ex_date"] - d.date()).days) <= 5]] for (d, name), x in big.items()]}
@@ -274,11 +304,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             collect(get, args.folder, *PRICES)
             return 0
         listed = [r for a, b in rh._pieces(*PRICES, 182) for r in rh._ask(get, "corporates-corporateActions?index=equities", a, b)]
-        companies, t, left_out = tables(args.folder)
+        companies, t = tables(args.folder)
         actions = rh.read_actions(companies, listed)
         step = rh.returns(t["close"], actions)
         inside = members(t["close"], t["value"], rankings(t["close"].index))
-        out = check(step, t, inside, left_out, actions) if args.check else study(step, t, inside)
+        out = check(step, t, inside, companies.reused, actions) if args.check else study(step, t, inside)
     except (RuntimeError, rh.ed.FactError) as exc:
         log.error("broke off: %s", exc)
         return 1
