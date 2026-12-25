@@ -147,14 +147,15 @@ class Companies:
         return None
 
 
-def tables(folder: Path) -> tuple[Companies, dict[str, Frame]]:
-    """(companies, {open, close, value, share: one row a session, one column a company})."""
+def tables(folder: Path, period: tuple[dt.date, dt.date] | None = None) -> tuple[Companies, dict[str, Frame]]:
+    """(companies, {open, close, value, share: one row a session, one column a company}). Every whole year inside `period` (PRICES) must have its sessions."""
+    period = period or PRICES
     rows = pd.concat([pd.read_parquet(p) for p in sorted(folder.glob("*.parquet"))], ignore_index=True).sort_values("day", kind="stable")
     companies = Companies()
     rows["company"] = [name for day, part in rows.groupby("day") for name in companies.day(str(day.date()), list(zip(part["symbol"], part["isin"])))]
     out = {k: rows.pivot(index="day", columns="company", values=k).sort_index() for k in ("open", "close", "value", "share")}
     years = out["close"].index.year
-    for year in range(PRICES[0].year + 1, PRICES[1].year):
+    for year in range(period[0].year + 1, period[1].year):
         if (n := int((years == year).sum())) < rh.MIN_SESSIONS:
             raise RuntimeError(f"only {n} sessions in {year}")
     return companies, out | {k: out[k].where(out[k] > 0) for k in ("open", "close")}
@@ -236,13 +237,19 @@ def scores(marks: Mapping[str, Frame], after: Frame, inside: Frame) -> tuple[Fra
 # ---------------------------------------------------------------- the 50 stocks held
 def held(score: Frame, best: int = BEST, keep: int = KEEP) -> Frame:
     """Which stocks are held after each ranking: what was held stays while it is among the best `keep`, the free places go to the best of the rest."""
-    place = score.rank(axis=1, ascending=False, method="first")
     out, before = pd.DataFrame(False, index=score.index, columns=score.columns), pd.Index([])
-    for day, row in place.iterrows():
-        stay = row[before][row[before] <= keep].nsmallest(best).index
-        before = stay.append(row.drop(stay).nsmallest(best - len(stay)).index)
+    for day, row in score.iterrows():
+        before = choose(row, before, best, keep)
         out.loc[day, before] = True
     return out
+
+
+def choose(score: pd.Series, before: pd.Index, best: int = BEST, keep: int = KEEP) -> pd.Index:
+    """The stocks held after one ranking, given those held `before` it."""
+    place = score.rank(ascending=False, method="first")
+    mine = place.reindex(before)
+    stay = mine[mine <= keep].nsmallest(best).index
+    return stay.append(place.drop(stay).nsmallest(best - len(stay)).index)
 
 
 def monthly(hold: Frame, after: Frame, inside: Frame) -> Frame:
@@ -340,12 +347,14 @@ def check(step: Frame, t: Mapping[str, Frame], inside: Frame, reused: Mapping[st
             "big_moves": [[str(d.date()), name, round(float(x), 2), [r["purpose"] for r in actions.get(name, ()) if abs((r["ex_date"] - d.date()).days) <= 5]] for (d, name), x in big.items()]}
 
 
-def ready(get: rh.Get, folder: Path) -> tuple[Companies, dict[str, Frame], Frame, Frame, dict[str, list[dict[str, Any]]]]:
-    """(companies, prices, returns, the stocks of each month, ex-dates) from the quarter files and the exchange's list of ex-dates."""
-    listed = [r for a, b in rh._pieces(*PRICES, 182) for r in rh._ask(get, "corporates-corporateActions?index=equities", a, b)] + list(MISSING)
-    companies, t = tables(folder)
+def ready(get: rh.Get, folder: Path, period: tuple[dt.date, dt.date] | None = None, today: pd.Timestamp | None = None) -> tuple[Companies, dict[str, Frame], Frame, Frame, dict[str, list[dict[str, Any]]]]:
+    """(companies, prices, returns, the stocks of each month, ex-dates) from the quarter files and the exchange's list of ex-dates. `today`: a ranking day beside the ends of the finished months."""
+    period = period or PRICES
+    listed = [r for a, b in rh._pieces(*period, 182) for r in rh._ask(get, "corporates-corporateActions?index=equities", a, b)] + list(MISSING)
+    companies, t = tables(folder, period)
+    days = rankings(t["close"].index)
     actions = rh.read_actions(companies, listed)
-    return companies, t, rh.returns(t["close"], actions), members(t["close"], t["value"], rankings(t["close"].index)), actions
+    return companies, t, rh.returns(t["close"], actions), members(t["close"], t["value"], days if today is None else days.append(pd.DatetimeIndex([today]))), actions
 
 
 def main(argv: Sequence[str] | None = None) -> int:

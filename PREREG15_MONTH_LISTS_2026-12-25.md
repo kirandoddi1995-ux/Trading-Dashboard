@@ -1,0 +1,34 @@
+# PREREG15: two plain monthly lists, counted forward (v1, 25 Dec 2026)
+
+Written before the first list exists and before any return after February 2025 was computed for it.
+
+## Why
+PREREG12's trained model was NOT SHOWN. Beside it, only described: its 13 signals simply added, nothing learnt, did better (+0.87% a month after cost). That was seen after looking, so 2016 to February 2025 can prove nothing for it. The library of IIM Ahmedabad then showed that cheap stocks beat expensive ones by far after mid-2020; the 13 signals have nothing for cheap. That too was seen after looking.
+Kiran, 25 Dec 2026: count both from January, with pretend money.
+Honest expectation: less than what was seen. Things picked because they looked best usually look worse later.
+
+## The lists
+Stocks of the month, signals, ranks, ranking day (last session of the month), the best 50 kept while among the best 100, in and out at the first open: exactly PREREG12.
+- `sum13`: the 13 ranks added, each with the sign of the literature (`month_model.SIGNS`).
+- `sum14`: the same plus the rank of `cheap`: the profit per share of the latest yearly accounts public on the ranking day, divided by that day's close, bonuses and splits since then worked in. Group accounts, or the company's own where there are none. A loss counts as below every profit. Not known: in the middle. Under 70% of the stocks known: no `sum14` list that month.
+First ranking 31 December 2026. A list is stored once, before 09:00 of the next weekday, and never changed. A month without a list in time is a month without that list: what was held stays held.
+
+## Cost
+0.25% a side for the 100 most traded stocks of the month, 0.50% a side for all others. PREREG12 used 0.25% for all, which is probably too low for small ones.
+
+## The looks
+Each month's lead: the list less the average stock of the month, after cost.
+- `sum13`, first look in January 2027: the 22 rankings from 28 February 2025 to 30 November 2026, kept aside until then. Mean after cost 0 or below: closed. Above 0: goes on. Nothing is called shown by it.
+- `sum14`, first look after 24 months of its own lists: the same.
+- Verdict of each, once, at 48 months (for `sum13` the 22 are counted in): SHOWN when the interval (as in PREREG12, seed 20261230 and 20261231) lies above 0 and both halves are above 0. Otherwise NOT SHOWN.
+Between the looks the app shows the names and the number of months, never a result.
+Described at each look: large and other stocks apart, the worst months, the share traded.
+
+## What this can and cannot do
+With a spread of 3.3% a month, 48 months find a true lead of 0.9% in fewer than half of all tries. `sum13` reaches 48 months in early 2029, `sum14` at the start of 2031. The stop date of 30 June 2027 stays: without something shown by then, the app is used for research and risk, not for signals. The count costs nothing and goes on beside it.
+
+## Known beforehand
+Everything described in PREREG12's result. The IIM Ahmedabad file was opened whole, so market-wide figures for cheap, small and past winners from March 2025 to September 2026 were visible. Nothing was computed from them, and the rules above were not argued from them. No return of these lists after February 2025 is known.
+
+## Limits
+Pretend money, assumed fills at the open. Yearly accounts can be more than a year old. No taxes on gains.
