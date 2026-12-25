@@ -6,6 +6,7 @@ A participant or instrument missing from a day is left blank. `read_rows` and `r
 from __future__ import annotations
 
 import datetime as dt
+import math
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -53,6 +54,14 @@ def read_chain(repo: Any, today: dt.date) -> dict[str, list[dict[str, Any]]]:
     return _read(repo, {"chain": (CHAIN_SQL, ()), "iv": (IV_SQL, (today - dt.timedelta(days=IV_DAYS),)), "cash": (CASH_SQL, (today - dt.timedelta(days=LOOKBACK_DAYS),))})
 
 
+def likely_range(spot: float | None, iv_pct: float | None, day: dt.date, expiry: str | None) -> tuple[float | None, float | None]:
+    """(low, high) at the nearest option expiry that the options' own volatility allows for, one standard deviation each way: if the options are right, about two of three expiries end inside. The size of a move, not its direction."""
+    if not spot or not iv_pct or not expiry or (days := (dt.date.fromisoformat(expiry) - day).days) <= 0:
+        return None, None
+    move = spot * iv_pct / 100.0 * math.sqrt(days / 365.0)
+    return spot - move, spot + move
+
+
 def chain_table(stored: Mapping[str, Iterable[Mapping[str, Any]]]) -> tuple[pd.DataFrame, dt.date | None]:
     """(one row per underlying, indices first then by name; the day). `volatility rank` is the share of the stored earlier days with a lower volatility, blank under MIN_IV_DAYS of them. A figure the file could not give is blank."""
     rows = list(stored["chain"])
@@ -68,7 +77,8 @@ def chain_table(stored: Mapping[str, Iterable[Mapping[str, Any]]]) -> tuple[pd.D
         figures, earlier = r["detail"] or {}, past.get(r["symbol"], [])
         iv = figures.get("atm_iv")
         rank = sum(v < iv for v in earlier) / len(earlier) * 100.0 if iv is not None and len(earlier) >= MIN_IV_DAYS else None
-        out.append({"underlying": r["symbol"], **{label: figures.get(k) for k, label in CHAIN_COLUMNS.items()}, "volatility rank": rank})
+        low, high = likely_range(figures.get("spot"), iv, day, figures.get("option_expiry"))
+        out.append({"underlying": r["symbol"], **{label: figures.get(k) for k, label in CHAIN_COLUMNS.items()}, "volatility rank": rank, "likely low": low, "likely high": high, "until": figures.get("option_expiry")})
     order = {name: i for i, name in enumerate(INDICES)}
     return pd.DataFrame(sorted(out, key=lambda r: (order.get(r["underlying"], len(order)), r["underlying"]))), day
 

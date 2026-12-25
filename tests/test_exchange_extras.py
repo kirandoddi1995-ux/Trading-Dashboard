@@ -207,7 +207,7 @@ def answers(day=DAY, **over):
     good = {"surveillance": surveillance(), "bands": bands(), "short_sales": b'"Security Name","Symbol Name","Trade Date","Quantity"\n"A","AAA","21-Dec-2026","1"\n',
             "lending": b"Sr no,Security,Series,Exp Dt,Outstanding Quantity at the end of the day\n1,AAA,X1,05-JAN-2027,100\n", "limits": limits("22-DEC-2026,INE1,A,AAA,1000,1,500,x\n"),
             "fo_chain": pack([future()]), "margin_scan": span_zip(day), "margin_elm": elm_csv(day), "cash_flows": flows(), "holder_filings": json.dumps({"data": [filing()]}).encode(), "results_dates": FUND_RAISING, "pre_open": auction(), "indices": index_file(day), "corporate_actions": corporate()}
-    table = {url: over.get(name, (200, good[name])) for name, url, _ in ex.day_plan(day, observed_at=NOW) + ex.latest_plan(DAY, observed_at=NOW)}
+    table = {url: over.get(name, (200, good[name])) if name in good | over else (404, b"") for name, url, _ in ex.day_plan(day, observed_at=NOW) + ex.latest_plan(DAY, observed_at=NOW)}
     return lambda url: table.get(url, (404, b""))
 
 
@@ -334,7 +334,7 @@ def test_the_command_checks_its_input_and_its_exit_code(monkeypatch, capsys):
 def test_the_database_list_and_the_code_allow_the_same_kinds():
     """The applied SQL names exactly the kinds the code may write."""
     import re
-    sql = (Path(__file__).resolve().parents[1] / "sql" / "exchange_daily_facts_index_close_kind_applied_2026-12-24.sql").read_text(encoding="utf-8")
+    sql = (Path(__file__).resolve().parents[1] / "sql" / "exchange_daily_facts_segment_kinds_applied_2026-12-25.sql").read_text(encoding="utf-8")
     assert set(re.findall(r"'([a-z_]+)'", sql)) == set(ed.KINDS)
 
 
@@ -360,5 +360,5 @@ def test_older_index_days_read_the_index_file_only():
         return files.get(url) or full(url)
     repo = Repo()
     out = ex.run([DAY], get=get, repo=repo, now=NOW, today=DAY, index_days=ed.weekdays_back(DAY, 3))
-    assert out["per_kind"]["index_close"] == 3 and out["errors"] == [] and len(asked) == len(set(asked)) == len(ex.day_plan(DAY, observed_at=NOW)) + 2 + len(ex.latest_plan(DAY, observed_at=NOW))
+    assert out["per_kind"]["index_close"] == 3 and out["errors"] == [] and len(asked) == len(set(asked)) == len(ex.day_plan(DAY, observed_at=NOW)) + 2 + len(ex.latest_plan(DAY, observed_at=NOW)) + 4 + ex.segments.FILE_DAYS          # and the lists of other segments
     assert ex.main(["--index-days", "0", "--dry-run"]) == 2 and ex.main(["--index-days", str(ex.MAX_INDEX_DAYS + 1), "--dry-run"]) == 2
