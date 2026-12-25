@@ -1,0 +1,56 @@
+name: One trained model, held by the month (PREREG12, unproven)
+
+# month_model.py: ranks 500 stocks once a month from 13 signals, on the exchange's own old files (about 6,900 small downloads, one a second: about three hours the first time; kept in the run cache afterwards).
+# MANUAL ONLY. No secret, no database, no order, no schedule; the log gets counts, averages and intervals, never a price.
+# `check` = what the data is like, no result: as often as needed. `study` = the registered look, ONCE, after the faults the check shows are repaired.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check (no result) or study (the registered look, once)
+        required: true
+        default: check
+        type: choice
+        options: [check, study]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: month-model
+  cancel-in-progress: false
+
+jobs:
+  month:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Files read by earlier runs
+        uses: actions/cache/restore@v5
+        with:
+          path: old_days
+          key: old-days-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: old-days-
+      - name: Read the exchange's files that are not there yet
+        run: python month_model.py --collect
+      - name: Keep them, also when the reading broke off
+        if: ${{ always() }}
+        uses: actions/cache/save@v5
+        with:
+          path: old_days
+          key: old-days-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check or look
+        run: python month_model.py "--$MODE"
