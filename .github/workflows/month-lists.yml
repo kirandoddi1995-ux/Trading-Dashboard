@@ -1,0 +1,58 @@
+name: Two monthly lists (PREREG15 unproven)
+
+# month_live.py: on the last session of a month, the 13 signals of PREREG12 simply added, and the same with "cheap" -> two rows in quant_app.ranked_lists (lane 'models', insert-only). No order, no advice, no result; the log gets counts only.
+# Starts when the exchange files' job ends (started on time by Supabase Cron at 19:13, 21:17 and 07:17 IST); on every other day it stops at once. On the last session it reads a year and a half of the exchange's files (about 20 minutes). No GitHub `schedule`: it starts runs here 1-8 h late.
+# By hand: a dry run on the newest finished session, nothing stored; `store` = the real thing, refused after 09:00 of the next weekday.
+on:
+  workflow_run:
+    workflows: ["Exchange daily facts (research data)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: dry-run (counts only, nothing stored) or store (only on the last session of a month)
+        required: true
+        default: dry-run
+        type: choice
+        options: [dry-run, store]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: month-lists-${{ inputs.mode || 'store' }}
+  cancel-in-progress: false
+
+jobs:
+  lists:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read-only storage admission before any write
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python collector_storage_preflight.py --check
+      - name: Read, rank and store
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DRY: ${{ inputs.mode == 'dry-run' && '--dry-run' || '' }}
+        run: python month_live.py $DRY
+      - name: Phone alert when this run fails (no-op until the Telegram secrets exist)
+        if: failure() || cancelled()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+        run: python3 run_failure_alert.py --label month-lists

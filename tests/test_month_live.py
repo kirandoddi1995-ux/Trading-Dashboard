@@ -1,0 +1,207 @@
+"""PREREG15's monthly run on invented prices and an invented database: the right day, never late, once, what is held stays, accounts not public yet do not count, too few accounts."""
+import datetime as dt
+import json
+from contextlib import contextmanager
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import fundamentals_view as fv
+import month_live as ml
+import month_model as mm
+import ranked_lists as rl
+import results_hold as rh
+from tests.test_month_model import market, shrink
+
+RULES = Path(ml.__file__).with_name("PREREG15_MONTH_LISTS_2026-12-25.md")
+DAY = dt.date(2026, 12, 31)
+UTC = dt.UTC
+EVENING = dt.datetime(2026, 12, 31, 14, 30, tzinfo=UTC)          # 20:00 IST
+
+
+class Repo:
+    """The table of lists in memory, and yearly accounts."""
+
+    def __init__(self, filings=(), ex_dates=()):
+        """Nothing stored."""
+        self.lists, self.filings, self.ex_dates, self.commits = [], list(filings), list(ex_dates), 0
+
+    @contextmanager
+    def connect(self):
+        """One connection."""
+        yield self
+
+    cursor = connect
+
+    def commit(self):
+        """Counted."""
+        self.commits += 1
+
+    def execute(self, sql, params=()):
+        """The three statements the run may use."""
+        if sql == rl.INSERT_SQL:
+            lane, version, day, members, universe, at = params
+            self.lists.append((lane, version, day, json.loads(members), json.loads(universe), at))
+        elif sql == ml.BEFORE_SQL:
+            found = sorted((x[2], x[3]) for x in self.lists if x[:2] == params) if self.lists else []
+            self.found = [found[-1]] if found else []
+        else:
+            rows = {fv.FILINGS_SQL: self.filings, fv.EX_DATES_SQL: self.ex_dates}[sql]
+            names = list(rows[0]) if rows else ["symbol"]
+            self.description, self.found = [(n,) for n in names], [tuple(r[n] for n in names) for r in rows]
+        return self
+
+    def fetchone(self):
+        """The newest list or nothing."""
+        return self.found[0] if self.found else None
+
+    def fetchall(self):
+        """All rows."""
+        return self.found
+
+
+@pytest.fixture
+def ready(monkeypatch):
+    """A market of 80 stocks up to DAY, the yields given by hand."""
+    shrink(monkeypatch)
+    monkeypatch.setattr(mm, "BEST", 8)
+    monkeypatch.setattr(mm, "KEEP", 16)
+    choose = mm.choose
+    monkeypatch.setattr(mm, "choose", lambda score, before, best=8, keep=16: choose(score, before, best, keep))
+    t = market(start="2025-06-02", end="2026-12-31")
+    companies = mm.Companies()
+    companies.day("2025-06-02", [(f"SYM{c[1:]}", c) for c in t["close"].columns])
+    step = rh.returns(t["close"], {})
+    inside = mm.members(t["close"], t["value"], mm.rankings(t["close"].index).append(pd.DatetimeIndex([DAY])))
+    monkeypatch.setattr(ml, "read_prices", lambda get, folder, day: (companies, t, step, inside, {}))
+    monkeypatch.setattr(ml, "cheap", lambda repo, close, now: pd.Series({s: float(i) for i, s in enumerate(sorted(close))}))
+    return t
+
+
+def test_the_last_session_of_a_month():
+    """31 December 2026 is one, the 30th is not; a month's end on a weekend."""
+    assert ml.next_session(DAY).month == 1 and ml.next_session(dt.date(2026, 12, 30)) == DAY
+    assert ml.next_session(dt.date(2027, 1, 29)) == dt.date(2027, 2, 1)
+
+
+def test_both_lists_are_stored_once(ready, tmp_path):
+    """8 of 60 stocks each, by symbol, with the 100 most traded marked; the second list leans to the cheap ones; a second run changes nothing."""
+    repo = Repo()
+    out = ml.run(repo, None, tmp_path, DAY, EVENING, lambda: EVENING)
+    assert out["stocks"] == 60 and out["lists"]["sum13"] == {"stocks": 8, "kept": 0, "large": 8} and [x[:3] for x in repo.lists] == [("models", "prereg15-sum13", DAY), ("models", "prereg15-sum14", DAY)]
+    plain, cheap = (x[3] for x in repo.lists)
+    assert [m["rank"] for m in plain] == list(range(1, 9)) and plain[0]["symbol"].startswith("SYM") and len(repo.lists[0][4]) == 60
+    _, t, step, inside, _ = ml.read_prices(None, None, None)
+    value = pd.Series({c: float(i) for i, c in enumerate(sorted(t["close"].columns))})
+    both = ml.sums(step, t, inside, value)
+    added = (both["sum14"] - both["sum13"]).sort_index()
+    assert added.is_monotonic_increasing and added.iloc[-1] > 0 > added.iloc[0] and [m["symbol"] for m in cheap] != [m["symbol"] for m in plain]          # the dearest loses, the cheapest gains
+    assert ml.run(repo, None, tmp_path, DAY, EVENING, lambda: EVENING)["lists"] == {"sum13": "stored already", "sum14": "stored already"} and len(repo.lists) == 2
+
+
+def test_what_is_held_stays(ready, tmp_path):
+    """Last month's stocks at places 9 to 16 stay, those behind go."""
+    repo = Repo()
+    ml.run(repo, None, tmp_path, DAY, EVENING, lambda: EVENING)
+    score = ml.sums(*_parts(), pd.Series(dtype=float))["sum13"].rank(ascending=False)
+    held = [score.index[score == n][0] for n in (9, 12, 16, 17, 40)]
+    repo = Repo()
+    repo.lists.append(("models", "prereg15-sum13", dt.date(2026, 11, 30), [{"company": c} for c in held], [], EVENING))
+    out = ml.run(repo, None, tmp_path, DAY, EVENING, lambda: EVENING)
+    now = {m["company"] for m in repo.lists[1][3]}
+    assert out["lists"]["sum13"]["kept"] == 3 and set(held[:3]) <= now and not set(held[3:]) & now and len(now) == 8
+
+
+def _parts():
+    """What `sums` needs, from the replaced reader."""
+    _, t, step, inside, _ = ml.read_prices(None, None, None)
+    return step, t, inside
+
+
+def test_never_after_the_next_session_began(ready, tmp_path):
+    """Looked at when it is written: a run that began in time and ended late stores nothing. A dry run stores nothing at all."""
+    repo = Repo()
+    with pytest.raises(rl.NoList, match="too late"):
+        ml.run(repo, None, tmp_path, DAY, EVENING, lambda: dt.datetime(2027, 1, 1, 3, 31, tzinfo=UTC))
+    assert not repo.lists and not repo.commits
+    assert ml.run(repo, None, tmp_path, DAY, EVENING, lambda: EVENING, dry=True)["lists"]["sum14"]["stocks"] == 8 and not repo.lists
+
+
+def test_too_few_accounts_leave_the_second_list_out(ready, tmp_path, monkeypatch):
+    """Known for half the stocks: only the first list."""
+    monkeypatch.setattr(ml, "cheap", lambda repo, close, now: pd.Series({s: 1.0 for s in sorted(close)[::2]}))
+    repo = Repo()
+    assert list(ml.run(repo, None, tmp_path, DAY, EVENING, lambda: EVENING)["lists"]) == ["sum13"] and len(repo.lists) == 1
+
+
+def test_cheap_takes_only_what_was_public(monkeypatch):
+    """The accounts, the prices, the time and the ex-dates are handed on; group accounts first, the company's own where there are none."""
+    asked = []
+
+    def table(rows, basis, prices, as_of, ex_dates, until):
+        """Yields by basis."""
+        asked.append((len(rows), basis, prices, as_of, len(ex_dates), until))
+        return pd.DataFrame({"earnings_yield": {"consolidated": {"A": 5.0, "B": np.nan}, "standalone": {"A": 9.0, "B": -3.0, "C": 2.0}}[basis]}), []
+    monkeypatch.setattr(fv, "ratio_table", table)
+    out = ml.cheap(Repo(filings=[{"symbol": "A"}], ex_dates=[{"symbol": "A"}, {"symbol": "B"}]), {"A": 100.0}, EVENING)
+    assert out.to_dict() == {"A": 5.0, "B": -3.0, "C": 2.0} and asked[0] == (1, "consolidated", {"A": 100.0}, EVENING, 2, DAY) and asked[1][1] == "standalone"
+
+
+def test_the_days_file_must_be_there(tmp_path, monkeypatch):
+    """No file of the day: no list, and nothing else is read. With it: whole quarters from about a year and a half before."""
+    there, asked = [None], []
+    monkeypatch.setattr(mm, "day_rows", lambda get, day: there[0])
+    monkeypatch.setattr(mm, "collect", lambda get, folder, first, last: asked.append((first, last)))
+    monkeypatch.setattr(mm, "ready", lambda get, folder, period, today: (period, today))
+    with pytest.raises(rl.NoList, match="2026-12-31 is not there yet"):
+        ml.read_prices(None, tmp_path, DAY)
+    there[0] = "rows"
+    assert not asked and ml.read_prices(None, tmp_path, DAY) == ((dt.date(2025, 4, 1), DAY), pd.Timestamp(DAY)) and asked == [(dt.date(2025, 4, 1), DAY)]
+
+
+def test_the_workflow():
+    """After each run of the exchange files' job, by its exact name; only main; storage looked at first; a failure rings the phone; by hand only as a dry run unless said otherwise."""
+    folder = Path(ml.__file__).parent / ".github/workflows"
+    text, other = ((folder / n).read_text(encoding="utf-8") for n in ("month-lists.yml", "exchange-daily.yml"))
+    assert f'workflows: ["{other.splitlines()[0].removeprefix("name: ")}"]' in text and "refs/heads/main" in text and "schedule:\n" not in text and "run_failure_alert.py" in text
+    assert text.index("collector_storage_preflight.py --check") < text.index("python month_live.py")
+
+
+@pytest.mark.parametrize("now,code,runs", [(dt.datetime(2026, 12, 31, 14, 30, tzinfo=UTC), 0, [DAY]), (dt.datetime(2027, 1, 1, 0, 30, tzinfo=UTC), 0, [DAY]), (dt.datetime(2026, 12, 31, 6, 0, tzinfo=UTC), 0, []), (dt.datetime(2026, 12, 29, 15, 0, tzinfo=UTC), 0, [])])
+def test_the_command_line_finds_the_day(monkeypatch, now, code, runs):
+    """In the evening of the last session and in the morning after it; not at noon and not earlier in the month."""
+    import exchange_probe as ep
+    import fundamental_load as fl
+
+    class Clock(dt.datetime):
+        """A fixed now."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """The given time."""
+            return now
+    made = []
+    monkeypatch.setattr(ml.dt, "datetime", Clock)
+    monkeypatch.setattr(ep, "make_opener", lambda: None)
+    monkeypatch.setattr(ml.nse, "make_get", lambda opener: None)
+    repo = Repo()
+    monkeypatch.setattr(fl, "Db", lambda url: repo)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x")
+    monkeypatch.setattr(ml, "run", lambda repo, get, folder, day, at, clock, dry: made.append(day) or {"ok": 1})
+    assert ml.main([]) == code and made == runs
+    monkeypatch.setattr(ml, "run", lambda *a: (_ for _ in ()).throw(rl.NoList("not there")))
+    assert ml.main(["--dry-run"]) == int(now.hour < 12)          # only in the evening of the day itself a later run may still make it
+    monkeypatch.setattr(ml, "run", lambda *a: (_ for _ in ()).throw(RuntimeError("broken")))
+    assert ml.main(["--dry-run"]) == 1
+    repo.lists = [("models", version, DAY, [], [], now) for version in ml.VERSIONS.values()]
+    assert ml.main([]) == 0          # stored: nothing is read again
+    monkeypatch.delenv("DATABASE_URL")
+    assert ml.main([]) == 2
+
+
+def test_the_rules_say_what_the_code_does():
+    """The names, the share of accounts and the deadline of the rules file are the code's."""
+    words = RULES.read_text(encoding="utf-8")
+    assert all(f"`{name}`" in words for name in ml.VERSIONS) and f"Under {ml.MIN_KNOWN:.0%} of the stocks" in words and "before 09:00 of the next weekday" in words and "31 December 2026" in words

@@ -230,6 +230,7 @@ def test_held_stocks_stay_while_they_are_good():
     score = pd.DataFrame([[4, 3, 2, 1], [2, 1, 4, 3], [np.nan, 1, 3, 2]], columns=list("ABCD"), dtype=float)
     hold = mm.held(score, 2, 3)
     assert [list(hold.columns[r]) for r in hold.to_numpy()] == [["A", "B"], ["A", "C"], ["C", "D"]]
+    assert set(mm.choose(score.iloc[1], pd.Index(["A", "GONE"]), 2, 3)) == {"A", "C"}          # a stock held before that is not even listed now goes
 
 
 def test_the_cost_is_on_what_is_traded():
@@ -329,7 +330,7 @@ def test_an_ex_date_missing_from_the_list(monkeypatch, tmp_path):
     companies = mm.Companies()
     companies.day("2016-02-29", [("TIDEWATER", "INE484C01014"), ("B", "B"), ("C", "C")])
     monkeypatch.setattr(rh, "_ask", lambda *a: [])
-    monkeypatch.setattr(mm, "tables", lambda folder: (companies, {"open": close, "close": close, "value": close * 1e7}))
+    monkeypatch.setattr(mm, "tables", lambda folder, period: (companies, {"open": close, "close": close, "value": close * 1e7}))
     _, _, step, _, actions = mm.ready(None, tmp_path)
     assert list(actions) == ["INE484C01014"] and np.isnan(step.loc["2016-03-16", "INE484C01014"]) and step.isna().sum().sum() == 3 + 1
     after = mm.month_returns(step, close, close, pd.DataFrame(True, index=mm.rankings(days), columns=close.columns))
@@ -343,7 +344,7 @@ def test_the_command_line(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(ep, "make_opener", lambda: None)
     monkeypatch.setattr(mm.nse, "make_get", lambda opener: None)
     monkeypatch.setattr(rh, "_ask", lambda *a: [])
-    monkeypatch.setattr(mm, "tables", lambda folder: (mm.Companies(), t))
+    monkeypatch.setattr(mm, "tables", lambda folder, period: (mm.Companies(), t))
     monkeypatch.setattr(mm, "study", lambda step, t, inside: {"rows": len(step)})
     assert mm.main(["--study", "--folder", str(tmp_path)]) == 0 and json.loads(capsys.readouterr().out) == {"rows": len(t["close"])}
     assert mm.main(["--check"]) == 0 and "stocks" in json.loads(capsys.readouterr().out)
