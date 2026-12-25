@@ -100,13 +100,19 @@ class Companies:
         self.by_code: dict[str, str] = {}
         self.by_symbol: dict[str, str] = {}
         self.last: dict[str, int] = {}                        # the session each company last traded in
+        self.code: dict[str, str] = {}                        # each company's newest share code
         self.sessions = 0
         self.reused: dict[str, str] = {}                      # symbols that went to another company, and when
 
     def day(self, day: str, pairs: Sequence[tuple[str, str]]) -> list[str]:
         """The company of each (symbol, share code) of the day; never the same one twice."""
         self.sessions += 1
-        out = {code: self.by_code[code] for _, code in pairs if code in self.by_code}
+        out: dict[str, str] = {}
+        for _, code in sorted(pairs, key=lambda p: self.code.get(self.by_code.get(p[1], "")) != p[1]):          # a company's newest code first
+            if (name := self.by_code.get(code)) is not None:
+                if name in out.values():                      # two codes once taken for one company trade side by side: the older one goes its own way from today
+                    name = self.by_code[code] = f"{code} from {day}"
+                out[code] = name
         taken = set(out.values())
         for symbol, code in pairs:
             if code not in out:
@@ -117,6 +123,7 @@ class Companies:
             if self.by_symbol.get(symbol, out[code]) != out[code]:
                 self.reused[symbol] = day
             self.by_symbol[symbol] = out[code]
+        self.code |= {name: code for code, name in out.items()}
         self.last |= dict.fromkeys(out.values(), self.sessions)
         return [out[code] for _, code in pairs]
 
