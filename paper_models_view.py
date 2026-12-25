@@ -84,3 +84,22 @@ def look_table(look: Mapping[str, Mapping[str, Any]], described: Mapping[str, Ma
                      "a day's average after costs %": r.get("mean"), "at worst": r.get("low"), "at best": r.get("high"), "better than the coin by": r.get("over_coin"),
                      "verdict": {"CANDIDATE": "pays and beats the coin", "TOO FEW DAYS": "too few days", "CONTROL": "control"}.get(r["status"]) or ("beats the coin, not shown to pay after costs" if r["beats_coin"] else "no use shown")})
     return pd.DataFrame(rows)
+
+
+GAP_FILE = Path(__file__).with_name("quiet_gap_look.json")
+GAP_VERDICTS = {"CANDIDATE": "It passed the first look. It is now checked once on 2026; until that agrees it is no signal.",
+                "NOT SHOWN": "It did not pass. This was the last intraday idea: the search for intraday signals is closed.",
+                "TOO FEW DAYS": "Too few days to judge, which counts as not passed. This was the last intraday idea: the search for intraday signals is closed."}
+
+
+def gap_look(path: Path = GAP_FILE) -> tuple[str, pd.DataFrame] | None:
+    """(what came out, the four groups of gaps) of PREREG10, None before its result is committed."""
+    found = past_look(path)
+    if found is None:
+        return None
+    look, groups = found["look"], found["described"]
+    text = GAP_VERDICTS[look["status"]]
+    if "mean" in look:
+        text += f" A day's average after costs was {look['mean']:+.2f}% (between {look['low']:+.2f}% and {look['high']:+.2f}%), on {look['days']} days."
+    names = {"quiet": "no news, few traders (the test)", "no news, many traders": "no news, many traders", "news, few traders": "news, few traders", "news, many traders": "news, many traders"}
+    return text, pd.DataFrame([{"gap": label, "trades": groups[g]["trades"], "winners %": _pct(groups[g].get("winners")), "average before costs %": groups[g].get("before_cost"), "average after costs %": groups[g].get("after_cost")} for g, label in names.items()])
