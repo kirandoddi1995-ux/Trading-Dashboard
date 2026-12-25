@@ -70,6 +70,9 @@ def day_rows(get: rh.Get, day: dt.date) -> Frame | None:
     columns, series = (rh.NEW_COLUMNS | {"TtlTrfVal": "value"}, "SctySrs") if new else (rh.OLD_COLUMNS | {"TOTTRDVAL": "value"}, "SERIES")
     out = pd.DataFrame([{name: r[c].strip() for c, name in columns.items()} for r in rows if r.get(series, "").strip() == "EQ"])
     if len(out) < rh.MIN_ROWS:
+        if day.weekday() > 4:                                 # Sunday 11 November 2012: a file with 14 stocks, no session
+            log.warning("%s: %s stocks on a weekend, not counted as a session", day, len(out))
+            return None
         raise RuntimeError(f"the file of {day} holds only {len(out)} stocks")
     out = out[out["isin"].str.startswith("INE")].astype({"open": float, "close": float, "value": float})
     out.insert(0, "day", pd.Timestamp(day))

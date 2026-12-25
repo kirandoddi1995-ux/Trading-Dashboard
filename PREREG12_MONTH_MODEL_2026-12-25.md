@@ -66,4 +66,5 @@ Not a clean slate, said openly. Daily prices of 2015 to 2026 were read by earlie
 - Stocks in series BE (trade for trade) are outside while they are there; a held one shows its last EQ price until it is back.
 
 ## Repaired before the look (25 Dec 2026, no return computed)
+- The first `--collect` (Actions 51775046705) ended at Sunday 11 November 2012: a file with 14 stocks. A weekend file with fewer than 1,000 stocks is no session.
 - A record of an ex-date is given to the company that had the share code or symbol on that day, not to its last owner.
