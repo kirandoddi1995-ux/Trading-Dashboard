@@ -21,6 +21,7 @@ import json
 import logging
 import re
 import sys
+import time
 import zipfile
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -58,6 +59,9 @@ NEW_COLUMNS = {"TckrSymb": "symbol", "ISIN": "isin", "OpnPric": "open", "ClsPric
 Get = Callable[[str], "tuple[int | None, bytes]"]
 Frame = pd.DataFrame
 Rows = list[dict[str, str]]
+Records = list[dict[str, Any]]
+Lists = tuple[Records, Records, Records]
+WAITS = (5, 20, 60)                                    # seconds before an unreadable list is asked for again
 
 
 def _file(get: Get, old: str, new: str, day: dt.date) -> Rows | None:
@@ -159,12 +163,21 @@ def read_prices(get: Get, first: dt.date, last: dt.date) -> tuple[Companies, Fra
 
 
 def _ask(get: Get, path: str, first: dt.date, last: dt.date) -> list[dict[str, Any]]:
-    """NSE's records for these days; RuntimeError without a readable, non-empty answer."""
-    code, body = get(f"{ex.API}{path}&from_date={first:%d-%m-%Y}&to_date={last:%d-%m-%Y}")
-    rows = ex._records(body, path) if code == 200 else []
-    if not rows:
-        raise RuntimeError(f"{path} {first} to {last}: no answer ({code})")
-    return rows
+    """NSE's records for these days. An answer that is empty or cannot be read (a page instead of the list, a cut one) is asked for again; RuntimeError when none of the tries is good.
+    A stray control character or a byte that is no UTF-8 inside a company's text does not spoil the list."""
+    for wait in (*WAITS, None):
+        why = ""
+        code, body = get(f"{ex.API}{path}&from_date={first:%d-%m-%Y}&to_date={last:%d-%m-%Y}")
+        try:
+            rows = json.loads(body.decode("utf-8", "replace"), strict=False) if code == 200 else []
+        except ValueError as exc:
+            rows, why = [], f", {exc}"
+        if isinstance(rows, list) and rows and all(isinstance(r, dict) for r in rows):
+            return rows
+        log.warning("%s %s to %s: no list (%s, %s bytes%s)", path, first, last, code, len(body), why)
+        if wait is not None:
+            time.sleep(wait)
+    raise RuntimeError(f"{path} {first} to {last}: no answer ({code}, {len(body)} bytes{why})")
 
 
 def _pieces(first: dt.date, last: dt.date, length: int) -> Iterable[tuple[dt.date, dt.date]]:
@@ -175,20 +188,28 @@ def _pieces(first: dt.date, last: dt.date, length: int) -> Iterable[tuple[dt.dat
         first = until + dt.timedelta(days=1)
 
 
-def read_results(get: Get, companies: Companies, first: dt.date, last: dt.date) -> dict[str, list[dt.datetime]]:
+def read_lists(get: Get, first: dt.date, last: dt.date, results_until: dt.date) -> Lists:
+    """(meetings called for results, announcements that tell results, ex-dates), as the exchange gives them. Read before the hour of price files: a fault shows within minutes."""
+    meetings = [r for a, b in _pieces(first, results_until, 28) for r in _ask(get, "corporate-board-meetings?index=equities", a, b)
+                if re.search(r"\bresult", f"{r.get('bm_purpose')} {r.get('bm_desc')}", re.I)]
+    told = [r for a, b in _pieces(first, results_until + dt.timedelta(days=1), 7) for r in _ask(get, "corporate-announcements?index=equities", a, b)
+            if str(r.get("desc")).strip().casefold() in TOLD]
+    actions = [r for a, b in _pieces(first, last, 182) for r in _ask(get, "corporates-corporateActions?index=equities", a, b)]
+    log.info("%s results meetings, %s announcements, %s actions listed", len(meetings), len(told), len(actions))
+    return meetings, told, actions
+
+
+def read_results(companies: Companies, listed: Records, announcements: Records) -> dict[str, list[dt.datetime]]:
     """{company: when it told each quarter's results}: the first results or outcome announcement on the day of a board meeting called for results, or on the day after.
     Not the exchange's list of result filings: its time is that of the data file, sent in weeks later at first (Reliance's June 2016 quarter: told 15 July, stamped 29 September)."""
     meetings: dict[str, set[dt.date]] = defaultdict(set)
-    for a, b in _pieces(first, last, 28):
-        for r in _ask(get, "corporate-board-meetings?index=equities", a, b):
-            name = companies.find({"isin": r.get("sm_isin"), "symbol": r.get("bm_symbol")})
-            if name and re.search(r"\bresult", f"{r.get('bm_purpose')} {r.get('bm_desc')}", re.I):
-                meetings[name].add(ed._day(str(r.get("bm_date")), "board meetings"))
+    for r in listed:
+        if name := companies.find({"isin": r.get("sm_isin"), "symbol": r.get("bm_symbol")}):
+            meetings[name].add(ed._day(str(r.get("bm_date")), "board meetings"))
     told: dict[str, list[dt.datetime]] = defaultdict(list)
-    for a, b in _pieces(first, last + dt.timedelta(days=1), 7):
-        for r in _ask(get, "corporate-announcements?index=equities", a, b):
-            if str(r.get("desc")).strip().casefold() in TOLD and (name := companies.find({"isin": r.get("sm_isin"), "symbol": r.get("symbol")})) and (at := _stamp(r.get("an_dt"))):
-                told[name].append(at)
+    for r in announcements:
+        if (name := companies.find({"isin": r.get("sm_isin"), "symbol": r.get("symbol")})) and (at := _stamp(r.get("an_dt"))):
+            told[name].append(at)
     out = {}
     for name, days in meetings.items():
         firsts = {min(near) for day in days if (near := [at for at in told.get(name, ()) if 0 <= (at.date() - day).days <= 1])}
@@ -213,14 +234,13 @@ def plain(words: str) -> str:
     return out
 
 
-def read_actions(get: Get, companies: Companies, first: dt.date, last: dt.date) -> dict[str, list[dict[str, Any]]]:
+def read_actions(companies: Companies, listed: Records) -> dict[str, list[dict[str, Any]]]:
     """{company: its ex-dates and what for}."""
     out: dict[str, dict[tuple[dt.date, str], None]] = defaultdict(dict)
-    for a, b in _pieces(first, last, 182):
-        for r in _ask(get, "corporates-corporateActions?index=equities", a, b):
-            when, name = str(r.get("exDate") or "-").strip(), companies.find(r)
-            if name and when != "-":
-                out[name][ed._day(when, "corporate actions"), plain(str(r.get("subject") or ""))] = None
+    for r in listed:
+        when, name = str(r.get("exDate") or "-").strip(), companies.find(r)
+        if name and when != "-":
+            out[name][ed._day(when, "corporate actions"), plain(str(r.get("subject") or ""))] = None
     return {name: [{"ex_date": day, "purpose": words, "observed_at": 0} for day, words in rows] for name, rows in out.items()}
 
 
@@ -313,9 +333,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     import exchange_probe as ep
     try:
         get = nse.make_get(ep.make_opener())
+        meetings, told, ex_dates = read_lists(get, *PRICES, LAST)
         companies, opens, close, members = read_prices(get, *PRICES)
-        actions = read_actions(get, companies, *PRICES)
-        announced = rg.reacting(read_results(get, companies, PRICES[0], LAST), close.index)
+        actions = read_actions(companies, ex_dates)
+        announced = rg.reacting(read_results(companies, meetings, told), close.index)
         step = returns(close, actions)
         out = check(step, close, members, announced, actions) if args.check else study(step, opens, close, members, announced)
     except (RuntimeError, ed.FactError) as exc:

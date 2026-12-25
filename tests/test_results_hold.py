@@ -148,11 +148,29 @@ def test_results_are_dated_by_the_meeting_and_the_first_announcement():
         """The list that is asked for."""
         seen.append(url)
         return 200, json.dumps(meetings if "board-meetings" in url else announced).encode()
-    out = rh.read_results(get, known("AAA", "BBB", "CCC"), dt.date(2016, 5, 1), dt.date(2016, 6, 10))
+    listed, told, ex_dates = rh.read_lists(get, dt.date(2016, 5, 1), dt.date(2016, 12, 31), dt.date(2016, 6, 10))
+    out = rh.read_results(known("AAA", "BBB", "CCC"), listed, told)
     assert {k: [t.strftime("%d %H:%M %z") for t in v] for k, v in out.items() if v} == {"AAA": ["19 14:59 +0530", "07 00:10 +0530"], "BBB": ["28 11:00 +0530"], "CCC": ["10 11:00 +0530"]}
     assert [u.split("equities")[1] for u in seen if "meetings" in u] == ["&from_date=01-05-2016&to_date=28-05-2016", "&from_date=29-05-2016&to_date=10-06-2016"] and [u for u in seen if "announcements" in u][-1].endswith("to_date=11-06-2016")          # a day longer than the meetings
-    with pytest.raises(RuntimeError, match="no answer"):
-        rh.read_results(lambda url: (200, b"[]"), known("AAA"), dt.date(2016, 5, 1), dt.date(2016, 5, 1))
+    assert [u.split("equities")[1] for u in seen if "corporateActions" in u] == ["&from_date=01-05-2016&to_date=29-10-2016", "&from_date=30-10-2016&to_date=31-12-2016"] and len(ex_dates) == 2 * len(announced)
+
+
+@pytest.mark.parametrize("bad", [(200, b"<html>busy</html>"), (200, b'[{"a": "cut'), (200, b"[]"), (200, b'{"error": 1}'), (None, b""), (503, b"")])
+def test_a_list_that_cannot_be_read_is_asked_for_again(monkeypatch, caplog, bad):
+    """A page, a cut list, an empty or refused one: the next good answer counts. When none comes, the run ends and says which days and what came."""
+    waited, answers = [], [bad, bad, (200, b'[{"a": "x"}]')]
+    monkeypatch.setattr(rh.time, "sleep", waited.append)
+    day = dt.date(2016, 5, 1)
+    assert rh._ask(lambda url: answers.pop(0), "list?x=1", day, day) == [{"a": "x"}] and waited == [5, 20] and caplog.text.count("no list") == 2
+    with pytest.raises(RuntimeError, match=rf"2016-05-01 to 2016-05-01: no answer \({bad[0]}, {len(bad[1])} bytes"):
+        rh._ask(lambda url: bad, "list?x=1", day, day)
+    assert waited == [5, 20, 5, 20, 60]
+
+
+def test_a_stray_character_in_a_text_does_not_spoil_the_list():
+    """A raw line break or a byte that is no UTF-8 inside a company's words."""
+    day = dt.date(2016, 5, 1)
+    assert rh._ask(lambda url: (200, b'[{"desc": "one\ntwo \x96 three"}]'), "list?x=1", day, day) == [{"desc": "one\ntwo \ufffd three"}]
 
 
 @pytest.mark.parametrize("words, want", [("Fv Splt Frm Rs 10 To Re 1", ("SPLIT", 0.1)), ("Fv Splt Frm Rs 10 To Rs 2", ("SPLIT", 0.2)), ("Interim Divdend - Rs 2 Per Share", ("DIVIDEND", 2.0)), ("Div-Rs 3.50 Per Share", ("DIVIDEND", 3.5)), ("Bonus 1:1", ("BONUS", 0.5)), ("Diversified Fund Meeting", None)])
@@ -170,7 +188,7 @@ def act(day, words):
 def test_ex_dates_are_read_once_each():
     """The same row in two answers is one; a row without a date is none."""
     rows = [{"symbol": "AAA", "isin": "x", "exDate": "01-Jun-2016", "subject": " Fv  Splt Frm Rs 10 To Rs 2 "}, {"symbol": "AAA", "isin": "x", "exDate": "-", "subject": "Bonus 1:1"}, {"symbol": "ZZZ", "isin": "x", "exDate": "01-Jun-2016", "subject": "Bonus 1:1"}]
-    assert rh.read_actions(lambda url: (200, json.dumps(rows).encode()), known("AAA"), dt.date(2016, 1, 1), dt.date(2016, 12, 31)) == {"AAA": [act("2016-06-01", "Face Value Split From Rs 10 To Rs 2")]}
+    assert rh.read_actions(known("AAA"), rows + rows) == {"AAA": [act("2016-06-01", "Face Value Split From Rs 10 To Rs 2")]}
 
 
 @pytest.mark.parametrize("words, price, want", [
@@ -339,13 +357,15 @@ def test_the_command_line(monkeypatch, capsys, caplog):
     """--check never works out a result; a broken file is said and ends in 1; one of the two is required."""
     step, opens, close, members, told = market(react=0.05)
     monkeypatch.setattr(rh.nse, "make_get", lambda opener: None)
+    monkeypatch.setattr(rh, "read_lists", lambda get, *days: ([], [], []))
     monkeypatch.setattr(rh, "read_prices", lambda get, a, b: (None, opens, close, members))
-    monkeypatch.setattr(rh, "read_actions", lambda get, c, a, b: {})
-    monkeypatch.setattr(rh, "read_results", lambda get, c, a, b: {"S000": [dt.datetime.combine(DAYS[80].date(), dt.time(10), rh.nse.IST)]})
+    monkeypatch.setattr(rh, "read_actions", lambda c, listed: {})
+    monkeypatch.setattr(rh, "read_results", lambda c, listed, told: {"S000": [dt.datetime.combine(DAYS[80].date(), dt.time(10), rh.nse.IST)]})
     monkeypatch.setattr(rh, "outcome", lambda *a: pytest.fail("a result was worked out"))
     assert rh.main(["--check"]) == 0 and json.loads(capsys.readouterr().out)["guesses"] == {"2016": 1}
     monkeypatch.undo()
     monkeypatch.setattr(rh.nse, "make_get", lambda opener: None)
+    monkeypatch.setattr(rh, "read_lists", lambda get, *days: ([], [], []))
     monkeypatch.setattr(rh, "read_prices", lambda get, a, b: (_ for _ in ()).throw(RuntimeError("the file of 2016 was not read")))
     assert rh.main(["--study"]) == 1 and "2016 was not read" in caplog.text
     with pytest.raises(SystemExit):
