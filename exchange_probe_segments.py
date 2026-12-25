@@ -1,8 +1,8 @@
-"""Temporary: does the month model's reader read each layout."""
-import datetime as dt
-import exchange_probe as ep, nse_fundamental_load as nse, month_model as mm
-get = nse.make_get(ep.make_opener())
-for d in ((2011,8,1),(2011,9,1),(2011,9,12),(2012,6,12),(2012,6,13),(2013,3,5),(2015,7,7),(2017,7,7),(2019,12,31),(2020,1,1),(2022,5,5),(2024,6,28),(2024,7,1),(2025,3,7)):
-    try:
-        r = mm.day_rows(get, dt.date(*d)); print("PROBE", d, len(r), r["share"].notna().sum(), round(r["share"].median(),3), r["value"].median(), r["isin"].nunique())
-    except Exception as e: print("PROBE", d, repr(e)[:150])
+"""Temporary: why the old delivery file does not come."""
+import time
+import exchange_probe as ep
+op = ep.make_opener(); print("PROBE home", ep.fetch(op, ep.NSE_HOME).get("status"))
+for host in ("nsearchives.nseindia.com", "archives.nseindia.com", "nsearchives.nseindia.in"):
+    for d in ("01082011", "12062012", "13062012", "05032013", "10062014", "07072015", "10062016", "31122019", "10092024"):
+        t = time.time(); r = ep.fetch(op, f"https://{host}/archives/equities/mto/MTO_{d}.DAT", referer=ep.NSE_HOME, keep_body=True)
+        print("PROBE", host, d, r.get("status"), r.get("error"), r.get("redirect_to"), r["bytes"], round(time.time()-t,1), r.get("body", b"")[330:480]); time.sleep(1)
