@@ -37,7 +37,7 @@ def look_file():
     return {"days": 105000, "period": "2024-01-01 to 2025-12-31", "look": look, "described": {m: {"trades": 5, "winners": 0.4, "before_cost": 0.0} for m in pm.MODELS}}
 
 
-def run(monkeypatch, stored=(), url="postgresql://x/y", auth=True, old=None, gap=None):
+def run(monkeypatch, stored=(), url="postgresql://x/y", auth=True, old=None, gap=None, held=None):
     """The page with these stored days; an exception as `stored` is raised by the database."""
     import production_repository
     import streamlit as st
@@ -66,6 +66,7 @@ def run(monkeypatch, stored=(), url="postgresql://x/y", auth=True, old=None, gap
     monkeypatch.setattr(production_repository, "ProductionRepository", Repo)
     monkeypatch.setattr(view, "past_look", lambda: old)
     monkeypatch.setattr(view, "gap_look", lambda: gap)
+    monkeypatch.setattr(view, "hold_look", lambda: held)
     monkeypatch.setenv("DATABASE_URL", url)
     app = AppTest.from_file(str(PAGE), default_timeout=60)
     if auth:
@@ -169,3 +170,25 @@ def test_the_committed_gap_result_reads():
     """The one look of 25 December 2026: not passed, a loss after costs in the best case too."""
     text, table = view.gap_look()
     assert "did not pass" in text and "-0.14% (between -0.22% and -0.05%), on 449 days" in text and table["trades"].sum() == 8760
+
+
+@pytest.mark.parametrize("status, words", [("NOT SHOWN", "this rule is closed"), ("CANDIDATE", "passed the first look"), ("TOO FEW DAYS", "counts as not passed")])
+def test_the_results_test_is_told_in_words(monkeypatch, tmp_path, status, words):
+    """The verdict in words, the tested group first; without its file the section is not there."""
+    look = {"status": status, "days": 90, "guesses": 1200} | ({} if status == "TOO FEW DAYS" else {"after_cost": -0.051, "low": -0.2, "high": 0.1})
+    group = {"guesses": 7, "right": 0.5, "mean": 0.1}
+    described = {k: group for k in ("all", "after_10", "after_5", "up", "down")} | {"years": {"2016": group, "2017": {"guesses": 0}}}
+    assert view.hold_look(tmp_path / "none.json") is None
+    (tmp_path / "hold.json").write_text(json.dumps({"look": look, "described": described}))
+    text, table = view.hold_look(tmp_path / "hold.json")
+    assert words in text and ("-0.05% (between -0.20% and +0.10%), on 90 days with 1,200 guesses" in text) == (status != "TOO FEW DAYS")
+    assert table["guesses of"].iloc[0] == "all, after 20 sessions" and len(table) == 7 and table["right %"].iloc[0] == 50
+    out = run(monkeypatch, held=(text, table))
+    assert not out.exception and any(words in m.value for m in out.markdown) and any("after company results" in h.value for h in out.subheader)
+    assert not any("after company results" in h.value for h in run(monkeypatch).subheader)
+
+
+def test_the_committed_results_test_reads():
+    """The one look of 25 December 2026: not passed; the years add up to all guesses."""
+    text, table = view.hold_look()
+    assert "did not pass" in text and "-0.09% (between -0.72% and +0.45%), on 993 days with 4,021 guesses" in text and table["number"].iloc[5:].sum() == table["number"].iloc[0] == 4021
