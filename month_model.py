@@ -39,6 +39,9 @@ MANY, LEAST_VALUE, BEST, KEEP = 500, 1e7, 50, 100
 YEAR, HALF_YEAR, MONTH, QUARTER, TRADED, AWAY = 252, 126, 21, 63, 240, 60
 PENALTY, SIDE_COST, LEARN = 0.02, 0.0025, 36
 MONTHS, BLOCKS, SEED, POINTS = 110, (3, 6, 12), 20261227, (2.5, 97.5)
+LARGE, WORST = 100, 3
+# Ex-dates the exchange's list lacks. Words that cannot be read as a ratio, on purpose: the step to that open then counts as the average stock's (`month_returns`).
+MISSING = ({"isin": "INE484C01014", "symbol": "TIDEWATER", "exDate": "16-Mar-2016", "subject": "Bonus or split not on the list: the price fell to a quarter, 20% is the most a day allows"},)
 BUSY = 3.0                                                    # times the usual traded value
 DELIVERY, MOST_WITHOUT = "https://archives.nseindia.com/archives/equities/mto/MTO_{day}.DAT", 5          # days of a quarter that may lack it
 SIGNS = {"strength_year": 1, "strength_half": 1, "last_month": -1, "near_high": 1, "swings": -1, "biggest_day": -1, "hard_to_trade": 1, "size": -1,
@@ -285,6 +288,27 @@ def _described(months: Frame) -> dict[str, float]:
             "a_year": grown(months["mine"] - SIDE_COST * months["traded"]), "average_a_year": grown(months["average"])}
 
 
+def sorting(score: Frame, after: Frame, inside: Frame, days: pd.DatetimeIndex) -> dict[str, float]:
+    """How well a score sorts all the stocks of a month, not only the ones held: the mean rank correlation with what they did, that mean against its spread from month to month, the % of months above 0, and the best tenth less the worst tenth in % a month, before cost."""
+    marks, did = score.loc[days].where(inside.loc[days]), after.loc[days].where(inside.loc[days])
+    order, place = marks.corrwith(did, axis=1, method="spearman"), marks.rank(axis=1, pct=True, method="first")          # equal scores by name, as in held()
+    spread = did.where(place > 0.9).mean(axis=1) - did.where(place <= 0.1).mean(axis=1)
+    return {"order": float(order.mean()), "order_steady": float(order.mean() / order.std()), "order_months": float((order > 0).mean() * 100.0), "best_less_worst_tenth": float(spread.mean() * 100.0)}
+
+
+def big_and_small(hold: Frame, after: Frame, inside: Frame, value: Frame) -> dict[str, float]:
+    """The held stocks among the month's LARGE most traded and among the others, each against the average stock of its own group, in % a month, before cost."""
+    place = value.fillna(0.0).rolling(HALF_YEAR, min_periods=HALF_YEAR).median().loc[hold.index].where(inside.loc[hold.index]).rank(axis=1, ascending=False, method="first")
+    did, large = after.loc[hold.index], place <= LARGE
+    return {name: float((did.where(hold & group).mean(axis=1) - did.where(group).mean(axis=1)).mean() * 100.0) for name, group in (("large", large), ("others", place > LARGE))}
+
+
+def bad_months(months: Frame) -> list[list[Any]]:
+    """The WORST worst months of the average stock: [ranking day, what the average stock did, what the held ones did better or worse after cost], in %."""
+    worst, net = months["average"].nsmallest(WORST), result(months)
+    return [[str(day.date()), round(float(x) * 100.0, 2), round(float(net[day]), 2)] for day, x in worst.items()]
+
+
 def study(step: Frame, t: Mapping[str, Frame], inside: Frame) -> dict[str, Any]:
     """The registered look and what is described beside it."""
     marks, after = signals(step, t["value"], t["share"], inside), month_returns(step, t["open"], t["close"], inside)
@@ -296,9 +320,8 @@ def study(step: Frame, t: Mapping[str, Frame], inside: Frame) -> dict[str, Any]:
     net, last_trade = result(months["model"]), t["close"].apply(pd.Series.last_valid_index)
     ends = pd.Series([*days[1:], days[-1] + pd.Timedelta(days=31)], index=days)
     gone = sum(int((last_trade[row.index[row]] <= ends[day]).sum()) for day, row in ways["model"].iterrows())
-    order = pd.Series({d: score.loc[d].corr(after.loc[d].where(inside.loc[d]), method="spearman") for d in days})
     return {"version": "prereg12-v1", "ranked": f"{days[0].date()} to {days[-1].date()}", "look": look(net),
-            "described": {**{name: _described(m) for name, m in months.items()}, "years": by_held_year(net), "order": float(order.mean()),
+            "described": {**{name: _described(m) for name, m in months.items()}, "years": by_held_year(net), **sorting(score, after, inside, days), **big_and_small(ways["model"], after, inside, t["value"]), "bad_months": bad_months(months["model"]),
                           "stopped_trading": gone, "weights": {n: round(float(w), 4) for n, w in weights.loc[days[-1]].items()}}}
 
 
@@ -319,7 +342,7 @@ def check(step: Frame, t: Mapping[str, Frame], inside: Frame, reused: Mapping[st
 
 def ready(get: rh.Get, folder: Path) -> tuple[Companies, dict[str, Frame], Frame, Frame, dict[str, list[dict[str, Any]]]]:
     """(companies, prices, returns, the stocks of each month, ex-dates) from the quarter files and the exchange's list of ex-dates."""
-    listed = [r for a, b in rh._pieces(*PRICES, 182) for r in rh._ask(get, "corporates-corporateActions?index=equities", a, b)]
+    listed = [r for a, b in rh._pieces(*PRICES, 182) for r in rh._ask(get, "corporates-corporateActions?index=equities", a, b)] + list(MISSING)
     companies, t = tables(folder)
     actions = rh.read_actions(companies, listed)
     return companies, t, rh.returns(t["close"], actions), members(t["close"], t["value"], rankings(t["close"].index)), actions

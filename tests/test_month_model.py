@@ -255,6 +255,41 @@ def test_a_planted_signal_is_found_and_noise_is_not(small):
     json.dumps(found)
 
 
+def test_sorting():
+    """A perfect score, its mirror image, and stocks outside the month left out."""
+    day, names = pd.DatetimeIndex(["2016-01-29", "2016-02-29"]), [f"S{i}" for i in range(20)]
+    after = pd.DataFrame([np.arange(20) / 100] * 2, index=day, columns=names)
+    inside = after.notna()
+    assert mm.sorting(after * 3, after, inside, day) | {"order_steady": 0} == pytest.approx({"order": 1.0, "order_steady": 0, "order_months": 100.0, "best_less_worst_tenth": 18.0})
+    assert mm.sorting(-after, after, inside, day) | {"order_steady": 0} == pytest.approx({"order": -1.0, "order_steady": 0, "order_months": 0.0, "best_less_worst_tenth": -18.0})
+    mixed = after.copy()
+    mixed.iloc[1] = mixed.iloc[1].to_numpy()[[1, 0, *range(2, 20)]]
+    order = np.array([1.0, 1 - 12 / 7980])
+    assert mm.sorting(mixed, after, inside, day)["order_steady"] == pytest.approx(order.mean() / order.std(ddof=1))
+    assert mm.sorting(after.clip(lower=0.05, upper=0.15), after, inside, day)["best_less_worst_tenth"] == pytest.approx(18.0)          # many equal scores at both ends still give two tenths
+    inside.iloc[:, 10:] = False
+    assert mm.sorting(after, after, inside, day)["best_less_worst_tenth"] == pytest.approx(9.0)
+
+
+def test_large_and_small_stocks_apart(monkeypatch):
+    """Each held stock against its own group: the large ones 5% better than theirs, the others 1% worse than theirs."""
+    monkeypatch.setattr(mm, "LARGE", 2)
+    days = pd.bdate_range("2020-01-01", periods=130)
+    value = pd.DataFrame([[9.0, 8.0, 2.0, 1.0, 99.0]] * 130, index=days, columns=list("ABCDX"))
+    at = days[-1:]
+    after = pd.DataFrame([[0.10, 0.0, 0.01, 0.03, 5.0]], index=at, columns=list("ABCDX"))
+    inside = pd.DataFrame([[True] * 4 + [False]], index=at, columns=list("ABCDX"))
+    hold = pd.DataFrame([[True, False, True, False, False]], index=at, columns=list("ABCDX"))
+    assert mm.big_and_small(hold, after, inside, value) == pytest.approx({"large": 5.0, "others": -1.0})
+
+
+def test_bad_months():
+    """The three worst months of the average stock, worst first, with the lead after cost."""
+    days = pd.date_range("2020-01-31", periods=5, freq="ME")
+    months = pd.DataFrame({"mine": [0.0, -0.1, 0.02, -0.3, 0.1], "average": [0.01, -0.12, -0.01, -0.2, 0.2], "traded": 0.4}, index=days)
+    assert mm.bad_months(months) == [["2020-04-30", -20.0, -10.1], ["2020-02-29", -12.0, 1.9], ["2020-03-31", -1.0, 2.9]]
+
+
 def test_the_check_shows_no_result(small):
     """Counts of the data, nothing the model or the average stock made."""
     t = market(end="2017-03-07")
@@ -284,6 +319,21 @@ def test_the_rules_say_what_the_code_does():
     words = RULES.read_text(encoding="utf-8")
     for text in (f"{mm.MANY} stocks", f"best {mm.BEST}", f"among the best {mm.KEEP}", f"penalty {mm.PENALTY}", f"{mm.SIDE_COST:.2%} a side", f"at least {mm.LEARN} months", f"seed {mm.SEED}", "blocks 3, 6 and 12", "2.5% to 97.5%", "12 September 2011", "7 March 2025", *(f"`{n}`" for n in mm.SIGNS)):
         assert text in words, text
+
+
+def test_an_ex_date_missing_from_the_list(monkeypatch, tmp_path):
+    """Tide Water Oil, 16 March 2016: to a quarter of its price without a listed event. That day it does what the average stock does, no loss of 75%."""
+    days = pd.bdate_range("2016-02-29", "2016-04-29")
+    close = pd.DataFrame(100.0, index=days, columns=["INE484C01014", "B", "C"])
+    close.loc["2016-03-16":, "INE484C01014"] = 25.0
+    companies = mm.Companies()
+    companies.day("2016-02-29", [("TIDEWATER", "INE484C01014"), ("B", "B"), ("C", "C")])
+    monkeypatch.setattr(rh, "_ask", lambda *a: [])
+    monkeypatch.setattr(mm, "tables", lambda folder: (companies, {"open": close, "close": close, "value": close * 1e7}))
+    _, _, step, _, actions = mm.ready(None, tmp_path)
+    assert list(actions) == ["INE484C01014"] and np.isnan(step.loc["2016-03-16", "INE484C01014"]) and step.isna().sum().sum() == 3 + 1
+    after = mm.month_returns(step, close, close, pd.DataFrame(True, index=mm.rankings(days), columns=close.columns))
+    assert after.to_numpy() == pytest.approx(0.0)
 
 
 def test_the_command_line(monkeypatch, tmp_path, capsys):

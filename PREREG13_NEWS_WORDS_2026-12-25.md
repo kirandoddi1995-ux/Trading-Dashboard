@@ -35,3 +35,12 @@ Described, never judged: the best 20 only, each year, the 25 best and 25 worst w
 
 ## Repaired before the look (25 Dec 2026, no return computed)
 - The first `--collect` (Actions 51780737256) ended at Sunday 30 September 2012, asked for on its own: no announcements that day. Each quarter is now read in pieces of a week or a little more.
+- Added to what is described, never judged: how well the score sorts all stocks of a month (rank correlation with what they did, months above 0, best tenth less worst tenth before cost). It shows whether a miss comes from the model or from the cost. The verdict does not change.
+- Added with it, also only described: the held stocks among the 100 most traded and among the others, each against its own group before cost; and the three worst months of the average stock.
+- The list of what is described is closed with this. Nothing is added after the look.
+- The `--check` (Actions 51788498707) read 1.16 million announcements, April 2012 to January 2025; 98.6% and more of the month's stocks have words, about 100 to 143 different ones each.
+
+## Result (25 Dec 2026, looked at once)
+Actions 51813896274, main 67b5ea0. **NOT SHOWN.** After cost +0.19% a month against the average stock, interval -0.17% to +0.55%, 110 months. First half +0.41%, second half -0.02%.
+Described: 17.2% a year against 13.9%; rank correlation 0.044 (above 0 in 66% of the months), best tenth less worst tenth 1.09% a month before cost; best 20 -0.03%. Best words: dividend, analysts, call, meet, institutional, investor. Worst: issue, resignation, officer, credit, rating, preferential.
+Words of announcements with this model are closed on these years.

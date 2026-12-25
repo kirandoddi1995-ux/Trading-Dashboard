@@ -68,3 +68,14 @@ Not a clean slate, said openly. Daily prices of 2015 to 2026 were read by earlie
 ## Repaired before the look (25 Dec 2026, no return computed)
 - The first `--collect` (Actions 51775046705) ended at Sunday 11 November 2012: a file with 14 stocks. A weekend file with fewer than 1,000 stocks is no session.
 - A record of an ex-date is given to the company that had the share code or symbol on that day, not to its last owner.
+- Added to what is described, never judged: how well the score sorts all stocks of a month (rank correlation with what they did, months above 0, best tenth less worst tenth before cost). It shows whether a miss comes from the model or from the cost. The verdict does not change.
+- Added with it, also only described: the held stocks among the 100 most traded and among the others, each against its own group before cost; and the three worst months of the average stock.
+- The list of what is described is closed with this. Nothing is added after the look.
+- The `--check` (Actions 51784555546, 25 Dec 2026) read 13.5 years without a gap: 244 to 252 sessions a year, 500 stocks a month from 2017 (311 to 498 before: fewer reached Rs 1 crore), delivery known for 99.6% and more. 41 moves of more than a third without an ex-date. One is a fault: Tide Water Oil on 16 March 2016 fell to a quarter, which no price limit allows; its bonus or split is not on the exchange's list. It is now an ex-date that cannot be read. The others looked up (Suzlon, Opto Circuits) or known (Core Education, Financial Technologies, PSU banks in October 2017, DHFL, Infibeam, Jet Airways, Yes Bank) are real and stay.
+- Not looked for: missing ex-dates that moved a price by less than a third.
+
+## Result (25 Dec 2026, looked at once)
+Actions 51813811148, main 67b5ea0. **NOT SHOWN.** After cost +0.43% a month against the average stock, interval -0.18% to +1.07%, 110 months. First half +0.81%, second half +0.04%.
+Described: 21.6% a year against 13.9% for the average stock (before taxes on gains); ahead in 53% of the months; 20% of the money moved to other stocks each month; rank correlation 0.080 (above 0 in 63% of the months), best tenth less worst tenth 1.81% a month before cost. The lead came from the smaller stocks (+0.88% before cost against their own group; the 100 most traded +0.04%), where the flat cost is probably too low. Ahead in the three worst months (+9.6%, +6.1%, +3.6%).
+Also described: best 20 +0.62%, `strength_year` alone +0.73%, the 13 signals simply added +0.87% after cost (ahead in 70% of the months). These look better than the model and prove nothing: they were not the registered question and are not run again on these years.
+This model is closed on these years; the months from March 2025 stay unopened for it.

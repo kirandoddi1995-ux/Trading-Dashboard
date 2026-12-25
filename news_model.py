@@ -144,11 +144,11 @@ def study(step: Frame, t: Mapping[str, Frame], inside: Frame, month: Said) -> di
     texts = windows(month, list(inside.columns), inside.to_numpy())
     score, weights = scores(texts, after, inside)
     span = mm.span(after)
-    months = {name: mm.monthly(mm.held(score.loc[span], best, keep), after.loc[span], inside.loc[span]) for name, best, keep in (("words", mm.BEST, mm.KEEP), ("words_best_20", 20, 40))}
+    ways = {"words": mm.held(score.loc[span], mm.BEST, mm.KEEP), "words_best_20": mm.held(score.loc[span], 20, 40)}
+    months = {name: mm.monthly(hold, after.loc[span], inside.loc[span]) for name, hold in ways.items()}
     net = mm.result(months["words"])
-    order = pd.Series({d: score.loc[d].corr(after.loc[d].where(inside.loc[d]), method="spearman") for d in span})
     return {"version": "prereg13-v1", "ranked": f"{span[0].date()} to {span[-1].date()}", "look": mm.look(net, SEED),
-            "described": {**{name: mm._described(m) for name, m in months.items()}, "years": mm.by_held_year(net), "order": float(order.mean()), "worst_words": list(weights.index[:25]), "best_words": list(weights.index[::-1][:25])}}
+            "described": {**{name: mm._described(m) for name, m in months.items()}, "years": mm.by_held_year(net), **mm.sorting(score, after, inside, span), **mm.big_and_small(ways["words"], after, inside, t["value"]), "bad_months": mm.bad_months(months["words"]), "worst_words": list(weights.index[:25]), "best_words": list(weights.index[::-1][:25])}}
 
 
 def check(inside: Frame, month: Said, facts: Mapping[str, Any]) -> dict[str, Any]:
