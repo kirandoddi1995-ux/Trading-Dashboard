@@ -10,9 +10,15 @@ import pytest
 import month_model as mm
 import news_model as nm
 import results_hold as rh
-from tests.test_month_model import market, ready, small  # noqa: F401 - small is a fixture
+from tests.test_month_model import market, ready, shrink
 
 RULES = Path(nm.__file__).with_name("PREREG13_NEWS_WORDS_2026-12-25.md")
+
+
+@pytest.fixture
+def small(monkeypatch):
+    """The month model's small market."""
+    shrink(monkeypatch)
 
 
 def record(day, symbol="S001", desc="Updates", text="has informed the Exchange", **more):
@@ -85,7 +91,7 @@ def spoken(t, inside, planted, seed=3):
     return out
 
 
-def test_a_planted_word_is_found_and_noise_is_not(small, monkeypatch):  # noqa: F811
+def test_a_planted_word_is_found_and_noise_is_not(small, monkeypatch):
     """The word that comes before good months is the best word and the look says CANDIDATE; random words give NOT SHOWN."""
     monkeypatch.setattr(nm, "WINDOWS", 1)
     t = market()
@@ -96,7 +102,7 @@ def test_a_planted_word_is_found_and_noise_is_not(small, monkeypatch):  # noqa: 
     json.dumps(found)
 
 
-def test_the_future_changes_no_ranking(small):  # noqa: F811
+def test_the_future_changes_no_ranking(small):
     """Other prices and other words after a ranking day: the scores up to that day stay the same."""
     t = market(end="2018-03-07")
     step, inside = ready(t)
@@ -111,7 +117,7 @@ def test_the_future_changes_no_ranking(small):  # noqa: F811
     pd.testing.assert_frame_equal(one.iloc[:cut + 1], two.iloc[:cut + 1])
 
 
-def test_the_check_shows_no_result(small):  # noqa: F811
+def test_the_check_shows_no_result(small):
     """Counts and words only."""
     t = market(end="2016-03-07")
     _, inside = ready(t)

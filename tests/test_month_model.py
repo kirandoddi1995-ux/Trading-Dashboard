@@ -107,12 +107,17 @@ def market(seed=1, stocks=80, edge=0.0, start="2011-09-12", end="2025-03-07"):
     return {"open": opens, "close": close, "value": value, "share": pd.DataFrame(rng.uniform(0.2, 0.8, close.shape), index=days, columns=names)}
 
 
-@pytest.fixture
-def small(monkeypatch):
+def shrink(monkeypatch):
     """A market of 80 stocks: the best 60 each month, 8 held, kept to 16."""
     monkeypatch.setattr(mm, "MANY", 60)
     held = mm.held
     monkeypatch.setattr(mm, "held", lambda score, best=8, keep=16: held(score, min(best, 8), min(keep, 16)))
+
+
+@pytest.fixture
+def small(monkeypatch):
+    """The small market."""
+    shrink(monkeypatch)
 
 
 def ready(t):
