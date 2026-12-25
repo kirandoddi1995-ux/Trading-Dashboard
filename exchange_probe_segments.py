@@ -1,30 +1,33 @@
-"""Temporary: how old quarterly results can be read (2017-2019 without page and data file). No prices, no returns."""
-import datetime as dt, json, re, collections
+"""Temporary: the layouts of old result pages, and May 2018. No prices, no returns."""
+import datetime as dt, html, json, re, collections
 from urllib.parse import quote
-import exchange_probe as ep, exchange_extras as ex, nse_fundamental_load as nse, results_hold as rh
+import exchange_probe as ep, exchange_extras as ex, nse_fundamental_load as nse, results_hold as rh, nse_quarterly_load as nq
 get = nse.make_get(ep.make_opener())
 p = lambda *a: print("PROBE", *a)
 S = "corporates-financial-results?index=equities&period=Quarterly"
-def kind(x): return ("page" if str(x.get("resultDetailedDataLink") or "").startswith("http") else "") + ("xml" if str(x.get("xbrl") or "").endswith(".xml") else "") or "none"
-def tryapi(x):
+def api(x):
     q = "&".join(f"{a}={quote(str(x.get(b) or ''))}" for a, b in (("params", "params"), ("seq_id", "seqNumber"), ("industry", "industry"), ("frOldNewFlag", "oldNewFlag"), ("ind", "indAs"), ("format", "format")))
     return get(f"{ex.API}corporates-financial-results-data?index=equities&{q}")
-for y, m in ((2010, 8), (2011, 11), (2013, 2), (2017, 2), (2017, 8), (2017, 11), (2018, 2), (2018, 5), (2018, 8), (2018, 11), (2019, 2), (2019, 5), (2019, 8)):
-    try:
-        r = rh._ask(get, S, dt.date(y, m, 8), dt.date(y, m, 14))
-        p(y, m, len(r), collections.Counter((kind(x), x.get("oldNewFlag"), x.get("format"), x.get("indAs")) for x in r).most_common(8), "cum", collections.Counter(x.get("cumulative") for x in r), "rel", collections.Counter(x.get("relatingTo") for x in r), "per", collections.Counter(x.get("period") for x in r))
-        done = set()
-        for x in r:
-            if (k := kind(x)) not in done:
-                done.add(k)
-                p(" ", k, {a: x.get(a) for a in ("symbol", "params", "seqNumber", "industry", "oldNewFlag", "indAs", "format", "reInd", "bank", "fromDate", "toDate", "difference", "resultDescription")})
-                c, b = tryapi(x)
-                p("   api", c, len(b), b[:60])
-                try:
-                    j = json.loads(b); inner = j.get("resultsData2") or j.get("resultsData1") or j
-                    p("   keys", list(j)[:8], [(a, v) for a, v in (inner.items() if isinstance(inner, dict) else []) if re.search("profit|pro_|net", a, re.I)][:20])
-                except Exception as e: p("   nojson", repr(e)[:80])
-    except Exception as e: p(y, m, repr(e)[:150])
-r = rh._ask(get, S, dt.date(2014, 8, 6), dt.date(2014, 8, 6))
-for x in r[:2]:
-    c, b = get(x["resultDetailedDataLink"]); p("HTML", re.sub(r"\s+", " ", b.decode("utf-8", "replace"))[:3500])
+def text(b):
+    s = re.sub(r"(?is)<script.*?</script>|<!--.*?-->", " ", b.decode("utf-8", "replace")); return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " | ", s)))
+def one(rows, want):
+    return next((x for x in rows if want(x)), None)
+for day, wants in ((dt.date(2010, 8, 12), ("Consolidated", "Non-Consolidated", "B")), (dt.date(2014, 8, 6), ("Consolidated", "B")), (dt.date(2017, 8, 11), ("Consolidated", "Non-Consolidated", "B")), (dt.date(2018, 2, 9), ("Consolidated", "B"))):
+    r = rh._ask(get, S, day, day)
+    for w in wants:
+        x = one(r, lambda x: (x.get("bank") not in (None, "N")) if w == "B" else x.get("consolidated") == w and x.get("bank") == "N")
+        if not x: p(day, w, "none", collections.Counter((x.get("consolidated"), x.get("bank")) for x in r)); continue
+        c, b = get(x["resultDetailedDataLink"]); p(day, w, x["symbol"], x["indAs"], c, re.sub(r"(\| )+", "| ", text(b))[:2600])
+for day in (dt.date(2018, 8, 10), dt.date(2019, 8, 13)):
+    r = rh._ask(get, S, day, day)
+    for w in ("Consolidated", "Non-Consolidated"):
+        x = one(r, lambda x: x.get("consolidated") == w and not str(x.get("xbrl") or "").endswith(".xml"))
+        if x:
+            c, b = api(x); j = json.loads(b); p(day, w, x["symbol"], c, {k: v for k, v in j.items() if not isinstance(v, (dict, list))}, {k: v for k, v in (j.get("resultsData2") or {}).items() if v not in (None, "")})
+        x = one(r, lambda x: x.get("consolidated") == w and str(x.get("xbrl") or "").endswith(".xml"))
+        if x:
+            c, b = get(x["xbrl"]); end = dt.datetime.strptime(x["toDate"], "%d-%b-%Y").date(); p(day, w, x["symbol"], "xml", c, nq.quarter_lines(b, end)); c, b = api(x); j = json.loads(b); d = j.get("resultsData2") or {}; p("   same by api", {k: v for k, v in d.items() if v not in (None, "") and re.search("prof|pro_|minor|asso|eps|face|paid|share", k)})
+for a, b in ((dt.date(2018, 5, 1), dt.date(2018, 5, 7)), (dt.date(2018, 5, 15), dt.date(2018, 5, 31)), (dt.date(2018, 6, 1), dt.date(2018, 6, 30)), (dt.date(2018, 4, 10), dt.date(2018, 4, 30)), (dt.date(2018, 5, 8), dt.date(2018, 5, 14))):
+    c, body = get(f"{ex.API}{S}&from_date={a:%d-%m-%Y}&to_date={b:%d-%m-%Y}"); p(a, b, c, len(json.loads(body)) if c == 200 else None)
+for s in ("INFY", "TATASTEEL", "HINDUNILVR"):
+    c, body = get(f"{ex.API}{S}&symbol={s}"); r = json.loads(body); p(s, c, len(r), [(x["toDate"], x["consolidated"][:3], x["broadCastDate"], x["cumulative"][:3]) for x in r if x["toDate"][-4:] in ("2017", "2018")])
