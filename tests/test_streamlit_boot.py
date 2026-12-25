@@ -90,7 +90,7 @@ with preallocated_event_loops() as loop_violations:
     if mode == 'login':
         assert any(item.label == 'Sign in' for item in app.button), 'OIDC sign-in gate did not render'
     else:
-        assert any(item.value == 'Quant Terminal' for item in app.title), 'Application title missing'
+        assert any(item.value == 'Options, futures, screener' for item in app.title), 'Application title missing'
         assert any(item.label == 'Auto-Refresh Interval' for item in app.select_slider), 'Settings page did not render'
         diagnostics = [json.loads(item.value)['release_configuration_sources']
                        for item in app.json if 'release_configuration_sources' in json.loads(item.value)]

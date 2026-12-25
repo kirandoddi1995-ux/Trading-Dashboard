@@ -1,4 +1,4 @@
-"""Market Home: one screen with a live index strip and a tab per segment (Today, Swing, Long term, others).
+"""Market Home: one screen with a live index strip and five tabs (today's stocks, intraday, the lists, F&O, filings and deals).
 Research display only: no orders, no Buy label, nothing here is a validated signal. Every table says what its source is.
 
 Security: Streamlit runs each page as its own script, so this page signs the user in itself, with the app's own gate, before reading anything.
@@ -26,7 +26,7 @@ import intraday_list as ten  # noqa: E402
 import shortlist_alerts as alerts  # noqa: E402
 import intraday_view as iv  # noqa: E402
 import market_home as mh  # noqa: E402
-import momentum_paper as paper  # noqa: E402
+import month_lists  # noqa: E402
 import nse_industry  # noqa: E402
 import opening_range as orb  # noqa: E402
 import page_stocks  # noqa: E402
@@ -34,13 +34,12 @@ import ranked_lists as ranked  # noqa: E402
 import safety_filter as safety  # noqa: E402
 import candle_relay  # noqa: E402
 import scan_guard as guard  # noqa: E402
-import swing_setups as setups  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
 
 LOGGER = logging.getLogger("market_home_page")
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
-HISTORY_DAYS = 450
-UNVALIDATED = "Candidate, unvalidated: no pre-registered result supports these yet."
+UNVALIDATED = "Unproven: no test supports these yet."
+CAREFUL = "'look twice' lists reasons to be careful; it never removes or reorders a name. An empty box with something under 'not checked' does not mean safe."
 
 
 def _secret(*names: str) -> str:
@@ -89,6 +88,12 @@ def _chain(_repo: ProductionRepository, identity: str, today_iso: str) -> dict:
 def _lists(_repo: ProductionRepository, identity: str) -> dict:
     """The newest stored ranked list of every segment, kept 15 minutes."""
     return ranked.read_page(_repo)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _months(_repo: ProductionRepository, identity: str) -> dict:
+    """The two monthly lists, kept 15 minutes."""
+    return month_lists.read_page(_repo)
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -158,7 +163,7 @@ def _list_notes(stored_lists: dict, today: dt.date) -> dict:
     prices: dict = {}
     for lane, newest in stored_lists.items():
         for m in newest["members"] if lane != "sectors" else ():
-            prices[m["symbol"]] = m["price"] or prices.get(m["symbol"])
+            prices[m["symbol"]] = m.get("price") or prices.get(m["symbol"])
     if not prices:
         return {}
     known = page_stocks.members(url)
@@ -189,36 +194,23 @@ def _filings(_repo: ProductionRepository, identity: str) -> list:
     return fv.read_filings(_repo)
 
 
-@st.cache_data(ttl=6 * 3600, show_spinner=False)
-def _scan(today_iso: str, stocks: dict, _token_value: str) -> dict:
-    """The swing radar for one day, cached six hours for these `stocks` (same scan as the Swing Radar page): a new share code starts a new scan."""
-    today = dt.date.fromisoformat(today_iso)
-    load = paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS)
-    last = paper.nifty_sessions(load, today)[-1]
-    result = setups.radar(stocks, load, last)
-    result["as_of"] = str(last.date())
-    return result
-
-
 token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 url = _secret("DATABASE_URL")
 db_ok = url.startswith(("postgresql://", "postgres://"))
 identity = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16] if db_ok else ""
 
-st.title("Market today (research)")
-st.caption("Live index prices on top; one tab per segment below. Nothing here places an order or is advice.")
-
-
+st.title("Market today")
+st.caption("For study: nothing here places an order or is advice.")
 index_strip.show(token)
 
 expiry = safety.expiry_note(dt.datetime.now(IST).date())
 if expiry:
     st.info(expiry)
 
-today_tab, intraday_tab, ranked_tab, swing_tab, long_tab, chain_tab, positions_tab, filings_tab, other_tab = st.tabs(["Today", "Intraday (F&O stocks)", "Ranked lists", "Swing (days)", "Long term", "F&O figures", "Who holds what (F&O)", "Filings and deals", "Options / Futures / Funds / Indices"])
+today_tab, intraday_tab, lists_tab, fo_tab, filings_tab = st.tabs(["Today's stocks", "Intraday", "Lists", "F&O", "Filings and deals"])
 
 with today_tab:
-    st.caption("Top 5 from the scanner's latest stored Stage-2 run, ordered by the engine's own score (setup strength). " + UNVALIDATED)
+    st.caption("The five best stocks of the scanner's newest run, by its own score. " + UNVALIDATED)
     if not db_ok:
         st.info("The database is not configured on this server.")
     else:
@@ -229,12 +221,12 @@ with today_tab:
             st.error(f"Stored candidates could not be read ({type(exc).__name__}). See the server log.")
             rows, dropped, scan_date = [], 0, None
         if not rows:
-            st.info("No Stage-2 candidates are stored for the latest scan." if scan_date is None else f"No passing candidates for {scan_date}."
+            st.info("No stocks are stored for the latest scan." if scan_date is None else f"No passing stocks for {scan_date}."
                     + (f" {dropped} stored rows had unusable levels and were dropped." if dropped else ""))
         else:
             if dt.date.fromisoformat(scan_date) < dt.datetime.now(IST).date() - dt.timedelta(days=4):
                 st.warning(f"The latest stored scan is from {scan_date}: the scanner has not run since, so these are old.")
-            st.caption(f"Scan date {scan_date}: {len(rows)} candidates" + (f"; {dropped} dropped for unusable levels" if dropped else "") + ".")
+            st.caption(f"Scan date {scan_date}: {len(rows)} stocks" + (f"; {dropped} dropped for unusable levels" if dropped else "") + ".")
             rows = _with_notes(mh.top_n(rows, len(rows), by="score"), dt.datetime.now(IST).date())
             shown = pd.DataFrame(mh.rounded(rows)).drop(columns=["key"])
             first = [c for c in ("symbol", "look twice", "not checked", "live") if c in shown]          # the warnings sit beside the name, not off the right edge of a phone
@@ -244,7 +236,7 @@ with today_tab:
                        "Results dates are the ones companies have announced so far. 'after_costs' is reward to risk once charges, tax and slippage on an order of about 1 lakh are taken off.")
             st.caption("'wide stop' means the stop is more than 10% below entry: the position size would have to be small. "
                        "Entry, stop and target are the engine's stored levels.")
-            with st.expander("All candidates"):
+            with st.expander("All of them"):
                 st.dataframe(shown, hide_index=True, use_container_width=True)
 
 
@@ -384,88 +376,91 @@ with intraday_tab:
     else:
         _intraday()
 
-with ranked_tab:
-    st.caption("One fixed rule per segment, stored each evening before the next session opens and never changed afterwards. UNPROVEN: these lists are under a forward test. "
-               f"The first verdict comes after {ranked.LOOKS[0]} list days with a finished holding period; until then no average result is worked out, here or anywhere.")
+def _show_daily(lane: str) -> None:
+    """The newest stored list of one segment."""
+    title, rule = ranked.TITLES[lane]
+    st.subheader(title)
+    st.caption(rule)
+    try:
+        stored_lists = _lists(_repository(url), identity)
+    except Exception as exc:
+        LOGGER.exception("ranked lists read failed")
+        st.error(f"Stored ranked lists could not be read ({type(exc).__name__}). See the server log.")
+        return
+    newest = stored_lists.get(lane)
+    if newest is None:
+        st.info("No list is stored yet.")
+        return
+    today = dt.datetime.now(IST).date()
+    if lane != "quality" and newest["list_date"] < today - dt.timedelta(days=4):
+        st.warning(f"The newest list is from {newest['list_date']}: it is old.")
+    st.write(f"List of {newest['list_date']}, from {newest['ranked']} ranked. List days stored: {newest['days']}.")
+    notes = _list_notes(stored_lists, today) if lane != "sectors" else {}
+    st.dataframe(ranked.table(newest["members"], notes), hide_index=True, use_container_width=True)
+    if notes:
+        st.caption(CAREFUL)
+    st.caption(f"One fixed rule, stored each evening before the next session opens and never changed afterwards. The first verdict comes after {ranked.LOOKS[0]} list days with a finished holding period; until then no average result is worked out, here or anywhere.")
+
+
+def _show_monthly(version: str) -> None:
+    """The newest of one of the two monthly lists, what is new and what left."""
+    title, rule = month_lists.TITLES[version]
+    st.subheader(title)
+    st.caption(rule)
+    try:
+        newest = _months(_repository(url), identity).get(version)
+    except Exception as exc:
+        LOGGER.exception("monthly lists read failed")
+        st.error(f"The monthly lists could not be read ({type(exc).__name__}). See the server log.")
+        return
+    if newest is None:
+        st.info("No list is stored yet: one is made on the evening of the last trading day of each month, the first on 31 December 2026.")
+        return
+    today = dt.datetime.now(IST).date()
+    if newest["list_date"] < today - dt.timedelta(days=35):
+        st.warning(f"The newest list is from {newest['list_date']}: it is old.")
+    st.write(f"List of {newest['list_date']}, from {newest['ranked']} ranked. Months stored: {newest['months']}.")
+    shown, left = month_lists.table(newest, _list_notes({"month": newest}, today))
+    st.dataframe(shown, hide_index=True, use_container_width=True)
+    if left:
+        st.caption(f"Left since last month: {', '.join(left)}.")
+    st.caption(CAREFUL)
+    st.caption("No result is shown before its registered look: PREREG15 says when.")
+
+
+def _show_filter() -> None:
+    """The plain long-term filter on the filed accounts."""
+    st.subheader("Long term: sound companies")
+    st.caption("A plain filter, not a score or ranking: return on capital 15% or more, debt at most half of equity, sales and profit both growing, and cash from the business at least equal to profit, on the latest filed year. "
+               "Listed by industry. Financial companies are not filtered. " + UNVALIDATED)
+    try:
+        table, _skipped = fv.ratio_table(_filings(_repository(url), identity), "consolidated")
+    except Exception as exc:
+        LOGGER.exception("filings read failed")
+        st.error(f"Stored filings could not be read ({type(exc).__name__}). See the server log.")
+        return
+    if table.empty:
+        st.info("No filings are stored.")
+        return
+    passed = mh.quality_filter(table).join(fv.peers(table, nse_industry.members())[["industry"]])
+    cols = [c for c in ("industry", "fy_end", "roce", "debt_to_equity", "revenue_growth", "profit_growth", "cash_conversion_cfo_to_profit") if c in passed.columns]
+    st.caption(f"{len(passed)} of {len(table)} stocks pass.")
+    st.dataframe(passed[cols].sort_values(["industry"], kind="stable", na_position="last").round(2), use_container_width=True)
+
+
+LISTS = {"Two weeks": (_show_daily, ("swing",)), "A month": (_show_monthly, ("prereg15-sum13",)), "A month, cheap": (_show_monthly, ("prereg15-sum14",)), "Half a year": (_show_daily, ("quality",)), "Years": (_show_filter, ()),
+         "Futures": (_show_daily, ("futures",)), "Options": (_show_daily, ("options",)), "Sectors": (_show_daily, ("sectors",))}
+with lists_tab:
+    st.caption("All lists are UNPROVEN: they are being counted forward, to find out whether they are worth anything. Swing setups (stocks tightening before a move) have their own page in the menu.")
     if not db_ok:
         st.info("The database is not configured on this server.")
     else:
-        try:
-            stored_lists = _lists(_repository(url), identity)
-        except Exception as exc:
-            LOGGER.exception("ranked lists read failed")
-            st.error(f"Stored ranked lists could not be read ({type(exc).__name__}). See the server log.")
-        else:
-            list_notes = _list_notes(stored_lists, dt.datetime.now(IST).date())
-            if list_notes:
-                st.caption("'look twice' lists reasons to be careful; it never removes or reorders a name. An empty box with something under 'not checked' does not mean safe.")
-            for lane, (title, rule) in ranked.TITLES.items():
-                st.subheader(title)
-                st.caption(rule)
-                newest = stored_lists.get(lane)
-                if newest is None:
-                    st.info("No list is stored yet.")
-                    continue
-                if lane != "quality" and newest["list_date"] < dt.datetime.now(IST).date() - dt.timedelta(days=4):
-                    st.warning(f"The newest list is from {newest['list_date']}: it is old.")
-                st.write(f"List of {newest['list_date']}, from {newest['ranked']} ranked. List days stored: {newest['days']}.")
-                st.dataframe(ranked.table(newest["members"], list_notes), hide_index=True, use_container_width=True)
-            st.caption("Funds have no list: too few funds have a matched expense ratio to rank them fairly.")
+        kind = st.pills("By how long you hold, or by what you trade", list(LISTS), default="Two weeks", key="list_kind") or "Two weeks"
+        show, what = LISTS[kind]
+        show(*what)
 
-with swing_tab:
-    st.caption("VCP tightening setups (the market-lab swing setup). " + UNVALIDATED + " Shown nearest its trigger first, not by score.")
-    members = nse_industry.members()
-    now = dt.datetime.now(IST)
-    today = now.date().isoformat()
-    if not members:
-        st.info("nse_industries.json is not committed yet.")
-    elif not token:
-        st.warning("No Upstox token: prices are unavailable.")
-    elif setups.in_scan_window(now):
-        st.info("The live scan is running and shares the Upstox quota: try again after it.")
-    elif st.button(f"Scan {len(members)} NIFTY 500 stocks (a few minutes; cached 6 hours)"):
-        with st.spinner("Reading daily prices..."):
-            try:
-                st.session_state["home_swing"] = (today, _scan(today, page_stocks.members(url), token))
-            except PermissionError:
-                st.session_state.pop("home_swing", None)
-                st.error("Upstox rejected the token: renew it.")
-            except Exception as exc:
-                st.session_state.pop("home_swing", None)
-                st.error(f"NIFTY's daily prices could not be read or are stale ({guard.reason(exc)}): no radar now.")
-    kept = st.session_state.get("home_swing")
-    result = kept[1] if members and token and kept and kept[0] == today else None
-    if result is not None:
-        st.caption(f"Prices as of the close of {result['as_of']}.")
-        st.subheader(f"Fired at the last close ({len(result['triggered'])})")
-        st.dataframe(pd.DataFrame(result["triggered"][:5]), hide_index=True, use_container_width=True)
-        st.subheader(f"Forming, nearest its trigger ({len(result['forming'])})")
-        st.dataframe(pd.DataFrame(result["forming"][:5]), hide_index=True, use_container_width=True)
-        if result["failed"] or result["stale"]:
-            st.warning(f"Not scanned: {len(result['failed'])} unreadable, {len(result['stale'])} stale. See the Swing Radar page for the names.")
-
-with long_tab:
-    st.caption("A plain filter, not a score or ranking: ROCE 15% or more, debt/equity 0.5 or less, sales and profit both growing, and operating cash flow at least "
-               "equal to profit, on the latest filed year. Listed by industry. Financial companies are not filtered. " + UNVALIDATED)
-    if not db_ok:
-        st.info("The database is not configured on this server.")
-    else:
-        try:
-            filings = _filings(_repository(url), identity)
-            table, _skipped = fv.ratio_table(filings, "consolidated")
-        except Exception as exc:
-            LOGGER.exception("filings read failed")
-            st.error(f"Stored filings could not be read ({type(exc).__name__}). See the server log.")
-            table = pd.DataFrame()
-        if table.empty:
-            st.info("No filings are stored.")
-        else:
-            passed = mh.quality_filter(table).join(fv.peers(table, nse_industry.members())[["industry"]])
-            cols = [c for c in ("industry", "fy_end", "roce", "debt_to_equity", "revenue_growth", "profit_growth", "cash_conversion_cfo_to_profit") if c in passed.columns]
-            st.caption(f"{len(passed)} of {len(table)} stocks pass.")
-            st.dataframe(passed[cols].sort_values(["industry"], kind="stable", na_position="last").round(2), use_container_width=True)
-
-with chain_tab:
+with fo_tab:
+    st.subheader("Each stock and index at the close")
     st.caption("One row per F&O underlying from the exchange's end-of-day file, nearest live expiry for options. A description, not a signal or a ranking.")
     if not db_ok:
         st.info("The database is not configured on this server.")
@@ -492,7 +487,8 @@ with chain_tab:
                 st.write("FII and DII net buying in the cash market (crore)")
                 st.dataframe(cash.sort_index(ascending=False), use_container_width=True)
 
-with positions_tab:
+with fo_tab:
+    st.subheader("Who holds what")
     st.caption("Open futures and options contracts by group, from the exchange's daily file. A description, not a signal: every long has a short on the other side. Counts of contracts, not rupees.")
     if not db_ok:
         st.info("The database is not configured on this server.")
@@ -541,12 +537,3 @@ with filings_tab:
                 else:
                     st.caption(about)
                     st.dataframe(part, hide_index=True, use_container_width=True)
-
-with other_tab:
-    st.caption("These segments need live option chains or fund data that the main Terminal already shows. Top-5 tables for them arrive when each has a stored candidate source.")
-    for page, label in (("app.py", "Open the Quant Terminal (Options, Futures, Equities Screener)"), ("pages/Mutual_Fund_Analytics.py", "Mutual funds"),
-                        ("pages/Index_Analytics.py", "Indices"), ("pages/ETF_IPO_Currency.py", "ETF, IPO and currency")):
-        try:
-            st.page_link(page, label=label)
-        except Exception:   # a link that cannot resolve must not break the tab: show the name instead
-            st.write(label + " (use the sidebar)")

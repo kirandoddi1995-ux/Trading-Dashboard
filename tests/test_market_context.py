@@ -311,13 +311,13 @@ def test_websocket_fragment_rereads_live_memory_without_api_calls():
     assert decorators[0].func.attr == 'fragment'
     assert decorators[0].keywords[0].value.value == '2s'
     render('fake-token')
-    assert 'CONNECTING' in st.info.call_args.args[0]
+    assert 'connecting' in st.info.call_args.args[0]
     status['connected'] = True
     render('fake-token')
-    assert 'LIVE' in st.success.call_args.args[0]
+    assert 'Live feed: on' in st.success.call_args.args[0]
     status['auth_failed'] = True
     render('fake-token')
-    assert 'TOKEN REJECTED' in st.error.call_args.args[0]
+    assert 'refused the key' in st.error.call_args.args[0]
 
 
 def test_missing_derivative_schema_every_check_blocks_but_logs_throttled():

@@ -255,8 +255,8 @@ class SourceRegressionTests(unittest.TestCase):
 
     def test_connection_status_probes_and_handles_closed_market(self):
         self.assertIn("_rest_market_quotes([NIFTY_INDEX_KEY], access_token)", SOURCE)
-        self.assertIn("WEBSOCKET: MARKET CLOSED · REST snapshot active", SOURCE)
-        self.assertIn("UPSTOX REST API: TOKEN REJECTED / EXPIRED", SOURCE)
+        self.assertIn("Live feed: resting, the market is closed.", SOURCE)
+        self.assertIn("Upstox refused the key: it is wrong or has run out.", SOURCE)
 
     def test_probability_uses_full_history_and_reports_sample_shortfall(self):
         self.assertIn("compute_historical_setup_probability(df, horizon_days=custom_days)", SOURCE)

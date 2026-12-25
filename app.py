@@ -1,5 +1,6 @@
 import streamlit as st
 import app_menu
+import index_strip
 import technical_indicators as ta
 import mf_research as mfr
 import app_runtime as runtime
@@ -959,7 +960,7 @@ except ImportError:
     pass
 
 # --- PAGE CONFIG & RESPONSIVE CSS ---
-st.set_page_config(layout="wide", page_title="Quant Terminal")
+st.set_page_config(layout="wide", page_title="Options, futures, screener")
 _FIRST_VISIT = app_menu.first_visit(st.session_state)
 AUTHENTICATED_USER = require_streamlit_auth(st)
 if _FIRST_VISIT:          # straight after the sign-in: the home page first, this screen is one click away
@@ -2544,16 +2545,29 @@ MARKET_OPEN = False  # resolved after the shared provider guards are initialized
 # ==========================================
 # COMMAND CENTER: SIDEBAR & AUTHENTICATION
 # ==========================================
-st.title("Quant Terminal")
-st.caption("Evidence-based market screening with explicit data coverage, risk controls, and model uncertainty.")
+st.title("Options, futures, screener")
+st.caption("For study: nothing is bought or sold here, and no idea on this page has passed a test yet.")
 
 _primary_options = ["Today's Picks", "Research", "Settings"]
+_PLAIN_NAMES = {          # what the visitor reads; the names in the code, the links and the timing records stay
+    "Today's Picks": "Trade ideas", "Research": "More tools", "Options & Derivatives Chain": "Options", "Futures & Derivatives": "Futures",
+    "Equities Screener & Risk": "Stock screener", "Evidence Readiness": "What is proven", "Commodities (MCX)": "Commodities",
+    "SMC & Technical Analysis": "Chart patterns", "AI Copilot": "Ask the AI",
+}
+
+
+def _plain_name(name):
+    """The name as the visitor reads it."""
+    return _PLAIN_NAMES.get(name, name)
+
+
 if hasattr(st, "segmented_control"):
     primary_section = st.segmented_control(
         "Main section", _primary_options, default=None if "primary_section" in st.session_state else "Today's Picks", key="primary_section",
+        format_func=_plain_name, label_visibility="collapsed",
     )
 else:
-    primary_section = st.radio("Main section", _primary_options, horizontal=True, key="primary_section")
+    primary_section = st.radio("Main section", _primary_options, horizontal=True, key="primary_section", format_func=_plain_name)
 primary_section = primary_section or "Today's Picks"
 
 _section_pages = {
@@ -2567,10 +2581,10 @@ else:
     if hasattr(st, "segmented_control"):
         selected_tab = st.segmented_control(
             "View", _subpages, default=None if f"subpage_{primary_section}" in st.session_state else _subpages[0],
-            key=f"subpage_{primary_section}",
+            key=f"subpage_{primary_section}", format_func=_plain_name, label_visibility="collapsed",
         )
     else:
-        selected_tab = st.selectbox("View", _subpages, key=f"subpage_{primary_section}")
+        selected_tab = st.selectbox("View", _subpages, key=f"subpage_{primary_section}", format_func=_plain_name)
     selected_tab = selected_tab or _subpages[0]
 
 _MARKET_STATUS_PAGES = {
@@ -4020,17 +4034,17 @@ def render_websocket_status(token):
         health = UPSTOX_API_HEALTH.snapshot()
         status = get_market_data_buffer(token).status()
         if health.get("status") in (401, 403):
-            st.error("WEBSOCKET: NOT STARTED · TOKEN INVALID")
+            st.error("Live feed: off. Upstox refused the key.")
         elif not MARKET_OPEN:
-            st.info("WEBSOCKET: MARKET CLOSED · REST snapshot active")
+            st.caption("Live feed: resting, the market is closed.")
         elif status.get("auth_failed"):
-            st.error("WEBSOCKET: TOKEN REJECTED")
+            st.error("Live feed: Upstox refused the key.")
         elif status["connected"]:
-            st.success(f"WEBSOCKET: LIVE · {status['subscribed']:,} active / {status['quotes']:,} cached")
+            st.success(f"Live feed: on, {status['subscribed']:,} prices followed.")
         else:
-            st.info("WEBSOCKET: CONNECTING / REST fills initial misses")
+            st.info("Live feed: connecting. Prices are read one by one until then.")
     except Exception:
-        st.info("WEBSOCKET: status unavailable / REST fallback")
+        st.info("Live feed: state not known. Prices are read one by one.")
 
 
 if UPSTOX_SDK_AVAILABLE and access_token and _NEEDS_EXCHANGE_STATUS:
@@ -4050,16 +4064,16 @@ if UPSTOX_SDK_AVAILABLE and access_token and _NEEDS_EXCHANGE_STATUS:
 
         _api_guidance = _provider_failure_guidance(_api_health)
         if _api_health.get("status") in (401, 403):
-            st.sidebar.error("UPSTOX REST API: TOKEN REJECTED / EXPIRED")
+            st.sidebar.error("Upstox refused the key: it is wrong or has run out.")
         elif _api_health.get("status") == 200:
-            _connection.success("UPSTOX REST API: VERIFIED")
+            _connection.success("Upstox answers.")
         elif _api_guidance:
-            st.sidebar.warning("UPSTOX REST API: CONNECTION PROBLEM")
+            st.sidebar.warning("Upstox cannot be reached now.")
         with st.sidebar:
             render_websocket_status(access_token)
     except Exception as e:
         LOGGER.debug("Suppressed exception: %s", e)
-        st.sidebar.info("WEBSOCKET: startup pending / REST fallback")
+        st.sidebar.info("Live feed: starting. Prices are read one by one until then.")
 elif access_token and _NEEDS_EXCHANGE_STATUS:
     st.sidebar.caption("WebSocket SDK not installed — REST fallback active. Install: pip install upstox-python-sdk")
 elif access_token:
@@ -4654,7 +4668,6 @@ def derivative_entry_preflight(instrument_key, token, *, quantity=None, side="BU
 
 def render_derivative_monitor_panel(panel_key):
     """Read retained positions even when trading, auth or current references fail."""
-    st.markdown('#### Settlement and corporate-action monitor')
     st.caption('Monitoring is not trade approval. The option-entry hold remains in force; '
                'tables, reviewed rules, a running monitor and delivered alerts must be commissioned separately.')
     if not DURABLE_REPOSITORY.configured:
@@ -5919,7 +5932,7 @@ def _render_ticker_tape():
                 else:
                     st.markdown(f"⚪ **{idx_name}** `{ltp:,.2f}`")
             elif key:
-                st.caption(f"⚪ {idx_name}: live ticker unavailable — see page snapshot")
+                st.caption(f"⚪ {idx_name}: no live price")
     received_times = [
         float(quote.get('_ts')) for quote in live_quotes.values()
         if quote.get('_ts') is not None
@@ -5937,7 +5950,9 @@ def _render_ticker_tape():
     if observer is not None:
         observer.record("render", "ticker_tape", time.perf_counter() - render_started)
 
-if _SHOW_LIVE_HEADER and HAS_FRAGMENT:
+if _SHOW_LIVE_HEADER and not MARKET_OPEN:
+    index_strip.show(access_token)          # the last prices, as on the other pages; the live feed below is silent now
+elif _SHOW_LIVE_HEADER and HAS_FRAGMENT:
     # Refreshes just this ticker strip every 5s WITHOUT rerunning the whole app
     # (no full-page reload, no lost scroll position, no re-fetch of option chains/screener state).
     # This is what actually makes the header feel "live" like a brokerage app; a full
@@ -5951,11 +5966,9 @@ elif _SHOW_LIVE_HEADER:
 # --- MARKET HOURS BANNER ---
 if _NEEDS_EXCHANGE_STATUS and not MARKET_OPEN:
     if EXCHANGE_STATUS:
-        st.info(f"**{ACTIVE_EXCHANGE}: {EXCHANGE_STATUS['status']}** — snapshot research only; live-action sizing is disabled outside normal trading.")
+        st.info(f"**{ACTIVE_EXCHANGE} is not in normal trading** ({str(EXCHANGE_STATUS['status']).replace('_', ' ').lower()}). Prices are the last ones known; no order size is worked out now.")
     else:
-        st.warning(f"{ACTIVE_EXCHANGE} status could not be verified. Snapshot research only; do not treat prices or setups as live.")
-
-st.markdown("<hr style='border: 1px solid #1f1f1f; margin: 0px 0px 15px 0px;'>", unsafe_allow_html=True)
+        st.warning(f"{ACTIVE_EXCHANGE} did not say whether it is open. Take no price or idea below as live.")
 
 # ==========================================
 # MARKET-WIDE VOLATILITY REGIME (India VIX) + NIFTY BENCHMARK
@@ -5971,7 +5984,7 @@ if _NEEDS_VIX_CONTEXT:
     if vix_value is None or not math.isfinite(vix_value):
         vix_value = None
         volatility_regime = "Unavailable"
-        st.warning("India VIX is unavailable; volatility risk is not verified.")
+        st.warning("India VIX could not be read: how nervous the market is, is not known.")
     elif vix_value >= 20:
         volatility_regime = "High Volatility"
     elif vix_value <= 12:
@@ -5993,8 +6006,6 @@ startup_status.empty()
 risk_engine = RiskEngine(
     investment_capital=investment_capital, max_risk_pct=max_risk_pct, max_position_pct=max_position_pct
 )
-
-st.markdown("<hr style='border: 1px solid #1f1f1f; margin: 5px 0px 15px 0px;'>", unsafe_allow_html=True)
 
 # ==========================================
 # SETTINGS
@@ -6271,18 +6282,20 @@ if selected_tab == "Settings":
 # TODAY'S PICKS: OPTIONS & DERIVATIVES CHAIN
 # ==========================================
 elif selected_tab == "Options & Derivatives Chain":
-    st.subheader("Options Chain Analytics")
-    render_derivative_monitor_panel('options')
+    st.subheader("Options")
+    st.caption("This app does not watch your open positions: check them with your broker.")
+    with st.expander("Watch over open F&O positions"):
+        render_derivative_monitor_panel('options')
 
     instrument_mode = st.radio(
-        "Instrument Type", ["Index", "Stock (F&O)"], horizontal=True, key="opt_instrument_mode",
+        "Options on", ["Index", "Stock (F&O)"], horizontal=True, key="opt_instrument_mode",
         help="Index options (NIFTY/BANKNIFTY/FINNIFTY/SENSEX) or individual F&O stock options (e.g. SBIN)."
     )
 
     is_stock_mode = instrument_mode == "Stock (F&O)"
 
     if not is_stock_mode:
-        selected_opt_asset = st.selectbox("Select Derivative Index:", ["NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX"], key="opt_asset_select")
+        selected_opt_asset = st.selectbox("Index", ["NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX"], key="opt_asset_select")
         opt_mapping = {"NIFTY 50": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank",
                        "FINNIFTY": "NSE_INDEX|Nifty Fin Service", "SENSEX": "BSE_INDEX|SENSEX"}
         live_key, lot_size = opt_mapping[selected_opt_asset], None
@@ -6488,8 +6501,8 @@ elif selected_tab == "Options & Derivatives Chain":
                     quick_ideas = []
 
             if quick_ideas:
-                st.markdown("#### F&O research shortlist — not trade approvals")
-                st.caption("Executable references require current contract, feed and restriction checks. No LTP fallback.")
+                st.markdown("#### A few F&O stocks to look at (unproven)")
+                st.caption("Only names whose contract, live price and restrictions could be checked just now.")
                 st.dataframe(pd.DataFrame(quick_ideas), width='stretch', hide_index=True)
         else:
             if auto_scan_on:
@@ -6514,7 +6527,7 @@ elif selected_tab == "Options & Derivatives Chain":
             st.session_state["_auto_picked_stock"] = auto_pick
 
         selected_opt_asset = st.selectbox(
-            "Select F&O Stock:" if not top_movers else "F&O Stock (auto-selected top mover, override anytime):",
+            "Stock" if not top_movers else "Stock (the one moving most is chosen; pick another any time)",
             stock_options_list, index=default_idx, key="opt_stock_select"
         )
 
@@ -7280,7 +7293,7 @@ elif selected_tab == "Options & Derivatives Chain":
     else:
         had_previous_signal = False
 
-    st.markdown("### 🎯 Recommended Options Trades")
+    st.markdown("### What the rules find now (unproven)")
     if is_stock_mode:
         sector_warning = check_sector_exposure_warning(
             selected_opt_asset, investment_capital, max_sector_exposure_pct, CURRENT_USER_ID,
@@ -7291,10 +7304,10 @@ elif selected_tab == "Options & Derivatives Chain":
         st.error(
             "⚠️ Live price feed unavailable right now — this recommendation is based on **yesterday's closing price**, "
             "not the current market. It will NOT reflect today's price action until the live quote connection recovers. "
-            "Check the WEBSOCKET status in the sidebar."
+            "The sidebar says how the live feed is."
         )
     if not using_live_chain:
-        st.warning("⚠️ Live option chain unavailable — trade recommendations are disabled rather than generated from simulated data.")
+        st.warning("⚠️ No live option prices now, so no idea is shown. Nothing is made up from old or invented prices.")
     elif not chain_snapshot_consistent:
         gap_label = f" ({chain_spot_gap_pct:.2f}% spot mismatch)" if chain_spot_gap_pct is not None else ""
         st.warning(
@@ -7350,7 +7363,7 @@ elif selected_tab == "Options & Derivatives Chain":
             best_label = strike_labels.get(best["strike_offset_steps"], f"{best['strike_offset_steps']}-OTM")
             best_dte_warning = _dte_warning_for(best.get("dte"))
 
-            st.markdown("## 🎯 Top-ranked Proposal")
+            st.markdown("## First by the rules")
             st.markdown(f"### BUY {selected_opt_asset} {int(best['strike'])} {best['side']}")
             st.caption(f"{best_label} · {best['bias']} bias · DTE {best.get('dte')} ({best.get('dte_tier','')}){best_dte_warning}")
 
@@ -7589,7 +7602,7 @@ elif selected_tab == "Options & Derivatives Chain":
             )
             if valid_greeks_pct < 90 or surface_outliers:
                 st.warning("Legacy assumptions produced diagnostic differences; these are not verified trade rejections or approvals.")
-        st.info("Option entries and rolls are NOT_COMPARABLE and not actionable until the production Greek comparison is verified. Research remains visible; existing-position monitoring and exit safeguards remain active.")
+        st.info("New option trades stay blocked in this app: its own option figures (the Greeks) have not been checked against a second source yet. They are shown for study.")
         col_m5.metric("Lot Size", f"{lot_size}" if lot_size else "N/A")
 
         col_iv1, col_iv2 = st.columns(2)
@@ -7618,9 +7631,10 @@ elif selected_tab == "Options & Derivatives Chain":
 # TAB: FUTURES & DERIVATIVES (Upgraded Margin API Integration)
 # ==========================================
 elif selected_tab == "Futures & Derivatives":
-    st.subheader("Futures Trading")
-    render_derivative_monitor_panel('futures')
-    st.markdown("Index futures research using observed contract prices and ATR-based levels. No broker margin or executable quantity is implied.")
+    st.subheader("Index futures")
+    st.caption("Levels come from the contract's own price and its usual daily move (ATR). No margin and no order size is worked out. This app does not watch your open positions: check them with your broker.")
+    with st.expander("Watch over open F&O positions"):
+        render_derivative_monitor_panel('futures')
 
     fut_df = get_futures_instruments()
     if fut_df.empty:
@@ -7753,7 +7767,7 @@ elif selected_tab == "Futures & Derivatives":
                 except (KeyError, TypeError, ValueError):
                     futures_tariff = None
 
-            st.markdown("### 🎯 Recommended Futures Trade")
+            st.markdown("### What the rules find now (unproven)")
             if not futures_foundation.eligible or fut_bias == "Neutral" or atr_series.empty or not spot_quote_available or not lot_size or not fut_ltp or not MARKET_OPEN or futures_tariff is None:
                 futures_reasons = list(futures_foundation.reasons)
                 if futures_tariff is None:
@@ -7914,10 +7928,11 @@ elif selected_tab == "Futures & Derivatives":
 # TAB 2: EQUITIES SCREENER & RISK MANAGEMENT
 # ==========================================
 elif selected_tab == "Equities Screener & Risk":
-    st.subheader("Equities Technical Screener & Position Sizing Engine")
-    st.markdown("Rule-based research candidates, risk scenarios, and historical evidence—not a guarantee of future performance.")
-    render_portfolio_heat_panel()
-    render_pnl_journal_panel()
+    st.subheader("Stock screener")
+    st.caption("Press Run Quick Scan below. A stock that passes the rules is something to study, not advice.")
+    with st.expander("My holdings and closed trades (typed in by hand)"):
+        render_portfolio_heat_panel()
+        render_pnl_journal_panel()
 
     resolvable_quick_tickers = [t for t in LIQUID_CORE_TICKERS if instrument_dict.get(t)]
     quick_scan_available = len(resolvable_quick_tickers) >= 50
@@ -8044,7 +8059,7 @@ elif selected_tab == "Equities Screener & Risk":
         LOGGER.warning("Market regime computation failed: %s", exc)
         regime = None
 
-    st.markdown("#### 🌐 Market Regime")
+    st.markdown("#### The market now")
     _regime_labels_small = {
         "TRENDING_BULL": "🟢 Bullish", "TRENDING_BEAR": "🔴 Bearish",
         "SIDEWAYS": "🟡 Sideways", "HIGH_VOLATILITY": "🟠 High Volatility",
@@ -8138,7 +8153,7 @@ elif selected_tab == "Equities Screener & Risk":
         else:
             st.caption("Sector strength unavailable right now (no quote or historical data reachable, or all sectors below minimum sample size).")
 
-    st.markdown(f"### 🚀 Top Rule-based Stock Setups {'🔺 (High VIX — Tightened Stops)' if volatility_regime.startswith('High') else ''}")
+    st.markdown(f"### Stocks that pass the rules (unproven) {'(nervous market: tighter stops)' if volatility_regime.startswith('High') else ''}")
 
     run_scan_now = True
     if scan_mode.startswith("Full"):
@@ -8190,7 +8205,7 @@ elif selected_tab == "Equities Screener & Risk":
             run_scan_now = st.button("Run Quick Scan", key="eq_run_quick_btn", width='stretch')
             if not run_scan_now:
                 valid_signals = []
-                st.info("No scan runs automatically. Each scan records durable evidence; start one explicitly.")
+                st.info("No scan has run in this visit. Press the button to start one (a few minutes).")
         else:
             run_scan_now = st.button("🔄 Refresh Results", key="eq_run_quick_btn", width='stretch')
             if not run_scan_now:
@@ -9131,7 +9146,7 @@ elif selected_tab == "Equities Screener & Risk":
     # equity Buy. The separate manual review is tied to the immutable decision
     # identity; reviews for older/superseded decisions cannot carry forward.
     _equity_ops = get_equity_scan_repository()
-    with st.expander("Equity runtime health (read-only)"):
+    with st.expander("Technical state of the scanner"):
         st.caption("Measured hosting diagnostics, not trade approval. Missing evidence blocks equity action. "
                    "Expected hashes must come from your reviewed local release, not this display.")
         if st.button("Refresh equity runtime health"):
@@ -9290,7 +9305,7 @@ elif selected_tab == "Equities Screener & Risk":
                 "No Full NSE result exists in this session yet; Quick Scan results are not being shown as Full NSE results."
             )
         elif quick_scan_available:
-            st.info("No Quick Scan result exists in this session yet. Use Refresh Results to start one.")
+            st.info("No result yet: press the scan button above.")
     elif valid_signals:
         valid_signals = display_signals
         st.session_state["last_screener_results"] = valid_signals
@@ -9321,7 +9336,7 @@ elif selected_tab == "Equities Screener & Risk":
         st.caption("Daily setups use completed prior-session bars; live prices are entry references. Historical win rates test a daily equity base EMA/ADX rule, not intraday, F&O or this ranking strategy. Volume pacing is a uniform-time heuristic, not a validated time-of-day volume baseline.")
         if any(s["Sector"] == "Unclassified" for s in valid_signals):
             st.warning("Some industries are unclassified. Unknown names share one capped bucket; verified sector diversification cannot be claimed.")
-        st.markdown(f"##### {len(valid_signals)} Screened Equities — {custom_days}-Day Horizon (Under ₹{max_stock_price:,.0f})")
+        st.markdown(f"##### {len(valid_signals)} stocks, for about {custom_days} days (under ₹{max_stock_price:,.0f})")
 
         _review_required = [
             signal for signal in valid_signals

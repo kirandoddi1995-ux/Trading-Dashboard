@@ -78,7 +78,7 @@ class FakeRepo:
         return cm()
 
 
-def run_page(monkeypatch, auth=True, url=FAKE_URL, token="", rows=(), fail=None, strip=None, filings=(), extra=None):
+def run_page(monkeypatch, auth=True, url=FAKE_URL, token="", rows=(), fail=None, strip=None, filings=(), extra=None, choose=None):
     """Run page."""
     import streamlit as st
     from streamlit.testing.v1 import AppTest
@@ -95,6 +95,8 @@ def run_page(monkeypatch, auth=True, url=FAKE_URL, token="", rows=(), fail=None,
     if token:
         monkeypatch.setenv("UPSTOX_TOKEN", token)
     app = AppTest.from_file(str(PAGE), default_timeout=60)
+    if choose:
+        app.session_state["list_kind"] = choose
     if auth:
         monkeypatch.setenv("QUANT_ALLOW_INSECURE_LOCAL", "1")
         app.secrets["APP_ENV"], app.secrets["APP_AUTH_MODE"] = "development", "disabled"
@@ -122,7 +124,7 @@ def test_signed_out_stops_at_the_gate(monkeypatch):
 def test_no_database_no_token_says_so(monkeypatch):
     """Test no database no token says so."""
     out = run_page(monkeypatch, url="")
-    assert not out.exception and out.title[0].value == "Market today (research)"
+    assert not out.exception and out.title[0].value == "Market today" and len(out.tabs) == 5
     assert any("No Upstox token" in w.value for w in out.warning) and FakeRepo.made_with == []
     assert sum("database is not configured" in i.value for i in out.info) >= 2
 
@@ -162,7 +164,7 @@ def test_today_tab_shows_top_five_and_flags_wide_stop(monkeypatch):
 
 def test_today_tab_empty_and_failed_reads(monkeypatch):
     """Test today tab empty and failed reads."""
-    assert any("No Stage-2 candidates" in i.value for i in run_page(monkeypatch).info)
+    assert any("No stocks are stored for the latest scan" in i.value for i in run_page(monkeypatch).info)
     out = run_page(monkeypatch, fail=RuntimeError("secret detail"))
     assert not out.exception and any("could not be read (RuntimeError)" in e.value for e in out.error)
     assert all("secret detail" not in e.value for e in out.error)
@@ -173,58 +175,16 @@ def test_long_term_tab_filters_and_never_crashes(monkeypatch):
     from test_fundamentals_view import one_industry, rows_for
     _industry, names = one_industry(5)
     filings = [r for n in names for r in rows_for(n)]
-    out = run_page(monkeypatch, filings=filings)
+    out = run_page(monkeypatch, filings=filings, choose="Years")
     assert not out.exception and not any("Stored filings could not be read" in e.value for e in out.error)
     assert any(f"of {len(names)} stocks pass" in c.value for c in out.caption)
-    out = run_page(monkeypatch, filings=[])
+    out = run_page(monkeypatch, filings=[], choose="Years")
     assert not out.exception and any("No filings are stored" in i.value for i in out.info)
-
-
-def test_swing_tab_scan_button_shows_top_five_and_failures(monkeypatch):
-    """The Swing tab scans on a click, shows at most five fired and five forming rows, and a rejected token leaves no table."""
-    import pandas as pd
-    import momentum_paper
-    import nse_industry
-    import swing_setups
-    members = {f"S{i}": {"name": f"S{i}", "isin": f"INE{i}", "industry": "X"} for i in range(8)}
-    result = {"triggered": [{"symbol": f"T{i}", "state": "TRIGGERED"} for i in range(7)], "forming": [{"symbol": f"F{i}", "distance_pct": float(i)} for i in range(7)],
-              "failed": [("Z", "KeyError")], "stale": []}
-    monkeypatch.setattr(nse_industry, "members", lambda: members)
-    monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: False)
-    monkeypatch.setattr(swing_setups, "radar", lambda m, load, last: dict(result))
-    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda *a, **k: (lambda key: pd.DataFrame()))
-    monkeypatch.setattr(momentum_paper, "nifty_sessions", lambda load, today: [pd.Timestamp("2026-12-18")])
-    out = run_page(monkeypatch, token="T", url="")
-    out.button[0].click()
-    out = out.run()
-    assert not out.exception
-    frames = [d.value for d in out.dataframe]
-    assert len(frames[0]) == 5 and len(frames[1]) == 5 and any("1 unreadable" in w.value for w in out.warning)
-
-    def refuse(*a, **k):
-        """Raise the token refusal."""
-        raise PermissionError("no")
-    monkeypatch.setattr(momentum_paper, "upstox_loader", refuse)
-    import streamlit as st
-    st.cache_data.clear()
-    out.button[0].click()                      # the same session still holds the first scan's tables
-    out = out.run()
-    assert not out.exception and any("renew it" in e.value for e in out.error) and not out.dataframe   # a failed scan leaves no older table
 
 
 def test_the_strip_fragment_refreshes_every_five_seconds():
     """The live strip is its own fragment that re-runs every 5 seconds."""
     assert "@st.fragment(run_every=5)" in (PAGE.parents[1] / "index_strip.py").read_text(encoding="utf-8")
-
-
-def test_swing_tab_without_token_or_during_scan_window(monkeypatch):
-    """No token: a warning and no button. During the live scan window: an info note and no button."""
-    import swing_setups
-    out = run_page(monkeypatch, url="")
-    assert not out.exception and not out.button
-    monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: True)
-    out = run_page(monkeypatch, token="T", url="")
-    assert any("live scan is running" in i.value for i in out.info) and not out.button
 
 
 def test_strip_reads_with_the_session_flag(monkeypatch):
@@ -252,7 +212,7 @@ def test_empty_state_names_the_dropped_rows(monkeypatch):
     rows = [("A", 60.0, 100.0, 120.0, 130.0, "2026-12-21"), ("B", 60.0, float("nan"), 95.0, 110.0, "2026-12-21")]
     out = run_page(monkeypatch, rows=rows)
     assert not out.exception
-    assert any("No passing candidates for 2026-12-21" in i.value and "2 stored rows had unusable levels" in i.value for i in out.info)
+    assert any("No passing stocks for 2026-12-21" in i.value and "2 stored rows had unusable levels" in i.value for i in out.info)
 
 
 # ---- safety notes, live notes and positions -------------------------------------------------------------------------------------------
@@ -336,15 +296,16 @@ def test_the_figures_tab_shows_the_newest_day_with_cash_flows_and_survives_a_fai
 
 
 def test_the_ranked_tab_says_unproven_warns_when_old_and_survives_a_failure(monkeypatch):
-    """One stored swing list from December 2025: its table, the old-list warning, a plain note for the four others. A failed read: the class name only."""
+    """One stored swing list from December 2025: its table, the old-list warning, a plain note for another one. A failed read: the class name only."""
     import ranked_lists as rl
     sql = "SELECT * FROM (" + rl.PAGE_SQL + ") q WHERE newest = 1"
     member = {"symbol": "AAA", "side": "long", "rank": 1, "score": 0.99, "price": 100.0}
     extra = {sql: (("lane", "list_date", "members", "ranked", "days"), [("swing", dt.date(2025, 12, 2), [member], 180, 3)])}
     out = run_page(monkeypatch, rows=TWO, extra=extra)
     table = next(d.value for d in out.dataframe if "price that day" in d.value.columns)
-    assert not out.exception and table["name"].tolist() == ["AAA"] and any("UNPROVEN" in c.value and "125" in c.value for c in out.caption)
-    assert any("2025-12-02: it is old" in w.value for w in out.warning) and sum("No list is stored yet" in i.value for i in out.info) == 4 and any("List days stored: 3" in m.value for m in out.markdown)
+    assert not out.exception and table["name"].tolist() == ["AAA"] and any("UNPROVEN" in c.value for c in out.caption) and any("125 list days" in c.value for c in out.caption)
+    assert any("2025-12-02: it is old" in w.value for w in out.warning) and any("List days stored: 3" in m.value for m in out.markdown)
+    assert any("No list is stored yet" in i.value for i in run_page(monkeypatch, rows=TWO, extra=extra, choose="Futures").info)
     out = run_page(monkeypatch, rows=TWO, extra={sql: RuntimeError("secret detail")})
     assert not out.exception and any("ranked lists could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2
 
@@ -385,8 +346,9 @@ def test_ranked_names_carry_their_notes_and_a_large_move_and_keep_their_order(mo
             return {"read_at": 1.0, "error": "X"}
         assert keys == {"AAA": "NSE_EQ|INE1", "ZZZ": "NSE_EQ|INE9"}
         return {"read_at": 1.0, "quotes": {"ZZZ": {"last": 106.0, "change_pct": 6.0}, "AAA": {"last": 101.0, "change_pct": 1.0}}}
-    out = run_page(monkeypatch, token="T", strip=strip, extra={**ranked_rows(("ZZZ", 100.0), ("AAA", None), ("OLD", 40.0)), sf.FACTS_SQL: (FACT_COLS, facts)})
-    swing, sector, quality = [d.value for d in out.dataframe if "price that day" in d.value.columns]
+    extra = {**ranked_rows(("ZZZ", 100.0), ("AAA", None), ("OLD", 40.0)), sf.FACTS_SQL: (FACT_COLS, facts)}
+    sector, quality, out = (run_page(monkeypatch, token="T", strip=strip, extra=extra, choose=c) for c in ("Sectors", "Half a year", "Two weeks"))
+    swing, sector, quality = (next(d.value for d in o.dataframe if "price that day" in d.value.columns) for o in (out, sector, quality))
     assert not out.exception and swing["name"].tolist() == ["ZZZ", "AAA", "OLD"] and swing["look twice"].tolist() == ["F&O ban: no new futures or options", "", "price under 50"]
     assert any("From about 9:10 until 9:15 that is the opening auction" in c.value for c in out.caption)
     assert swing["today"].tolist() == ["+6.0% from the last close: too far to chase, look for news", "", "no live price"] and all("ex-dates" in t for t in swing["not checked"])
@@ -652,3 +614,35 @@ def test_the_intraday_tab_needs_a_token(monkeypatch):
     """No token: said, and the stored list is not read."""
     out = run_page(monkeypatch)
     assert not out.exception and sum("No Upstox token" in w.value for w in out.warning) >= 2
+
+
+def month_rows(day, *months):
+    """The database's answer for the 13-signal list: each month a list of (symbol, company), the newest first."""
+    import month_lists
+    rows = [("prereg15-sum13", day - dt.timedelta(days=30 * i), [{"symbol": s, "company": c, "rank": n, "score": 1.0, "large": n == 1} for n, (s, c) in enumerate(names, 1)], 500, len(months)) for i, names in enumerate(months)]
+    return {month_lists.SQL: (("version", "list_date", "members", "ranked", "months"), rows)}
+
+
+def test_the_monthly_list_says_what_is_new_and_what_left(monkeypatch):
+    """A share that only changed its symbol stays; one that is not on the list any more is named; a first list has no such column; nothing stored says when; an old list is called old; a failed read gives the class name only."""
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+    out = run_page(monkeypatch, choose="A month", extra=month_rows(today, [("AAA", "INE1"), ("NEWNAME", "INE2"), ("CCC", "INE3")], [("OLDNAME", "INE2"), ("GONE", "INE9"), ("AAA", "INE1")]))
+    table = next(d.value for d in out.dataframe if "size" in d.value.columns)
+    assert not out.exception and table["name"].tolist() == ["AAA", "NEWNAME", "CCC"] and table["since last month"].tolist() == ["stays", "stays", "new"] and table["size"].tolist() == ["100 most traded", "smaller", "smaller"] and "look twice" in table.columns
+    assert any(c.value == "Left since last month: GONE." for c in out.caption) and not any("it is old" in w.value for w in out.warning) and any("Months stored: 2" in m.value for m in out.markdown)
+    out = run_page(monkeypatch, choose="A month", extra=month_rows(dt.date(2025, 1, 31), [("AAA", "INE1")]))
+    table = next(d.value for d in out.dataframe if "size" in d.value.columns)
+    assert "since last month" not in table.columns and any("2025-01-31: it is old" in w.value for w in out.warning) and not any("Left since" in c.value for c in out.caption)
+    assert any("first on 31 December 2026" in i.value for i in run_page(monkeypatch, choose="A month, cheap", extra=month_rows(today, [("AAA", "INE1")])).info)
+    import month_lists
+    out = run_page(monkeypatch, choose="A month", extra={month_lists.SQL: RuntimeError("secret detail")})
+    assert not out.exception and any("monthly lists could not be read (RuntimeError)" in e.value and "secret" not in e.value for e in out.error)
+
+
+def test_every_list_can_be_chosen(monkeypatch):
+    """Each choice opens without a fault when nothing is stored."""
+    choices = ast.literal_eval("[" + ", ".join(ast.unparse(k) for n in ast.walk(ast.parse(PAGE.read_text(encoding="utf-8"))) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "LISTS" for k in n.value.keys) + "]")
+    assert len(choices) == 8
+    for kind in choices:
+        out = run_page(monkeypatch, choose=kind)
+        assert not out.exception and any("stored" in i.value for i in out.info)

@@ -68,7 +68,7 @@ def test_trade_journal_summary_decimal_and_empty():
 def test_journal_ui_cache_and_close_invalidation():
     source = (Path(__file__).resolve().parents[1] / 'app.py').read_text(encoding='utf-8')
     assert '@st.cache_data(ttl=30)\ndef load_closed_positions(owner):' in source
-    assert 'render_portfolio_heat_panel()\n    render_pnl_journal_panel()' in source
+    assert 'render_portfolio_heat_panel()\n        render_pnl_journal_panel()' in source
     close = next(n for n in ast.parse(source).body
                  if isinstance(n, ast.FunctionDef) and n.name == 'close_persistent_position')
     assert 'load_closed_positions.clear()' in ast.unparse(close)
