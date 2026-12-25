@@ -54,6 +54,13 @@ else:
     st.dataframe(view.look_table(old["look"], old["described"]).round(3), hide_index=True, width="stretch")
     st.caption(f"{old['days']:,} stock-days, {old['period']}, 0.20% costs a trade. 'At worst' and 'at best' is the range the average may lie in. A model is only useful when 'at worst' is above zero.")
 
+gap = view.gap_look()
+if gap:
+    st.subheader("The last intraday idea: gaps without news")
+    st.write(gap[0])
+    st.dataframe(gap[1].round(3), hide_index=True, width="stretch")
+    st.caption("2022 and 2023, 0.20% costs a trade. A stock opens 1% or more away from yesterday's price; the bet is that it comes back the same day. News means any announcement of the company at the exchange since the last close; few traders means less than 1.2 times the usual volume in the first 15 minutes. Only the first row was tested; the others are for comparison.")
+
 st.header("Every session from now on")
 url = _secret("DATABASE_URL")
 if not url.startswith(("postgresql://", "postgres://")):

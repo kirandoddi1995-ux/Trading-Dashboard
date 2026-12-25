@@ -37,7 +37,7 @@ def look_file():
     return {"days": 105000, "period": "2024-01-01 to 2025-12-31", "look": look, "described": {m: {"trades": 5, "winners": 0.4, "before_cost": 0.0} for m in pm.MODELS}}
 
 
-def run(monkeypatch, stored=(), url="postgresql://x/y", auth=True, old=None):
+def run(monkeypatch, stored=(), url="postgresql://x/y", auth=True, old=None, gap=None):
     """The page with these stored days; an exception as `stored` is raised by the database."""
     import production_repository
     import streamlit as st
@@ -65,6 +65,7 @@ def run(monkeypatch, stored=(), url="postgresql://x/y", auth=True, old=None):
             yield SimpleNamespace(execute=execute)
     monkeypatch.setattr(production_repository, "ProductionRepository", Repo)
     monkeypatch.setattr(view, "past_look", lambda: old)
+    monkeypatch.setattr(view, "gap_look", lambda: gap)
     monkeypatch.setenv("DATABASE_URL", url)
     app = AppTest.from_file(str(PAGE), default_timeout=60)
     if auth:
@@ -147,3 +148,24 @@ def test_every_model_has_a_name_and_the_look_file_reads(tmp_path):
     assert set(view.NAMES) == set(pm.MODELS) and len(view.models_table()) == 14 and view.past_look(tmp_path / "none.json") is None
     (tmp_path / "look.json").write_text(json.dumps(look_file()))
     assert view.past_look(tmp_path / "look.json")["days"] == 105000
+
+
+@pytest.mark.parametrize("status, words", [("NOT SHOWN", "did not pass"), ("CANDIDATE", "passed the first look"), ("TOO FEW DAYS", "counts as not passed")])
+def test_the_gap_test_is_told_in_words(monkeypatch, tmp_path, status, words):
+    """The verdict and the numbers of the tested group first; without its file the section is not there."""
+    look = {"status": status, "days": 90} | ({} if status == "TOO FEW DAYS" else {"mean": -0.051, "low": -0.2, "high": 0.1})
+    groups = {g: {"trades": n, "winners": 0.4, "before_cost": 0.1, "after_cost": -0.1} if n else {"trades": 0} for g, n in (("quiet", 7), ("no news, many traders", 5), ("news, few traders", 0), ("news, many traders", 3))}
+    assert view.gap_look(tmp_path / "none.json") is None
+    (tmp_path / "gap.json").write_text(json.dumps({"look": look, "described": groups}))
+    text, table = view.gap_look(tmp_path / "gap.json")
+    assert words in text and ("-0.05% (between -0.20% and +0.10%), on 90 days" in text) == (status != "TOO FEW DAYS")
+    assert table["trades"].tolist() == [7, 5, 0, 3] and table["gap"].iloc[0] == "no news, few traders (the test)" and table["winners %"].iloc[0] == 40
+    out = run(monkeypatch, gap=(text, table))
+    assert not out.exception and any(words in m.value for m in out.markdown) and any("last intraday idea" in h.value for h in out.subheader)
+    assert not any("last intraday idea" in h.value for h in run(monkeypatch).subheader)
+
+
+def test_the_committed_gap_result_reads():
+    """The one look of 25 December 2026: not passed, a loss after costs in the best case too."""
+    text, table = view.gap_look()
+    assert "did not pass" in text and "-0.14% (between -0.22% and -0.05%), on 449 days" in text and table["trades"].sum() == 8760
