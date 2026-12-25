@@ -68,3 +68,6 @@ Not a clean slate, said openly. Daily prices of 2015 to 2026 were read by earlie
 ## Repaired before the look (25 Dec 2026, no return computed)
 - The first `--collect` (Actions 51775046705) ended at Sunday 11 November 2012: a file with 14 stocks. A weekend file with fewer than 1,000 stocks is no session.
 - A record of an ex-date is given to the company that had the share code or symbol on that day, not to its last owner.
+- Added to what is described, never judged: how well the score sorts all stocks of a month (rank correlation with what they did, months above 0, best tenth less worst tenth before cost). It shows whether a miss comes from the model or from the cost. The verdict does not change.
+- Added with it, also only described: the held stocks among the 100 most traded and among the others, each against its own group before cost; and the three worst months of the average stock.
+- The list of what is described is closed with this. Nothing is added after the look.
