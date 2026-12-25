@@ -93,6 +93,9 @@ def test_who_is_who():
     for n in range(5, 67):
         c.day(str(n), [("A", "c4")])
     assert c.day("67", [("B", "c9"), ("A", "c4")]) == ["c9", "c4"]                   # nobody traded as B for 62 sessions
+    old = mm.Companies()
+    assert old.day("1", [("P", "p1")]) == old.day("2", [("P", "p2")]) == ["p1"]
+    assert old.day("3", [("PX", "p1"), ("P", "p2")]) == ["p1 from 3", "p1"] == old.day("4", [("PX", "p1"), ("P", "p2")])          # both codes trade: the older one leaves
     assert c.reused == {"A": "3", "B": "67"} and c.find({"isin": "c1", "symbol": "A"}) == a and c.find({"isin": "?", "symbol": "A"}) == "c4" and c.find({"symbol": "Z"}) is None
 
 
