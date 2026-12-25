@@ -33,14 +33,14 @@ import results_hold as rh
 
 log = logging.getLogger("month_model")
 
-PRICES = (dt.date(2011, 9, 12), dt.date(2025, 3, 7))         # the first files that name each company's share code
+PRICES = (dt.date(2011, 9, 12), dt.date(2025, 3, 7))         # from about here on the files name each share code
 FIRST, LAST, HALF = pd.Timestamp("2015-12-01"), pd.Timestamp("2025-01-31"), pd.Timestamp("2020-07-01")     # days of the ranking; the month after is the one held
 MANY, LEAST_VALUE, BEST, KEEP = 500, 1e7, 50, 100
 YEAR, HALF_YEAR, MONTH, QUARTER, TRADED = 252, 126, 21, 63, 240
 PENALTY, SIDE_COST, LEARN = 0.02, 0.0025, 36
 BLOCKS, SEED, POINTS = (3, 6, 12), 20261227, (2.5, 97.5)
 BUSY = 3.0                                                    # times the usual traded value
-NEW_DELIVERY = dt.date(2020, 1, 1)
+DELIVERY, MOST_WITHOUT = "https://archives.nseindia.com/archives/equities/mto/MTO_{day}.DAT", 5          # days of a quarter that may lack it
 SIGNS = {"strength_year": 1, "strength_half": 1, "last_month": -1, "near_high": 1, "swings": -1, "biggest_day": -1, "hard_to_trade": 1, "size": -1,
          "busier": 1, "steady": 1, "busy_days": 1, "delivered": 1, "delivered_more": 1}          # what is published about each; used only for the plain version
 Frame = pd.DataFrame
@@ -48,15 +48,15 @@ Frame = pd.DataFrame
 
 # ---------------------------------------------------------------- the files
 def delivered(get: rh.Get, day: dt.date) -> dict[str, float]:
-    """{symbol: share of the traded stock that was delivered}, series EQ. Empty when the exchange has no such file for the day."""
-    new = day >= NEW_DELIVERY
-    code, body = get("https://nsearchives.nseindia.com/" + (f"products/content/sec_bhavdata_full_{day:%d%m%Y}.csv" if new else f"archives/equities/mto/MTO_{day:%d%m%Y}.DAT"))
-    if code != 200:
-        log.warning("no delivery file for %s (%s)", day, code)
-        return {}
-    rows = [[x.strip() for x in line.split(",")] for line in body.decode("utf-8", "replace").splitlines()]
-    pairs = [(r[0], r[10], r[13]) for r in rows if len(r) == 15 and r[1] == "EQ"] if new else [(r[2], r[4], r[5]) for r in rows if len(r) == 7 and r[0] == "20" and r[3] == "EQ"]
-    return {name: float(given) / float(all_) for name, all_, given in pairs if all_.isdigit() and given.isdigit() and int(all_) > 0}
+    """{symbol: share of the traded stock that was delivered}, series EQ. Empty when two tries bring no such file; the exchange sometimes sends a web page with status 200 in its place."""
+    for _ in range(2):
+        code, body = get(DELIVERY.format(day=f"{day:%d%m%Y}"))
+        rows = [[x.strip() for x in line.split(",")] for line in body.decode("utf-8", "replace").splitlines()] if code == 200 else []
+        found = {r[2]: float(r[5]) / float(r[4]) for r in rows if len(r) == 7 and r[0] == "20" and r[3] == "EQ" and r[4].isdigit() and r[5].isdigit() and int(r[4]) > 0}
+        if len(found) >= rh.MIN_ROWS // 2:
+            return found
+        log.warning("no delivery file for %s (%s, %s bytes, %s stocks)", day, code, len(body), len(found))
+    return {}
 
 
 def day_rows(get: rh.Get, day: dt.date) -> Frame | None:
@@ -84,6 +84,8 @@ def collect(get: rh.Get, folder: Path, first: dt.date, last: dt.date) -> None:
         if (path := folder / f"{quarter}.parquet").exists():
             continue
         found = [rows for d in days[days.to_period("Q") == quarter] if (rows := day_rows(get, d.date())) is not None]
+        if (without := sum(rows["share"].isna().all() for rows in found)) > MOST_WITHOUT:
+            raise RuntimeError(f"{quarter}: {without} days without a delivery file")
         part = path.with_suffix(".part")
         pd.concat(found, ignore_index=True).to_parquet(part)
         part.replace(path)
