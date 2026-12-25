@@ -122,7 +122,7 @@ def test_signed_out_stops_at_the_gate(monkeypatch):
 def test_no_database_no_token_says_so(monkeypatch):
     """Test no database no token says so."""
     out = run_page(monkeypatch, url="")
-    assert not out.exception and out.title[0].value == "Market Home (research)"
+    assert not out.exception and out.title[0].value == "Market today (research)"
     assert any("No Upstox token" in w.value for w in out.warning) and FakeRepo.made_with == []
     assert sum("database is not configured" in i.value for i in out.info) >= 2
 
@@ -210,7 +210,7 @@ def test_swing_tab_scan_button_shows_top_five_and_failures(monkeypatch):
 
 def test_the_strip_fragment_refreshes_every_five_seconds():
     """The live strip is its own fragment that re-runs every 5 seconds."""
-    assert "@st.fragment(run_every=5)" in PAGE.read_text(encoding="utf-8")
+    assert "@st.fragment(run_every=5)" in (PAGE.parents[1] / "index_strip.py").read_text(encoding="utf-8")
 
 
 def test_swing_tab_without_token_or_during_scan_window(monkeypatch):

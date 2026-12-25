@@ -1,4 +1,5 @@
 import streamlit as st
+import app_menu
 import technical_indicators as ta
 import mf_research as mfr
 import app_runtime as runtime
@@ -959,7 +960,10 @@ except ImportError:
 
 # --- PAGE CONFIG & RESPONSIVE CSS ---
 st.set_page_config(layout="wide", page_title="Quant Terminal")
+_FIRST_VISIT = app_menu.first_visit(st.session_state)
 AUTHENTICATED_USER = require_streamlit_auth(st)
+if _FIRST_VISIT:          # straight after the sign-in: the home page first, this screen is one click away
+    st.switch_page(app_menu.HOME)
 observability.configure_runtime_observability()
 OBSERVABILITY = observability.get_registry()
 _ensure_cache_schema()
@@ -1028,10 +1032,7 @@ st.markdown("""
         padding-right: 2rem;
         max-width: 100%;
     }
-    .stApp { background-color: #050505; color: #d1d4dc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    [data-testid="stSidebar"] { background-color: #0a0a0a; border-right: 1px solid #1f1f1f; }
-    div.stMetric { background-color: #0f0f0f; border: 1px solid #1f1f1f; padding: 12px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); border-left: 3px solid #2962ff;}
-    .stChatMessage { background-color: #0f0f0f; border-radius: 8px; padding: 10px; margin-bottom: 10px; border: 1px solid #1f1f1f; }
+    div.stMetric { border: 1px solid #2B3834; padding: 12px; border-radius: 0.6rem; }
     </style>
 """, unsafe_allow_html=True)
 
@@ -2549,7 +2550,7 @@ st.caption("Evidence-based market screening with explicit data coverage, risk co
 _primary_options = ["Today's Picks", "Research", "Settings"]
 if hasattr(st, "segmented_control"):
     primary_section = st.segmented_control(
-        "Main section", _primary_options, default="Today's Picks", key="primary_section",
+        "Main section", _primary_options, default=None if "primary_section" in st.session_state else "Today's Picks", key="primary_section",
     )
 else:
     primary_section = st.radio("Main section", _primary_options, horizontal=True, key="primary_section")
@@ -2602,9 +2603,9 @@ def _stop_with_metrics():
     _finish_rerun_metrics("stopped")
     st.stop()
 
-st.sidebar.header("Live Connection Status")
-st.sidebar.caption(f"Build: {APP_BUILD}")
-st.sidebar.caption(f"Access: {CURRENT_USER_DISPLAY}")
+_connection = st.sidebar.expander("Connection")          # what works is folded away; what fails is still said in the open
+_connection.caption(f"Build: {APP_BUILD}")
+_connection.caption(f"Access: {CURRENT_USER_DISPLAY}")
 
 # Credentials remain server-side. They are never used as widget defaults and
 # never sent to the browser. Rotate them in the provider consoles and update
@@ -2621,7 +2622,7 @@ for _handler in logging.getLogger().handlers:
     _handler.addFilter(runtime.SecretRedactor((access_token, gemini_api_key)))
 
 if access_token:
-    st.sidebar.caption("UPSTOX TOKEN: PRESENT")
+    _connection.caption("UPSTOX TOKEN: PRESENT")
 else:
     st.sidebar.error("UPSTOX: DISCONNECTED (Missing Token)")
 
@@ -4051,7 +4052,7 @@ if UPSTOX_SDK_AVAILABLE and access_token and _NEEDS_EXCHANGE_STATUS:
         if _api_health.get("status") in (401, 403):
             st.sidebar.error("UPSTOX REST API: TOKEN REJECTED / EXPIRED")
         elif _api_health.get("status") == 200:
-            st.sidebar.success("UPSTOX REST API: VERIFIED")
+            _connection.success("UPSTOX REST API: VERIFIED")
         elif _api_guidance:
             st.sidebar.warning("UPSTOX REST API: CONNECTION PROBLEM")
         with st.sidebar:
@@ -4062,7 +4063,7 @@ if UPSTOX_SDK_AVAILABLE and access_token and _NEEDS_EXCHANGE_STATUS:
 elif access_token and _NEEDS_EXCHANGE_STATUS:
     st.sidebar.caption("WebSocket SDK not installed — REST fallback active. Install: pip install upstox-python-sdk")
 elif access_token:
-    st.sidebar.caption("Live market feed deferred on this page")
+    _connection.caption("Live market feed deferred on this page")
 
 # ==========================================
 # FAST UNIVERSE FUNNEL (Batched SQLite Volume Engine)

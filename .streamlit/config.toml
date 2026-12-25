@@ -1,0 +1,29 @@
+# The look of every page. Prices own red and green here, so buttons and marks are marigold: a red button next to a falling price reads like a warning.
+[client]
+showSidebarNavigation = false      # app_menu.py draws the menu: grouped and in plain words, not file names from A to Z
+
+[theme]
+base = "dark"
+primaryColor = "#F0A93B"
+backgroundColor = "#0F1615"
+secondaryBackgroundColor = "#18221F"
+textColor = "#E9E5DA"
+borderColor = "#2B3834"
+linkColor = "#F0A93B"
+greenColor = "#4FC58F"
+redColor = "#F27A72"
+blueColor = "#79B4E6"
+yellowBackgroundColor = "#352B14"
+yellowTextColor = "#F3CF86"
+font = "'Instrument Sans':https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "'Bricolage Grotesque':https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&display=swap, sans-serif"
+headingFontSizes = ["2.1rem", "1.5rem", "1.2rem"]
+metricValueFontSize = "1.55rem"
+paddingTop = "1.5rem"
+baseRadius = "0.6rem"
+showSidebarBorder = true
+chartCategoricalColors = ["#F0A93B", "#79B4E6", "#4FC58F", "#F27A72", "#C9A2E8", "#E9E5DA"]
+
+[theme.sidebar]
+backgroundColor = "#0A100F"
+secondaryBackgroundColor = "#18221F"
