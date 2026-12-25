@@ -27,7 +27,7 @@ COMPANIES, CHARTS, RISK, TODAY = "pages/Fundamentals.py", "pages/Technical_Analy
 # (label, icon, what it answers, page, choices made there)
 DOORS = (
     ("Market today", "today", "Today's candidates, ranked lists, big deals and results.", TODAY, {}),
-    ("My stocks and reasons", "edit_note", "Why I hold a stock, and what would make me sell.", COMPANIES, {"fundamentals_tab": "My stocks and reasons"}),
+    ("My stocks", "edit_note", "Why I hold a stock, and what would make me sell.", COMPANIES, {"fundamentals_tab": "My stocks and reasons"}),
     ("How many shares?", "shield", "Position size from the money I am ready to lose.", RISK, {}),
     ("Swing setups", "radar", "Stocks that calm down before a possible move.", "pages/Swing_Radar.py", {}),
     ("Strong companies", "domain", "Filter by profit, debt and growth from the filings.", COMPANIES, {"fundamentals_tab": "Screen"}),
@@ -104,7 +104,7 @@ def _show_finder(url: str) -> None:
 
 now = dt.datetime.now(IST)
 database = _secret("DATABASE_URL")
-head, state = st.columns([3, 1], vertical_alignment="bottom")
+head, state = st.columns([2, 1], vertical_alignment="bottom")
 head.title("Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 17 else "Good evening")
 state.markdown(f"{now:%a %d %b} · " + (":green-badge[Market open]" if fv.in_nse_session(now) else ":gray-badge[Market closed]"))
 index_strip.show(_secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"))

@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-25 (#255): home page after the sign-in, grouped menu, one look for all pages
+# deploy-restart 2026-12-25 (#256): home page fits smaller windows, no STALE while the market is closed
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

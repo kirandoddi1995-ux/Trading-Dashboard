@@ -27,8 +27,12 @@ GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
 
 
 def look(st: Any) -> None:
-    """Dark words on the marigold buttons: Streamlit writes white there, which is hard to read, and has no setting for it."""
-    st.html("<style>[data-testid^='stBaseButton-primary'] {color: #17120A !important}</style>")
+    """What Streamlit has no setting for: dark words on the marigold buttons (it writes white, which is hard to read), less empty space beside the page, card titles that start on the left."""
+    st.html("""<style>
+        [data-testid^='stBaseButton-primary'] {color: #17120A !important}
+        [data-testid='stMainBlockContainer'] {padding-left: clamp(1rem, 3vw, 4rem); padding-right: clamp(1rem, 3vw, 4rem)}
+        [data-testid='stBaseButton-tertiary'], [data-testid='stBaseButton-tertiary'] div {justify-content: flex-start; text-align: left}
+    </style>""")
 
 
 def show(st: Any) -> None:
