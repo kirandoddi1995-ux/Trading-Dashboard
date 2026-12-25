@@ -39,6 +39,7 @@ MANY, LEAST_VALUE, BEST, KEEP = 500, 1e7, 50, 100
 YEAR, HALF_YEAR, MONTH, QUARTER, TRADED, AWAY = 252, 126, 21, 63, 240, 60
 PENALTY, SIDE_COST, LEARN = 0.02, 0.0025, 36
 MONTHS, BLOCKS, SEED, POINTS = 110, (3, 6, 12), 20261227, (2.5, 97.5)
+LARGE, WORST = 100, 3
 BUSY = 3.0                                                    # times the usual traded value
 DELIVERY, MOST_WITHOUT = "https://archives.nseindia.com/archives/equities/mto/MTO_{day}.DAT", 5          # days of a quarter that may lack it
 SIGNS = {"strength_year": 1, "strength_half": 1, "last_month": -1, "near_high": 1, "swings": -1, "biggest_day": -1, "hard_to_trade": 1, "size": -1,
@@ -70,6 +71,9 @@ def day_rows(get: rh.Get, day: dt.date) -> Frame | None:
     columns, series = (rh.NEW_COLUMNS | {"TtlTrfVal": "value"}, "SctySrs") if new else (rh.OLD_COLUMNS | {"TOTTRDVAL": "value"}, "SERIES")
     out = pd.DataFrame([{name: r[c].strip() for c, name in columns.items()} for r in rows if r.get(series, "").strip() == "EQ"])
     if len(out) < rh.MIN_ROWS:
+        if day.weekday() > 4:                                 # Sunday 11 November 2012: a file with 14 stocks, no session
+            log.warning("%s: %s stocks on a weekend, not counted as a session", day, len(out))
+            return None
         raise RuntimeError(f"the file of {day} holds only {len(out)} stocks")
     out = out[out["isin"].str.startswith("INE")].astype({"open": float, "close": float, "value": float})
     out.insert(0, "day", pd.Timestamp(day))
@@ -101,6 +105,7 @@ class Companies:
         self.by_symbol: dict[str, str] = {}
         self.last: dict[str, int] = {}                        # the session each company last traded in
         self.code: dict[str, str] = {}                        # each company's newest share code
+        self.past: dict[str, list[tuple[str, str]]] = {}      # whose each symbol and code was, and since when
         self.sessions = 0
         self.reused: dict[str, str] = {}                      # symbols that went to another company, and when
 
@@ -124,12 +129,20 @@ class Companies:
                 self.reused[symbol] = day
             self.by_symbol[symbol] = out[code]
         self.code |= {name: code for code, name in out.items()}
+        for symbol, code in pairs:
+            for name in (symbol, code):
+                if not (past := self.past.setdefault(name, [])) or past[-1][1] != out[code]:
+                    past.append((day, out[code]))
         self.last |= dict.fromkeys(out.values(), self.sessions)
         return [out[code] for _, code in pairs]
 
     def find(self, record: Mapping[str, Any]) -> str | None:
-        """The company of one of the exchange's records, None when no price file knows it."""
-        return self.by_code.get(str(record.get("isin") or "").strip()) or self.by_symbol.get(str(record.get("symbol") or "").strip())
+        """The company one of the exchange's records speaks of, as it was on the record's day (`day`, or the ex-date), by share code or else by symbol. None when no price file knows it."""
+        when = record.get("day") or pd.to_datetime(record.get("exDate"), format="%d-%b-%Y", errors="coerce")
+        for name in (str(record.get("isin") or "").strip(), str(record.get("symbol") or "").strip()):
+            if past := self.past.get(name):
+                return next((company for day, company in reversed(past) if day <= str(when)[:10]), past[0][1])
+        return None
 
 
 def tables(folder: Path) -> tuple[Companies, dict[str, Frame]]:
@@ -273,6 +286,27 @@ def _described(months: Frame) -> dict[str, float]:
             "a_year": grown(months["mine"] - SIDE_COST * months["traded"]), "average_a_year": grown(months["average"])}
 
 
+def sorting(score: Frame, after: Frame, inside: Frame, days: pd.DatetimeIndex) -> dict[str, float]:
+    """How well a score sorts all the stocks of a month, not only the ones held: the mean rank correlation with what they did, that mean against its spread from month to month, the % of months above 0, and the best tenth less the worst tenth in % a month, before cost."""
+    marks, did = score.loc[days].where(inside.loc[days]), after.loc[days].where(inside.loc[days])
+    order, place = marks.corrwith(did, axis=1, method="spearman"), marks.rank(axis=1, pct=True, method="first")          # equal scores by name, as in held()
+    spread = did.where(place > 0.9).mean(axis=1) - did.where(place <= 0.1).mean(axis=1)
+    return {"order": float(order.mean()), "order_steady": float(order.mean() / order.std()), "order_months": float((order > 0).mean() * 100.0), "best_less_worst_tenth": float(spread.mean() * 100.0)}
+
+
+def big_and_small(hold: Frame, after: Frame, inside: Frame, value: Frame) -> dict[str, float]:
+    """The held stocks among the month's LARGE most traded and among the others, each against the average stock of its own group, in % a month, before cost."""
+    place = value.fillna(0.0).rolling(HALF_YEAR, min_periods=HALF_YEAR).median().loc[hold.index].where(inside.loc[hold.index]).rank(axis=1, ascending=False, method="first")
+    did, large = after.loc[hold.index], place <= LARGE
+    return {name: float((did.where(hold & group).mean(axis=1) - did.where(group).mean(axis=1)).mean() * 100.0) for name, group in (("large", large), ("others", place > LARGE))}
+
+
+def bad_months(months: Frame) -> list[list[Any]]:
+    """The WORST worst months of the average stock: [ranking day, what the average stock did, what the held ones did better or worse after cost], in %."""
+    worst, net = months["average"].nsmallest(WORST), result(months)
+    return [[str(day.date()), round(float(x) * 100.0, 2), round(float(net[day]), 2)] for day, x in worst.items()]
+
+
 def study(step: Frame, t: Mapping[str, Frame], inside: Frame) -> dict[str, Any]:
     """The registered look and what is described beside it."""
     marks, after = signals(step, t["value"], t["share"], inside), month_returns(step, t["open"], t["close"], inside)
@@ -284,9 +318,8 @@ def study(step: Frame, t: Mapping[str, Frame], inside: Frame) -> dict[str, Any]:
     net, last_trade = result(months["model"]), t["close"].apply(pd.Series.last_valid_index)
     ends = pd.Series([*days[1:], days[-1] + pd.Timedelta(days=31)], index=days)
     gone = sum(int((last_trade[row.index[row]] <= ends[day]).sum()) for day, row in ways["model"].iterrows())
-    order = pd.Series({d: score.loc[d].corr(after.loc[d].where(inside.loc[d]), method="spearman") for d in days})
     return {"version": "prereg12-v1", "ranked": f"{days[0].date()} to {days[-1].date()}", "look": look(net),
-            "described": {**{name: _described(m) for name, m in months.items()}, "years": by_held_year(net), "order": float(order.mean()),
+            "described": {**{name: _described(m) for name, m in months.items()}, "years": by_held_year(net), **sorting(score, after, inside, days), **big_and_small(ways["model"], after, inside, t["value"]), "bad_months": bad_months(months["model"]),
                           "stopped_trading": gone, "weights": {n: round(float(w), 4) for n, w in weights.loc[days[-1]].items()}}}
 
 
