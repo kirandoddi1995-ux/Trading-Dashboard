@@ -32,3 +32,6 @@ Described, never judged: the best 20 only, each year, the 25 best and 25 worst w
 - Only what companies tell the exchange. Not newspapers, brokers, rumours: their old texts are not free to use here.
 - Attached PDF files are not read; for many announcements the text only says that a file is attached.
 - What a reader understands from a sentence, single words do not carry ("no longer under investigation").
+
+## Repaired before the look (25 Dec 2026, no return computed)
+- The first `--collect` (Actions 51780737256) ended at Sunday 30 September 2012, asked for on its own: no announcements that day. Each quarter is now read in pieces of a week or a little more.
