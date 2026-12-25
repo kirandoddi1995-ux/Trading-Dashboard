@@ -514,7 +514,8 @@ with chain_tab:
                 st.write(f"{len(figures)} underlyings at the close of {chain_day}.")
                 st.dataframe(figures.round(2), hide_index=True, use_container_width=True)
                 st.caption("Max pain is the price at which all open options would be worth least at expiry. Dealer gamma assumes dealers hold the calls and are short the puts: nobody publishes who holds what, so its sign can be wrong. "
-                           f"Volatility rank is the share of stored earlier days with a lower reading; it stays None until {fop.MIN_IV_DAYS} days are stored.")
+                           f"Volatility rank is the share of stored earlier days with a lower reading; it stays None until {fop.MIN_IV_DAYS} days are stored. "
+                           "Likely low and high: how far the options' own volatility lets the price go until the nearest expiry. If the options are right, about two of three expiries end inside. It says how big a move may be, not which way.")
             if not cash.empty:
                 st.write("FII and DII net buying in the cash market (crore)")
                 st.dataframe(cash.sort_index(ascending=False), use_container_width=True)
@@ -572,7 +573,7 @@ with filings_tab:
 with other_tab:
     st.caption("These segments need live option chains or fund data that the main Terminal already shows. Top-5 tables for them arrive when each has a stored candidate source.")
     for page, label in (("app.py", "Open the Quant Terminal (Options, Futures, Equities Screener)"), ("pages/Mutual_Fund_Analytics.py", "Mutual funds"),
-                        ("pages/Index_Analytics.py", "Indices")):
+                        ("pages/Index_Analytics.py", "Indices"), ("pages/ETF_IPO_Currency.py", "ETF, IPO and currency")):
         try:
             st.page_link(page, label=label)
         except Exception:   # a link that cannot resolve must not break the tab: show the name instead

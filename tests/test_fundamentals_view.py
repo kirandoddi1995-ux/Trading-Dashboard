@@ -659,13 +659,13 @@ def test_a_failed_quarterly_read_or_an_empty_store_leaves_the_page_up(monkeypatc
 
 
 def test_signed_in_with_filings_shows_the_screen_and_the_peer_table(monkeypatch):
-    """Five same-industry companies: five tabs, the company count caption, and a peer table whose composite has numbers for a group of five."""
+    """Five same-industry companies: seven tabs, the company count caption, and a peer table whose composite has numbers for a group of five."""
     industry, names = one_industry(5)
     rows = []
     for i, s in enumerate(names):
         rows += rows_for(s, total_debt=100 + 600 * i, interest_expense=30 + 40 * i)
     out = run_page(monkeypatch, rows=rows)
-    assert not out.exception and not out.error and len(out.tabs) == 6
+    assert not out.exception and not out.error and len(out.tabs) == 7
     assert any("5 companies with consolidated statements" in c.value for c in out.caption)
     peer_table = next(d.value for d in out.dataframe if "quality_composite" in d.value.columns)
     assert peer_table["quality_composite"].notna().all() and set(peer_table["group_size"]) == {5}
@@ -886,7 +886,7 @@ def test_prices_are_not_read_during_the_live_scan_window_and_a_window_that_opens
     served = []
     monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: (served.append(key), pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today])))[1]))
     out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: True)
-    assert any("shares the Upstox quota" in i.value for i in out.info) and not out.button and served == []
+    assert any("shares the Upstox quota" in i.value for i in out.info) and [b.label for b in out.button] == ["Save my note"] and served == []
     answers = itertools.chain([False, False], itertools.repeat(True))
     out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: next(answers))
     out.button[0].click().run()
@@ -929,7 +929,7 @@ def test_prices_are_read_only_outside_the_nse_session_and_one_click_reads_at_mos
     served = []
     monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: (served.append(key), pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today])))[1]))
     out = run_page(monkeypatch, rows=rows, token="TOK", session=lambda now: True)
-    assert not out.button and any("outside the NSE session" in i.value for i in out.info) and served == []
+    assert [b.label for b in out.button] == ["Save my note"] and any("outside the NSE session" in i.value for i in out.info) and served == []
     monkeypatch.setattr("fundamentals_view.PRICE_READ_MAX", 3)
     out = run_page(monkeypatch, rows=rows, token="TOK")
     assert any("first 3 of 5 stored stocks" in c.value for c in out.caption) and "for 3 stocks" in out.button[0].label
@@ -1167,3 +1167,88 @@ def test_the_page_corrects_a_bonus_and_uses_no_price_when_the_list_cannot_be_rea
     assert found[names[0]] == 40.0 and all(found[s] == 20.0 for s in names[1:])
     found, said = pe(ex_dates_fail=RuntimeError("marker-db-host is down"))
     assert found.isna().all() and "Bonuses and splits could not be read (RuntimeError)" in said and "marker-db-host" not in said
+
+
+class Book:
+    """The owner's journal in memory."""
+    held, stored, fail, read_again_fails = [], {}, None, False
+
+    def __init__(self, repository):
+        """Any repository."""
+
+    def list_open(self, owner):
+        """Open positions."""
+        return Book.held
+
+    def notes(self, owner):
+        """Stored notes, or the failure."""
+        if Book.fail:
+            raise Book.fail
+        return Book.stored
+
+    def add_note(self, owner, ticker, **note):
+        """Newest first, like the database."""
+        Book.stored.setdefault(ticker, []).insert(0, {"ticker": ticker, "saved_at": datetime(2026, 12, 25, 6, tzinfo=UTC), **note})
+        Book.fail = RuntimeError("away") if Book.read_again_fails else None
+
+
+def notes_page(monkeypatch, held=(), stored=None, fail=None, key="k", **page):
+    """The page with this journal."""
+    import equity_positions
+    from streamlit.testing.v1 import AppTest
+    Book.held, Book.stored, Book.fail = list(held), stored or {}, fail
+    monkeypatch.setattr(equity_positions, "PositionRepository", Book)
+    real = AppTest.from_file
+
+    def with_key(*args, **kw):
+        """The server's secret names the owner."""
+        app = real(*args, **kw)
+        app.secrets["positions"] = {"owner_key": key}
+        return app
+    monkeypatch.setattr(AppTest, "from_file", with_key)
+    _, names = one_industry(5)
+    return run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], **page), names
+
+
+def test_a_held_stock_without_a_reason_is_named_and_a_note_can_be_saved(monkeypatch):
+    """The held company comes first; the checklist and the return table are there; after saving, the note is shown and the warning is gone at the next run."""
+    _, names = one_industry(5)
+    out, _ = notes_page(monkeypatch, held=[{"ticker": names[3], "entry_price": 200.0}])
+    assert not out.exception and any(f"without a written reason: {names[3]}" in w.value for w in out.warning)
+    pick = next(s for s in out.selectbox if s.label.startswith("Company (your stocks first)"))
+    assert pick.value == names[3] and any("reading" in d.value.columns for d in out.dataframe) and any("% a year" in " ".join(map(str, d.value.columns)) for d in out.dataframe)
+    assert next(n for n in out.number_input if n.label == "Price").value == 200.0
+    for area, words in zip(out.text_area, ("cheap and growing", "profit grows")):
+        area.set_value(words)
+    next(b for b in out.button if b.label == "Save my note").click().run()
+    assert not out.exception and any("Saved" in s.value for s in out.success) and Book.stored[names[3]][0]["reason"] == "cheap and growing" and any("cheap and growing" in t.value for t in out.text)
+    assert not any("without a written reason" in w.value for w in out.run().warning)
+
+
+def test_a_stored_note_is_never_called_unsaved(monkeypatch):
+    """The database goes away after the note is in: it says saved, and that the list is old."""
+    monkeypatch.setattr(Book, "read_again_fails", True)
+    out, names = notes_page(monkeypatch)
+    for area in out.text_area:
+        area.set_value("words")
+    next(b for b in out.button if b.label == "Save my note").click().run()
+    assert not out.exception and any("Saved" in s.value for s in out.success) and not out.error and any("open the page again" in i.value for i in out.info) and len(Book.stored) == 1
+
+
+def test_an_older_pledge_never_stands_for_a_quarter_not_yet_filed(monkeypatch):
+    """The newest quarter is only filed by another company: this one's line says not known, not last quarter's 'good'."""
+    _, names = one_industry(5)
+    out, _ = notes_page(monkeypatch, held=[{"ticker": names[3], "entry_price": 200.0}], pledges=[pledge_row(names[3], "2026-06-30", 0.0), pledge_row(names[0], "2026-09-30", 1.0)])
+    lines = next(d.value for d in out.dataframe if "reading" in d.value.columns).set_index("check")["reading"]
+    assert not out.exception and lines["Promoter shares pledged"] == "not known"
+
+
+def test_a_note_whose_day_has_come_is_named_and_faults_are_said(monkeypatch):
+    """A review day in the past; no owner key; a database that is away: each is said, the rest of the page stays, saving is off."""
+    _, names = one_industry(5)
+    old = {names[0]: [{"saved_at": datetime(2026, 1, 1, tzinfo=UTC), "reason": "r", "must_hold": "m", "look_again": date(2026, 2, 1), "answers": {"edge": "brand"}}]}
+    out, _ = notes_page(monkeypatch, stored=old)
+    assert not out.exception and any(f"look again: {names[0]}" in i.value for i in out.info) and any("brand" in t.value for t in out.text)
+    for kw, words in (({"key": None}, "owner_key"), ({"fail": RuntimeError("marker-db-host")}, "could not be read (RuntimeError)")):
+        out, _ = notes_page(monkeypatch, **kw)
+        assert not out.exception and any(words in w.value for w in out.warning) and "marker-db-host" not in str([w.value for w in out.warning]) and next(b for b in out.button if b.label == "Save my note").disabled
