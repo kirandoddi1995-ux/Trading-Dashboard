@@ -201,7 +201,66 @@ def test_the_command_line_finds_the_day(monkeypatch, now, code, runs):
     assert ml.main([]) == 2
 
 
+def test_a_months_lead_by_hand():
+    """Two stocks held; one is replaced. Buying, the replacement and the last sale each cost their own side: 0.25% for a large stock, 0.50% for another."""
+    days = pd.DatetimeIndex(["2025-02-28", "2025-03-31"])
+    frame = lambda rows: pd.DataFrame(rows, index=days, columns=list("ABC"))
+    hold, after = frame([[True, True, False], [True, False, True]]), frame([[0.10, -0.10, 0.03], [0.0, 0.5, 0.04]])
+    out = ml.lead(hold, after, frame([[True] * 3] * 2), frame([[True, False, False]] * 2))
+    assert out["mine"].tolist() == pytest.approx([0.0, 0.02]) and out["average"].tolist() == pytest.approx([0.01, 0.18])
+    assert out["cost"].iloc[0] == pytest.approx(0.5 * 0.0025 + 0.5 * 0.005)
+    second = 0.05 * 0.0025 + 0.45 * 0.005 + 0.5 * 0.005 + (0.5 * 0.0025 + 0.52 * 0.005) / 1.02          # A falls from 55% to 50%, B's 45% goes, C comes in, then all is sold
+    assert out["cost"].iloc[1] == pytest.approx(second) and out["traded"].iloc[1] == pytest.approx(0.05 + 0.45 + 0.5 + 1.0)
+
+
+def test_the_first_look_goes_on_or_closes(monkeypatch):
+    """With a planted lead it goes on, with the opposite one it closes; another number of months is refused; it never says shown."""
+    shrink(monkeypatch)
+    monkeypatch.setattr(mm, "LARGE", 20)
+    found = {}
+    for edge in (0.004, -0.004):
+        t = market(edge=0.0, start="2024-01-01", end="2027-01-08")
+        step = rh.returns(t["close"], {})
+        inside = mm.members(t["close"], t["value"], mm.rankings(t["close"].index))
+        marks = mm.signals(step, t["value"], t["share"], inside)
+        plan = sum(sign * marks[n] for n, sign in mm.SIGNS.items())
+        monkeypatch.setattr(mm, "month_returns", lambda *a, p=plan, e=edge: (p * e * 10).iloc[:-1])
+        found[edge] = ml.first_look(step, t, inside)
+    assert found[0.004]["status"] == "GOES ON" and found[-0.004]["status"] == "CLOSED" and found[0.004]["months"] == 22 and found[0.004]["ranked"] == "2025-02-28 to 2026-11-30" and len(found[0.004]["described"]["worst_months"]) == 3
+    monkeypatch.setattr(ml, "RANKED", ("2025-03-01", "2026-11-30"))
+    with pytest.raises(RuntimeError, match="21 months to judge, not 22"):
+        ml.first_look(step, t, inside)
+
+
+def test_the_first_look_waits_for_january(monkeypatch, capsys):
+    """Refused before 2 January 2027; then the kept-aside period and nothing else; needs no database."""
+    import exchange_probe as ep
+    today = [dt.datetime(2027, 1, 1, 12, 0, tzinfo=UTC)]
+
+    class Clock(dt.datetime):
+        """A fixed now."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """The given time."""
+            return today[0].astimezone(tz)
+    asked = []
+    monkeypatch.setattr(ml.dt, "datetime", Clock)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(ep, "make_opener", lambda: None)
+    monkeypatch.setattr(ml.nse, "make_get", lambda opener: None)
+    monkeypatch.setattr(mm, "collect", lambda get, folder, *period: asked.append(period))
+    monkeypatch.setattr(mm, "ready", lambda get, folder, period: asked.append(period) or (None,) * 5)
+    monkeypatch.setattr(ml, "first_look", lambda *a: {"status": "CLOSED"})
+    assert ml.main(["--first-look"]) == 2 and not asked
+    today[0] = dt.datetime(2027, 1, 2, 5, 0, tzinfo=UTC)
+    assert ml.main(["--first-look"]) == 0 and asked == [ml.ASIDE, ml.ASIDE] and "CLOSED" in capsys.readouterr().out
+    monkeypatch.setattr(ml, "first_look", lambda *a: (_ for _ in ()).throw(RuntimeError("x")))
+    assert ml.main(["--first-look"]) == 1
+
+
 def test_the_rules_say_what_the_code_does():
     """The names, the share of accounts and the deadline of the rules file are the code's."""
     words = RULES.read_text(encoding="utf-8")
     assert all(f"`{name}`" in words for name in ml.VERSIONS) and f"Under {ml.MIN_KNOWN:.0%} of the stocks" in words and "before 09:00 of the next weekday" in words and "31 December 2026" in words
+    assert "the 22 rankings from 28 February 2025 to 30 November 2026" in words and "0.25% a side for the 100 most traded stocks of the month, 0.50% a side for all others" in words and (ml.MONTHS, ml.COST, mm.LARGE) == (22, {"large": 0.0025, "others": 0.005}, 100)
