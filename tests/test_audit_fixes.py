@@ -615,8 +615,8 @@ def test_header_never_presents_stale_ticks_as_live(age, market_open, has_price):
                         get_market_data_buffer=lambda token:buffer)['_render_ticker_tape']
     fn()
     assert bool(shown) is has_price
-    unavailable = any('unavailable' in str(caption).lower() for caption in captions)
+    unavailable = any('no live price' in str(caption) for caption in captions)
     assert unavailable is not has_price
     if unavailable:
-        unavailable_caption = next(c for c in captions if 'unavailable' in c.lower())
+        unavailable_caption = next(c for c in captions if 'no live price' in c)
         assert 'waiting' not in unavailable_caption

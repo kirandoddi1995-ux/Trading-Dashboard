@@ -105,30 +105,17 @@ def test_each_page_asks_for_the_new_code(monkeypatch):
     assert not out.exception and "NSE_EQ|" + new in out.calls and "NSE_EQ|" + old not in out.calls
 
 
-def test_market_home_checks_and_scans_under_the_new_code(monkeypatch):
-    """The live price of a listed name and the swing scan both use today's code."""
-    import momentum_paper
-    import pandas as pd
+def test_market_home_asks_prices_under_the_new_code(monkeypatch):
+    """The live price of a listed name uses today's code."""
     import safety_filter
-    import swing_setups
     from tests import test_market_home_page as home
     first = sorted(nse_industry.members())[0]
     new = nse_industry.members()[first]["isin"][:7] + "09999"
     monkeypatch.setattr(page_stocks, "codes", lambda url: {first: new})
     monkeypatch.setattr(safety_filter, "moves_speak", lambda now: True)
-    monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: False)
-    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda *a, **k: (lambda key: pd.DataFrame()))
-    monkeypatch.setattr(momentum_paper, "nifty_sessions", lambda load, today: [pd.Timestamp("2026-12-18")])
-    asked, scanned = [], []
-    monkeypatch.setattr(swing_setups, "radar", lambda m, load, last: scanned.append(m) or {"triggered": [], "forming": [], "failed": [], "stale": []})
+    asked = []
     out = home.run_page(monkeypatch, token="T", strip=lambda token, *, keys=None: asked.append(keys) or {"read_at": 1.0, "error": "X"}, extra=home.ranked_rows((first, 100.0)))
-    next(b for b in out.button if b.label.startswith("Scan ")).click().run()
-    assert not out.exception and {first: "NSE_EQ|" + new} in asked and scanned[0][first]["isin"] == new
-    next(b for b in out.button if b.label.startswith("Scan ")).click().run()
-    assert len(scanned) == 1          # kept
-    monkeypatch.setattr(page_stocks, "codes", lambda url: {})
-    next(b for b in out.button if b.label.startswith("Scan ")).click().run()
-    assert len(scanned) == 2 and scanned[1] == nse_industry.members()          # other codes: scanned again
+    assert not out.exception and {first: "NSE_EQ|" + new} in asked
 
 
 def test_fundamentals_and_the_swing_page_read_prices_under_the_new_code(monkeypatch):

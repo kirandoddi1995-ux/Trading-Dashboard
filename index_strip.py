@@ -18,8 +18,8 @@ def _strip_cache() -> mh.StripCache:
 
 
 @st.fragment(run_every=5)
-def show(token: str) -> None:
-    """Re-runs alone every 5 seconds; the rest of the page does not reload."""
+def show(token: str, only: tuple[str, ...] | None = None) -> None:
+    """Re-runs alone every 5 seconds; the rest of the page does not reload. `only`: these of the indices."""
     if not token:
         st.warning("No Upstox token on this server: live prices are unavailable.")
         return
@@ -32,6 +32,8 @@ def show(token: str) -> None:
     stale = fv.in_nse_session(now) and mh.is_stale(data["read_at"])          # when the market is closed the price does not get older
     line = st.container(horizontal=True)          # four in a row, two by two on a phone
     for label, q in data["quotes"].items():
+        if only is not None and label not in only:
+            continue
         if "unavailable" in q:
             line.metric(label, "n/a", border=True)
         else:
