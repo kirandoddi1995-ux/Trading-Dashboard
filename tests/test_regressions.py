@@ -311,7 +311,6 @@ class SourceRegressionTests(unittest.TestCase):
 
     def test_personal_tables_are_user_scoped(self):
         self.assertIn("user_id TEXT NOT NULL", SOURCE)
-        self.assertIn("CREATE TABLE IF NOT EXISTS user_watchlist", SOURCE)
         self.assertIn("WHERE user_id=?", SOURCE)
 
 

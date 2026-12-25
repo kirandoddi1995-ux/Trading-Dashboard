@@ -118,7 +118,7 @@ def test_actual_app_boot_offline(mode, tmp_path):
         'SYSTEMROOT', 'WINDIR', 'PATH', 'COMSPEC', 'PATHEXT', 'LANG', 'LC_ALL'}}
     env.update(HOME=str(home), USERPROFILE=str(home), APPDATA=str(home), LOCALAPPDATA=str(home),
                TMP=str(home), TEMP=str(home), MPLCONFIGDIR=str(home / 'matplotlib'),
-               QUANT_DB_PATH=str(home / 'cache.sqlite3'), QUANT_IV_PATH=str(home / 'iv.json'),
+               QUANT_DB_PATH=str(home / 'cache.sqlite3'),
                STREAMLIT_BROWSER_GATHER_USAGE_STATS='false', QUANT_ALLOW_INSECURE_LOCAL='1')
     names = sorted({name.split('.')[0] for name in module_index(ROOT)})
     process = subprocess.run([sys.executable, '-I', '-B', '-c', PROBE, mode, json.dumps(names)], cwd=checkout,

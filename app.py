@@ -74,6 +74,7 @@ from scanner_funnel import stage1_prefilter
 from secondary_quote_provider import (
     KiteSecondaryQuoteProvider, SecondaryQuoteUnavailable, reconciliation_payload,
 )
+import fo_positioning as fop
 import pandas as pd
 import numpy as np
 import requests
@@ -519,14 +520,6 @@ def _ensure_cache_schema(db_path=DEFAULT_DB_PATH):
                 conn.execute("ALTER TABLE option_signals ADD COLUMN user_id TEXT NOT NULL DEFAULT '__legacy__'")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_positions_user ON positions(user_id, added_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_user_underlying_expiry ON option_signals(user_id, underlying, expiry, status)")
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS user_watchlist (
-                    user_id TEXT NOT NULL,
-                    ticker TEXT NOT NULL,
-                    added_at TEXT NOT NULL,
-                    PRIMARY KEY (user_id, ticker)
-                )
-            """)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS technical_snapshots_scalar_UNUSED (
                     -- RENAMED and marked UNUSED per explicit instruction: this table
@@ -2760,28 +2753,37 @@ def fetch_upstox_instrument_margin(instrument_key, quantity, transaction_type, p
         LOGGER.debug("Broker margin unavailable; no estimate substituted")
     return None
 
-# ==========================================
-# PERSISTENT IV HISTORY
-# ==========================================
-IV_HISTORY_FILE = os.environ.get("QUANT_IV_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), ".iv_history_cache.json")
+COPILOT_TURNS = 7          # the question and the three before it with their answers
 
-def load_iv_history_disk():
-    try:
-        if os.path.exists(IV_HISTORY_FILE):
-            with open(IV_HISTORY_FILE, "r") as f:
-                return json.load(f)
-    except Exception as e:
-        LOGGER.debug("Suppressed exception: %s", e)
-        pass
-    return {}
 
-def save_iv_history_disk(history):
+def copilot_turns(messages):
+    """The end of the chat as Gemini takes it: it must begin with a question, and calls the assistant "model"."""
+    last = messages[-COPILOT_TURNS:]
+    while last and last[0]["role"] != "user":
+        last = last[1:]
+    return [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]} for m in last]
+
+
+# ==========================================
+# VOLATILITY AGAINST ITS OWN PAST
+# ==========================================
+@st.cache_data(ttl=900, show_spinner=False)
+def _stored_volatility(day):
+    """The exchange's newest day per F&O name with its volatility rank, as Market Home shows it; `day` is only the cache's key. A failure raises, so it is not kept."""
+    return fop.chain_table(fop.read_chain(DURABLE_REPOSITORY, day))
+
+
+def volatility_rank(underlying):
+    """(value, label) for the volatility tile: how the last close's at-the-money volatility compares with the stored days before it."""
     try:
-        with open(IV_HISTORY_FILE, "w") as f:
-            json.dump(history, f)
-    except Exception as e:
-        LOGGER.debug("Suppressed exception: %s", e)
-        pass
+        table, day = _stored_volatility(datetime.datetime.now(IST).date())
+        row = table.set_index("underlying").loc["NIFTY" if underlying == "NIFTY 50" else underlying]
+    except Exception as exc:          # SENSEX is not in NSE's file; a database that is away must not stop the page
+        LOGGER.warning("Stored volatility unavailable: %s", type(exc).__name__)
+        return "N/A", "Volatility rank (exchange close)"
+    iv, rank = row["volatility %"], row["volatility rank"]
+    return "N/A" if pd.isna(iv) else f"{iv:.1f}%" + ("" if pd.isna(rank) else f", above {rank:.0f}% of days"), f"Volatility at the close of {day:%d %b}"
+
 
 # ==========================================
 # ROBUST SESSION & DATA ENGINE
@@ -5801,44 +5803,31 @@ def render_mf_research_results(saved):
         )
 
 
-def load_watchlist(user_id, db_path=DEFAULT_DB_PATH):
-    if not user_id:
-        return []
-    conn = _cache_connect(db_path)
+def keep_watchlist(ticker, wanted):
+    """Add to or take off the stored list. When it cannot be stored the change stays in this session, and the sidebar says so."""
     try:
-        rows = conn.execute(
-            "SELECT ticker FROM user_watchlist WHERE user_id=? ORDER BY added_at, ticker",
-            (user_id,),
-        ).fetchall()
-        return [r[0] for r in rows]
-    finally:
-        conn.close()
+        PositionRepository(DURABLE_REPOSITORY).watch(persistent_position_owner(), ticker, wanted=wanted)
+    except Exception as exc:
+        LOGGER.warning("Watchlist not stored: %s", type(exc).__name__)
+        st.session_state.watchlist_kept = False
+    if wanted:
+        st.session_state.watchlist.append(ticker)
+    else:
+        st.session_state.watchlist.remove(ticker)
 
 
-def save_watchlist(tickers, user_id, db_path=DEFAULT_DB_PATH):
-    if not user_id:
-        raise ValueError("Authenticated user_id is required")
-    clean = sorted({str(t).strip().upper() for t in tickers if str(t).strip()})
-    conn = _cache_connect(db_path)
+if primary_section == "Settings" and "watchlist" not in st.session_state:
     try:
-        conn.execute("DELETE FROM user_watchlist WHERE user_id=?", (user_id,))
-        now = datetime.datetime.now(IST).isoformat()
-        conn.executemany(
-            "INSERT INTO user_watchlist(user_id, ticker, added_at) VALUES (?, ?, ?)",
-            [(user_id, ticker, now) for ticker in clean],
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-if st.session_state.get("watchlist_user_id") != CURRENT_USER_ID:
-    st.session_state.watchlist = load_watchlist(CURRENT_USER_ID)
-    st.session_state.watchlist_user_id = CURRENT_USER_ID
+        st.session_state.watchlist, st.session_state.watchlist_kept = PositionRepository(DURABLE_REPOSITORY).watchlist(persistent_position_owner()), True
+    except Exception as exc:
+        LOGGER.warning("Watchlist not read: %s", type(exc).__name__)
+        st.session_state.watchlist, st.session_state.watchlist_kept = [], False
 
 if primary_section == "Settings":
     st.sidebar.markdown("---")
     st.sidebar.header("Watchlist")
+    if not st.session_state.watchlist_kept:
+        st.sidebar.caption("The stored list cannot be reached: changes last for this session only.")
     if not instrument_dict:
         st.sidebar.caption("The NSE symbol list is deferred so Settings opens immediately.")
         if st.sidebar.button("Load NSE Watchlist Symbols", key="settings_load_symbols", width='stretch'):
@@ -5850,15 +5839,13 @@ if primary_section == "Settings":
         wl_options = ["-- Select --"] + [t for t in all_nse_tickers if t not in st.session_state.watchlist]
         wl_add = st.sidebar.selectbox("Add ticker", wl_options, key="wl_add_select")
         if st.sidebar.button("Add to Watchlist", key="wl_add_btn", width='stretch') and wl_add != "-- Select --":
-            st.session_state.watchlist.append(wl_add)
-            save_watchlist(st.session_state.watchlist, CURRENT_USER_ID)
+            keep_watchlist(wl_add, True)
             _rerun_with_metrics()
 
         if st.session_state.watchlist:
             wl_remove = st.sidebar.selectbox("Remove ticker", ["-- Select --"] + st.session_state.watchlist, key="wl_remove_select")
             if st.sidebar.button("Remove from Watchlist", key="wl_remove_btn", width='stretch') and wl_remove != "-- Select --":
-                st.session_state.watchlist.remove(wl_remove)
-                save_watchlist(st.session_state.watchlist, CURRENT_USER_ID)
+                keep_watchlist(wl_remove, False)
                 _rerun_with_metrics()
 
             wl_keys = [instrument_dict.get(t) for t in st.session_state.watchlist if instrument_dict.get(t)]
@@ -6288,9 +6275,6 @@ elif selected_tab == "Options & Derivatives Chain":
     st.subheader("Options Chain Analytics")
     render_derivative_monitor_panel('options')
 
-    if "iv_history" not in st.session_state:
-        st.session_state.iv_history = load_iv_history_disk()
-
     instrument_mode = st.radio(
         "Instrument Type", ["Index", "Stock (F&O)"], horizontal=True, key="opt_instrument_mode",
         help="Index options (NIFTY/BANKNIFTY/FINNIFTY/SENSEX) or individual F&O stock options (e.g. SBIN)."
@@ -6659,7 +6643,6 @@ elif selected_tab == "Options & Derivatives Chain":
         iv_seed_pct = vix_value
 
     atm_iv_live = None
-    session_iv_percentile = None
     chain_spot_gap_pct = None
     chain_snapshot_consistent = False
     if using_live_chain:
@@ -6674,20 +6657,6 @@ elif selected_tab == "Options & Derivatives Chain":
         except Exception as e:
             LOGGER.debug("Suppressed exception: %s", e)
             atm_iv_live = None
-        if atm_iv_live is not None:
-            iv_history_key = f"{selected_opt_asset}|{selected_expiry or 'nearest'}"
-            hist_list = st.session_state.iv_history.setdefault(iv_history_key, [])
-            today_str = datetime.datetime.now(IST).strftime("%Y-%m-%d")
-            if not hist_list or hist_list[-1].get("date") != today_str:
-                hist_list.append({"date": today_str, "iv": atm_iv_live})
-            else:
-                hist_list[-1]["iv"] = atm_iv_live
-            hist_list = hist_list[-252:]
-            st.session_state.iv_history[iv_history_key] = hist_list
-            save_iv_history_disk(st.session_state.iv_history)
-            if len(hist_list) >= 10:
-                ivs = [h["iv"] for h in hist_list]
-                session_iv_percentile = round(100 * (sum(1 for v in ivs if v < atm_iv_live) / len(ivs)), 1)
 
     if not using_live_chain:
         pcr_val = None
@@ -7626,9 +7595,8 @@ elif selected_tab == "Options & Derivatives Chain":
 
         col_iv1, col_iv2 = st.columns(2)
         col_iv1.metric("Realized-Vol Percentile*", f"{iv_percentile_proxy}%" if iv_percentile_proxy is not None else "N/A")
-        iv_history_key = f"{selected_opt_asset}|{selected_expiry or 'nearest'}"
-        n_session = len(st.session_state.iv_history.get(iv_history_key, []))
-        col_iv2.metric("IV Percentile (Persisted, up to 252d)**", f"{session_iv_percentile}% (n={n_session})" if session_iv_percentile is not None else f"Building (n={n_session})")
+        iv_value, iv_label = volatility_rank(selected_opt_asset)
+        col_iv2.metric(iv_label, iv_value, help="At-the-money volatility of the nearest expiry in NSE's end-of-day file, against the days stored since 28 October 2026.")
 
         if using_live_chain:
             st.markdown("#### Live Option Chain & Greeks")
@@ -10814,7 +10782,7 @@ elif selected_tab == "AI Copilot":
         configured_gemini_model, "gemini-3.7-flash", "gemini-3.6-flash"
     ]))
 
-    def stream_gemini_response(api_key, context_str, prompt):
+    def stream_gemini_response(api_key, context_str, turns):
         last_error = None
         for model_name in GEMINI_MODEL_CANDIDATES:
             got_any = False
@@ -10832,7 +10800,7 @@ elif selected_tab == "AI Copilot":
                 )
                 stream = client.models.generate_content_stream(
                     model=model_name,
-                    contents=prompt,
+                    contents=turns,
                     config=config,
                 )
                 got_any = False
@@ -10876,13 +10844,15 @@ elif selected_tab == "AI Copilot":
                 st.markdown(final_response)
             elif gemini_api_key:
                 try:
-                    context_str = build_ai_context(prompt)
+                    turns = copilot_turns(st.session_state.messages)
+                    asked = [t["parts"][0]["text"] for t in reversed(turns) if t["role"] == "user"]          # newest first: "and its RSI?" is about the stock named before
+                    context_str = build_ai_context(" ".join(asked[:2]))
                     try:
-                        full_text = st.write_stream(stream_gemini_response(gemini_api_key, context_str, prompt))
+                        full_text = st.write_stream(stream_gemini_response(gemini_api_key, context_str, turns))
                     except AttributeError:
                         placeholder = st.empty()
                         full_text = ""
-                        for chunk_text in stream_gemini_response(gemini_api_key, context_str, prompt):
+                        for chunk_text in stream_gemini_response(gemini_api_key, context_str, turns):
                             full_text += chunk_text
                             placeholder.markdown(full_text)
                     final_response = f"**Gemini Analysis:**\n\n{full_text}"
