@@ -5,7 +5,7 @@ Security: Streamlit runs each page as its own script, so this page signs the use
 The database is read through the app's restricted runtime role in READ ONLY transactions; the Upstox token stays on the server and is never shown."""
 import streamlit as st
 
-st.set_page_config(layout="wide", page_title="Market Home")
+st.set_page_config(layout="wide", page_title="Market today")
 
 from deployment_security import require_streamlit_auth  # noqa: E402
 
@@ -21,6 +21,7 @@ import pandas as pd  # noqa: E402
 import exchange_view as xv  # noqa: E402
 import fo_positioning as fop  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
+import index_strip  # noqa: E402
 import intraday_list as ten  # noqa: E402
 import shortlist_alerts as alerts  # noqa: E402
 import intraday_view as iv  # noqa: E402
@@ -59,12 +60,6 @@ def _secret(*names: str) -> str:
 @st.cache_resource(show_spinner=False)
 def _repository(url: str) -> ProductionRepository:
     return ProductionRepository(url, schema_mode="validate", enforce_restricted_role=True)
-
-
-@st.cache_resource(show_spinner=False)
-def _strip_cache() -> mh.StripCache:
-    """The one index-read holder of this server process (it keeps no token)."""
-    return mh.StripCache()
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -210,34 +205,11 @@ url = _secret("DATABASE_URL")
 db_ok = url.startswith(("postgresql://", "postgres://"))
 identity = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16] if db_ok else ""
 
-st.title("Market Home (research)")
+st.title("Market today (research)")
 st.caption("Live index prices on top; one tab per segment below. Nothing here places an order or is advice.")
 
 
-@st.fragment(run_every=5)
-def _live_strip() -> None:
-    """Re-runs alone every 5 seconds; the tabs below do not reload."""
-    if not token:
-        st.warning("No Upstox token on this server: live prices are unavailable.")
-        return
-    now = dt.datetime.now(IST)
-    data = _strip_cache().get(token, in_session=fv.in_nse_session(now))   # at most one Upstox read per 4 s in the NSE session, per 5 min outside it
-    if "error" in data:
-        msg = {"AUTH_REQUIRED": "Upstox rejected the token: renew it. Prices below are not live."}.get(data["error"], f"Prices could not be read ({data['error']}).")
-        st.error(msg)
-        return
-    stale = mh.is_stale(data["read_at"])
-    cols = st.columns(len(mh.INDEX_KEYS))
-    for col, (label, q) in zip(cols, data["quotes"].items()):
-        if "unavailable" in q:
-            col.metric(label, "n/a")
-        else:
-            col.metric(label, f"{q['last']:,.2f}", None if q["change_pct"] is None else f"{q['change_pct']:+.2f}%")
-    when = dt.datetime.fromtimestamp(data["read_at"], IST).strftime("%H:%M:%S")
-    st.caption(f"Read at {when} IST" + (" (STALE: more than 30 seconds old)" if stale else "") + ". Outside market hours these are the last traded prices.")
-
-
-_live_strip()
+index_strip.show(token)
 
 expiry = safety.expiry_note(dt.datetime.now(IST).date())
 if expiry:

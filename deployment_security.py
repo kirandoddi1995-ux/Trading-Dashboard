@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
+import app_menu
+
 
 AUTH_REQUIRED_KEYS = (
     "redirect_uri",
@@ -101,6 +103,7 @@ def require_streamlit_auth(st_module, *, environ=None):
     auth_mode = str(_value(secrets, "APP_AUTH_MODE", environ.get("APP_AUTH_MODE", "oidc"))).strip()
 
     if local_auth_bypass_allowed(app_env=app_env, auth_mode=auth_mode, environ=environ):
+        app_menu.show(st_module)
         return {"authenticated": True, "authorization": "explicit-local-development-bypass"}
     if auth_mode.casefold() != "oidc":
         st_module.error("Authentication is required. The insecure bypass is valid only for explicit local development.")
@@ -133,5 +136,6 @@ def require_streamlit_auth(st_module, *, environ=None):
         st_module.button("Sign out", on_click=st_module.logout, key="unauthorized_sign_out")
         st_module.stop()
 
-    st_module.sidebar.button("Sign out", on_click=st_module.logout, key="authorized_sign_out")
+    app_menu.show(st_module)
+    st_module.sidebar.button("Sign out", icon=":material/logout:", on_click=st_module.logout, key="authorized_sign_out", type="tertiary")
     return {"authenticated": True, "authorization": "allowlist", "subject": identity.get("sub")}

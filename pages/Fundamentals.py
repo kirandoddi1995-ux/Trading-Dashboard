@@ -18,6 +18,7 @@ import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
+import app_menu  # noqa: E402
 import equity_positions as journal  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
 import holding_notes as hn  # noqa: E402
@@ -242,6 +243,7 @@ def _show_notes() -> None:
     if due := sorted(s for s, n in notes.items() if n[0]["look_again"] <= day):
         st.info("Time to look again: " + ", ".join(due) + ". Is what you wrote still true?")
     names = [*sorted(set(held) | set(notes)), *(s for s in [*table.index, *sorted({str(r["symbol"]) for r in bank_rows})] if s not in held and s not in notes)]
+    app_menu.arrive(st, "note_company", names)
     pick = st.selectbox("Company (your stocks first)", names, format_func=_named, key="note_company")
     latest = table.loc[pick].to_dict() if pick in table.index else {}
     _show_checklist(pick, latest)
@@ -401,7 +403,7 @@ st.caption(f"{len(table)} companies with {basis} statements" + (f"; none stored 
            + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
            + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}." if closes["prices"] else ""))
 
-screen, company, mine, banks, quarterly, owners, pledge = st.tabs(["Screen", "One company", "My stocks and reasons", "Banks and lenders", "Quarterly results", "Ownership", "Promoter pledge"])
+screen, company, mine, banks, quarterly, owners, pledge = st.tabs(["Screen", "One company", "My stocks and reasons", "Banks and lenders", "Quarterly results", "Ownership", "Promoter pledge"], default=st.session_state.get("fundamentals_tab"))
 with screen:
     group = st.selectbox("Ratios", list(fv.GROUPS))
     cols = [c for c in fv.GROUPS[group] if c in table.columns]
@@ -423,7 +425,8 @@ with screen:
                "The composite is the plain average of the six quality ratios: a description, not a score to act on.")
     st.dataframe(peer.round(1).sort_values(["industry", "quality_composite"], ascending=[True, False], na_position="last", kind="stable"), width="stretch")
 with company:
-    symbol = st.selectbox("Company", list(table.index), format_func=lambda s: f"{s}: {members.get(s, {}).get('name', '')}".rstrip(": "))
+    app_menu.arrive(st, "company_stock", list(table.index))
+    symbol = st.selectbox("Company", list(table.index), format_func=lambda s: f"{s}: {members.get(s, {}).get('name', '')}".rstrip(": "), key="company_stock")
     latest = table.loc[symbol]
     st.caption(f"Fiscal year ended {latest['fy_end']}; {int(latest['years'])} annual years in an unbroken run. Industry: {peer.loc[symbol, 'industry'] or 'unknown'}.")
     flagged = fv.flags(latest.to_dict())

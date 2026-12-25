@@ -17,6 +17,7 @@ import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
+import app_menu  # noqa: E402
 import corporate_actions_view as cav  # noqa: E402
 import candle_relay  # noqa: E402
 import nse_industry  # noqa: E402
@@ -112,7 +113,8 @@ if guard.blocked(now):
     st.info("The live scan (10:07 / 14:37 IST) shares the Upstox quota, so prices are not read from 15 minutes before it starts until it ends: try again after it.")
     st.stop()
 names = {s: f"{s}: {row['name']}" for s, row in sorted(members.items())}
-choice = st.selectbox("Instrument", [INDEX_LABEL] + list(names), format_func=lambda s: names.get(s, s))
+app_menu.arrive(st, "chart_stock", [INDEX_LABEL, *names])
+choice = st.selectbox("Instrument", [INDEX_LABEL] + list(names), format_func=lambda s: names.get(s, s), key="chart_stock")
 key = NIFTY_KEY if choice == INDEX_LABEL else "NSE_EQ|" + members[choice]["isin"]
 try:
     bars = _bars(key, today, token)
