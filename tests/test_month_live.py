@@ -4,7 +4,6 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -24,9 +23,9 @@ EVENING = dt.datetime(2026, 12, 31, 14, 30, tzinfo=UTC)          # 20:00 IST
 class Repo:
     """The table of lists in memory, and yearly accounts."""
 
-    def __init__(self, filings=(), ex_dates=()):
+    def __init__(self, filings=()):
         """Nothing stored."""
-        self.lists, self.filings, self.ex_dates, self.commits = [], list(filings), list(ex_dates), 0
+        self.lists, self.filings, self.commits = [], list(filings), 0
 
     @contextmanager
     def connect(self):
@@ -48,7 +47,7 @@ class Repo:
             found = sorted((x[2], x[3]) for x in self.lists if x[:2] == params) if self.lists else []
             self.found = [found[-1]] if found else []
         else:
-            rows = {fv.FILINGS_SQL: self.filings, fv.EX_DATES_SQL: self.ex_dates}[sql]
+            rows = {fv.FILINGS_SQL: self.filings}[sql]
             names = list(rows[0]) if rows else ["symbol"]
             self.description, self.found = [(n,) for n in names], [tuple(r[n] for n in names) for r in rows]
         return self
@@ -76,7 +75,7 @@ def ready(monkeypatch):
     step = rh.returns(t["close"], {})
     inside = mm.members(t["close"], t["value"], mm.rankings(t["close"].index).append(pd.DatetimeIndex([DAY])))
     monkeypatch.setattr(ml, "read_prices", lambda get, folder, day: (companies, t, step, inside, {}))
-    monkeypatch.setattr(ml, "cheap", lambda repo, close, now: pd.Series({s: float(i) for i, s in enumerate(sorted(close))}))
+    monkeypatch.setattr(ml, "cheap", lambda repo, get, close, actions, now: pd.Series({s: float(i) for i, s in enumerate(sorted(close))}))
     return t
 
 
@@ -131,22 +130,43 @@ def test_never_after_the_next_session_began(ready, tmp_path):
 
 def test_too_few_accounts_leave_the_second_list_out(ready, tmp_path, monkeypatch):
     """Known for half the stocks: only the first list."""
-    monkeypatch.setattr(ml, "cheap", lambda repo, close, now: pd.Series({s: 1.0 for s in sorted(close)[::2]}))
+    monkeypatch.setattr(ml, "cheap", lambda repo, get, close, actions, now: pd.Series({s: 1.0 for s in sorted(close)[::2]}))
     repo = Repo()
     assert list(ml.run(repo, None, tmp_path, DAY, EVENING, lambda: EVENING)["lists"]) == ["sum13"] and len(repo.lists) == 1
 
 
-def test_cheap_takes_only_what_was_public(monkeypatch):
-    """The accounts, the prices, the time and the ex-dates are handed on; group accounts first, the company's own where there are none."""
+def filing(symbol, basis="consolidated", eps=10.0, seen=dt.datetime(2026, 5, 20, tzinfo=UTC), end=dt.date(2026, 3, 31)):
+    """One stored year."""
+    return {"symbol": symbol, "period_end": end, "period_type": "annual", "basis": basis, "statement": "profit-loss", "available_at": seen, "lines": {"revenue": 500.0, "net_profit": 10.0 * eps, "eps": eps}}
+
+
+def test_cheap_by_hand(monkeypatch):
+    """Profit per share against the price: a 1:1 bonus since then halves it, accounts of tomorrow and of other stocks do not count, the company's own where there is no group, and what is not stored comes from the exchange."""
     asked = []
 
-    def table(rows, basis, prices, as_of, ex_dates, until):
-        """Yields by basis."""
-        asked.append((len(rows), basis, prices, as_of, len(ex_dates), until))
-        return pd.DataFrame({"earnings_yield": {"consolidated": {"A": 5.0, "B": np.nan}, "standalone": {"A": 9.0, "B": -3.0, "C": 2.0}}[basis]}), []
-    monkeypatch.setattr(fv, "ratio_table", table)
-    out = ml.cheap(Repo(filings=[{"symbol": "A"}], ex_dates=[{"symbol": "A"}, {"symbol": "B"}]), {"A": 100.0}, EVENING)
-    assert out.to_dict() == {"A": 5.0, "B": -3.0, "C": 2.0} and asked[0] == (1, "consolidated", {"A": 100.0}, EVENING, 2, DAY) and asked[1][1] == "standalone"
+    def load(kind, symbol, get, state, now):
+        """The exchange knows FAR, refuses BAD, has nothing for NONE."""
+        asked.append(symbol)
+        if symbol == "BAD":
+            raise AttributeError("a file nobody expected")
+        return ([{**filing("FAR", eps=4.0), "lines": json.dumps({"revenue": 9.0, "net_profit": 4.0, "eps": 4.0})}] if symbol == "FAR" else []), []
+    monkeypatch.setattr(ml.nq, "load_company", load)
+    repo = Repo(filings=[filing("AAA"), filing("BONUS"), filing("OWN", "standalone", -5.0), filing("LATE", seen=EVENING + dt.timedelta(hours=9)), filing("OTHER"), filing("OLD", seen=dt.datetime(2024, 5, 20, tzinfo=UTC), end=dt.date(2024, 3, 31))])
+    bonus = {"BONUS": [{"ex_date": dt.date(2026, 9, 1), "purpose": "Bonus 1:1", "observed_at": 0}]}
+    out = ml.cheap(repo, None, dict.fromkeys(("AAA", "BONUS", "OWN", "LATE", "OLD", "FAR", "BAD", "NONE"), 100.0), bonus, EVENING)
+    assert out.to_dict() == pytest.approx({"AAA": 10.0, "BONUS": 5.0, "OWN": -5.0, "FAR": 4.0}) and asked == ["BAD", "FAR", "NONE"] and not repo.lists
+    assert ml.cheap(Repo(), None, {"NONE": 100.0}, {}, EVENING).empty          # nothing known at all: no second list, but the first one
+    monkeypatch.setattr(ml.nq, "load_company", lambda *a: (_ for _ in ()).throw(ml.nse.NseBlocked("no")))
+    with pytest.raises(ml.nse.NseBlocked):
+        ml.cheap(repo, None, {"FAR": 100.0}, {}, EVENING)
+
+
+def test_the_newest_year_of_a_company():
+    """The group's when that very year has one; a newer quarter on another basis changes nothing; only that one year; none without a March filing."""
+    row = lambda end, basis, n: {"type": "Integrated Filing- Financials", "qe_Date": end, "broadcast_Date": f"{n:02d}-Oct-2026 10:00:00", "consolidated": basis, "xbrl": f"https://nsearchives.nseindia.com/corporate/xbrl/{n}.xml"}
+    pick = lambda *rows: [(str(f.end), f.basis, f.url[-5:-4]) for f in ml.newest_year(json.dumps({"data": rows}).encode())]
+    assert pick(row("30-SEP-2026", "Consolidated", 1), row("31-MAR-2026", "Standalone", 2), row("31-MAR-2025", "Consolidated", 3)) == [("2026-03-31", "standalone", "2")]
+    assert pick(row("31-MAR-2026", "Standalone", 2), row("31-MAR-2026", "Consolidated", 4)) == [("2026-03-31", "consolidated", "4")] and pick(row("30-SEP-2026", "Consolidated", 1)) == [] and pick() == []
 
 
 def test_the_days_file_must_be_there(tmp_path, monkeypatch):

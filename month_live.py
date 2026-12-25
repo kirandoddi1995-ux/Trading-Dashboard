@@ -8,18 +8,19 @@ Failure model (written before the code):
 - A run that broke off in the evening must be repeated: started after each run of the exchange files' job (evening, night, morning); only the morning one, the last chance, reports a missing file as a failure.
 - Accounts published later must not count: only what was public at the time of the run.
 - The months kept aside must not be looked at early or twice in other ways: the first look refuses before LOOK_FROM, on any other number of months, and has no choices.
-- Few known accounts would make "cheap" mean "has accounts here": under MIN_KNOWN of the stocks there is no second list.
+- Few known accounts would make "cheap" mean "has accounts here": what is not stored is read from the exchange, and under MIN_KNOWN of the stocks there is no second list.
 """
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime as dt
 import json
 import logging
 import os
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ import exchange_daily as ed
 import fundamentals_view as fv
 import month_model as mm
 import nse_fundamental_load as nse
+import nse_quarterly_load as nq
 import ranked_lists as rl
 import results_hold as rh
 from swing_setups import closed_day
@@ -51,9 +53,14 @@ def next_session(day: dt.date) -> dt.date:
     return day
 
 
+def window(day: dt.date) -> dt.date:
+    """The first day of the files and ex-dates a run reads."""
+    return pd.Period(day - dt.timedelta(days=BACK_DAYS), "Q").start_time.date()
+
+
 def read_prices(get: rh.Get, folder: Path, day: dt.date) -> tuple[Any, ...]:
     """`month_model.ready` for the year and a half up to `day`, which is its last ranking day."""
-    first = pd.Period(day - dt.timedelta(days=BACK_DAYS), "Q").start_time.date()
+    first = window(day)
     if mm.day_rows(get, day) is None:
         raise rl.NoList(f"the exchange's file of {day} is not there yet")
     mm.collect(get, folder, first, day)
@@ -66,18 +73,47 @@ def stored(repo: Any, day: dt.date) -> bool:
         return all((row := conn.execute(BEFORE_SQL, (LANE, version)).fetchone()) and row[0] >= day for version in VERSIONS.values())
 
 
-def cheap(repo: Any, close: Mapping[str, float], now: dt.datetime) -> pd.Series:
-    """{symbol: yearly profit per share for 100 rupees of price}, only accounts public at `now`, on today's shares."""
-    def rows(sql: str) -> list[dict[str, Any]]:
-        """One SELECT, by column name."""
-        with repo.connect() as conn:
-            cur = conn.execute(sql)
-            names = [d[0] for d in cur.description]
-            return [dict(zip(names, r)) for r in cur.fetchall()]
-    filed, ex_dates, day = rows(fv.FILINGS_SQL), rows(fv.EX_DATES_SQL), now.astimezone(ed.IST).date()
-    group, own = (fv.ratio_table(filed, basis, dict(close), as_of=now, ex_dates=ex_dates, until=day)[0] for basis in ("consolidated", "standalone"))
-    out = pd.concat([group["earnings_yield"].dropna(), own["earnings_yield"].dropna()])
-    return out[~out.index.duplicated()].astype(float)
+def newest_year(body: bytes) -> list[nq.Filing]:
+    """The company's newest yearly filing, the group's when it has one for that year. (The weekly load takes the basis of the newest quarter: a new group without a yearly file would have none here.)"""
+    years = [f for f in nq._listed(body) if f.end.month == 3]
+    last = [f for f in years if f.end == max(y.end for y in years)]
+    basis = "consolidated" if any(f.basis == "consolidated" for f in last) else "standalone"
+    return nq._newest([f for f in last if f.basis == basis], nq.RESULTS_SINCE)
+
+
+YEARLY = dataclasses.replace(nq.KINDS["annual"], listed=newest_year, own=None)
+
+
+def accounts(repo: Any, get: rh.Get, symbols: set[str], now: dt.datetime) -> list[dict[str, Any]]:
+    """The yearly filings of these stocks: the stored ones and, for stocks without any, the exchange's own files, read now and not stored (the stored set feeds other counted lists)."""
+    with repo.connect() as conn:
+        cur = conn.execute(fv.FILINGS_SQL)
+        names = [d[0] for d in cur.description]
+        rows = [r for row in cur.fetchall() if (r := dict(zip(names, row)))["symbol"] in symbols]
+    missing = sorted(symbols - {r["symbol"] for r in rows if r["statement"] == "profit-loss"})
+    unread = []
+    for symbol in missing:
+        try:
+            found, _ = nq.load_company(YEARLY, symbol, get, {}, now)
+        except nse.NseBlocked:
+            raise
+        except Exception as exc:          # noqa: BLE001 - one company must not cost the others
+            log.warning("%s: accounts not read (%s)", symbol, type(exc).__name__)
+            unread.append(symbol)
+            continue
+        rows += [{**r, "lines": json.loads(r["lines"])} for r in found]
+    log.info("accounts of %s stocks stored, %s looked for at the exchange, %s of them not read", len(symbols) - len(missing), len(missing), len(unread))
+    return rows
+
+
+def cheap(repo: Any, get: rh.Get, close: Mapping[str, float], actions: Mapping[str, Sequence[Mapping[str, Any]]], now: dt.datetime) -> pd.Series:
+    """{symbol: yearly profit per share for 100 rupees of price}, only accounts public at `now`, on today's shares (`actions`: {symbol: the exchange's ex-dates})."""
+    today = now.astimezone(ed.IST).date()
+    filed = [r for r in accounts(repo, get, set(close), now) if r["period_end"] >= window(today) - dt.timedelta(days=1)]          # an older year may have had a bonus since then that `actions` does not reach
+    ex_dates = [{"symbol": s, **r} for s in close for r in actions.get(s, ())]
+    group, own = (fv.ratio_table(filed, basis, dict(close), as_of=now, ex_dates=ex_dates, until=today)[0] for basis in ("consolidated", "standalone"))
+    found = {s: float(y) for table in (own, group) if "earnings_yield" in table for s, y in table["earnings_yield"].dropna().items()}          # the group last: it wins
+    return pd.Series(found, dtype=float)
 
 
 def sums(step: pd.DataFrame, t: Mapping[str, pd.DataFrame], inside: pd.DataFrame, value: pd.Series) -> dict[str, pd.Series]:
@@ -101,15 +137,16 @@ def members(score: pd.Series, before: pd.Index, symbols: Mapping[str, str], larg
 
 def run(repo: Any, get: rh.Get, folder: Path, day: dt.date, now: dt.datetime, clock: Any, dry: bool = False) -> dict[str, Any]:
     """Make the lists of `day` and store those not stored yet. `dry`: counts only, nothing stored."""
-    companies, t, step, inside, _ = read_prices(get, folder, day)
+    companies, t, step, inside, actions = read_prices(get, folder, day)
     symbols = {name: symbol for symbol, name in companies.by_symbol.items()}
-    close = t["close"].iloc[-1].dropna()
-    value = cheap(repo, {symbols[c]: float(p) for c, p in close.items() if c in symbols}, now)
-    value.index = [companies.by_symbol.get(s, s) for s in value.index]
-    scores = sums(step, t, inside, value[~value.index.duplicated()])
+    close = t["close"].iloc[-1]
+    month = {symbols[c]: c for c in inside.columns[inside.iloc[-1]]}
+    value = cheap(repo, get, {s: float(close[c]) for s, c in month.items()}, {s: actions.get(c, ()) for s, c in month.items()}, now)
+    value.index = [month[s] for s in value.index]
+    scores = sums(step, t, inside, value)
     usual = t["value"].fillna(0.0).rolling(mm.HALF_YEAR, min_periods=mm.HALF_YEAR).median().iloc[-1]
     large = set(usual[scores["sum13"].index].nlargest(mm.LARGE).index)
-    out: dict[str, Any] = {"day": day.isoformat(), "stocks": len(scores["sum13"]), "lists": {}}
+    out: dict[str, Any] = {"day": day.isoformat(), "stocks": len(scores["sum13"]), "accounts": int(value.notna().sum()), "lists": {}}
     for name, score in scores.items():
         with repo.connect() as conn, conn.cursor() as cur:
             cur.execute(BEFORE_SQL, (LANE, VERSIONS[name]))
