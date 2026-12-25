@@ -8,7 +8,7 @@ Failure model (written before the code):
 - A company that changes its symbol or share code must not break in two, nor two companies melt into one: linked by both, and a day with two rows for one company is refused.
 - A stock that stops trading must not vanish from the result: it keeps its last price.
 - Nothing after the reaction may decide the guess: a test cuts the future off.
-- A file that is missing must not pass for a holiday: a year with under MIN_SESSIONS sessions ends the run.
+- A file that is missing must not pass for a holiday: it is one only when the futures file is missing too, and a year with under MIN_SESSIONS sessions ends the run.
 """
 from __future__ import annotations
 
@@ -47,6 +47,7 @@ MIN_SESSIONS, MIN_ROWS, MIN_FUTURES = 235, 1000, 100
 NEW_FILES = dt.date(2024, 7, 1)                       # from here on the exchange's files have the newer layout
 BIG = 1.0 / 3.0
 BREAKS = re.compile(r"demerg|arrangement|spin|\bright|capital\s+reduction|amalgam", re.I)
+FUTURES = ("DERIVATIVES/{year}/{month}/fo{day}bhav.csv.zip", "fo/BhavCopy_NSE_FO_0_0_0_")
 ARCHIVE = "https://nsearchives.nseindia.com/content/"
 OLD_COLUMNS = {"SYMBOL": "symbol", "ISIN": "isin", "OPEN": "open", "CLOSE": "close"}
 NEW_COLUMNS = {"TckrSymb": "symbol", "ISIN": "isin", "OpnPric": "open", "ClsPric": "close"}
@@ -85,7 +86,7 @@ def day_prices(get: Get, day: dt.date) -> Rows | None:
 
 def day_members(get: Get, day: dt.date) -> set[str]:
     """The symbols with a stock future that day."""
-    rows = _file(get, "DERIVATIVES/{year}/{month}/fo{day}bhav.csv.zip", "fo/BhavCopy_NSE_FO_0_0_0_", day) or []
+    rows = _file(get, *FUTURES, day) or []
     out = {r["TckrSymb"].strip() for r in rows if r["FinInstrmTp"] == "STF"} if day >= NEW_FILES else {r["SYMBOL"].strip() for r in rows if r["INSTRUMENT"].strip() == "FUTSTK"}
     if len(out) < MIN_FUTURES:
         raise RuntimeError(f"the futures file of {day} names only {len(out)} stocks")
@@ -126,6 +127,8 @@ def read_prices(get: Get, first: dt.date, last: dt.date) -> tuple[Companies, Fra
         day = stamp.date()
         rows = day_prices(get, day)
         if rows is None:
+            if _file(get, *FUTURES, day) is not None:
+                raise RuntimeError(f"{day} was no holiday: the futures file is there, the price file is not")
             continue
         days[stamp] = rows
         for r in rows:
@@ -210,7 +213,7 @@ def returns(close: Frame, actions: Mapping[str, Sequence[Mapping[str, Any]]]) ->
                 continue
             at, today = traded[n], cav.combine([], [r for r in rows if r["ex_date"] == day])          # a corrected dividend counts once
             grown = cav.shares_after(today, day - dt.timedelta(days=1), day)
-            unread = grown is None or any(BREAKS.search(r["purpose"]) for r in today)
+            unread = grown is None or any(BREAKS.search(r["purpose"]) or (re.search("dividend", r["purpose"], re.I) and not adj.NOT_SHARES.search(r["purpose"]) and adj.parse_purpose(r["purpose"]) is None) for r in today)
             paid.loc[at, name] += shares.loc[at, name] * sum(p["amount"] for r in today if (p := adj.parse_purpose(r["purpose"])) and p["kind"] == "DIVIDEND")
             shares.loc[at, name] *= np.nan if unread else grown
     return (held * shares + paid) / held.shift() - 1.0
@@ -243,7 +246,7 @@ def look(result: Frame) -> dict[str, Any]:
     net = daily - COST_PCT
     low, high = rl.interval(net.to_numpy(), BLOCKS, SEED)
     halves = [float(x.mean()) for x in (net[net.index < pd.Timestamp(HALF)], net[net.index >= pd.Timestamp(HALF)])]
-    return found | {"status": "CANDIDATE" if low > 0 and min(halves) > 0 else "NOT SHOWN", "after_cost": float(net.mean()), "low": low, "high": high, "halves": halves}
+    return found | {"status": "CANDIDATE" if low > 0 and all(h > 0 for h in halves) else "NOT SHOWN", "after_cost": float(net.mean()), "low": low, "high": high, "halves": halves}
 
 
 def _described(result: Frame) -> dict[str, Any]:

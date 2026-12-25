@@ -69,7 +69,7 @@ def test_both_kinds_of_file_give_prices_members_and_one_company(monkeypatch):
     for day in (dt.date(2024, 6, 14), dt.date(2024, 7, 1)):
         assert len(rh.day_members(door, day)) == 120          # an option alone makes no member
     del door.asked[-2:]
-    assert door.asked[-1].endswith("cm/BhavCopy_NSE_CM_0_0_0_20240703_F_0000.csv.zip") and sum("/fo" in u for u in door.asked) == 2
+    assert door.asked[-1].endswith("cm/BhavCopy_NSE_CM_0_0_0_20240703_F_0000.csv.zip") and sum("/fo" in u for u in door.asked) == 3          # two months and the holiday
 
 
 def test_a_member_is_one_only_in_its_months():
@@ -97,6 +97,13 @@ def test_a_file_that_is_not_what_it_should_be_ends_the_run():
         rh.day_prices(lambda url: (200, b"<html>"), dt.date(2024, 6, 14))
     with pytest.raises(RuntimeError, match="names only 0"):
         rh.day_members(lambda url: (404, b""), dt.date(2024, 6, 14))
+    class Lost(Exchange):
+        """The price file of one session is not there; its futures file is."""
+        def __call__(self, url):
+            """404 for prices only."""
+            return (404, b"") if "cm14JUN" in url else super().__call__(url)
+    with pytest.raises(RuntimeError, match="no holiday"):
+        rh.read_prices(Lost(), dt.date(2024, 6, 13), dt.date(2024, 6, 17))
     gaps = [d.date() for d in pd.bdate_range("2022-02-01", "2022-04-01")]
     with pytest.raises(RuntimeError, match="sessions in 2022"):
         rh.read_prices(Exchange(holidays=gaps), dt.date(2021, 12, 30), dt.date(2023, 1, 2))
@@ -155,7 +162,7 @@ def test_ex_dates_are_read_once_each():
 @pytest.mark.parametrize("words, price, want", [
     (["Bonus 1:1"], 50.0, 0.0), (["Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"], 20.0, 0.0), (["Bonus 1:1", "Dividend - Rs 5 Per Share"], 50.0, 0.05),
     (["Dividend - Rs 5 Per Share"], 95.0, 0.0), (["Dividend - Rs 4 Per Share", "Dividend - Rs 5 Per Share"], 95.0, 0.0), (["Interim Dividend - Rs 2 Per Share", "Final Dividend - Rs 3 Per Share"], 95.0, 0.0),
-    (["Annual General Meeting"], 95.0, -0.05), ([], 40.0, -0.6), (["Scheme Of Arrangement"], 60.0, None), (["Demerger"], 60.0, None), (["Rights 1:4 @ Premium Rs 10/-"], 90.0, None), (["Bonus 1:1 And Face Value Split From Rs 10 To Rs 5"], 25.0, None)])
+    (["Annual General Meeting"], 95.0, -0.05), ([], 40.0, -0.6), (["Scheme Of Arrangement"], 60.0, None), (["Demerger"], 60.0, None), (["Dividend - 50%"], 95.0, None), (["Annual General Meeting/Dividend"], 95.0, None), (["Dividend On Preference Shares"], 95.0, -0.05), (["Rights 1:4 @ Premium Rs 10/-"], 90.0, None), (["Bonus 1:1 And Face Value Split From Rs 10 To Rs 5"], 25.0, None)])
 def test_a_days_return_with_its_ex_dates(words, price, want):
     """100 yesterday. Bonuses, splits and dividends are worked in; what cannot be is blank; a crash without an ex-date is real."""
     close = pd.DataFrame({"A": [100.0, price, price]}, index=DAYS[:3])
@@ -280,6 +287,8 @@ def test_the_look_asks_for_the_interval_and_both_halves():
     assert good["status"] == "CANDIDATE" and good["after_cost"] == pytest.approx(0.5, abs=0.03) and good["halves"] == pytest.approx([0.5, 0.5], abs=0.03) and good["days"] == good["guesses"] == 400
     lopsided = rh.look(results(3.0, 0.45, n=100).iloc[:180])
     assert lopsided["low"] > 0 and lopsided["halves"][0] > 2 and lopsided["halves"][1] < 0 and lopsided["status"] == "NOT SHOWN"
+    empty = rh.look(results(1.0, 1.0).iloc[:200])
+    assert empty["low"] > 0 and np.isnan(empty["halves"][1]) and empty["status"] == "NOT SHOWN"
     assert rh.look(results(0.55, 0.55, noise=2.0))["status"] == rh.look(results(0.45, 0.45))["status"] == "NOT SHOWN"
     assert rh.look(results(1.0, 1.0, n=59)) == {"days": 118, "guesses": 118, "status": "TOO FEW DAYS"}
 

@@ -11,6 +11,7 @@ PREREG9 used today's F&O stocks, so companies that failed or left were missing. 
 - Prices: the exchange's daily file (series EQ), weekdays from 1 August 2015 to 4 April 2025.
 - Bonuses, splits and dividends: the exchange's list of ex-dates, worked into the day's return. A demerger, a rights issue or an action that cannot be read makes the stock unusable while that day is in any window used.
 - Results: the exchange's list of quarterly filings with their time; the earliest filing of a company for a quarter, at most 65 days after it.
+- A weekday without a price file is a holiday only when the futures file is missing too; otherwise the run ends.
 - A renamed company or one with a new share code stays the same company.
 - A stock that stops trading keeps its last price until the end of the holding time. A big real fall stays in.
 
