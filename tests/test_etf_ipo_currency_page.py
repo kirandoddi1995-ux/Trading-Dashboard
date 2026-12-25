@@ -1,7 +1,6 @@
 """The page "ETF, IPO and currency" on invented stored rows: the gate, each tab, nothing stored, an old day, a failed read."""
 import ast
 import datetime as dt
-import sys
 from pathlib import Path
 
 import segments_view as sv
@@ -35,7 +34,6 @@ def run(monkeypatch, stored=None, auth=True, url="postgresql://x/y"):
     monkeypatch.setattr(production_repository, "ProductionRepository", lambda *a, **kw: kw["enforce_restricted_role"])
     monkeypatch.setattr(sv, "read", read)
     monkeypatch.setenv("DATABASE_URL", url)
-    monkeypatch.setitem(sys.modules, "__main__", sys.modules["__main__"])          # the page runs as the main module: put back afterwards, or a test that starts a process loads the page
     app = AppTest.from_file(str(PAGE), default_timeout=60)
     if auth:
         monkeypatch.setenv("QUANT_ALLOW_INSECURE_LOCAL", "1")

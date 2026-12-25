@@ -61,6 +61,13 @@ if gap:
     st.dataframe(gap[1].round(3), hide_index=True, width="stretch")
     st.caption("2022 and 2023, 0.20% costs a trade. A stock opens 1% or more away from yesterday's price; the bet is that it comes back the same day. News means any announcement of the company at the exchange since the last close; few traders means less than 1.2 times the usual volume in the first 15 minutes. Only the first row was tested; the others are for comparison.")
 
+held = view.hold_look()
+if held:
+    st.subheader("Holding a month after company results")
+    st.write(held[0])
+    st.dataframe(held[1].round(3), hide_index=True, width="stretch")
+    st.caption("2016 to February 2025, 0.50% costs a trade. A stock that jumps or falls clearly on its results is held for 20 sessions in the same direction, against the average stock. Only the first row was tested; the others are described. An average is one of days, so a day with one guess weighs as much as a day with twenty.")
+
 st.header("Every session from now on")
 url = _secret("DATABASE_URL")
 if not url.startswith(("postgresql://", "postgres://")):
