@@ -10,13 +10,13 @@ PREREG9 used today's F&O stocks, so companies that failed or left were missing. 
 - A stock is a member in a month when the exchange listed a future on it on the month's first session. Fewer than 60 usable members: no guesses that day.
 - Prices: the exchange's daily file (series EQ), weekdays from 1 August 2015 to 4 April 2025.
 - Bonuses, splits and dividends: the exchange's list of ex-dates, worked into the day's return. A demerger, a rights issue or an action that cannot be read makes the stock unusable while that day is in any window used.
-- Results: the exchange's list of quarterly filings with their time; the earliest filing of a company for a quarter, at most 65 days after it.
+- Results: a board meeting called for results (the exchange's list of meetings); told at the first announcement of the kind "Financial Result Updates" or "Outcome of Board Meeting" on that day or the day after. A meeting without one is not used.
 - A weekday without a price file is a holiday only when the futures file is missing too; otherwise the run ends.
 - A renamed company or one with a new share code stays the same company.
 - A stock that stops trading keeps its last price until the end of the holding time. A big real fall stays in.
 
 ## The guess (PREREG9's rule for results)
-The first session that could react to the filing: filed before 15:00 that session, later the next one. Own move = the stock's return less the average member's. Usual size = the standard deviation of its own moves over the 60 sessions before.
+The first session that could react: told before 15:00 that session, later the next one. Own move = the stock's return less the average member's. Usual size = the standard deviation of its own moves over the 60 sessions before.
 UP when the own move is at least 1 usual size, DOWN when it is at most minus 1. Otherwise nothing.
 - In: the next session's open. Out: the close 20 sessions after the reaction. Result: the stock's return less the average member's over the same time, turned round for DOWN.
 - Cost: 0.50% (both sides of the pair, and a roll to the next expiry for most).
@@ -36,6 +36,13 @@ Described, never judged: UP and DOWN apart, each year, the share of right guesse
 
 ## Before the look
 `--check` reads everything and prints only what the data is like: sessions a year, members, filings used, moves of more than a third without an ex-date. It never prints or works out a result. Faults found there are repaired before the look, and written here.
+
+## Repaired before the look (25 Dec 2026, no return computed)
+The first `--check` (Actions 51696100138) read 2,388 sessions and about 6,000 result dates and showed two faults of the data:
+- **The dates.** The first version took the times of the exchange's list of result filings. A probe of ten companies showed that these are the times of the data files, for years sent in days or weeks after the results were told (Reliance, June 2016 quarter: told 15 July, listed 29 September). The guess would have looked at the wrong day. Now: board meetings and announcements, as above.
+  PREREG9's reason `results` uses filing times too (since March 2025, when the files are due within a day). Its 56% is therefore a hint only, and its forward count goes on by its own rule.
+- **Splits in shorthand** ("Fv Splt Frm Rs 10 To Rs 2", 2016 and 2017) read as falls of 80 to 90%. The shorthand is now written out; the check lists every wording that is still not read.
+Every other move of more than a third (34) is a known event: PSU banks in October 2017, DHFL and Infibeam in September 2018, Yes Bank in March 2020 and the like. They stay.
 
 ## Limits
 - The market's own direction is not guessed: the other side of the pair is the average member, in practice a NIFTY future, which is not the same.

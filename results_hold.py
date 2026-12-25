@@ -7,6 +7,7 @@ Failure model (written before the code):
 - A split read as a crash, or a crash read as a split: only the exchange's ex-dates change a return; what they do not explain is counted by `--check` with day and symbol and stays real.
 - A company that changes its symbol or share code must not break in two, nor two companies melt into one: linked by both, and a day with two rows for one company is refused.
 - A stock that stops trading must not vanish from the result: it keeps its last price.
+- The day of the reaction is everything: the time is that of the announcement, never that of a data file.
 - Nothing after the reaction may decide the guess: a test cuts the future off.
 - A file that is missing must not pass for a holiday: it is one only when the futures file is missing too, and a year with under MIN_SESSIONS sessions ends the run.
 """
@@ -21,7 +22,7 @@ import logging
 import re
 import sys
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
@@ -35,7 +36,6 @@ import exchange_extras as ex
 import nse_fundamental_load as nse
 import ranked_lists as rl
 import reason_guesses as rg
-from fundamentals_view import ANNOUNCED_DAYS
 
 log = logging.getLogger("results_hold")
 
@@ -48,6 +48,10 @@ NEW_FILES = dt.date(2024, 7, 1)                       # from here on the exchang
 BIG = 1.0 / 3.0
 BREAKS = re.compile(r"demerg|arrangement|spin|\bright|capital\s+reduction|amalgam", re.I)
 FUTURES = ("DERIVATIVES/{year}/{month}/fo{day}bhav.csv.zip", "fo/BhavCopy_NSE_FO_0_0_0_")
+TOLD = ("financial result updates", "outcome of board meeting")
+SHORT = {r"\bfv\b": "Face Value", r"\bsplt\b": "Split", r"\bfrm\b": "From", r"\bdiv(?:d|dend)?\b": "Dividend"}
+HARMLESS = re.compile(r"general meeting|\b[ae]gm\b|interest|redemption|buy\W*back|book closure|\belection", re.I)
+SHARES_OR_MONEY = re.compile(r"divid|bonus|split|consolid", re.I)
 ARCHIVE = "https://nsearchives.nseindia.com/content/"
 OLD_COLUMNS = {"SYMBOL": "symbol", "ISIN": "isin", "OPEN": "open", "CLOSE": "close"}
 NEW_COLUMNS = {"TckrSymb": "symbol", "ISIN": "isin", "OpnPric": "open", "ClsPric": "close"}
@@ -172,20 +176,41 @@ def _pieces(first: dt.date, last: dt.date, length: int) -> Iterable[tuple[dt.dat
 
 
 def read_results(get: Get, companies: Companies, first: dt.date, last: dt.date) -> dict[str, list[dt.datetime]]:
-    """{company: when it first filed each quarter's results}."""
-    seen: dict[tuple[str, dt.date], dt.datetime] = {}
+    """{company: when it told each quarter's results}: the first results or outcome announcement on the day of a board meeting called for results, or on the day after.
+    Not the exchange's list of result filings: its time is that of the data file, sent in weeks later at first (Reliance's June 2016 quarter: told 15 July, stamped 29 September)."""
+    meetings: dict[str, set[dt.date]] = defaultdict(set)
     for a, b in _pieces(first, last, 28):
-        for r in _ask(get, "corporates-financial-results?index=equities&period=Quarterly", a, b):
-            name, at = companies.find(r), nse.available_at(r)
-            if name is None or at is None:
-                continue
-            quarter = ed._day(str(r.get("toDate")), "results")
-            if 0 <= (at.astimezone(nse.IST).date() - quarter).days <= ANNOUNCED_DAYS:
-                seen[name, quarter] = min(at, seen.get((name, quarter), at))
-    out: dict[str, list[dt.datetime]] = defaultdict(list)
-    for (name, _), at in sorted(seen.items(), key=lambda x: x[1]):
-        out[name].append(at)
-    return dict(out)
+        for r in _ask(get, "corporate-board-meetings?index=equities", a, b):
+            name = companies.find({"isin": r.get("sm_isin"), "symbol": r.get("bm_symbol")})
+            if name and re.search(r"\bresult", f"{r.get('bm_purpose')} {r.get('bm_desc')}", re.I):
+                meetings[name].add(ed._day(str(r.get("bm_date")), "board meetings"))
+    told: dict[str, list[dt.datetime]] = defaultdict(list)
+    for a, b in _pieces(first, last + dt.timedelta(days=1), 7):
+        for r in _ask(get, "corporate-announcements?index=equities", a, b):
+            if str(r.get("desc")).strip().casefold() in TOLD and (name := companies.find({"isin": r.get("sm_isin"), "symbol": r.get("symbol")})) and (at := _stamp(r.get("an_dt"))):
+                told[name].append(at)
+    out = {}
+    for name, days in meetings.items():
+        firsts = {min(near) for day in days if (near := [at for at in told.get(name, ()) if 0 <= (at.date() - day).days <= 1])}
+        out[name] = sorted(at.replace(tzinfo=nse.IST) for at in firsts)
+    log.info("%s results meetings, %s of them with the time they were told", sum(map(len, meetings.values())), sum(map(len, out.values())))
+    return out
+
+
+def _stamp(text: Any) -> dt.datetime | None:
+    """NSE's '28-Feb-2022 21:15:07'; None when it is not one."""
+    try:
+        return dt.datetime.strptime(str(text).strip(), "%d-%b-%Y %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def plain(words: str) -> str:
+    """The purpose of an ex-date with the exchange's shorthand of earlier years written out ("Fv Splt Frm Rs 10 To Rs 2")."""
+    out = " ".join(words.split())
+    for short, long in SHORT.items():
+        out = re.sub(short, long, out, flags=re.I)
+    return out
 
 
 def read_actions(get: Get, companies: Companies, first: dt.date, last: dt.date) -> dict[str, list[dict[str, Any]]]:
@@ -195,7 +220,7 @@ def read_actions(get: Get, companies: Companies, first: dt.date, last: dt.date) 
         for r in _ask(get, "corporates-corporateActions?index=equities", a, b):
             when, name = str(r.get("exDate") or "-").strip(), companies.find(r)
             if name and when != "-":
-                out[name][ed._day(when, "corporate actions"), " ".join(str(r.get("subject") or "").split())] = None
+                out[name][ed._day(when, "corporate actions"), plain(str(r.get("subject") or ""))] = None
     return {name: [{"ex_date": day, "purpose": words, "observed_at": 0} for day, words in rows] for name, rows in out.items()}
 
 
@@ -270,7 +295,8 @@ def check(step: Frame, close: Frame, members: Frame, announced: Frame, actions: 
     inside = members & close.notna()
     big = step.where(members)[(step <= -BIG) | (step >= BIG)].stack()
     years = close.index.year
-    return {"sessions": {str(y): int((years == y).sum()) for y in sorted(set(years))}, "members": {str(y): round(float(members[years == y].sum(axis=1).mean()), 1) for y in sorted(set(years))},
+    odd = Counter(r["purpose"] for name in close.columns for r in actions.get(name, ()) if adj.parse_purpose(r["purpose"]) is None and not BREAKS.search(r["purpose"]) and (SHARES_OR_MONEY.search(r["purpose"]) or not HARMLESS.search(r["purpose"])))
+    return {"unread_purposes": odd.most_common(60), "sessions": {str(y): int((years == y).sum()) for y in sorted(set(years))}, "members": {str(y): round(float(members[years == y].sum(axis=1).mean()), 1) for y in sorted(set(years))},
             "without_price": int((members & ~inside).sum().sum()), "usable": {str(y): round(float(usable[years == y].sum(axis=1).mean()), 1) for y in sorted(set(years))},
             "reactions": {str(y): int(announced.where(members, False)[years == y].sum().sum()) for y in sorted(set(years))}, "guesses": {str(y): int(side[years == y].ne(0).sum().sum()) for y in sorted(set(years))},
             "blank_returns": int((step.isna() & inside & close.shift().notna()).sum().sum()), "big_moves": [[str(d.date()), name, round(float(x), 2), [r["purpose"] for r in actions.get(name, ()) if abs((r["ex_date"] - d.date()).days) <= 5]] for (d, name), x in big.items()]}

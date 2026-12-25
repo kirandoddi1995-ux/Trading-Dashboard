@@ -129,23 +129,37 @@ def known(*names):
     return out
 
 
-def test_the_first_filing_of_a_quarter_counts():
-    """The earlier of two filings; one filed over 65 days after the quarter, or before it ends, is none; strangers are left out."""
-    def filed(symbol, when, quarter="31-Mar-2016"):
-        """One filing."""
-        return {"symbol": symbol, "isin": "x", "toDate": quarter, "filingDate": when[:-3], "broadCastDate": when}
-    rows = [filed("AAA", "20-May-2016 18:00:00"), filed("AAA", "19-May-2016 14:59:00"), filed("AAA", "05-Jun-2016 10:00:00", "31-Dec-2015"), filed("AAA", "30-Mar-2016 10:00:00"), filed("ZZZ", "19-May-2016 14:59:00"), filed("BBB", "04-Jun-2016 10:00:00"), filed("BBB", "04-Jun-2016 11:00:00"), filed("BBB", "-:--")]
+def test_results_are_dated_by_the_meeting_and_the_first_announcement():
+    """Told on the meeting's day or the next, at the first of two announcements. Not: another kind of announcement, one before the meeting or two days after, a meeting for something else, a stranger, an unreadable time. Found by share code too."""
+    def met(symbol, day, purpose="Results", desc="", isin="x"):
+        """One board meeting."""
+        return {"bm_symbol": symbol, "sm_isin": isin, "bm_date": day, "bm_purpose": purpose, "bm_desc": desc}
+
+    def said(symbol, when, kind="Financial Result Updates", isin="x"):
+        """One announcement."""
+        return {"symbol": symbol, "sm_isin": isin, "desc": kind, "an_dt": when}
+    meetings = [met("AAA", "19-May-2016"), met("AAA", "19-May-2016", "Results/Dividend"), met("AAA", "25-May-2016", "Fund Raising"), met("AAA", "06-Jun-2016", "Other business", "to consider the Financial Results"),
+                met("OLD", "27-May-2016", "Financial Results", isin="INEBBB"), met("CCC", "27-May-2016"), met("CCC", "10-Jun-2016"), met("ZZZ", "27-May-2016")]
+    announced = [said("AAA", "19-May-2016 16:05:00", "Outcome of Board Meeting"), said("AAA", "19-May-2016 14:59:00"), said("AAA", "19-May-2016 09:00:00", "Press Release"), said("AAA", "18-May-2016 14:00:00"), said("AAA", "25-May-2016 14:00:00", "Outcome of Board Meeting"),
+                 said("AAA", "07-Jun-2016 00:10:00", "Outcome of Board Meeting"), said("OLD", "28-May-2016 11:00:00", isin="INEBBB"), said("CCC", "29-May-2016 11:00:00"), said("CCC", "10-Jun-2016 11:00:00"), said("CCC", "-"), said("ZZZ", "27-May-2016 11:00:00")]
     seen = []
 
     def get(url):
-        """The same list for both pieces."""
+        """The list that is asked for."""
         seen.append(url)
-        return 200, json.dumps(rows).encode()
-    out = rh.read_results(get, known("AAA", "BBB"), dt.date(2016, 5, 1), dt.date(2016, 6, 10))
-    assert {k: [t.astimezone(rh.nse.IST).strftime("%d %H:%M") for t in v] for k, v in out.items()} == {"AAA": ["19 14:59"], "BBB": ["04 10:00"]}
-    assert [u.split("Quarterly")[1] for u in seen] == ["&from_date=01-05-2016&to_date=28-05-2016", "&from_date=29-05-2016&to_date=10-06-2016"]
+        return 200, json.dumps(meetings if "board-meetings" in url else announced).encode()
+    out = rh.read_results(get, known("AAA", "BBB", "CCC"), dt.date(2016, 5, 1), dt.date(2016, 6, 10))
+    assert {k: [t.strftime("%d %H:%M %z") for t in v] for k, v in out.items() if v} == {"AAA": ["19 14:59 +0530", "07 00:10 +0530"], "BBB": ["28 11:00 +0530"], "CCC": ["10 11:00 +0530"]}
+    assert [u.split("equities")[1] for u in seen if "meetings" in u] == ["&from_date=01-05-2016&to_date=28-05-2016", "&from_date=29-05-2016&to_date=10-06-2016"] and [u for u in seen if "announcements" in u][-1].endswith("to_date=11-06-2016")          # a day longer than the meetings
     with pytest.raises(RuntimeError, match="no answer"):
         rh.read_results(lambda url: (200, b"[]"), known("AAA"), dt.date(2016, 5, 1), dt.date(2016, 5, 1))
+
+
+@pytest.mark.parametrize("words, want", [("Fv Splt Frm Rs 10 To Re 1", ("SPLIT", 0.1)), ("Fv Splt Frm Rs 10 To Rs 2", ("SPLIT", 0.2)), ("Interim Divdend - Rs 2 Per Share", ("DIVIDEND", 2.0)), ("Div-Rs 3.50 Per Share", ("DIVIDEND", 3.5)), ("Bonus 1:1", ("BONUS", 0.5)), ("Diversified Fund Meeting", None)])
+def test_the_exchanges_shorthand_is_read(words, want):
+    """Splits and dividends as they were written in 2016; a word that only begins like one is left alone."""
+    read = rh.adj.parse_purpose(rh.plain(words))
+    assert (read and (read["kind"], read.get("amount") or rh.cav._factor(read))) == want
 
 
 def act(day, words):
@@ -155,8 +169,8 @@ def act(day, words):
 
 def test_ex_dates_are_read_once_each():
     """The same row in two answers is one; a row without a date is none."""
-    rows = [{"symbol": "AAA", "isin": "x", "exDate": "01-Jun-2016", "subject": " Bonus  1:1 "}, {"symbol": "AAA", "isin": "x", "exDate": "-", "subject": "Bonus 1:1"}, {"symbol": "ZZZ", "isin": "x", "exDate": "01-Jun-2016", "subject": "Bonus 1:1"}]
-    assert rh.read_actions(lambda url: (200, json.dumps(rows).encode()), known("AAA"), dt.date(2016, 1, 1), dt.date(2016, 12, 31)) == {"AAA": [act("2016-06-01", "Bonus 1:1")]}
+    rows = [{"symbol": "AAA", "isin": "x", "exDate": "01-Jun-2016", "subject": " Fv  Splt Frm Rs 10 To Rs 2 "}, {"symbol": "AAA", "isin": "x", "exDate": "-", "subject": "Bonus 1:1"}, {"symbol": "ZZZ", "isin": "x", "exDate": "01-Jun-2016", "subject": "Bonus 1:1"}]
+    assert rh.read_actions(lambda url: (200, json.dumps(rows).encode()), known("AAA"), dt.date(2016, 1, 1), dt.date(2016, 12, 31)) == {"AAA": [act("2016-06-01", "Face Value Split From Rs 10 To Rs 2")]}
 
 
 @pytest.mark.parametrize("words, price, want", [
@@ -315,10 +329,10 @@ def test_the_check_shows_the_data_and_no_result():
     """Counts, and big moves with the ex-dates near them; nothing about what followed a guess."""
     step, opens, close, members, told = market(react=0.05)
     step.iloc[70, 3], step.iloc[71, 4] = -0.5, 0.4
-    out = rh.check(step, close, members, told, {"S003": [act(str(DAYS[70].date()), "Spin Off")]})
-    assert out["sessions"] == {"2016": 120} and out["members"] == {"2016": 70.0} and out["guesses"] == {"2016": 1} and out["reactions"] == {"2016": 1} and out["without_price"] == 0
+    out = rh.check(step, close, members, told, {"S003": [act(str(DAYS[70].date()), "Spin Off")], "S004": [act("2016-02-01", w) for w in ("Something New", "Annual General Meeting", "Annual General Meeting/Dividend", "Bonus 1:1", "Demerger")], "GONE": [act("2016-02-01", "Else")]})
+    assert out["unread_purposes"] == [("Something New", 1), ("Annual General Meeting/Dividend", 1)] and out["sessions"] == {"2016": 120} and out["members"] == {"2016": 70.0} and out["guesses"] == {"2016": 1} and out["reactions"] == {"2016": 1} and out["without_price"] == 0
     assert out["big_moves"] == [[str(DAYS[70].date()), "S003", -0.5, ["Spin Off"]], [str(DAYS[71].date()), "S004", 0.4, []]]
-    assert set(out) == {"sessions", "members", "without_price", "usable", "reactions", "guesses", "blank_returns", "big_moves"}
+    assert set(out) == {"unread_purposes", "sessions", "members", "without_price", "usable", "reactions", "guesses", "blank_returns", "big_moves"}
 
 
 def test_the_command_line(monkeypatch, capsys, caplog):
@@ -342,7 +356,7 @@ def test_the_registered_numbers_are_in_the_rules_file():
     """The words and the program agree."""
     text = " ".join((Path(rh.__file__).parent / "PREREG11_RESULTS_HOLD_2026-12-25.md").read_text(encoding="utf-8").split())
     for words in ("1 August 2015 to 4 April 2025", "1 January 2016 to 28 February 2025", "at least 1 usual size", "60 sessions before", "close 20 sessions after", "Cost: 0.50%", "blocks 21 and 63 days, 10,000 draws, seed 20261226", "Under 120 such days",
-                  "2016 to 2020 and in 2021 to February 2025", "Fewer than 60 usable members", "at most 65 days", "after 5 and 10 sessions", "before 15:00"):
+                  "2016 to 2020 and in 2021 to February 2025", "Fewer than 60 usable members", '"Financial Result Updates" or "Outcome of Board Meeting" on that day or the day after', "after 5 and 10 sessions", "before 15:00"):
         assert words in text, words
     assert (rh.PRICES, rh.FIRST, rh.LAST, rh.HALF) == ((dt.date(2015, 8, 1), dt.date(2025, 4, 4)), dt.date(2016, 1, 1), dt.date(2025, 2, 28), dt.date(2021, 1, 1))
-    assert (rh.HELD, rh.ALSO, rh.COST_PCT, rh.MIN_DAYS, rh.MIN_MEMBERS, rh.BLOCKS, rh.SEED, rl.DRAWS, rg.USUAL, rh.ANNOUNCED_DAYS) == (20, (5, 10), 0.50, 120, 60, (21, 63), 20261226, 10_000, 60, 65)
+    assert (rh.HELD, rh.ALSO, rh.COST_PCT, rh.MIN_DAYS, rh.MIN_MEMBERS, rh.BLOCKS, rh.SEED, rl.DRAWS, rg.USUAL) == (20, (5, 10), 0.50, 120, 60, (21, 63), 20261226, 10_000, 60)
