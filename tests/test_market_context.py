@@ -396,3 +396,24 @@ def test_monitor_unconfigured_never_queries_or_claims_empty_portfolio():
     render('test')
     factory.assert_not_called()
     assert 'UNKNOWN' in st.error.call_args.args[0]
+
+
+@pytest.mark.parametrize('alerts,fresh,said', [(None, False, 'does not watch'), ([], True, 'no alert is open'), (['A', 'B'], True, '2 open alert(s)'), (['A'], False, '1 open alert(s)'), ([], False, 'does not watch')])
+def test_what_the_folded_monitor_knows_is_said_in_the_open(alerts, fresh, said):
+    """Nobody watching, watching without an alert, open alerts (also when the monitor itself went quiet): the line above the folded panel says it."""
+    import datetime as dt
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    st, repo = MagicMock(), MagicMock()
+    st.button.return_value = False
+    now = dt.datetime.now(dt.timezone.utc)
+    repo.monitor_state.return_value = None if alerts is None else {'checked_at': now - dt.timedelta(minutes=1), 'valid_until': now + dt.timedelta(minutes=5 if fresh else -1), 'status': 'OK'}
+    repo.positions.return_value = {}
+    repo.alerts.return_value = [{'code': c, 'delivered_at': None, 'last_error': None, 'alert_id': c} for c in alerts or []]
+    space = dict(st=st, DURABLE_REPOSITORY=SimpleNamespace(configured=True, connect=None), DerivativeRepository=lambda *a: repo, datetime=dt, IST=dt.timezone.utc, derivative_stamp=lambda t: t, pd=MagicMock())
+    space['render_derivative_monitor_panel'], _ = app_function('render_derivative_monitor_panel', space)
+    show, _ = app_function('show_derivative_monitor', space)
+    show('test')
+    line = st.empty.return_value
+    words = [c.args[0] for c in (*line.caption.call_args_list, *line.warning.call_args_list)]
+    assert len(words) == 1 and said in words[0] and bool(line.warning.call_args_list) is bool(alerts)

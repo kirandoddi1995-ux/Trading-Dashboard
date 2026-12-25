@@ -4667,20 +4667,20 @@ def derivative_entry_preflight(instrument_key, token, *, quantity=None, side="BU
 
 
 def render_derivative_monitor_panel(panel_key):
-    """Read retained positions even when trading, auth or current references fail."""
+    """Read retained positions even when trading, auth or current references fail. Returns the number of open alerts, None when nobody is watching."""
     st.caption('Monitoring is not trade approval. The option-entry hold remains in force; '
                'tables, reviewed rules, a running monitor and delivered alerts must be commissioned separately.')
     if not DURABLE_REPOSITORY.configured:
         st.error('Derivative monitor database is not configured. Broker positions are UNKNOWN; '
                  'check them directly. New derivative entries remain blocked.')
-        return
+        return None
     try:
         repo = DerivativeRepository(DURABLE_REPOSITORY.connect)
         state = repo.monitor_state()
         now = datetime.datetime.now(IST)
         if not state:
             st.error('Monitor has not reported. New derivative entries are blocked.')
-            return
+            return None
         fresh = derivative_stamp(state['checked_at']) <= now < derivative_stamp(state['valid_until'])
         status = state['status'] if fresh else 'MONITOR STALE — BROKER STATE UNKNOWN'
         st.write('Broker polling state: '+status+' — not funding, settlement or trade clearance')
@@ -4690,12 +4690,14 @@ def render_derivative_monitor_panel(panel_key):
             st.dataframe(pd.DataFrame(positions),use_container_width=True)
         else:
             st.info('No retained derivative positions. This is not proof of historical settlement reconciliation.')
-        for alert in repo.alerts():
+        alerts = list(repo.alerts())
+        for alert in alerts:
             st.warning(alert['code'])
             st.caption('Email accepted at: '+str(alert['delivered_at'])+'; delivery error: '+str(alert['last_error']))
             if st.button('Acknowledge (does not resolve)',key=panel_key+'-derivative-alert-'+alert['alert_id']):
                 repo.acknowledge(alert['alert_id'],now)
                 st.info('Acknowledged; monitoring and unresolved obligations remain active.')
+        return len(alerts) if fresh or alerts else None
     except Exception as exc:
         if getattr(exc, 'sqlstate', None) == '42P01':
             st.error('Settlement monitor NOT COMMISSIONED: required database tables are missing in the configured database. '
@@ -4708,6 +4710,20 @@ def render_derivative_monitor_panel(panel_key):
                      'do not bypass them with an admin connection. Broker positions remain UNKNOWN and entries blocked.')
         else:
             st.error('Settlement monitor unavailable. Check broker positions directly; new entries remain blocked.')
+    return None
+
+
+def show_derivative_monitor(panel_key):
+    """The monitor, folded, with what matters of it in the open above."""
+    line = st.empty()
+    with st.expander("Watch over open F&O positions"):
+        alerts = render_derivative_monitor_panel(panel_key)
+    if alerts is None:
+        line.caption("This app does not watch your open F&O positions now: check them with your broker. New F&O entries stay blocked.")
+    elif alerts:
+        line.warning(f"{alerts} open alert(s) about your F&O positions: see the panel below and your broker.")
+    else:
+        line.caption("Your open F&O positions are being watched; no alert is open.")
 
 
 def get_available_expiries(contracts):
@@ -5950,8 +5966,8 @@ def _render_ticker_tape():
     if observer is not None:
         observer.record("render", "ticker_tape", time.perf_counter() - render_started)
 
-if _SHOW_LIVE_HEADER and not MARKET_OPEN:
-    index_strip.show(access_token)          # the last prices, as on the other pages; the live feed below is silent now
+if _SHOW_LIVE_HEADER and not MARKET_OPEN and selected_indices and set(selected_indices) <= set(index_strip.mh.INDEX_KEYS):
+    index_strip.show(access_token, only=tuple(selected_indices))          # the last prices, as on the other pages; the live feed below is silent now
 elif _SHOW_LIVE_HEADER and HAS_FRAGMENT:
     # Refreshes just this ticker strip every 5s WITHOUT rerunning the whole app
     # (no full-page reload, no lost scroll position, no re-fetch of option chains/screener state).
@@ -6283,9 +6299,7 @@ if selected_tab == "Settings":
 # ==========================================
 elif selected_tab == "Options & Derivatives Chain":
     st.subheader("Options")
-    st.caption("This app does not watch your open positions: check them with your broker.")
-    with st.expander("Watch over open F&O positions"):
-        render_derivative_monitor_panel('options')
+    show_derivative_monitor('options')
 
     instrument_mode = st.radio(
         "Options on", ["Index", "Stock (F&O)"], horizontal=True, key="opt_instrument_mode",
@@ -6502,7 +6516,7 @@ elif selected_tab == "Options & Derivatives Chain":
 
             if quick_ideas:
                 st.markdown("#### A few F&O stocks to look at (unproven)")
-                st.caption("Only names whose contract, live price and restrictions could be checked just now.")
+                st.caption("Each row says whether its contract, live price and restrictions could be checked, and why not.")
                 st.dataframe(pd.DataFrame(quick_ideas), width='stretch', hide_index=True)
         else:
             if auto_scan_on:
@@ -7632,9 +7646,8 @@ elif selected_tab == "Options & Derivatives Chain":
 # ==========================================
 elif selected_tab == "Futures & Derivatives":
     st.subheader("Index futures")
-    st.caption("Levels come from the contract's own price and its usual daily move (ATR). No margin and no order size is worked out. This app does not watch your open positions: check them with your broker.")
-    with st.expander("Watch over open F&O positions"):
-        render_derivative_monitor_panel('futures')
+    st.caption("Levels come from the contract's price and the usual daily move (ATR) of the index behind it. No margin and no order size is worked out.")
+    show_derivative_monitor('futures')
 
     fut_df = get_futures_instruments()
     if fut_df.empty:

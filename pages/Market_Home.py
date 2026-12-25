@@ -399,7 +399,8 @@ def _show_daily(lane: str) -> None:
     st.dataframe(ranked.table(newest["members"], notes), hide_index=True, use_container_width=True)
     if notes:
         st.caption(CAREFUL)
-    st.caption(f"One fixed rule, stored each evening before the next session opens and never changed afterwards. The first verdict comes after {ranked.LOOKS[0]} list days with a finished holding period; until then no average result is worked out, here or anywhere.")
+    look = f"{ranked.QUALITY_LOOK} monthly lists" if lane == "quality" else f"{ranked.LOOKS[0]} list days"
+    st.caption(f"One fixed rule, stored before the next session opens and never changed afterwards. The first look comes after {look} with a finished holding period; until then no average result is worked out, here or anywhere.")
 
 
 def _show_monthly(version: str) -> None:

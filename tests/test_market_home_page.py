@@ -348,6 +348,7 @@ def test_ranked_names_carry_their_notes_and_a_large_move_and_keep_their_order(mo
         return {"read_at": 1.0, "quotes": {"ZZZ": {"last": 106.0, "change_pct": 6.0}, "AAA": {"last": 101.0, "change_pct": 1.0}}}
     extra = {**ranked_rows(("ZZZ", 100.0), ("AAA", None), ("OLD", 40.0)), sf.FACTS_SQL: (FACT_COLS, facts)}
     sector, quality, out = (run_page(monkeypatch, token="T", strip=strip, extra=extra, choose=c) for c in ("Sectors", "Half a year", "Two weeks"))
+    assert any("24 monthly lists" in c.value for c in quality.caption) and any("125 list days" in c.value for c in out.caption)
     swing, sector, quality = (next(d.value for d in o.dataframe if "price that day" in d.value.columns) for o in (out, sector, quality))
     assert not out.exception and swing["name"].tolist() == ["ZZZ", "AAA", "OLD"] and swing["look twice"].tolist() == ["F&O ban: no new futures or options", "", "price under 50"]
     assert any("From about 9:10 until 9:15 that is the opening auction" in c.value for c in out.caption)
@@ -645,4 +646,4 @@ def test_every_list_can_be_chosen(monkeypatch):
     assert len(choices) == 8
     for kind in choices:
         out = run_page(monkeypatch, choose=kind)
-        assert not out.exception and any("stored" in i.value for i in out.info)
+        assert not out.exception and any(note in i.value for i in out.info for note in ("No list is stored yet", "No filings are stored"))
