@@ -29,7 +29,7 @@ def show(token: str) -> None:
         msg = {"AUTH_REQUIRED": "Upstox rejected the token: renew it. Prices below are not live."}.get(data["error"], f"Prices could not be read ({data['error']}).")
         st.error(msg)
         return
-    stale = mh.is_stale(data["read_at"])
+    stale = fv.in_nse_session(now) and mh.is_stale(data["read_at"])          # when the market is closed the price does not get older
     line = st.container(horizontal=True)          # four in a row, two by two on a phone
     for label, q in data["quotes"].items():
         if "unavailable" in q:

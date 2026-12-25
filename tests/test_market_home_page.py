@@ -131,6 +131,9 @@ def test_live_strip_shows_prices_and_stale_flag(monkeypatch):
     """Test live strip shows prices and stale flag."""
     quotes = {"NIFTY 50": {"last": 25000.0, "prev_close": 24900.0, "change_pct": 0.4}, "BANKNIFTY": {"unavailable": "no usable price"},
               "SENSEX": {"last": 82000.0, "prev_close": None, "change_pct": None}, "India VIX": {"last": 14.2, "prev_close": 14.0, "change_pct": 1.43}}
+    monkeypatch.setattr("fundamentals_view.in_nse_session", lambda now: False)
+    assert not any("STALE" in c.value for c in run_page(monkeypatch, token="T", url="", strip=lambda t: {"read_at": 1.0, "quotes": quotes}).caption)          # closed: the last price stays the last price
+    monkeypatch.setattr("fundamentals_view.in_nse_session", lambda now: True)
     out = run_page(monkeypatch, token="T", url="", strip=lambda t: {"read_at": 1.0, "quotes": quotes})
     assert not out.exception
     metrics = {m.label: m.value for m in out.metric}
