@@ -12,14 +12,16 @@ def text(b):
     s = re.sub(r"(?is)<script.*?</script>|<!--.*?-->", " ", b.decode("utf-8", "replace")); return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " | ", s)))
 def one(rows, want):
     return next((x for x in rows if want(x)), None)
-for day, wants in ((dt.date(2010, 8, 12), ("Consolidated", "Non-Consolidated", "B")), (dt.date(2014, 8, 6), ("Consolidated", "B")), (dt.date(2017, 8, 11), ("Consolidated", "Non-Consolidated", "B")), (dt.date(2018, 2, 9), ("Consolidated", "B"))):
-    r = rh._ask(get, S, day, day)
+for day, wants in ((dt.date(2017, 9, 8), ("Consolidated", "Non-Consolidated", "B")), (dt.date(2017, 11, 9), ("Consolidated", "Non-Consolidated", "B")), (dt.date(2018, 2, 9), ("Consolidated", "B"))):
+    try: r = rh._ask(get, S, day - dt.timedelta(days=5), day)
+    except RuntimeError as e: p(day, e); continue
     for w in wants:
         x = one(r, lambda x: (x.get("bank") not in (None, "N")) if w == "B" else x.get("consolidated") == w and x.get("bank") == "N")
         if not x: p(day, w, "none", collections.Counter((x.get("consolidated"), x.get("bank")) for x in r)); continue
         c, b = get(x["resultDetailedDataLink"]); p(day, w, x["symbol"], x["indAs"], c, re.sub(r"(\| )+", "| ", text(b))[:2600])
-for day in (dt.date(2018, 8, 10), dt.date(2019, 8, 13)):
-    r = rh._ask(get, S, day, day)
+for day in (dt.date(2018, 8, 13), dt.date(2019, 8, 13)):
+    try: r = rh._ask(get, S, day - dt.timedelta(days=5), day)
+    except RuntimeError as e: p(day, e); continue
     for w in ("Consolidated", "Non-Consolidated"):
         x = one(r, lambda x: x.get("consolidated") == w and not str(x.get("xbrl") or "").endswith(".xml"))
         if x:
