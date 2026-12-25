@@ -1,6 +1,6 @@
-# PREREG14: profit against the same quarter a year before, stocks held a month or longer (v1, 25 Dec 2026)
+# PREREG14: profit against the same quarter a year before, stocks held a month or longer (v1.1, 25 Dec 2026)
 
-Written before any return for it was computed and before the results of PREREG12 and PREREG13 were known. No program yet.
+Written before any return for it was computed and before the results of PREREG12 and PREREG13 were known. Program: `surprise_model.py`.
 
 ## Why
 Prices move on what was not expected. What analysts expected is not free to have for past years. The oldest stand-in in the literature: the profit of the quarter against the same quarter a year before, measured by how much that difference usually swings. PREREG11 tested only the first price reaction to results; the profit itself was never tested here.
@@ -36,3 +36,9 @@ Described, never judged: the best 20 only, each year, the share of stocks with a
 ## Limits
 - One-time gains and losses are in the profit.
 - For companies with a strong year (sugar, fertiliser) the same quarter a year before is the fair comparison; for a company that bought another one it is not.
+
+## How the data are read (v1.1, 25 Dec 2026, before any return was computed; no rule above changes)
+- Every filing listed from January 2010 to March 2025 that holds one quarter's own figures. The profit comes from the exchange's own detail answer, for filings before July 2012 from the old page. This also covers the filings of 2018 and 2019 that have neither a page nor a data file.
+- Which quarter a meeting told: the oldest one not told yet that ended before it, at most 125 days before. When in doubt a profit is dated later, never earlier.
+- A wrong unit: left out when the filing's own earnings per share contradict the profit by more than 5 times and the company's other quarters by more than 10 times. Counted by `--check`.
+- The company alone is read only where two group figures cannot be compared.

@@ -1,0 +1,63 @@
+name: Profit surprise held by the month (PREREG14, unproven)
+
+# surprise_model.py: ranks the stocks of a month by the profit against the same quarter a year before, on the exchange's own old result filings (about 35,000 small answers, one a second: two or three runs of five hours, each goes on where the last one stopped).
+# MANUAL ONLY. No secret, no database, no order, no schedule; the log gets counts, averages and intervals, never a price.
+# `collect` = read filings only; a run whose time was up ends red with "start it again" and keeps what it read. `check` = what the data is like, no result: as often as needed. `study` = the registered look, ONCE.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: collect (read filings), check (no result) or study (the registered look, once)
+        required: true
+        default: collect
+        type: choice
+        options: [collect, check, study]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: surprise-model
+  cancel-in-progress: false
+
+jobs:
+  surprise:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Price files read by the month model
+        uses: actions/cache/restore@v5
+        with:
+          path: old_days
+          key: old-days-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: old-days-
+      - name: Filings read by earlier runs
+        uses: actions/cache/restore@v5
+        with:
+          path: old_profits
+          key: old-profits-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: old-profits-
+      - name: Read the filings that are not there yet
+        run: python surprise_model.py --collect 300
+      - name: Keep them, also when the time was up
+        if: ${{ always() }}
+        uses: actions/cache/save@v5
+        with:
+          path: old_profits
+          key: old-profits-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check or look
+        if: ${{ inputs.mode != 'collect' }}
+        run: python surprise_model.py "--$MODE"
