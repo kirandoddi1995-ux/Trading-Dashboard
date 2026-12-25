@@ -240,9 +240,26 @@ def probe(opener: Opener) -> dict[str, Any]:
     return {"nse_home": fetch(opener, NSE_HOME), "nse": [probe_symbol(opener, symbol) for symbol in SAMPLES]}
 
 
+def coverage() -> dict[str, Any]:
+    """Which quarters of 2016 to 2019 NSE's results list holds for some large companies, and how each filing is labelled."""
+    opener = make_opener()
+    out: dict[str, Any] = {"home": fetch(opener, NSE_HOME).get("status")}
+    for symbol in ("RELIANCE", "TCS", "HDFCBANK", "SBIN", "LT", "TATASTEEL", "ITC", "MARUTI", "SUNPHARMA", "JSWSTEEL"):
+        for period in ("Quarterly", "Annual", "Others", "Half-Yearly"):
+            got = fetch(opener, f"https://www.nseindia.in/api/corporates-financial-results?index=equities&symbol={symbol}&period={period}", referer=NSE_HOME, timeout=60, keep_body=True)
+            try:
+                data = json.loads(got.pop("body", b"") or b"[]")
+            except ValueError:
+                data = []
+            rows = data if isinstance(data, list) else data.get("data") or []
+            out[f"{symbol} {period}"] = sorted({(str(r.get("toDate")), str(r.get("filingDate")), str(r.get("consolidated"))[:3], str(r.get("cumulative"))[:5]) for r in rows if str(r.get("toDate"))[-4:] in ("2015", "2016", "2017", "2018")}, key=lambda x: (x[0][-4:], x[0][3:6], x[0][:2]))
+            time.sleep(1.5)
+    return out
+
+
 def main() -> int:
-    """Print the report as JSON; exit 0 whatever the exchanges answered (the answers are the result)."""
-    print(json.dumps(probe(make_opener()), indent=1, sort_keys=True))
+    """Print the coverage report."""
+    print(json.dumps(coverage(), sort_keys=True))
     return 0
 
 
