@@ -10,6 +10,7 @@ from __future__ import annotations
 import http.cookiejar
 import contextlib
 import json
+import re
 import signal
 import sys
 import time
@@ -241,19 +242,29 @@ def probe(opener: Opener) -> dict[str, Any]:
 
 
 def coverage() -> dict[str, Any]:
-    """Which quarters of 2016 to 2019 NSE's results list holds for some large companies, and how each filing is labelled."""
+    """How the exchange's board meetings and announcements date the results of some companies, 2015 to 2024."""
     opener = make_opener()
     out: dict[str, Any] = {"home": fetch(opener, NSE_HOME).get("status")}
-    for symbol in ("RELIANCE", "TCS", "HDFCBANK", "SBIN", "LT", "TATASTEEL", "ITC", "MARUTI", "SUNPHARMA", "JSWSTEEL"):
-        for period in ("Quarterly", "Annual", "Others", "Half-Yearly"):
-            got = fetch(opener, f"https://www.nseindia.in/api/corporates-financial-results?index=equities&symbol={symbol}&period={period}", referer=NSE_HOME, timeout=60, keep_body=True)
-            try:
-                data = json.loads(got.pop("body", b"") or b"[]")
-            except ValueError:
-                data = []
-            rows = data if isinstance(data, list) else data.get("data") or []
-            out[f"{symbol} {period}"] = sorted({(str(r.get("toDate")), str(r.get("filingDate")), str(r.get("consolidated"))[:3], str(r.get("cumulative"))[:5]) for r in rows if str(r.get("toDate"))[-4:] in ("2015", "2016", "2017", "2018")}, key=lambda x: (x[0][-4:], x[0][3:6], x[0][:2]))
-            time.sleep(1.5)
+
+    def ask(path: str) -> list[dict[str, Any]]:
+        """The records of one address."""
+        got = fetch(opener, "https://www.nseindia.in/api/" + path, referer=NSE_HOME, timeout=60, keep_body=True)
+        time.sleep(1.5)
+        try:
+            data = json.loads(got.pop("body", b"") or b"[]")
+        except ValueError:
+            return [{"status": got.get("status"), "error": got.get("error")}]
+        return data if isinstance(data, list) else data.get("data") or []
+    out["meeting fields"] = (ask("corporate-board-meetings?index=equities&from_date=01-07-2016&to_date=31-07-2016") or [{}])[0]
+    for symbol in ("RELIANCE", "TCS", "SBIN", "MARUTI"):
+        meetings = ask(f"corporate-board-meetings?index=equities&symbol={symbol}&from_date=01-07-2015&to_date=31-12-2024")
+        out[symbol + " meetings"] = [[r.get("bm_date"), r.get("bm_purpose"), r.get("bm_timestamp")] for r in meetings if str(r.get("bm_date"))[-4:] in ("2015", "2016", "2017", "2018", "2023")]
+        for first, last in (("10-07-2016", "15-08-2016"), ("10-04-2017", "31-05-2017"), ("10-07-2018", "15-08-2018"), ("10-07-2023", "15-08-2023")):
+            said = ask(f"corporate-announcements?index=equities&symbol={symbol}&from_date={first}&to_date={last}")
+            out[f"{symbol} {first}"] = [[r.get("an_dt"), r.get("desc"), str(r.get("attchmntText"))[:150]] for r in said if re.search("result|outcome|board meeting|press release|updates", str(r.get("desc")) + str(r.get("attchmntText")), re.I)][:14]
+    for month in ("07-2015", "07-2016", "07-2018"):
+        said = ask(f"corporate-announcements?index=equities&from_date=20-{month}&to_date=24-{month}")
+        out["kinds " + month] = [len(said), sorted(tally(said, "desc").items(), key=lambda x: -x[1])[:15]]
     return out
 
 
