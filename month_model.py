@@ -40,6 +40,8 @@ YEAR, HALF_YEAR, MONTH, QUARTER, TRADED, AWAY = 252, 126, 21, 63, 240, 60
 PENALTY, SIDE_COST, LEARN = 0.02, 0.0025, 36
 MONTHS, BLOCKS, SEED, POINTS = 110, (3, 6, 12), 20261227, (2.5, 97.5)
 LARGE, WORST = 100, 3
+# Ex-dates the exchange's list lacks. Words that cannot be read as a ratio, on purpose: the step to that open then counts as the average stock's (`month_returns`).
+MISSING = ({"isin": "INE484C01014", "symbol": "TIDEWATER", "exDate": "16-Mar-2016", "subject": "Bonus or split not on the list: the price fell to a quarter, 20% is the most a day allows"},)
 BUSY = 3.0                                                    # times the usual traded value
 DELIVERY, MOST_WITHOUT = "https://archives.nseindia.com/archives/equities/mto/MTO_{day}.DAT", 5          # days of a quarter that may lack it
 SIGNS = {"strength_year": 1, "strength_half": 1, "last_month": -1, "near_high": 1, "swings": -1, "biggest_day": -1, "hard_to_trade": 1, "size": -1,
@@ -340,7 +342,7 @@ def check(step: Frame, t: Mapping[str, Frame], inside: Frame, reused: Mapping[st
 
 def ready(get: rh.Get, folder: Path) -> tuple[Companies, dict[str, Frame], Frame, Frame, dict[str, list[dict[str, Any]]]]:
     """(companies, prices, returns, the stocks of each month, ex-dates) from the quarter files and the exchange's list of ex-dates."""
-    listed = [r for a, b in rh._pieces(*PRICES, 182) for r in rh._ask(get, "corporates-corporateActions?index=equities", a, b)]
+    listed = [r for a, b in rh._pieces(*PRICES, 182) for r in rh._ask(get, "corporates-corporateActions?index=equities", a, b)] + list(MISSING)
     companies, t = tables(folder)
     actions = rh.read_actions(companies, listed)
     return companies, t, rh.returns(t["close"], actions), members(t["close"], t["value"], rankings(t["close"].index)), actions

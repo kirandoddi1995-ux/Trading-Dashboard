@@ -321,6 +321,21 @@ def test_the_rules_say_what_the_code_does():
         assert text in words, text
 
 
+def test_an_ex_date_missing_from_the_list(monkeypatch, tmp_path):
+    """Tide Water Oil, 16 March 2016: to a quarter of its price without a listed event. That day it does what the average stock does, no loss of 75%."""
+    days = pd.bdate_range("2016-02-29", "2016-04-29")
+    close = pd.DataFrame(100.0, index=days, columns=["INE484C01014", "B", "C"])
+    close.loc["2016-03-16":, "INE484C01014"] = 25.0
+    companies = mm.Companies()
+    companies.day("2016-02-29", [("TIDEWATER", "INE484C01014"), ("B", "B"), ("C", "C")])
+    monkeypatch.setattr(rh, "_ask", lambda *a: [])
+    monkeypatch.setattr(mm, "tables", lambda folder: (companies, {"open": close, "close": close, "value": close * 1e7}))
+    _, _, step, _, actions = mm.ready(None, tmp_path)
+    assert list(actions) == ["INE484C01014"] and np.isnan(step.loc["2016-03-16", "INE484C01014"]) and step.isna().sum().sum() == 3 + 1
+    after = mm.month_returns(step, close, close, pd.DataFrame(True, index=mm.rankings(days), columns=close.columns))
+    assert after.to_numpy() == pytest.approx(0.0)
+
+
 def test_the_command_line(monkeypatch, tmp_path, capsys):
     """--study prints one line of JSON; a fault ends it with 1."""
     import exchange_probe as ep
