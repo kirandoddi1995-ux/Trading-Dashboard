@@ -191,3 +191,20 @@ class PositionRepository:
                     return False
                 cur.execute('UPDATE equity_operations.positions SET closed_at=clock_timestamp(),exit_price=%s WHERE owner_id=%s AND position_id=%s AND closed_at IS NULL', (price, owner, position_id))
                 return True
+
+    def watchlist(self, owner):
+        """The owner's symbols, oldest first."""
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('SELECT ticker FROM equity_operations.watchlist WHERE owner_id=%s ORDER BY added_at,ticker', (owner,))
+                return [row[0] for row in cur.fetchall()]
+
+    def watch(self, owner, ticker, *, wanted):
+        """Add a symbol to the list, or take it off; doing it twice changes nothing."""
+        ticker = str(ticker or '').strip().upper()
+        if not re.fullmatch(r'[A-Z0-9&.\-]{1,32}', ticker):
+            raise PositionError('Enter a valid equity trading symbol')
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('INSERT INTO equity_operations.watchlist(owner_id,ticker) VALUES (%s,%s) ON CONFLICT DO NOTHING' if wanted
+                            else 'DELETE FROM equity_operations.watchlist WHERE owner_id=%s AND ticker=%s', (owner, ticker))
