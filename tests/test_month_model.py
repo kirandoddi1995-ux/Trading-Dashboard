@@ -42,6 +42,7 @@ def test_a_day_of_each_layout(day):
 
 def test_a_saturday_with_trading_counts(tmp_path):
     """20 January 2024 was a session; the Sunday after it was not, and no futures file is asked for to know that."""
+    assert mm.day_rows(lambda u: door(u, names=13), dt.date(2024, 1, 20)) is None          # a handful of stocks on a weekend is no session
     asked = []
     mm.collect(lambda u: asked.append(u) or door(u), tmp_path, dt.date(2024, 1, 19), dt.date(2024, 1, 22))
     assert sorted(d.day for d in pd.read_parquet(tmp_path / "2024Q1.parquet")["day"].unique()) == [19, 20, 22] and not any("/fo" in u for u in asked)
