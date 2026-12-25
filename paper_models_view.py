@@ -103,3 +103,20 @@ def gap_look(path: Path = GAP_FILE) -> tuple[str, pd.DataFrame] | None:
         text += f" A day's average after costs was {look['mean']:+.2f}% (between {look['low']:+.2f}% and {look['high']:+.2f}%), on {look['days']} days."
     names = {"quiet": "no news, few traders (the test)", "no news, many traders": "no news, many traders", "news, few traders": "news, few traders", "news, many traders": "news, many traders"}
     return text, pd.DataFrame([{"gap": label, "trades": groups[g]["trades"], "winners %": _pct(groups[g].get("winners")), "average before costs %": groups[g].get("before_cost"), "average after costs %": groups[g].get("after_cost")} for g, label in names.items()])
+
+
+HOLD_FILE = Path(__file__).with_name("results_hold_look.json")
+HOLD_VERDICTS = {"CANDIDATE": "It passed the first look. It is now counted on new results; until that agrees it is no signal.", "NOT SHOWN": "It did not pass: this rule is closed.", "TOO FEW DAYS": "Too few days to judge, which counts as not passed."}
+
+
+def hold_look(path: Path = HOLD_FILE) -> tuple[str, pd.DataFrame] | None:
+    """(what came out, the guesses by year and by side before costs) of PREREG11, None before its result is committed."""
+    found = past_look(path)
+    if found is None:
+        return None
+    look, parts = found["look"], found["described"]
+    text = HOLD_VERDICTS[look["status"]]
+    if "after_cost" in look:
+        text += f" A day's average after costs was {look['after_cost']:+.2f}% (between {look['low']:+.2f}% and {look['high']:+.2f}%), on {look['days']} days with {look['guesses']:,} guesses."
+    groups = {"all, after 20 sessions": parts["all"], "all, after 10": parts["after_10"], "all, after 5": parts["after_5"], "rise expected": parts["up"], "fall expected": parts["down"], **parts["years"]}
+    return text, pd.DataFrame([{"guesses of": name, "number": g["guesses"], "right %": _pct(g.get("right")), "average before costs %": g.get("mean")} for name, g in groups.items()])
