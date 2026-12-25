@@ -1,5 +1,5 @@
 """More free NSE daily files for `exchange_daily`: surveillance lists and series, circuit bands, short selling, stock lending, position limits, F&O figures per underlying, margin parameters,
-index closes, FII / DII cash flows, large-holder filings, results dates, corporate actions (ex-dates) and the pre-open auction.
+index closes, FII / DII cash flows, large-holder filings, results dates, corporate actions (ex-dates), the pre-open auction, and with `other_segments` ETFs, IPOs and currency futures.
 
 Stored, not traded on. Parsers are pure and strict like `exchange_daily`'s: a changed header, a wrong day or an impossible figure raises FactError and nothing of that file is stored.
 Lists that cover many stocks are stored as ONE row (symbol '*') whose detail maps symbol -> value, so a day costs a few kilobytes. A list that is empty is stored with value 0: a recorded 'nobody', not a gap.
@@ -23,6 +23,7 @@ from typing import Any
 import exchange_daily as ed
 import fo_chain
 import index_analytics as ia
+import other_segments as segments
 import span_margin as margin
 
 log = logging.getLogger("exchange_extras")
@@ -294,6 +295,7 @@ def day_plan(day: date, *, observed_at: datetime) -> Plan:
             ("fo_chain", fo_chain.url(day), lambda raw: parse_chain(raw, day, observed_at=observed_at)),
             ("margin_scan", margin.scan_url(day), lambda raw: margin.parse_scan(raw, day, observed_at=observed_at)),
             ("margin_elm", margin.elm_url(day), lambda raw: margin.parse_elm(raw, day, observed_at=observed_at)),
+            ("currency", segments.currency_url(day), lambda raw: segments.parse_currency(raw, day, observed_at=observed_at)),
             *index_plan(day, observed_at=observed_at)]
 
 
@@ -311,7 +313,8 @@ def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, t
     """Read every file of every day, then the present-only answers, storing each day as it is done (`repo` None: a dry run, nothing written). One bad or missing file never costs another:
     bad ones are listed in `errors` and unanswered ones counted in `unavailable`, after everything else was stored. A 404 is a holiday or a file not posted yet. `index_days`: days of which only the index file is read."""
     out: dict[str, Any] = {"days": len(days), "rows_offered": 0, "rows_new": 0, "unavailable": 0, "dry_run": repo is None, "per_kind": {}, "files": {}, "errors": []}
-    for label, plan in [*((str(d), day_plan(d, observed_at=now)) for d in days), *((str(d), index_plan(d, observed_at=now)) for d in index_days if d not in days), ("latest", latest_plan(today, observed_at=now, action_years=action_years))]:
+    segment_plan = segments.latest_plan(today, observed_at=now)          # grows while it is read: see there
+    for label, plan in [*((str(d), day_plan(d, observed_at=now)) for d in days), *((str(d), index_plan(d, observed_at=now)) for d in index_days if d not in days), ("latest", latest_plan(today, observed_at=now, action_years=action_years)), ("segments", segment_plan)]:
         rows: list[dict[str, Any]] = []
         for name, url, parse in plan:
             code, body = get(url)

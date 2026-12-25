@@ -42,6 +42,7 @@ on:
     paths:
       - exchange_daily.py
       - exchange_extras.py
+      - other_segments.py
       - index_analytics.py
       - fo_chain.py
       - span_margin.py
