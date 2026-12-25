@@ -47,7 +47,8 @@ MAX_DAYS_BACK = 40             # per run: about 20,000 rows, inside the storage 
 SYMBOL = re.compile(r"[A-Z0-9&_.-]{1,20}")
 ISIN = re.compile(r"IN[A-Z0-9]{10}")
 SERIES = re.compile(r"[A-Z0-9]{1,3}")        # EQ for shares, other short codes for REITs and InvITs in the list
-MEMBERS_RANGE = (500, 500)     # the NIFTY 500 list holds exactly 500 stocks; a list that lost rows would be stored as removals, so any other count is refused
+MEMBERS_RANGE = (500, 510)     # 500 stocks, and for some days after a demerger the new companies too; a list that lost rows would be stored as removals, so a shorter one is refused
+STAND_IN = "DUMMY"             # NSE lists a demerged company under DUMMY... until its shares trade: no stock yet
 # One statement for a whole day: a round trip per row made a 19-day load run past the job's time limit.
 INSERT_SQL = """INSERT INTO quant_app.exchange_daily_facts (kind, trade_date, symbol, key, value, qty, detail, source, observed_at)
 SELECT kind, trade_date, symbol, key, value, qty, detail, source, observed_at FROM jsonb_to_recordset(%s::jsonb)
@@ -285,10 +286,12 @@ def parse_deals(raw: bytes, kind: str, *, observed_at: datetime) -> list[dict[st
 
 def parse_members(text: str) -> set[str]:
     """The NIFTY 500 constituents, strictly: needs Symbol, Series and ISIN Code columns; every record must be whole, series EQ, a valid symbol, a short series code (REITs are not EQ) and a valid ISIN,
-    no symbol twice, and the count within MEMBERS_RANGE. Any doubt is a FactError, because a missing row would be stored as a removal from the index."""
+    no symbol twice, and the count (without the stand-ins of a demerger) within MEMBERS_RANGE. Any doubt is a FactError, because a missing row would be stored as a removal from the index."""
     members: set[str] = set()
     for cells in _table(text.encode("utf-8"), ("SYMBOL", "SERIES", "ISINCODE"), "NIFTY 500 list"):
         symbol = cells["SYMBOL"]
+        if symbol.startswith(STAND_IN):
+            continue
         if not SYMBOL.fullmatch(symbol) or not SERIES.fullmatch(cells["SERIES"]) or not ISIN.fullmatch(cells["ISINCODE"]):
             raise FactError(f"NIFTY 500 list: bad row for {symbol!r} (series {cells['SERIES']!r}, ISIN {cells['ISINCODE']!r})")
         if symbol in members:

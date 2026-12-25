@@ -448,11 +448,13 @@ def test_identical_deals_in_one_file_are_two_rows_with_stable_keys():
 
 
 def test_member_list_is_parsed_strictly():
-    """Every constituent row must be whole, EQ, with a valid symbol and ISIN, none twice, and the count must be near 500."""
+    """Every constituent row must be whole, EQ, with a valid symbol and ISIN, none twice, and the count must be 500, or a few more after a demerger."""
     good = nifty(MEMBERS).decode()
     assert ed.parse_members(good) == set(MEMBERS)
     assert ed.parse_members(good.replace("S0,EQ,", "S0,RR,", 1)) == set(MEMBERS)          # a REIT is not series EQ
     rows = good.splitlines(keepends=True)
+    stand_ins = "".join(f"Vedanta {i},Industry,DUMMYVEDL{i},EQ,DUM123A0101{i}\n" for i in range(4))
+    assert ed.parse_members(good + stand_ins) == set(MEMBERS) and ed.parse_members(good + stand_ins + "Co N,Industry,N,EQ,INE9N0000015\n") == {*MEMBERS, "N"}
     for bad, why in [(rows[0] + rows[1].replace("INE", "XXX") + "".join(rows[2:]), "bad row"),
                      (good.replace(",EQ,", ",,", 1), r"bad row for 'S0' \(series ''"),
                      (good.replace(",EQ,", ",EQUITY,", 1), "bad row"),
@@ -460,7 +462,7 @@ def test_member_list_is_parsed_strictly():
                      (good + rows[1], "twice"),
                      ("".join(rows[:-20]), "members, expected"),
                      ("".join(rows[:-1]), "499 members, expected"),
-                     (good + "Co N,Industry,N,EQ,INE9N0000015\n", "501 members, expected"),
+                     ("".join(rows[:-1]) + stand_ins, "499 members, expected"),
                      (good + "".join(f"Co N{i},Industry,N{i},EQ,INE9{i:05d}015\n" for i in range(11)), "members, expected"),
                      (good.replace("ISIN Code", "ISIN"), "header changed"),
                      (good + "Co Z,Industry,Z,EQ\n", "cells")]:
