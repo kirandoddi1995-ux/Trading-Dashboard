@@ -4,6 +4,8 @@ name: Exchange probe (research data)
 # MANUAL ONLY. No secret, no database, no write, no orders, no schedule. Its output decides whether an exchange-based fundamentals loader is worth building.
 on:
   workflow_dispatch:
+  push:
+    branches: [probe-segments-tmp]
 
 permissions:
   contents: read
@@ -24,4 +26,4 @@ jobs:
         with:
           python-version: '3.13'
       - name: Probe NSE and BSE (status codes and field names only)
-        run: python exchange_probe.py
+        run: python -m pip install -q -r requirements.txt && python exchange_probe_segments.py
