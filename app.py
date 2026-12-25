@@ -23,7 +23,7 @@ from market_data_gateway import get_market_data_gateway
 from reliable_charts import render_chart
 from scan_jobs import ScanJobs, ScanBusy, CheckpointUnavailable
 from equity_scan_repository import EquityScanRepository
-from equity_positions import PositionRepository, PositionError, portfolio_heat, trade_journal_summary
+from equity_positions import PositionRepository, PositionError, owner_of, portfolio_heat, trade_journal_summary
 from equity_runtime_health import clock_error, measure_clock, recovery_health, release_fingerprint
 from equity_scan_profiling import (
     call as profile_call, timed as profile_timed, observe_health_cache,
@@ -1372,9 +1372,7 @@ def persistent_position_owner():
         key = st.secrets.get('positions', {}).get('owner_key')
     except (FileNotFoundError, AttributeError, TypeError):
         key = None
-    if not isinstance(key, str) or not key.strip():
-        raise PositionError('Set a non-empty string owner_key under [positions] in Streamlit Secrets. Keep it unchanged to retain access to your positions.')
-    return hashlib.sha256(key.strip().encode('utf-8')).hexdigest()
+    return owner_of(key)
 
 
 @st.cache_data(ttl=5, show_spinner=False)

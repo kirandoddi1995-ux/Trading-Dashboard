@@ -94,6 +94,13 @@ COLUMNS = ('position_id', 'ticker', 'sector', 'entry_price', 'stop_price', 'targ
            'quantity', 'recorded_at', 'closed_at', 'exit_price')
 
 
+def owner_of(key):
+    """The owner's stable id from the server's secret [positions] owner_key; not a sign-in."""
+    if not isinstance(key, str) or not key.strip():
+        raise PositionError('Set a non-empty string owner_key under [positions] in Streamlit Secrets. Keep it unchanged to retain access to your positions.')
+    return hashlib.sha256(key.strip().encode('utf-8')).hexdigest()
+
+
 class PositionRepository:
     def __init__(self, repository):
         self.repository = repository
@@ -191,6 +198,32 @@ class PositionRepository:
                     return False
                 cur.execute('UPDATE equity_operations.positions SET closed_at=clock_timestamp(),exit_price=%s WHERE owner_id=%s AND position_id=%s AND closed_at IS NULL', (price, owner, position_id))
                 return True
+
+    def notes(self, owner):
+        """{symbol: the owner's notes on it, newest first}."""
+        columns = ('ticker', 'saved_at', 'reason', 'must_hold', 'look_again', 'answers')
+        out = {}
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"SELECT {','.join(columns)} FROM equity_operations.holding_notes WHERE owner_id=%s ORDER BY ticker,saved_at DESC", (owner,))
+                for row in cur.fetchall():
+                    out.setdefault(row[0], []).append(dict(zip(columns, row)))
+        return out
+
+    def add_note(self, owner, ticker, *, reason, must_hold, look_again, answers):
+        """Store a note. An earlier one is never changed: the first reason can always be read again."""
+        ticker, reason, must_hold = (str(v or '').strip() for v in (ticker, reason, must_hold))
+        if not re.fullmatch(r'[A-Z0-9&.\-]{1,32}', ticker):
+            raise PositionError('Enter a valid equity trading symbol')
+        if not reason or not must_hold:
+            raise PositionError('Write both: why you buy it, and what must stay true')
+        answers = {k: str(v).strip() for k, v in answers.items() if str(v or '').strip()}
+        if max(map(len, (reason, must_hold, *answers.values()))) > 2000:
+            raise PositionError('Keep each answer under 2,000 characters')
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('INSERT INTO equity_operations.holding_notes(owner_id,ticker,reason,must_hold,look_again,answers) VALUES (%s,%s,%s,%s,%s,%s::jsonb)',
+                            (owner, ticker, reason, must_hold, look_again, json.dumps(answers, ensure_ascii=False)))
 
     def watchlist(self, owner):
         """The owner's symbols, oldest first."""

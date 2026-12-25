@@ -9,7 +9,7 @@ import uuid
 
 import pytest
 
-from equity_positions import PositionRepository, PositionError, owner_identity, portfolio_heat, validate_position, trade_journal_summary
+from equity_positions import owner_of, PositionRepository, PositionError, owner_identity, portfolio_heat, validate_position, trade_journal_summary
 from test_equity_scan_repository import Connection
 
 
@@ -244,7 +244,7 @@ def test_configured_owner_without_oidc(secrets, valid):
     source = (Path(__file__).resolve().parents[1] / 'app.py').read_text(encoding='utf-8')
     function = next(n for n in ast.parse(source).body
                     if isinstance(n, ast.FunctionDef) and n.name == 'persistent_position_owner')
-    namespace = dict(st=SimpleNamespace(secrets=secrets), hashlib=hashlib, PositionError=PositionError)
+    namespace = dict(st=SimpleNamespace(secrets=secrets), hashlib=hashlib, PositionError=PositionError, owner_of=owner_of)
     exec(compile(ast.Module(body=[function], type_ignores=[]), '<owner-test>', 'exec'), namespace)
     owner = namespace['persistent_position_owner']
     if valid:
