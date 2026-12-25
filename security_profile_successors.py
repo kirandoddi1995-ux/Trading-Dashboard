@@ -33,7 +33,7 @@ LINEAGE = ((FILELOCK_PREVIOUS_RECORD, FILELOCK_PREVIOUS_RECORD_SHA256, "FILELOCK
 # Each entry maps one exact pinned predecessor to one exact current file; the record
 # itself is pinned here, so editing it requires a reviewed code change too.
 SUPERSESSIONS = "SOURCE_SUPERSESSIONS.json"
-SUPERSESSIONS_SHA256 = "da7392f64004121bf3a41f4ba5433fd4d3da7ed147bc91b2d68ea0e03a450a22"
+SUPERSESSIONS_SHA256 = "ecf50270e08100a207a74b16f2631e6d4722037dc70a4464c532773dc3eb5b75"
 
 
 def _sha(raw: bytes) -> str:
