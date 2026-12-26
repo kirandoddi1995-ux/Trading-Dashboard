@@ -78,13 +78,15 @@ def _num(value: Any) -> float | None:
 
 def read_facts(repo: Any, symbols: Sequence[str], keys: Sequence[str], today: dt.date, *, only: str | None = None) -> dict[str, list[dict[str, Any]]]:
     """{"facts", "volumes", "actions", "lists", "quarters", "holders", "news_day"}: the stored rows the checks need for these stocks, in one READ ONLY transaction after the repository's role and schema checks.
-    `only`: the market-wide lists hold this one stock's entries."""
+    `only`: for a page of this one stock. The market-wide lists hold its entries alone, and its quarters and owners, which that page has already, are not read again."""
     since = today - dt.timedelta(days=LOOKBACK_DAYS)
     isins = [k.split("|", 1)[1] for k in keys if "|" in k]
     queries = {"facts": (FACTS_SQL, (since, list(symbols))), "volumes": (VOLUME_SQL, (list(keys), since)),
                "actions": (ACTIONS_SQL, (isins, today - dt.timedelta(days=EX_AFTER), today + dt.timedelta(days=EX_BEFORE))),
                "lists": (ONE_LIST_SQL if only else LISTS_SQL, ((only, only) if only else ()) + (today - dt.timedelta(days=FRESH_DAYS),)),
                "quarters": (QUARTERS_SQL, (list(symbols), today - dt.timedelta(days=RESULT_DAYS + 380))), "holders": (HOLDERS_SQL, (list(symbols), today - dt.timedelta(days=RESULT_DAYS + 100))), "news_day": (NEWS_DAY_SQL, ())}
+    if only:
+        del queries["quarters"], queries["holders"]
     repo.ensure_schema()
     out = {}
     with repo.connect() as conn:

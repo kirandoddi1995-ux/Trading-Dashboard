@@ -62,8 +62,11 @@ def test_similar_companies_are_the_nearest_in_sales_with_the_middle_of_all():
     few = yearly.assign(roe=[1.0, 2.0, 3.0, 4.0] + [np.nan] * 5)
     row = oc.similar("A", few, oc.FIGURES, sales(**dict.fromkeys("ABCDEFGHI", 100.0))).loc["middle"]
     assert row["sales, last quarter"] == 100.0 and pd.isna(row["ROE %"])
+    six = table(A=1.0, B=2.0, C=3.0, D=4.0, E=5.0, F=100.0)          # F filed no quarter: its yearly ROE still counts, 3.5 as under Figures
+    row = oc.similar("A", six, oc.FIGURES, sales(**dict.fromkeys("ABCDE", 100.0))).loc["middle"]
+    assert row["ROE %"] == 3.5 == oc.middles(six, oc.FIGURES)["roe"] and row["sales, last quarter"] == 100.0
     assert list(near.columns[:3]) == ["sales, last quarter", "sales on a year ago %", "profit on a year ago %"]
-    assert list(oc.similar("A", yearly, oc.FIGURES, sales(A=100, B=1)).index) == ["A", "B"]          # two companies have no middle
+    assert list(oc.similar("A", yearly, oc.FIGURES, sales(A=100, B=1)).index) == ["A", "B", "middle"]          # two filed a quarter, nine a year
     for quarters in (pd.DataFrame(), sales(B=1.0), sales(A=0.0, B=1.0), sales(A=np.nan, B=1.0)):
         assert oc.similar("A", yearly, oc.FIGURES, quarters).empty
 
@@ -126,16 +129,19 @@ def test_returns_use_the_same_two_days_for_both():
 
 
 def test_a_bar_on_another_scale_starts_the_history_again():
-    """A price that halves overnight: the history begins that day. A zero low is a broken bar: it begins the day after, and nothing is left when it is the last. Clean bars stay whole."""
+    """A price that halves overnight: the history begins that day. A zero low or a high far off is one broken bar: it is left out, the days before stay. Clean bars stay whole."""
     whole = bars([100.0] * 5)
-    assert oc.usable_bars(whole)[0] is whole and oc.usable_bars(whole)[1] is None and oc.usable_bars(pd.DataFrame())[1] is None
+    assert oc.usable_bars(whole)[0].equals(whole) and oc.usable_bars(whole)[1] is None and oc.usable_bars(pd.DataFrame())[1] is None
     split = bars([100.0] * 5 + [50.0] * 5)
     kept, day = oc.usable_bars(split)
     assert len(kept) == 5 and day == split.index[5].date()
     broken = bars([100.0] * 10)
     broken.iloc[3, broken.columns.get_loc("Low")] = 0.0
+    broken.iloc[5, broken.columns.get_loc("High")] = 900.0
     kept, day = oc.usable_bars(broken)
-    assert len(kept) == 6 and day == broken.index[4].date() and oc.usable_bars(broken.iloc[:4])[0].empty
+    assert len(kept) == 8 and day is None and oc.usable_bars(broken.iloc[3:4])[0].empty
+    wrong = bars([100.0] * 5 + [900.0] + [100.0] * 4)          # one wrong close jumps up and down again: the history begins when the prices are back
+    assert oc.usable_bars(wrong)[1] == wrong.index[6].date()
 
 
 def test_both_lines_begin_at_100():

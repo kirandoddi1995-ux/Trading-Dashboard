@@ -23,6 +23,7 @@ GOOD, LOOK, UNKNOWN = "good", "look closer", "not known"
 RATIO_CHECKS = (("roe", "Return on equity", "%", 15.0, True), ("roce", "Return on capital employed", "%", 15.0, True), ("cash_conversion_cfo_to_profit", "Cash from operations / profit", "x", 0.8, True),
                 ("debt_to_equity", "Debt / equity", "x", 1.0, False), ("interest_coverage", "Profit covers interest", "x", 3.0, True))
 YEARS_BACK = 3
+OWNER_CHECKS = ("Promoters' share of the company", "Promoter shares pledged")
 QUESTIONS = {"sells": "What does it sell, and who pays for it?", "needed": "Will people still need it in 10 years? What could replace it?", "edge": "What does it do better than its competitors, and can they copy it?",
              "market": "How big is its market, and is it gaining or losing share?", "prices": "Can it raise prices without losing customers?", "people": "Who runs it, and did they keep earlier promises?",
              "risk": "What is the biggest risk, and is the company strictly regulated?", "wrong": "What would prove me wrong?"}
@@ -58,9 +59,9 @@ def checklist(latest: Mapping[str, Any], history: pd.DataFrame, promoters: Seque
     out.append(_row("Profit kept from each 100 of sales", "" if now is None or then is None else f"{now:.1f}, the year before {then:.1f}", "not falling", None if now is None or then is None else now >= then))
     held = [_number(v) for v in promoters]
     now, then = (held[0], held[-1]) if len(held) > 1 else (None, None)
-    out.append(_row("Promoters' share of the company", "" if now is None or then is None else f"{now:.1f}%, in the oldest stored quarter {then:.1f}%", "not falling", None if now is None or then is None else now >= then - 0.05))
+    out.append(_row(OWNER_CHECKS[0], "" if now is None or then is None else f"{now:.1f}%, in the oldest stored quarter {then:.1f}%", "not falling", None if now is None or then is None else now >= then - 0.05))
     v = _number(pledged[0]) if len(pledged) else None
-    out.append(_row("Promoter shares pledged", "" if v is None else f"{v:.1f}%", "none", None if v is None else v == 0))
+    out.append(_row(OWNER_CHECKS[1], "" if v is None else f"{v:.1f}%", "none", None if v is None else v == 0))
     return pd.DataFrame(out)
 
 

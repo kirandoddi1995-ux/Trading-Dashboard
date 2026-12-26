@@ -7,7 +7,7 @@ Failure model (written before the code):
 - A middle of fewer than MIN_PEERS known figures is blank, never the figure of two or three companies: counted for every figure on its own.
 - A price history shorter than the span (a new share, a new share code after a split) leaves that return blank and says since when it runs.
 - NIFTY may be read on another day than the stock: both are taken at the stock's own days, so the two columns cover the same span.
-- A bad bar (a jump of 2x, a price of zero) would make every return across it wrong: the first day after the newest such bar is where the history begins, and that is said.
+- Prices on two scales (a jump of 2x, a split the provider missed) would make every return across the jump wrong: the history begins on the newest such day, and that is said. A single broken bar (a price of zero, a low far off) is left out.
 """
 from __future__ import annotations
 
@@ -70,7 +70,8 @@ def similar(symbol: str, group: pd.DataFrame, figures: Mapping[str, str], quarte
     distance = np.log(sales[sales > 0] / sales[symbol]).abs().sort_values(kind="stable")
     near = everyone.loc[[symbol, *[s for s in distance.index if s != symbol][:LIKE]]].sort_values("sales, last quarter", ascending=False)
     near = near[[*columns.values(), *(c for c in near.columns if c not in columns.values())]]
-    middle = middles(everyone, near.columns)
+    middle = middles(group, figures)          # a company without a quarter on file still has its yearly figures
+    middle = {figures[c]: v for c, v in middle.items() if figures[c] in near} | {columns[c]: v for c, v in middles(quarters.loc[quarters.index.isin(group.index)], columns).items()}
     if any(v is not None for v in middle.values()):
         near.loc["middle"] = pd.Series(middle, dtype=float)
     return near
@@ -119,17 +120,17 @@ def for_and_against(checks: Sequence[pd.DataFrame], reasons: Sequence[str]) -> t
 
 
 def usable_bars(bars: pd.DataFrame) -> tuple[pd.DataFrame, dt.date | None]:
-    """(the bars since the newest one that cannot be real, the first day kept or None when all are). After a jump the earlier prices are on another scale."""
+    """(the bars that can be compared with each other, without broken ones; the day they begin when earlier ones are on another scale, else None)."""
     if bars.empty:
         return bars, None
-    flags = price_guard.bar_flags(bars)
-    bad = flags.any(axis=1)
-    if not bad.any():
+    bars = bars[~price_guard.bar_flags(bars)[["INVALID", "RANGE"]].any(axis=1)]
+    if bars.empty:
         return bars, None
-    last = bars.index[bad][-1]
-    scale = flags.loc[last, ["JUMP", "RATIO"]].any() and not flags.loc[last, ["INVALID", "RANGE"]].any()          # a jump's own day is already on the new scale; a broken bar is not
-    kept = bars[bars.index >= last] if scale else bars[bars.index > last]
-    return kept, pd.Timestamp(kept.index[0] if len(kept) else last).date()
+    jumps = price_guard.bar_flags(bars)[["JUMP", "RATIO"]].any(axis=1)
+    if not jumps.any():
+        return bars, None
+    last = bars.index[jumps][-1]
+    return bars[bars.index >= last], pd.Timestamp(last).date()
 
 
 def year_range(bars: pd.DataFrame) -> dict[str, Any] | None:

@@ -305,9 +305,11 @@ def test_the_reader_checks_the_role_then_reads_only_with_bound_values():
 
 
 def test_one_stock_is_cut_out_of_the_lists_in_the_database():
-    """The same query with the detail cut down to the one stock, its name bound as a parameter before the date; `check` is `reasons` joined."""
+    """The same query with the detail cut down to the one stock, its name bound as a parameter before the date; its quarters and owners are not read; `check` is `reasons` joined."""
     repo = Repo()
     sf.read_facts(repo, ["AAA"], ["NSE_EQ|INE1"], TODAY, only="AAA")
+    asked = [q for q, _ in repo.log[1:]]
+    assert sf.QUARTERS_SQL not in asked and sf.HOLDERS_SQL not in asked and sf.LISTS_SQL not in asked
     assert (sf.ONE_LIST_SQL, ("AAA", "AAA", dt.date(2026, 12, 17))) in repo.log and sf.ONE_LIST_SQL != sf.LISTS_SQL and sf.ONE_LIST_SQL.count("%s") == 3 and sf.ONE_LIST_SQL.index("detail -> %s") < sf.ONE_LIST_SQL.index("trade_date >= %s")
     stored = {"facts": ban_file(), "volumes": [], "actions": [], "lists": [{"kind": "surveillance", "key": "GSM", "detail": {"AAA": "1"}}]}
     row = {"symbol": "AAA", "key": "", "entry": 40.0}

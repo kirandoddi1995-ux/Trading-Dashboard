@@ -264,10 +264,33 @@ def _company_bars(symbol: str) -> tuple:
         LOGGER.warning("daily prices of one company not read (%s)", type(exc).__name__)
         return pd.DataFrame(), None, "Upstox rejected the server's token: prices are unavailable until it is renewed." if isinstance(exc, PermissionError) else f"Daily prices could not be read ({guard.reason(exc)})."
     try:
-        return bars, page_stocks.bars(NIFTY_KEY, today, token, url)["Close"], ""
+        return bars, oc.usable_bars(page_stocks.bars(NIFTY_KEY, today, token, url))[0]["Close"], ""
     except Exception as exc:          # the stock alone still says something
         LOGGER.warning("NIFTY's prices not read (%s)", type(exc).__name__)
         return bars, None, ""
+
+
+def _show_screen() -> None:
+    """Every company's ratios by industry, then its place inside its industry."""
+    group = st.selectbox("Ratios", list(fv.GROUPS))
+    cols = [c for c in fv.GROUPS[group] if c in table.columns]
+    shown = table[["fy_end", "years"] + cols].join(peer[["industry"]]).round(2)
+    # eps is the first valuation column and is not comparable across companies, so that group stays in symbol order
+    # one industry at a time, never one ranking across unlike companies; EPS (first valuation column) is not comparable, so that group keeps symbol order inside each industry
+    by_industry = shown.sort_values("industry", kind="stable", na_position="last")
+    ranked = by_industry if group.startswith("Valuation") or not cols else shown.sort_values(["industry", cols[0]], ascending=[True, False], na_position="last", kind="stable")
+    st.dataframe(ranked, width="stretch")
+    if group.startswith("Valuation"):
+        st.caption("Valuation pairs the last close with the last FILED annual year, so it is trailing and can be months stale after a quarter's results. "
+                   "Blank where no price was read or the ratio is undefined (for example P/E on a loss). Per-share figures count the new shares of any bonus or split since the results.")
+    if "altman_z" in cols:
+        st.caption("Altman Z is the original manufacturing formula: it needs a price, is blank for non-manufacturing industries, and uses all reserves (securities premium included) "
+                   "because retained earnings are not filed separately, so it can look safer than it is.")
+    st.subheader("Percentile inside the same NSE industry")
+    st.caption(f"0-100, 100 = best of its industry (lower-is-better ratios are flipped). Needs at least {fv.fr.MIN_PEERS} companies of the industry in the stored set, "
+               "and the same latest fiscal year (a company on another year is left blank), so most cells are blank until more companies are loaded. Financial Services are never ranked (banks, NBFCs and insurers are not comparable). "
+               "The composite is the plain average of the six quality ratios: a description, not a score to act on.")
+    st.dataframe(peer.round(1).sort_values(["industry", "quality_composite"], ascending=[True, False], na_position="last", kind="stable"), width="stretch")
 
 
 def _show_company(symbol: str) -> None:
@@ -289,7 +312,7 @@ def _show_company(symbol: str) -> None:
         st.warning(f"The quarterly results could not be read ({type(exc).__name__}). See the server log.")
     try:
         facts = _exchange(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], symbol, key, day.isoformat())
-        reasons, unchecked = safety.reasons({"symbol": symbol, "key": key, "entry": place and place["last"]}, {k: v for k, v in facts.items() if k not in ("quarters", "holders")}, day)
+        reasons, unchecked = safety.reasons({"symbol": symbol, "key": key, "entry": place and place["last"]}, facts, day)
     except Exception as exc:
         LOGGER.exception("exchange facts of one company not read")
         facts, reasons, unchecked = {"facts": None, "lists": []}, [], ["NSE's lists"]
@@ -310,12 +333,11 @@ def _show_company(symbol: str) -> None:
     promoters = owned[symbol]["promoters"].tolist() if symbol in owned else []
     pledged = pledges.loc[symbol].tolist()[::-1] if symbol in pledges.index else []
     lender = symbol in finance.index
-    checks = [oc.quarter_lines(quarters), *([oc.bank_lines(row)] if lender else []), hn.checklist({} if lender else row, pd.DataFrame() if lender else fv.history(rows, symbol, basis), promoters, pledged)]
+    filed = hn.checklist({} if lender else row, pd.DataFrame() if lender else fv.history(rows, symbol, basis), promoters, pledged)
+    checks = [oc.quarter_lines(quarters), oc.bank_lines(row) if lender else pd.DataFrame(), filed[filed["check"].isin(hn.OWNER_CHECKS)] if lender else filed]          # a factory's questions are not asked of a bank
     asked = {name for name, *_ in hn.RATIO_CHECKS}
     flagged = fv.flags({k: v for k, v in row.items() if k not in asked})          # the rules of thumb the checklist does not ask
     good, careful, unknown = oc.for_and_against(checks, [*reasons, *flagged])
-    if lender:          # a factory's checks were not asked of a bank: they are not missing
-        unknown = [u for u in unknown if u in {*checks[0]["check"], *checks[1]["check"], "Promoters' share of the company", "Promoter shares pledged"}]
     for slot, title, lines in zip(st.columns(2, gap="medium"), (":material/thumb_up: **Speaks for it**", ":material/visibility: **Look twice**"), (good, careful)):
         with slot.container(border=True, height="stretch"):
             st.markdown(title)
@@ -472,18 +494,6 @@ def _some(names: list, shown: int = 5) -> str:
     return ", ".join(names[:shown]) + (f" and {len(names) - shown} more" if len(names) > shown else "")
 
 
-def _without_annual() -> None:
-    """The tables that need no company's annual statement: banks, pledges, quarters and ownership."""
-    st.subheader("Banks and lenders")
-    _show_banks(bank_rows)
-    st.subheader("Promoter pledge")
-    _show_pledges(pledges, pledge_note)
-    st.subheader("Quarterly results")
-    _show_quarters()
-    st.subheader("Ownership")
-    _show_owners(owned)
-
-
 token, today = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"), dt.datetime.now(IST).date().isoformat()
 closes = _prices(tuple(sorted({str(r["symbol"]) for r in rows})), today, token, url) if token and rows else {"prices": {}, "missing": [], "failed": [], "error": None}
 usable = {s: v["price"] for s, v in closes["prices"].items()} if ex_dates is not None else {}
@@ -497,10 +507,6 @@ if unpriced and not closes["error"]:
     st.caption(f"No price for {_some(unpriced)}: blank where a price is needed.")
 bank_rows = [r for r in rows if r["statement"] == "bank"]
 rows = [r for r in rows if r["statement"] != "bank"]
-if not rows:
-    st.info("No annual filings are stored yet.")
-    _without_annual()
-    st.stop()
 
 basis = st.radio("Statements", ["consolidated", "standalone"], horizontal=True)
 members = nse_industry.members()
@@ -508,40 +514,25 @@ members = nse_industry.members()
 table, skipped = fv.ratio_table(rows, basis, usable, ex_dates=ex_dates or (), until=dt.date.fromisoformat(today))
 if ex_dates is None and not table.empty:
     table["eps"] = float("nan")          # a filed EPS may be from before a bonus: blank like the rest
-if table.empty:
-    st.info(f"No {basis} annual statements are stored.")
-    _without_annual()
-    st.stop()
-table = fv.altman_manufacturers_only(table, members)
+if not table.empty:
+    table = fv.altman_manufacturers_only(table, members)
 peer = fv.peers(table, members)
 finance = fv.bank_table(bank_rows, usable, dt.datetime.now(dt.timezone.utc), ex_dates or (), dt.date.fromisoformat(today))
-st.caption(f"{len(table)} companies with {basis} statements" + (f"; {_some(skipped)} filed none of this kind" if skipped else "") + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
-           + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}." if closes["prices"] else ""))
+if table.empty:
+    st.info(f"No {basis} annual statements are stored." if rows else "No annual filings are stored yet.")
+else:
+    st.caption(f"{len(table)} companies with {basis} statements" + (f"; {_some(skipped)} filed none of this kind" if skipped else "") + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
+               + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}." if closes["prices"] else ""))
 
 tab_asked = st.session_state.pop("fundamentals_tab", None)          # handed over once by Home or the search box; the menu opens the first choice again
 if tab_asked:
     st.session_state["fundamentals_turn"] = st.session_state.get("fundamentals_turn", 0) + 1          # a new key draws the tabs anew, for when this page is open already
 screen, company, mine, banks, quarterly, owners, pledge = st.tabs(["Screen", "One company", "My stocks and reasons", "Banks and lenders", "Quarterly results", "Ownership", "Promoter pledge"], default=tab_asked or "One company", key=f"fundamentals_tabs_{st.session_state.get('fundamentals_turn', 0)}")
 with screen:
-    group = st.selectbox("Ratios", list(fv.GROUPS))
-    cols = [c for c in fv.GROUPS[group] if c in table.columns]
-    shown = table[["fy_end", "years"] + cols].join(peer[["industry"]]).round(2)
-    # eps is the first valuation column and is not comparable across companies, so that group stays in symbol order
-    # one industry at a time, never one ranking across unlike companies; EPS (first valuation column) is not comparable, so that group keeps symbol order inside each industry
-    by_industry = shown.sort_values("industry", kind="stable", na_position="last")
-    ranked = by_industry if group.startswith("Valuation") or not cols else shown.sort_values(["industry", cols[0]], ascending=[True, False], na_position="last", kind="stable")
-    st.dataframe(ranked, width="stretch")
-    if group.startswith("Valuation"):
-        st.caption("Valuation pairs the last close with the last FILED annual year, so it is trailing and can be months stale after a quarter's results. "
-                   "Blank where no price was read or the ratio is undefined (for example P/E on a loss). Per-share figures count the new shares of any bonus or split since the results.")
-    if "altman_z" in cols:
-        st.caption("Altman Z is the original manufacturing formula: it needs a price, is blank for non-manufacturing industries, and uses all reserves (securities premium included) "
-                   "because retained earnings are not filed separately, so it can look safer than it is.")
-    st.subheader("Percentile inside the same NSE industry")
-    st.caption(f"0-100, 100 = best of its industry (lower-is-better ratios are flipped). Needs at least {fv.fr.MIN_PEERS} companies of the industry in the stored set, "
-               "and the same latest fiscal year (a company on another year is left blank), so most cells are blank until more companies are loaded. Financial Services are never ranked (banks, NBFCs and insurers are not comparable). "
-               "The composite is the plain average of the six quality ratios: a description, not a score to act on.")
-    st.dataframe(peer.round(1).sort_values(["industry", "quality_composite"], ascending=[True, False], na_position="last", kind="stable"), width="stretch")
+    if table.empty:
+        st.caption("Needs yearly statements of the kind chosen above.")
+    else:
+        _show_screen()
 with company:
     names = sorted({*members, *table.index, *finance.index, *owned})
     app_menu.arrive(st, "company_stock", names)
