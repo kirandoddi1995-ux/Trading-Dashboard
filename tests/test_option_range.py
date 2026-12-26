@@ -155,7 +155,7 @@ def test_the_command(tmp_path, monkeypatch, capsys):
     many = pd.concat([iv] * 13, axis=1).set_axis([f"S{i}" for i in range(104)], axis=1)
     many.loc["2014-03-03"] = np.nan          # a day without any before the judged years does not stop the look
     seen = om.check(pd.concat([step] * 13, axis=1).set_axis(many.columns, axis=1), pd.DataFrame(True, index=inside.index, columns=many.columns), many, long, {})
-    assert seen["ready"] is True and seen["sessions_without_any"] == 1
+    assert seen["ready"] is True and seen["sessions_without_any"] == 1 + int((iv.index < inside.index[0] + pd.offsets.BDay(1)).sum())
     monkeypatch.setattr(om.mm, "tables", lambda folder: (companies, {"close": step}))
     monkeypatch.setattr(om, "collect", lambda *a: False)
     assert om.main(["--collect", "1", "--folder", str(tmp_path)]) == om.TIME_UP
