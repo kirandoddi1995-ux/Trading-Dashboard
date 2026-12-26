@@ -5,6 +5,7 @@ import datetime as dt
 import hashlib
 import logging
 
+import pandas as pd
 import streamlit as st
 
 import nse_industry
@@ -12,6 +13,7 @@ import share_codes
 
 LOGGER = logging.getLogger("page_stocks")
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+HISTORY_DAYS = 1500                      # about four years of daily bars: enough for 20 monthly bars, the 200-day average and a three-year return
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -37,3 +39,13 @@ def codes(url: str) -> dict[str, str]:
 def members(url: str) -> dict[str, dict[str, str]]:
     """`nse_industry.members()` with today's codes."""
     return share_codes.current(nse_industry.members(), codes(url))
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def bars(key: str, today_iso: str, _token_value: str, _url: str) -> pd.DataFrame:
+    """One instrument's cleaned daily bars, kept for 15 minutes (the token is left out of the cache key). Raises what `scan_guard.guarded` raises; a failure is never cached."""
+    import candle_relay
+    import momentum_paper as paper
+    import scan_guard as guard
+    import technical_view as tv
+    return tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1, client=candle_relay.client(_url)), key))

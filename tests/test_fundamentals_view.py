@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 import exchange_view as xv
+import safety_filter as sf
 import fundamentals_view as fv
 
 UTC = timezone.utc
@@ -501,6 +502,9 @@ class FakeRepo:
     ex_dates: list = []
     news: list = []
     news_fail: Exception | None = None
+    facts: list = []
+    lists: list = []
+    facts_fail: Exception | None = None
     ex_dates_fail: Exception | None = None
     pledge_fail: Exception | None = None
     fail: Exception | None = None
@@ -536,6 +540,12 @@ class FakeRepo:
                     if FakeRepo.news_fail:
                         raise FakeRepo.news_fail
                     return FakeCursor([r for r in FakeRepo.news if r[0] == params[0]], ("symbol", "trade_date", "detail"))
+                if sql == sf.FACTS_SQL and FakeRepo.facts_fail:
+                    raise FakeRepo.facts_fail
+                exchange = {sf.FACTS_SQL: (("kind", "symbol", "trade_date", "key", "value", "qty", "detail"), FakeRepo.facts), sf.ONE_LIST_SQL: (("kind", "key", "detail"), FakeRepo.lists), sf.NEWS_DAY_SQL: (("day",), []),
+                            **{q: (("symbol",), []) for q in (sf.VOLUME_SQL, sf.QUARTERS_SQL, sf.HOLDERS_SQL, sf.ACTIONS_SQL)}}
+                if sql in exchange:
+                    return FakeCursor(exchange[sql][1], exchange[sql][0])
                 if sql == fv.QUARTERLY_SQL:
                     if FakeRepo.quarters_fail:
                         raise FakeRepo.quarters_fail
@@ -564,8 +574,8 @@ def fake_quotes(price=200.0, days_ago=1, asked=None, error=None):
 
 
 
-def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, pledges=(), pledge_fail=None, quarters=(), quarters_fail=None, ex_dates=(), ex_dates_fail=None):
-    """Run the page with a fake repository ; returns the AppTest after the first run."""
+def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, pledges=(), pledge_fail=None, quarters=(), quarters_fail=None, ex_dates=(), ex_dates_fail=None, company=None, prices=None):
+    """Run the page with a fake repository; returns the AppTest after the first run. `company`: the one shown first (else the first filed). `prices(key)`: its daily bars (else none can be read)."""
     import streamlit as st
     from streamlit.testing.v1 import AppTest
     import production_repository
@@ -582,7 +592,15 @@ def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="",
         monkeypatch.setenv("DATABASE_URL", url)
     if token:
         monkeypatch.setenv("UPSTOX_TOKEN", token)
+    def no_prices(key):
+        """The provider is down."""
+        raise RuntimeError("secret detail")
+    monkeypatch.setattr("swing_setups.in_scan_window", lambda now: False)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    monkeypatch.setattr("momentum_paper.upstox_loader", lambda *a, **k: prices or no_prices)
     app = AppTest.from_file(str(PAGE), default_timeout=60)
+    if company or rows:
+        app.session_state["company_stock"] = company or sorted({r["symbol"] for r in rows})[0]
     if auth:
         monkeypatch.setenv("QUANT_ALLOW_INSECURE_LOCAL", "1")
         app.secrets["APP_ENV"], app.secrets["APP_AUTH_MODE"] = "development", "disabled"
@@ -675,15 +693,15 @@ def test_signed_in_with_filings_shows_the_screen_and_the_peer_table(monkeypatch)
 
 
 def test_the_company_tab_flags_the_indebted_company_and_charts_its_years(monkeypatch):
-    """Picking the most indebted company shows the debt flag, the ROCE metric first and the yearly lines heading."""
+    """Picking the most indebted company names the debt under "Look twice", shows the ROCE beside the middle of the five, and its years."""
     industry, names = one_industry(5)
     rows = []
     for i, s in enumerate(names):
         rows += rows_for(s, total_debt=100 + 600 * i, interest_expense=30 + 40 * i)
     out = run_page(monkeypatch, rows=rows)
     out.selectbox[1].select(names[-1]).run()
-    assert any("debt above 2x equity" in w.value for w in out.warning) and out.metric[0].label == "ROCE"
-    assert any("Key lines by year" in s.value for s in out.subheader)
+    assert any(t.value.startswith("• Debt / equity: ") for t in out.text) and out.metric[0].label == "ROCE %" and any(c.value.startswith("middle: ") and c.value != "middle: n/a" for c in out.caption)
+    assert {"Good and bad", "Figures", "Price", "Similar companies", "Quarters", "Owners", "Deals", "Years"} <= {s.value for s in out.subheader} and any("5 on file), blank when fewer than 5 have it" in c.value for c in out.caption)
 
 
 def test_standalone_with_no_standalone_rows_says_so(monkeypatch):
@@ -692,7 +710,8 @@ def test_standalone_with_no_standalone_rows_says_so(monkeypatch):
     out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], pledges=[pledge_row(names[0], "2026-06-30", 10.0), pledge_row(names[0], "2026-09-30", 12.5)])
     out.radio[0].set_value("standalone").run()
     assert any("No standalone annual statements" in i.value for i in out.info) and not out.exception
-    assert [list(d.value.index) for d in out.dataframe] == [[names[0]]] and out.dataframe[0].value.iloc[0]["change_qoq"] == 2.5
+    assert next(d.value for d in out.dataframe if "change_qoq" in d.value.columns).iloc[0]["change_qoq"] == 2.5 and len(out.tabs) == 7
+    assert not any("quality_composite" in d.value.columns for d in out.dataframe) and any("Needs yearly statements" in c.value for c in out.caption)
 
 
 def test_every_company_is_priced_in_as_few_requests_as_fit_and_without_a_click(monkeypatch):
@@ -702,9 +721,9 @@ def test_every_company_is_priced_in_as_few_requests_as_fit_and_without_a_click(m
     bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
     monkeypatch.setattr(iv, "fetch", fake_quotes(asked=asked))
     monkeypatch.setattr("fundamentals_view.PRICES_A_REQUEST", 2)
-    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)] + [bank_row(bank, 2026)], token="TOK")
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)] + [bank_row(bank, 2026)], token="TOK", company=names[0])
     assert not out.exception and not out.error and not out.warning[1:] and sorted(sum(asked, [])) == sorted([*names, bank]) and len(asked) == 3
-    assert {m.label: m.value for m in out.metric if m.label in ("Last price", "P/E")} == {"Last price": "200.00", "P/E": "20.00"} and any("Prices as of" in c.value for c in out.caption)
+    assert {m.label: m.value for m in out.metric if m.label == "P/E"} == {"P/E": "20.00"} and any("Prices as of" in c.value for c in out.caption)
     assert next(d.value for d in out.dataframe if "P/B" in d.value.columns).at[bank, "P/B"] == 2.0
     out.selectbox[0].select("Valuation (needs a price)").run()
     assert (next(d.value for d in out.dataframe if "pe" in d.value.columns)["pe"] == 20.0).all() and len(asked) == 3
@@ -853,7 +872,7 @@ def test_a_schema_or_role_refusal_stops_the_page_before_any_filing_is_read(monke
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], schema_fail=RepositoryUnavailable("runtime role is privileged"))
     assert any("runtime role is privileged" in e.value for e in out.error) and FakeRepo.events == ["ensure_schema"] and not out.dataframe
     ok = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
-    assert FakeRepo.events == ["ensure_schema", "connect"] * 5 and not ok.error   # filings, pledges, ex-dates, quarters, the chosen company's news
+    assert FakeRepo.events == ["ensure_schema", "connect"] * 7 and not ok.error   # filings, pledges, ex-dates, share codes, quarters, the chosen company's exchange facts and news
 
 
 def test_the_company_shows_its_news_and_says_when_there_is_none_or_it_failed(monkeypatch):
@@ -1156,3 +1175,58 @@ def test_a_price_fault_is_said_when_only_banks_are_stored(monkeypatch):
         monkeypatch.setattr(intraday_view, "fetch", lambda token, keys, answer=answer, **kw: answer)
         out = run_page(monkeypatch, rows=[bank_row(bank, 2026)], token="t")
         assert not out.exception and any(words in t.value for t in [*out.warning, *out.caption])
+
+
+def test_one_stock_has_everything_on_one_page(monkeypatch):
+    """Prices, the exchange's watch list, the next results, a bulk deal, quarters and owners of the chosen stock stand on its tab; a stock under watch is named under "Look twice" and no word says buy."""
+    from test_technical_view import fresh_bars
+    names = one_industry(5)[1]
+    pick, today = names[0], datetime.now(fv.IST).date()
+    monkeypatch.setattr(FakeRepo, "lists", [("surveillance", "GSM", {pick: "2"}), ("results_date", "", {pick: [str(today + timedelta(days=20))]}), ("price_band", "", {pick: 5})])
+    monkeypatch.setattr(FakeRepo, "facts", [("bulk_deal", pick, today, "1", 100.0, 200_000, {"side": "BUY", "client": "A FUND"}), ("bulk_deal", names[1], today, "1", 100.0, 1, {"side": "SELL", "client": "OTHER"})])
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], quarters=[quarter_row(s, end, revenue, revenue / 10) for s in names for end, revenue in (("2025-09-30", 100.0), ("2026-09-30", 150.0))],
+                   pledges=[owner_row(pick, "2026-09-30", promoter=48.0, public=52.0)], token="TOK", company=pick, prices=lambda key: fresh_bars())
+    said = [t.value for t in out.text]
+    assert not out.exception and not out.error and "• On the GSM list (stage 2)" in said and "• 5% circuit: a stop may not fill" in said
+    assert any(t.startswith("• Profit of the quarter to Sep 2026: +50% on a year ago") for t in said)
+    captions = " ".join(c.value for c in out.caption)
+    assert f"next results {today + timedelta(days=20):%d %b %Y}" in captions and "at most 5% a day" in captions
+    tables = [d.value for d in out.dataframe]
+    assert next(t for t in tables if "client" in t.columns)["client"].tolist() == ["A FUND"] and any("middle" in t.index for t in tables) and any("NIFTY 50 %" in t.columns for t in tables)
+    assert out.metric[0].label.startswith("Close of") and not any("strong buy" in t.lower() for t in said)
+
+
+def test_a_bank_and_a_stock_without_filings_open_too(monkeypatch):
+    """A bank is held against banks, not asked for a factory's debt ratio. A NIFTY 500 stock with nothing on file says so part by part and breaks nothing."""
+    names = one_industry(5)[1]
+    bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
+    rows = [r for s in names for r in rows_for(s)] + [bank_row(bank, 2026)]
+    out = run_page(monkeypatch, rows=rows, company=bank)
+    said = " ".join(t.value for t in out.text)
+    unknown = " ".join(c.value for c in out.caption if c.value.startswith("Not known"))
+    assert not out.exception and "Return on assets" in said and "Return on equity" in said and "Debt / equity" not in said and "Debt / equity" not in unknown and "Return on equity" not in unknown
+    other = next(s for s in nse_industry.members() if s not in names and s != bank)
+    out = run_page(monkeypatch, rows=rows, company=other)
+    assert not out.exception and not out.error and any("No yearly figures" in i.value for i in out.info) and any("No quarterly results are stored for this company" in c.value for c in out.caption)
+
+
+def test_lists_that_cannot_be_read_never_look_clean(monkeypatch):
+    """The exchange's lists, the quarters or the owners failed: no part of the page says that there is none."""
+    monkeypatch.setattr(FakeRepo, "facts_fail", RuntimeError("secret detail"))
+    out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
+    assert not out.exception and any("NSE's lists could not be read (RuntimeError)" in w.value for w in out.warning) and any("Not known" in c.value and "NSE's lists" in c.value for c in out.caption)
+    captions = " ".join(c.value for c in out.caption)
+    assert "secret" not in " ".join(w.value for w in out.warning) and "no bulk deal" not in captions and "Could not be read just now." in captions
+    monkeypatch.setattr(FakeRepo, "facts_fail", None)
+    out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], quarters_fail=RuntimeError("x"), pledge_fail=RuntimeError("x"))
+    captions = " ".join(c.value for c in out.caption)
+    assert not out.exception and "No quarterly results are stored for this company" not in captions and "No ownership figures are stored" not in captions and "Not shown: the quarterly results could not be read." in captions and "no bulk deal" in captions
+
+
+def test_the_company_page_opens_without_any_yearly_statement(monkeypatch):
+    """Only a bank has filed: its page opens with its figures, the screen says what it needs."""
+    bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
+    out = run_page(monkeypatch, rows=[bank_row(bank, 2026)])
+    assert not out.exception and any("No annual filings" in i.value for i in out.info) and any("Return on assets" in t.value for t in out.text) and out.metric[0].label == "return on assets %"
+    out = run_page(monkeypatch, company="INFY")
+    assert not out.exception and any("No yearly figures" in i.value for i in out.info)

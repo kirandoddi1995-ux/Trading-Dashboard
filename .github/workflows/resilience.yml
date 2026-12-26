@@ -21,6 +21,7 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
+          cache-dependency-path: constraints.txt          # not requirements.txt: its restart line changes with every update, and each new name stored 200 MB again until GitHub threw older stores away
       - run: pip install -r requirements.txt pytest
       - run: python resilience_acceptance.py
       - run: python -m pytest -q tests/test_resilience_control_plane.py

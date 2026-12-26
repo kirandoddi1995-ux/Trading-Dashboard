@@ -32,6 +32,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
+          cache-dependency-path: constraints.txt          # not requirements.txt: its restart line changes with every update, and each new name stored 200 MB again until GitHub threw older stores away
       - run: python -m pip install 'pip==26.2.2'
       - run: python -m pip install -r requirements.txt 'pytest==9.1.1' 'pip-audit==2.10.1'
       - name: Install offline research type-check tooling

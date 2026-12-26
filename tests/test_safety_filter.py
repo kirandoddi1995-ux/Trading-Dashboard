@@ -304,6 +304,19 @@ def test_the_reader_checks_the_role_then_reads_only_with_bound_values():
     assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL, sf.LISTS_SQL, sf.QUARTERS_SQL, sf.HOLDERS_SQL, sf.NEWS_DAY_SQL)) and "'results_date'" in sf.LISTS_SQL
 
 
+def test_one_stock_is_cut_out_of_the_lists_in_the_database():
+    """The same query with the detail cut down to the one stock, its name bound as a parameter before the date; its quarters and owners are not read; `check` is `reasons` joined."""
+    repo = Repo()
+    sf.read_facts(repo, ["AAA"], ["NSE_EQ|INE1"], TODAY, only="AAA")
+    asked = [q for q, _ in repo.log[1:]]
+    assert sf.QUARTERS_SQL not in asked and sf.HOLDERS_SQL not in asked and sf.LISTS_SQL not in asked
+    assert (sf.ONE_LIST_SQL, ("AAA", "AAA", dt.date(2026, 12, 17))) in repo.log and sf.ONE_LIST_SQL != sf.LISTS_SQL and sf.ONE_LIST_SQL.count("%s") == 3 and sf.ONE_LIST_SQL.index("detail -> %s") < sf.ONE_LIST_SQL.index("trade_date >= %s")
+    stored = {"facts": ban_file(), "volumes": [], "actions": [], "lists": [{"kind": "surveillance", "key": "GSM", "detail": {"AAA": "1"}}]}
+    row = {"symbol": "AAA", "key": "", "entry": 40.0}
+    notes, gaps = sf.reasons(row, stored, TODAY)
+    assert notes == ["on the GSM list (stage 1)", "price under 50"] and "surveillance" in gaps and sf.check(row, stored, TODAY) == {"look twice": "; ".join(notes), "not checked": ", ".join(gaps)}
+
+
 def chain(day=TODAY, symbol="AAA", **detail):
     """One stored day of F&O figures: contracts expire Tuesday 29 Dec, strikes far away unless given."""
     return {"kind": "fo_chain", "symbol": symbol, "trade_date": day, "key": "", "value": None, "qty": None, "detail": {"spot": 1000.0, "option_expiry": "2026-12-29", "future_expiry": "2026-12-29", "call_wall": 1200, "put_wall": 800, "max_pain": 1100, **detail}}
