@@ -5,6 +5,8 @@ Failure model (written before the code):
 - A page that is renamed must not take every page down: a link that does not resolve is left out.
 - A page added later must not be forgotten: a test compares this list with the files in `pages`.
 - A place opened from the home page must not stick: it is handed over once (`arrive`) and then belongs to the page.
+- A stock chosen in the search box must not open again on every click: the box is emptied in the same step, before anything is drawn.
+- The stock list cannot be read: the menu stands without the box.
 """
 from __future__ import annotations
 
@@ -13,12 +15,13 @@ from collections.abc import Sequence
 from typing import Any
 
 LOGGER = logging.getLogger("app_menu")
-HOME, TERMINAL = "pages/Home.py", "app.py"
+HOME, TERMINAL, COMPANIES = "pages/Home.py", "app.py", "pages/Fundamentals.py"
+BOX, CHOSEN = "menu_stock", "menu_stock_chosen"
 SEEN = "menu_seen"                                    # set once any page was shown in this visit: the main file then no longer sends the visitor home
 GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
     ("", ((HOME, "Home", "home"),)),
     ("Today", (("pages/Market_Home.py", "Market today", "today"), (TERMINAL, "Options, futures, screener", "candlestick_chart"))),
-    ("Find stocks", (("pages/Fundamentals.py", "Companies and my notes", "domain"), ("pages/Technical_Analysis.py", "Charts", "show_chart"), ("pages/Swing_Radar.py", "Swing setups", "radar"),
+    ("Find stocks", ((COMPANIES, "Companies and my notes", "domain"), ("pages/Technical_Analysis.py", "Charts", "show_chart"), ("pages/Swing_Radar.py", "Swing setups", "radar"),
                      ("pages/Momentum_List.py", "Momentum list", "trending_up"))),
     ("Protect money", (("pages/Risk_Management.py", "Risk calculators", "shield"),)),
     ("Funds and indices", (("pages/ETF_IPO_Currency.py", "ETF, IPO, currency", "currency_exchange"), ("pages/Mutual_Fund_Analytics.py", "Mutual funds", "savings"), ("pages/Index_Analytics.py", "Indices", "leaderboard"))),
@@ -35,9 +38,28 @@ def look(st: Any) -> None:
     </style>""")
 
 
+def _hand_over(state: Any) -> None:
+    """The box was used: keep the stock for this one run and empty the box."""
+    state[CHOSEN], state[BOX] = state[BOX], None
+
+
+def _search(st: Any) -> None:
+    """Any NIFTY 500 stock by name or symbol, from every page, opened on its own page."""
+    try:
+        import nse_industry
+        names = {s: f"{s}: {row['name']}" for s, row in sorted(nse_industry.members().items())}
+    except Exception as exc:
+        LOGGER.warning("no stock search (%s)", type(exc).__name__)
+        return
+    st.sidebar.selectbox("Find a stock", list(names), index=None, format_func=names.get, placeholder="Find a stock", label_visibility="collapsed", key=BOX, on_change=_hand_over, args=(st.session_state,))
+    if stock := st.session_state.pop(CHOSEN, None):
+        go(st, COMPANIES, company_stock=stock, fundamentals_tab="One company", fundamentals_tabs="One company")          # the second is the tab itself, for when that page is open already
+
+
 def show(st: Any) -> None:
-    """The grouped links."""
+    """The search box and the grouped links."""
     st.session_state[SEEN] = True
+    _search(st)
     for title, links in GROUPS:
         if title:
             st.sidebar.caption(title)
