@@ -38,3 +38,23 @@ Results days, budgets and other known dates are not used: on such days the range
 
 ## Before the look
 `--check` gives the sessions of each full year and the longest gap between two sessions. A trading day missing from the files would make a move of two sessions look like one. The look is taken only if every full year has as many sessions as the exchange held (between 244 and 252 in these years) and no gap is longer than 5 days that a weekend and holidays do not explain.
+
+## Result, 26 December 2026, 18:26 IST (one look, run 51950584291; the check before it, run 51950275712, was clean)
+**PASSED for all three horizons.** 9 years and 2 months, 500 stocks a day, about 1.1 million cases each.
+
+| | next session | 5 sessions | 20 sessions |
+|---|---|---|---|
+| Inside the range (it says 80%) | 79.9% | 79.8% | 79.6% |
+| Full years within 74 to 86% (7 of 9 needed) | 9 | 9 | 8 (2020: 73.7%) |
+| Calmest to wildest fifth | 78.7 to 81.5% | 79.2 to 80.6% | 79.2 to 79.8% |
+| Penalty below `own_year`, interval | 3.1%, above 0 | 2.9%, above 0 | 5.8%, above 0 |
+| Penalty below `textbook`, interval | 3.8%, above 0 | 3.7%, above 0 | 4.7%, above 0 |
+| Usual width, low to high end | 5.2% | 12.6% | 26.2% |
+| Moved over 5%: calmest / wildest fifth | 1.7 / 11.9% | 16.0 / 44.1% | 47.1 / 69.5% |
+| Ended higher | 48.1% | 50.2% | 53.0% |
+| March 2020 | 64% | 44% | 47% |
+
+Reading: the range is right as often as it says, for calm and wild stocks alike. It is only a little sharper than the two simple ways. In a sudden crash it is wrong half of the time. It says nothing about the way: over a day or a week a stock ended higher about half of the time.
+
+## Live (fixed before the first stored morning)
+`range_live.py`, each morning before 09:00: the NIFTY 500 instead of the month's 500 most traded; Upstox's adjusted daily closes (ordinary dividends not worked in) instead of the exchange's files; the weights and points of the look's last year of learning (to December 2024), never learnt anew without a new version. Beside the ranges the app shows how many of the stored ones were right. If after 60 stored days fewer than 74% or more than 86% of the one-session ranges were right, the app says so.
