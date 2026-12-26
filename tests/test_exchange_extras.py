@@ -368,3 +368,12 @@ def test_older_index_days_read_the_index_file_only():
     out = ex.run([DAY], get=get, repo=repo, now=NOW, today=DAY, index_days=ed.weekdays_back(DAY, 3))
     assert out["per_kind"]["index_close"] == 3 and out["errors"] == [] and len(asked) == len(set(asked)) == len(ex.day_plan(DAY, observed_at=NOW)) + 2 + len(ex.latest_plan(DAY, observed_at=NOW)) + 4 + ex.segments.FILE_DAYS          # and the lists of other segments
     assert ex.main(["--index-days", "0", "--dry-run"]) == 2 and ex.main(["--index-days", str(ex.MAX_INDEX_DAYS + 1), "--dry-run"]) == 2
+
+
+def test_a_bad_file_of_a_holiday_is_no_fault():
+    """The same broken band file: a fault on Thursday 24 Dec, nothing on Christmas."""
+    holiday, open_day = dt.date(2026, 12, 25), dt.date(2026, 12, 24)
+    table = {url: (200, b"x") for day in (holiday, open_day) for name, url, _ in ex.day_plan(day, observed_at=NOW) if name == "bands"}
+    rest = answers()
+    out = ex.run([open_day, holiday], get=lambda url: table.get(url) or rest(url), repo=None, now=NOW, today=DAY)
+    assert len(out["errors"]) == 1 and out["errors"][0].startswith("2026-12-24 bands") and out["files"]["bands"] == {"bad": 1, "missing": 1}

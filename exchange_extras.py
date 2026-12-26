@@ -324,8 +324,10 @@ def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, t
                 try:
                     rows += parse(body)
                 except ed.FactError as exc:
-                    state = "bad"
-                    out["errors"].append(f"{label} {name}: {exc}")
+                    shut = label[:1].isdigit() and ed.closed(date.fromisoformat(label))          # an older file posted once more on a holiday
+                    state = "missing" if shut else "bad"
+                    if not shut:
+                        out["errors"].append(f"{label} {name}: {exc}")
                 except Exception as exc:        # a shape no parser foresaw: named and skipped, so it never costs the other files
                     log.exception("%s %s", label, name)
                     state = "bad"

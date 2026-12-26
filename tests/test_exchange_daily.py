@@ -785,3 +785,14 @@ def test_participant_oi_more_shorts_than_longs_is_refused_too():
 
     with pytest.raises(ed.FactError, match="differs"):
         ed.parse_participant_oi(participant_file(day, edit=edit), day, observed_at=NOW)
+
+
+def test_an_old_file_posted_once_more_on_a_holiday_is_no_file():
+    """25 Dec 2026: the delivery file of the 24th stood under the holiday's address and turned every run of three days red. On an open day, or in a year without a calendar, the same file is a fault."""
+    holiday = date(2026, 12, 25)
+    get = lambda url: (200, raw(*(line(s, day="24-Dec-2026") for s in UNIVERSE))) if url == ed.delivery_url(holiday) else (404, b"")
+    assert ed.collect(holiday, get=get, universe=UNIVERSE, observed_at=NOW, deals=False) == ([], {"delivery": "missing", "ban": "missing", "participant_oi": "missing"})
+    assert ed.closed(holiday) and not ed.closed(date(2026, 12, 24)) and not ed.closed(date(2031, 1, 1))
+    broken = lambda url: (200, b"junk") if url == ed.BULK_URL else (404, b"")
+    with pytest.raises(ed.FactError):
+        ed.collect(holiday, get=broken, universe=UNIVERSE, observed_at=NOW)

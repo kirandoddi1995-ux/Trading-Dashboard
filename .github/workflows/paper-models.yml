@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   paper:
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ github.ref == 'refs/heads/main' && github.event.workflow_run.event != 'pull_request' }}          # not after a pull request's dry run
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     env:
