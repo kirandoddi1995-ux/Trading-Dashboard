@@ -27,6 +27,7 @@ COUNTING = (
     ("Two monthly lists of 50 stocks", "first list on 31 December 2026; the verdict after 48 months"),
     ("The momentum list, beside the Nifty 200", "monthly from January 2027, 36 months"),
     ("The ranges on new days", "every trading morning from 28 December 2026; the share that was right stands on each company's page"),
+    ("An AI that reads the companies' filings every morning", "after 100 mornings from January 2027, at the latest on 30 June 2027"),
     ("Profits that surprise", "old results are being read; then one test on past years"),
 )
 
