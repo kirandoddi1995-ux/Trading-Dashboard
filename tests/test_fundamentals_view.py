@@ -710,7 +710,8 @@ def test_standalone_with_no_standalone_rows_says_so(monkeypatch):
     out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], pledges=[pledge_row(names[0], "2026-06-30", 10.0), pledge_row(names[0], "2026-09-30", 12.5)])
     out.radio[0].set_value("standalone").run()
     assert any("No standalone annual statements" in i.value for i in out.info) and not out.exception
-    assert [list(d.value.index) for d in out.dataframe] == [[names[0]]] and out.dataframe[0].value.iloc[0]["change_qoq"] == 2.5
+    assert next(d.value for d in out.dataframe if "change_qoq" in d.value.columns).iloc[0]["change_qoq"] == 2.5 and len(out.tabs) == 7
+    assert not any("quality_composite" in d.value.columns for d in out.dataframe) and any("Needs yearly statements" in c.value for c in out.caption)
 
 
 def test_every_company_is_priced_in_as_few_requests_as_fit_and_without_a_click(monkeypatch):
@@ -1202,7 +1203,8 @@ def test_a_bank_and_a_stock_without_filings_open_too(monkeypatch):
     rows = [r for s in names for r in rows_for(s)] + [bank_row(bank, 2026)]
     out = run_page(monkeypatch, rows=rows, company=bank)
     said = " ".join(t.value for t in out.text)
-    assert not out.exception and "Return on assets" in said and "Debt / equity" not in said and "Debt / equity" not in " ".join(c.value for c in out.caption if c.value.startswith("Not known"))
+    unknown = " ".join(c.value for c in out.caption if c.value.startswith("Not known"))
+    assert not out.exception and "Return on assets" in said and "Return on equity" in said and "Debt / equity" not in said and "Debt / equity" not in unknown and "Return on equity" not in unknown
     other = next(s for s in nse_industry.members() if s not in names and s != bank)
     out = run_page(monkeypatch, rows=rows, company=other)
     assert not out.exception and not out.error and any("No yearly figures" in i.value for i in out.info) and any("No quarterly results are stored for this company" in c.value for c in out.caption)
@@ -1219,3 +1221,12 @@ def test_lists_that_cannot_be_read_never_look_clean(monkeypatch):
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], quarters_fail=RuntimeError("x"), pledge_fail=RuntimeError("x"))
     captions = " ".join(c.value for c in out.caption)
     assert not out.exception and "No quarterly results are stored for this company" not in captions and "No ownership figures are stored" not in captions and "Not shown: the quarterly results could not be read." in captions and "no bulk deal" in captions
+
+
+def test_the_company_page_opens_without_any_yearly_statement(monkeypatch):
+    """Only a bank has filed: its page opens with its figures, the screen says what it needs."""
+    bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
+    out = run_page(monkeypatch, rows=[bank_row(bank, 2026)])
+    assert not out.exception and any("No annual filings" in i.value for i in out.info) and any("Return on assets" in t.value for t in out.text) and out.metric[0].label == "return on assets %"
+    out = run_page(monkeypatch, company="INFY")
+    assert not out.exception and any("No yearly figures" in i.value for i in out.info)
