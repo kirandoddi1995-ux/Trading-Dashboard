@@ -192,3 +192,27 @@ def test_ratio_inputs_recompute_ebit_without_other_income_for_old_rows_and_leave
     got = fi.ratio_inputs([row(date(2026, 3, 31), old), row(date(2025, 3, 31), {"revenue": 5.0})])
     assert got[0]["ebit"] == 140.0 and got[0]["ebitda"] == 180.0 and got[1] == {"revenue": 5.0} and old["ebit"] == 150.0
     assert fi.ratio_inputs([row(date(2026, 3, 31), dict(old, ebit=140.0, ebitda=180.0))])[0]["ebitda"] == 180.0
+
+
+def sheet(year, equity, source, *, public=None, basis="consolidated", **more):
+    """One stored balance sheet of the year to March."""
+    return {"symbol": "A", "period_end": date(year, 3, 31), "period_type": "annual", "basis": basis, "statement": "balance-sheet", "source": source,
+            "available_at": public or datetime(year, 5, 1, tzinfo=timezone.utc), "lines": {"equity": equity, "total_assets": 300.0, "total_liabilities": 300.0 - equity, "total_debt": 40.0, **more}}
+
+
+def test_equity_is_that_of_the_parents_own_shareholders():
+    """NSE's file says 100, DataStandard's later one 120 with the outside owners of subsidiaries: 100 speaks. A year that only the second file has is on another meaning: its equity goes, its debt stays. Both agree: the older year is kept."""
+    nse, other = "nse-xbrl/integrated-annual-v2#1", "datastandard-xbrl/screen_companies#doc=1"
+    later = datetime(2026, 9, 1, tzinfo=timezone.utc)
+    get = lambda *rows, as_of=None: [lines for _, lines in fi.ratio_years(rows, as_of=as_of)]
+    years = get(sheet(2026, 100.0, nse), sheet(2026, 120.0, other, public=later), sheet(2025, 110.0, other))
+    assert years[0]["equity"] == 100.0 and years[0]["total_liabilities"] == 200.0 and "equity" not in years[1] and "total_liabilities" not in years[1] and years[1]["total_debt"] == 40.0
+    same = get(sheet(2026, 100.0, nse), sheet(2026, 100.9, other, public=later), sheet(2025, 90.0, other))
+    assert [y["equity"] for y in same] == [100.0, 90.0]
+    assert get(sheet(2026, 120.0, other))[0]["equity"] == 120.0          # nothing to hold it against
+    assert get(sheet(2026, 100.0, nse), sheet(2026, 105.0, nse, public=later))[0]["equity"] == 105.0          # a corrected file of the exchange
+    assert get(sheet(2026, 100.0, nse, public=later), sheet(2026, 120.0, other), as_of=datetime(2026, 8, 1, tzinfo=timezone.utc))[0]["equity"] == 120.0          # not before NSE's was public
+    assert get(sheet(2026, 100.0, nse, basis="standalone"), sheet(2026, 120.0, other))[0]["equity"] == 120.0
+    silent = {**sheet(2026, 1.0, nse), "lines": {"total_assets": 300.0}}          # a file of the exchange without the equity line
+    kept = get(silent, sheet(2026, 120.0, other, public=later))[0]
+    assert kept["equity"] == 120.0 and kept["total_debt"] == 40.0

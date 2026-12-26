@@ -166,26 +166,57 @@ def _operating(lines: dict[str, float]) -> dict[str, float]:
 PROFIT_DIFFERS = 0.05         # a profit this far from the one the company's own EPS confirms is a wrong line of the filing
 
 
+OWN_EQUITY, SAME_EQUITY = "nse-xbrl/", 0.01
+
+
+def _owners_equity(rows: Sequence[Mapping[str, Any]], best: dict[tuple[date, str], Mapping[str, Any]]) -> None:
+    """One meaning of equity: the part of the parent's own shareholders, because the profit is theirs too. NSE's own balance sheet has it. DataStandard's file of the same year counts the outside owners of
+    subsidiaries in (26 Dec 2026: 203 of 593 years more than 1% too high, Reliance 20%, everything else equal) and is dated later, so it won. NSE's file now speaks where there is one; a year without it
+    keeps its equity only when the two files agree in the years that have both."""
+    sheets = [r for r in rows if r["statement"] == "balance-sheet"]
+    equity = lambda r: _lines(r).get("equity")
+    own: dict[date, Mapping[str, Any]] = {}
+    for r in sheets:          # a file without the equity line (LT, year to March 2025) says nothing here and must not replace one that has it
+        if str(r.get("source") or "").startswith(OWN_EQUITY) and equity(r) is not None and (r["period_end"] not in own or r["available_at"] > own[r["period_end"]]["available_at"]):
+            own[r["period_end"]] = r
+    other = [(equity(r), equity(own[r["period_end"]])) for r in sheets if r["period_end"] in own and not str(r.get("source") or "").startswith(OWN_EQUITY)]
+    apart = any(a is not None and b is not None and abs(a - b) > SAME_EQUITY * abs(b) for a, b in other)
+    for end, statement in list(best):
+        if statement != "balance-sheet":
+            continue
+        if end in own:
+            best[end, statement] = own[end]
+        elif apart:
+            best[end, statement] = {**best[end, statement], "lines": {k: v for k, v in _lines(best[end, statement]).items() if k not in ("equity", "total_liabilities")}}
+
+
+def _lines(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The figures of a stored row."""
+    return json.loads(row["lines"]) if isinstance(row["lines"], str) else row["lines"]
+
+
 def ratio_years(rows: Iterable[Mapping[str, Any]], basis: str = "consolidated", as_of: datetime | None = None, *, bank: bool = False) -> list[tuple[date, dict[str, float]]]:
     """`[(fiscal year end, lines), ...]` newest first, merged across statements, from one symbol's annual rows of one basis.
-    Rows not yet public at `as_of` are ignored; where the same period and statement appear twice the row with the latest `available_at` wins.
+    Rows not yet public at `as_of` are ignored; where the same period and statement appear twice the row with the latest `available_at` wins, except for the balance sheet (`_owners_equity`).
     A stored profit that differs from the one confirmed by the EPS (`net_profit_checked`, any source) is replaced by it. `bank=True` reads the rows of banks and lenders instead, which are left out otherwise.
     The list stops at the first gap in the fiscal years (period ends not about a year apart), so the next entry is always the year before."""
     checked: dict[date, tuple[datetime, float]] = {}
     best: dict[tuple[date, str], Mapping[str, Any]] = {}
+    used = []
     for r in rows:
         if r["basis"] != basis or r["period_type"] != "annual" or (r["statement"] == "bank") is not bank or (as_of is not None and r["available_at"] > as_of):
             continue
-        lines = json.loads(r["lines"]) if isinstance(r["lines"], str) else r["lines"]
-        sure = lines.get("net_profit_checked")
+        used.append(r)
+        sure = _lines(r).get("net_profit_checked")
         if sure is not None and (r["period_end"] not in checked or r["available_at"] > checked[r["period_end"]][0]):
             checked[r["period_end"]] = (r["available_at"], sure)
         k = (r["period_end"], r["statement"])
         if k not in best or r["available_at"] > best[k]["available_at"]:
             best[k] = r
+    _owners_equity(used, best)
     merged: dict[date, dict[str, float]] = {}
     for (end, _), r in best.items():
-        merged.setdefault(end, {}).update(json.loads(r["lines"]) if isinstance(r["lines"], str) else r["lines"])
+        merged.setdefault(end, {}).update(_lines(r))
     for end, (_, sure) in checked.items():
         if "net_profit" in merged[end] and abs(merged[end]["net_profit"] - sure) > PROFIT_DIFFERS * abs(sure):
             merged[end]["net_profit"] = sure
