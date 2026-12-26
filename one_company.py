@@ -7,6 +7,7 @@ Failure model (written before the code):
 - A middle of fewer than MIN_PEERS known figures is blank, never the figure of two or three companies: counted for every figure on its own.
 - A price history shorter than the span (a new share, a new share code after a split) leaves that return blank and says since when it runs.
 - NIFTY may be read on another day than the stock: both are taken at the stock's own days, so the two columns cover the same span.
+- The options' own range (`options_beside`) and ours must cover the same days from the same close, and both 8 cases in 10: otherwise a gap between them would only be the difference of two yardsticks. Our range knows no results day, the options do.
 - Prices on two scales (a jump of 2x, a split the provider missed) would make every return across the jump wrong: the history begins on the newest such day, and that is said. A single broken bar (a price of zero, a low far off) is left out.
 """
 from __future__ import annotations
@@ -20,9 +21,12 @@ import pandas as pd
 
 import holding_notes as hn
 import price_guard
+from swing_setups import closed_day
 
 MIN_PEERS = 5                    # companies with a figure before a middle is shown, the stock itself included
 LIKE = 6                         # similar companies shown
+EIGHT_IN_TEN = 1.2816            # usual sizes of a move each way that hold 8 cases in 10
+ALIKE = (0.85, 1.15)             # widths this near each other count as the same
 SPANS = {"1 week": pd.DateOffset(weeks=1), "1 month": pd.DateOffset(months=1), "3 months": pd.DateOffset(months=3), "6 months": pd.DateOffset(months=6), "1 year": pd.DateOffset(years=1), "3 years": pd.DateOffset(years=3)}
 START_SLACK = 10                 # calendar days the first price of a span may be older than the span (holidays)
 FIGURES = {"roce": "ROCE %", "roe": "ROE %", "net_margin": "net margin %", "debt_to_equity": "debt / equity", "pe": "P/E", "pb": "price / book"}
@@ -180,3 +184,21 @@ def exchange_facts(symbol: str, lists: Sequence[Mapping[str, Any]], today: dt.da
     if band:
         out.append(f"NSE lets it move at most {band:g}% a day")
     return out
+
+
+def options_beside(now: Mapping[str, Any], figures: Mapping[str, Any], today: dt.date) -> dict[str, Any] | None:
+    """How far the option prices say the stock goes until their expiry, beside our own range for the same sessions: {"until", "sessions", "options", "ours" (low, high), "says"}. `now`: `stock_ranges.one`; `figures`: the stored option figures of the same day.
+    Ours: the nearest shorter forecast, wider with the root of the time. None without a volatility, and when the expiry is past, or further off than our longest forecast."""
+    iv, until = _number(figures.get("atm_iv")), figures.get("option_expiry")
+    if not iv or iv <= 0 or not until or (until := dt.date.fromisoformat(until)) < today:
+        return None
+    days = (until - now["day"]).days
+    sessions = sum(not closed_day(now["day"] + dt.timedelta(days=n)) for n in range(1, days + 1))
+    if not 1 <= sessions <= max(now["ends"]):
+        return None
+    near = max(h for h in now["ends"] if h <= sessions)
+    ours = [float(np.log(end / now["price"])) * (sessions / near) ** 0.5 for end in now["ends"][near]]
+    theirs = EIGHT_IN_TEN * iv / 100 * (days / 365) ** 0.5
+    wide = 2 * theirs / (ours[1] - ours[0])
+    says = "less movement than our range" if wide < ALIKE[0] else "more movement than our range" if wide > ALIKE[1] else "about as much movement as our range"
+    return {"until": until, "sessions": sessions, "options": tuple(now["price"] * float(np.exp(x)) for x in (-theirs, theirs)), "ours": tuple(now["price"] * float(np.exp(x)) for x in ours), "says": says}

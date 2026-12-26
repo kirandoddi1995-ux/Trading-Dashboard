@@ -165,3 +165,23 @@ def test_the_module_is_pure():
     tree = ast.parse((ROOT / "one_company.py").read_text(encoding="utf-8"))
     imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     assert not imported & {"streamlit", "requests", "psycopg", "app", "urllib"}
+
+
+def test_the_options_range_and_ours_cover_the_same_days():
+    """24 December to the expiry of the 29th: two sessions (Christmas and a weekend between), ours wider by the root of two, the options' own by calendar days; both around the same close."""
+    now = {"day": dt.date(2026, 12, 24), "price": 1000.0, "ends": {1: (990.0, 1012.0), 5: (975.0, 1030.0), 20: (930.0, 1080.0)}}
+    got = oc.options_beside(now, {"atm_iv": 13.5, "option_expiry": "2026-12-29"}, dt.date(2026, 12, 27))
+    assert got["sessions"] == 2 and got["ours"][0] == pytest.approx(1000 * 0.99 ** 2 ** 0.5) and got["ours"][1] == pytest.approx(1000 * 1.012 ** 2 ** 0.5)
+    move = 1.2816 * 0.135 * (5 / 365) ** 0.5
+    assert got["options"] == (pytest.approx(1000 * np.exp(-move)), pytest.approx(1000 * np.exp(move))) and got["says"].startswith("less") == (2 * move / np.log(1.012 / 0.99) / 2 ** 0.5 < 0.85)
+    said = [oc.options_beside(now, {"atm_iv": v, "option_expiry": "2026-12-29"}, now["day"])["says"].split()[0] for v in (5.0, 10.5, 40.0)]
+    assert said == ["less", "about", "more"]
+    assert oc.options_beside(now, {"atm_iv": 13.5, "option_expiry": "2027-01-07"}, now["day"])["ours"][0] == pytest.approx(1000 * 0.975 ** (9 / 5) ** 0.5)
+
+
+@pytest.mark.parametrize("figures,today", [({}, "2026-12-27"), ({"atm_iv": None, "option_expiry": "2026-12-29"}, "2026-12-27"), ({"atm_iv": 13.5, "option_expiry": "2026-12-29"}, "2026-12-30"),
+                                           ({"atm_iv": 13.5, "option_expiry": "2026-12-24"}, "2026-12-24"), ({"atm_iv": 13.5, "option_expiry": "2027-02-23"}, "2026-12-27")])
+def test_no_comparison_where_none_is_fair(figures, today):
+    """No options, no volatility, an expiry gone by or on the day itself, or further off than our longest forecast."""
+    now = {"day": dt.date(2026, 12, 24), "price": 1000.0, "ends": {1: (990.0, 1012.0), 20: (930.0, 1080.0)}}
+    assert oc.options_beside(now, figures, dt.date.fromisoformat(today)) is None

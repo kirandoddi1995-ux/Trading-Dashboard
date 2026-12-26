@@ -21,6 +21,7 @@ import pandas as pd  # noqa: E402
 import app_menu  # noqa: E402
 import equity_positions as journal  # noqa: E402
 import exchange_view as xv  # noqa: E402
+import fo_positioning as fop  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
 import holding_notes as hn  # noqa: E402
 import intraday_view as iv  # noqa: E402
@@ -308,19 +309,21 @@ def _show_screen() -> None:
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _range(_repo, marker: str, symbol: str) -> tuple[dict | None, dict]:
-    """(the stock's newest stored ranges, how many of the stored ones were right). `marker` keeps two databases apart."""
+def _range(_repo, marker: str, symbol: str) -> tuple[dict | None, dict, dict]:
+    """(the stock's newest stored ranges, how many of the stored ones were right, the option figures of the same day, empty for a stock without options). `marker` keeps two databases apart."""
     _repo.ensure_schema()
     with _repo.connect() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
-        return stock_ranges.one(conn, symbol), stock_ranges.so_far(conn)
+        now = stock_ranges.one(conn, symbol)
+        options = conn.execute(fop.ONE_DAY_SQL, (symbol, now["day"])).fetchall() if now else []
+        return now, stock_ranges.so_far(conn), options[0][0] or {} if options else {}
 
 
 def _show_range(symbol: str, last: dt.date | None) -> None:
     """How far the stock usually moves: the one forecast of this app that passed its test. `last`: the day of the newest close on the page."""
     st.subheader("How far it usually moves", anchor="range")
     try:
-        now, seen = _range(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], symbol)
+        now, seen, options = _range(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], symbol)
     except Exception as exc:
         LOGGER.exception("ranges not read")
         st.warning(f"The ranges could not be read ({type(exc).__name__}).")
@@ -340,10 +343,15 @@ def _show_range(symbol: str, last: dt.date | None) -> None:
                + (f"Live so far, next session: right {good:,} of {known:,} ({good / known * 100:.0f}%)." if known else "Live count: begins with the second morning.")
                + (" That is outside what the test promised: take the ranges with care." if days >= 60 and not 0.74 <= good / known <= 0.86 else "")
                + " A stop inside the next-session range can be hit by an ordinary day.")
+    beside = oc.options_beside(now, options, dt.datetime.now(IST).date())
+    if beside:
+        said = ["{:,.0f} to {:,.0f}".format(*beside[k]) if now["price"] >= 100 else "{:,.2f} to {:,.2f}".format(*beside[k]) for k in ("options", "ours")]
+        st.markdown(f"**What option prices assume until their expiry on {beside['until']:%d %b}** ({beside['sessions']} session{'s' * (beside['sessions'] > 1)}): {said[0]}. Our range for as long: {said[1]}. The options assume **{beside['says']}**.")
+        st.caption("Also meant to hold 8 times in 10, and also only how far, not which way. Buyers of options may know of something ahead, such as a results day, that our range does not look at. Which of the two is right more often has not been tested.")
 
 
-def _show_assumed(symbol: str, pe: float | None, usual: float | None, group_name: str) -> None:
-    """The price read backwards: how fast the profit must grow for a wanted return, beside what this company and the others managed."""
+def _show_assumed(symbol: str, pe: float | None, usual: float | None, group: pd.DataFrame, group_name: str) -> None:
+    """The price read backwards: how fast the profit must grow for a wanted return, beside what this company and its kind managed. At an unchanged P/E that is the wanted return itself, for every company: said in a line, no card."""
     st.subheader("What the price already assumes", anchor="assumes")
     if pe is None:
         st.info("Needs a price and a yearly profit. A company that made a loss has no P/E: its price rests on profits that are still to come.")
@@ -351,25 +359,24 @@ def _show_assumed(symbol: str, pe: float | None, usual: float | None, group_name
     a, b, _ = st.columns([1, 1, 2])
     wanted = a.number_input("I want to earn, % a year", min_value=0.0, max_value=50.0, value=12.0, step=1.0, key="assumed_return")
     years = int(b.number_input("Over how many years", min_value=1, max_value=20, value=5, key="assumed_years"))
-    grown = fv.profit_growth([*rows, *bank_rows], basis, hn.YEARS_BACK)
-    cards = [(f"If buyers still pay {pe:,.1f} times the profit then", hn.needed_growth(pe, pe, wanted, years))]
-    if usual is not None:
-        cards.append((f"If they pay {usual:,.1f} times, the middle of its kind today", hn.needed_growth(pe, usual, wanted, years)))
-    slots = st.columns(3)
-    for slot, (title, needed) in zip(slots, cards):
-        did, known = hn.managed(grown, needed)          # of the same three years for all: how rare such growth is
+    grown, later = fv.profit_growth([*rows, *bank_rows], basis, hn.YEARS_BACK), usual or pe
+    needed = hn.needed_growth(pe, later, wanted, years)
+    did, known = hn.managed(grown, needed)
+    kind = grown[grown.index.isin(group.index)]
+    own, middle = hn._number(grown.get(symbol)), float(kind.median()) if len(kind) >= oc.MIN_PEERS else None
+    back = f"last {hn.YEARS_BACK} years on file"
+    cards = (("Its profit must grow", f"{needed:+.0f}% a year", f"{did} of {known} companies on file did at least that in their {back}." if known >= oc.MIN_PEERS else "Too few companies on file to compare."),
+             ("Its profit really grew", "Not known" if own is None else "Fell to a loss" if own <= -100 else f"{own:+.0f}% a year", f"Needs {hn.YEARS_BACK + 1} yearly figures, the first one a profit." if own is None else f"{back.capitalize()}."),
+             ("The middle one of its kind grew", "Not known" if middle is None else f"{middle:+.0f}% a year", f"{group_name[:1].upper()}{group_name[1:]}: {len(kind)} with {hn.YEARS_BACK + 1} yearly figures" + ("." if middle is not None else f", at least {oc.MIN_PEERS} are needed.")))
+    st.write(f"The price is **{pe:,.1f} times** the yearly profit. " + (f"The middle of its kind is paid **{usual:,.1f} times**. If this one is paid like that in {years} year{'s' * (years > 1)}:" if usual is not None else f"If that stays so for {years} year{'s' * (years > 1)}:"))
+    for slot, (title, figure, below) in zip(st.columns(3), cards):
         with slot.container(border=True, height="stretch"):
             st.markdown(f"**{title}**")
-            st.markdown(f"#### Profit must grow {needed:.0f}% a year" if needed >= 0 else f"#### Profit may fall {-needed:.0f}% a year")
-            st.caption(f"{did} of {known} companies on file did at least that in their last {hn.YEARS_BACK} years." if known >= oc.MIN_PEERS else "Too few companies on file to compare.")
-    own = hn._number(grown.get(symbol))
-    with slots[len(cards)].container(border=True, height="stretch"):
-        st.markdown(f"**What it really did, last {hn.YEARS_BACK} years on file**")
-        st.markdown("#### Not known" if own is None else "#### From profit to loss" if own <= -100 else f"#### Profit {own:+.0f}% a year")
-        if own is None:
-            st.caption(f"Needs {hn.YEARS_BACK + 1} yearly figures, the first one a profit.")
-    st.caption(f"The price read backwards, not a forecast: the growth of the profit per share that would give you {wanted:g}% a year for {years} years, without dividends, costs and tax. 'Its kind': {group_name}. "
-               "One unusual year of profit bends all of this. The companies on file are today's larger ones, not those that shrank and fell out, so such growth is rarer than the counts say; they count the whole profit, and new shares leave less of it for each share.")
+            st.markdown(f"#### {figure}")
+            st.caption(below)
+    st.caption((f"Should buyers still pay {pe:,.1f} times then, the profit must grow {wanted:g}% a year, as fast as you want to earn. " if usual is not None else "")
+               + "The price read backwards, not a forecast; without dividends, costs and tax. One unusual year of profit bends all of this, and few companies keep up fast growth. The companies on file are today's larger ones, not those that shrank and fell out, "
+               "so such growth is rarer than the count says. Growth is of the whole profit; new shares leave less of it for each share.")
 
 
 def _show_company(symbol: str) -> None:
@@ -444,7 +451,7 @@ def _show_company(symbol: str) -> None:
         st.info("No yearly figures of this kind are stored for this company.")
 
     pe = "P/E" if lender else "pe"
-    _show_assumed(symbol, hn._number(row.get(pe)), oc.middles(group, [pe])[pe], group_name)
+    _show_assumed(symbol, hn._number(row.get(pe)), oc.middles(group, [pe])[pe], group, group_name)
 
     st.subheader("Price", anchor="price")
     if place:

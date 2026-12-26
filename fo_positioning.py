@@ -23,6 +23,7 @@ CHAIN_SQL = """SELECT symbol, trade_date, detail FROM quant_app.exchange_daily_f
 WHERE kind = 'fo_chain' AND trade_date = (SELECT max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain') ORDER BY symbol"""
 IV_SQL = """SELECT symbol, trade_date, (detail->>'atm_iv')::float AS iv FROM quant_app.exchange_daily_facts
 WHERE kind = 'fo_chain' AND trade_date >= %s AND detail ? 'atm_iv' ORDER BY trade_date"""
+ONE_DAY_SQL = "SELECT detail FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain' AND symbol = %s AND trade_date = %s"
 CASH_SQL = "SELECT symbol, trade_date, value FROM quant_app.exchange_daily_facts WHERE kind = 'cash_flow' AND trade_date >= %s ORDER BY trade_date"
 IV_DAYS = 365
 MIN_IV_DAYS = 20                # earlier days needed before a volatility is placed against its own past
