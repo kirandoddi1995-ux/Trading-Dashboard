@@ -51,6 +51,9 @@ def _search(st: Any) -> None:
     except Exception as exc:
         LOGGER.warning("no stock search (%s)", type(exc).__name__)
         return
+    if not names:          # the list answers an unreadable file with nothing
+        LOGGER.warning("no stock search (empty list)")
+        return
     st.sidebar.selectbox("Find a stock", list(names), index=None, format_func=names.get, placeholder="Find a stock", label_visibility="collapsed", key=BOX, on_change=_hand_over, args=(st.session_state,))
     if stock := st.session_state.pop(CHOSEN, None):
         go(st, COMPANIES, company_stock=stock, fundamentals_tab="One company")
