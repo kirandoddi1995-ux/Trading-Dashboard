@@ -5,7 +5,7 @@ from volatility_research import analyze_bundle
 
 
 def render_volatility_research(st):
-    with st.expander('Volatility research workbench — never trade authorization'):
+    with st.expander('For researchers: check a file of saved option prices (not needed for daily use)'):
         st.caption('Offline captured European-option bundles only. No database writes, broker calls, '
                    'automatic collection or promotion. Existing trading safeguards are unchanged. '
                    'Input schema and conventions: VOLATILITY_RESEARCH.md.')

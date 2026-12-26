@@ -114,8 +114,8 @@ if result is not None:
     if picks:
         st.subheader("Headlines: reasons not to enter")
         st.caption("Google News, last 30 days, tagged by keywords (they miss and mislabel some). A results or "
-                   "policy headline in the last 3 days is flagged: the price may still be settling. Results "
-                   "dates and quarterly numbers are not shown (no licensed source for them yet).")
+                   "policy headline in the last 3 days is flagged: the price may still be settling. Coming "
+                   "results, filings and the last quarter are on the company's own page (Companies and my notes).")
         pick = st.selectbox("Stock", picks)
         news = _news(pick, members[pick]["name"], now.strftime("%Y-%m-%d %H") + str(now.minute // 15))
         if "unavailable" in news:
