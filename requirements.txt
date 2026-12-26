@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-26 (#274): equity is that of the parent's own shareholders (NSE's file), so ROE, debt / equity and price / book are right for 105 companies; block deals on the company page
+# deploy-restart 2026-12-26 (#276): big owners by industry on the Ownership tab; the monthly quality list is counted anew from January
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

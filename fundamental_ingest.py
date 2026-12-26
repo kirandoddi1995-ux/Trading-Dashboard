@@ -174,11 +174,11 @@ def _owners_equity(rows: Sequence[Mapping[str, Any]], best: dict[tuple[date, str
     subsidiaries in (26 Dec 2026: 203 of 593 years more than 1% too high, Reliance 20%, everything else equal) and is dated later, so it won. NSE's file now speaks where there is one; a year without it
     keeps its equity only when the two files agree in the years that have both."""
     sheets = [r for r in rows if r["statement"] == "balance-sheet"]
-    own: dict[date, Mapping[str, Any]] = {}
-    for r in sheets:
-        if str(r.get("source") or "").startswith(OWN_EQUITY) and (r["period_end"] not in own or r["available_at"] > own[r["period_end"]]["available_at"]):
-            own[r["period_end"]] = r
     equity = lambda r: _lines(r).get("equity")
+    own: dict[date, Mapping[str, Any]] = {}
+    for r in sheets:          # a file without the equity line (LT, year to March 2025) says nothing here and must not replace one that has it
+        if str(r.get("source") or "").startswith(OWN_EQUITY) and equity(r) is not None and (r["period_end"] not in own or r["available_at"] > own[r["period_end"]]["available_at"]):
+            own[r["period_end"]] = r
     other = [(equity(r), equity(own[r["period_end"]])) for r in sheets if r["period_end"] in own and not str(r.get("source") or "").startswith(OWN_EQUITY)]
     apart = any(a is not None and b is not None and abs(a - b) > SAME_EQUITY * abs(b) for a, b in other)
     for end, statement in list(best):

@@ -25,6 +25,12 @@ Ties: symbol order. Funds: no list. Only 15 direct growth plans have a matched e
 - More than 10% of the F&O stocks left out, fewer than 60 stocks ranked, or a missing index file: that lane stores nothing that day.
 - A list is stored only until 09:00 IST of the weekday after D. The first stored list of a day is final (insert-only).
 
+## Quality lane counted anew (26 Dec 2026, before any result of any list was computed)
+- Fault: for companies with outside owners in their subsidiaries, one of the two filing sources counts those owners' part into the equity, and its later-dated file always won. For the year to March 2026, 105 of 296 companies had an equity more than 1% too high (33 by more than 10%), so their debt / equity was too low and they ranked too well.
+- Repair: equity is the part of the parent's own shareholders, from NSE's file where there is one (`fundamental_ingest._owners_equity`). The rule of the lane (score, checks, 20 stocks, 126 sessions) is unchanged.
+- The lane is stored and counted as `prereg5-quality-v2` from the first list day of January 2027, at zero. The single list of version 1 (22 Dec 2026) stays stored, gets no successor and is left out of the 24 lists to be described.
+- The other lanes use no filing and stay on `prereg5-v1`.
+
 ## Result of one list day
 Entry at the next session's open, exit at the close of the last held session, equal weights. A stock with no usable price at either end is left out of its side; a day with under 80% of a side usable has no result.
 
