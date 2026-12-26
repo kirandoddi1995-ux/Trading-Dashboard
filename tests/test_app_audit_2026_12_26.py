@@ -84,3 +84,17 @@ def test_the_chart_page_reads_nifty_and_the_idea_shows_its_own_cost():
     assert '_NEEDS_NIFTY_HISTORY = selected_tab in {"Equities Screener & Risk", "SMC & Technical Analysis"}' in SOURCE
     assert "cost_bps=70.0" not in SOURCE and '"round_trip_cost_bps": 70.0' not in SOURCE and SOURCE.count('best["cost_bps"]') == 2
     assert "hdf = get_cached_history(key, access_token, days=1200" in SOURCE
+
+
+def test_a_failed_history_read_is_asked_again_and_a_good_one_is_kept():
+    import pandas as pd
+    from market_data_gateway import MarketDataGateway
+    gateway, answers, calls = MarketDataGateway(), [pd.DataFrame(), pd.DataFrame({"Close": [1.0]})], []
+
+    def load():
+        calls.append(1)
+        return answers[min(len(calls), 2) - 1]
+
+    assert gateway.history("NSE_EQ|X", 10, load).empty                 # the read failed
+    assert len(gateway.history("NSE_EQ|X", 10, load)) == 1             # so the next look asks again
+    assert len(gateway.history("NSE_EQ|X", 10, load)) == 1 and len(calls) == 2     # and the good answer is kept
