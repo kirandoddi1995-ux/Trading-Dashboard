@@ -1183,7 +1183,7 @@ def test_one_stock_has_everything_on_one_page(monkeypatch):
     names = one_industry(5)[1]
     pick, today = names[0], datetime.now(fv.IST).date()
     monkeypatch.setattr(FakeRepo, "lists", [("surveillance", "GSM", {pick: "2"}), ("results_date", "", {pick: [str(today + timedelta(days=20))]}), ("price_band", "", {pick: 5})])
-    monkeypatch.setattr(FakeRepo, "facts", [("bulk_deal", pick, today, "1", 100.0, 200_000, {"side": "BUY", "client": "A FUND"}), ("bulk_deal", names[1], today, "1", 100.0, 1, {"side": "SELL", "client": "OTHER"})])
+    monkeypatch.setattr(FakeRepo, "facts", [("bulk_deal", pick, today, "1", 100.0, 200_000, {"side": "BUY", "client": "A FUND"}), ("block_deal", pick, today, "2", 100.0, 5, {"side": "SELL", "client": "B FUND"}), ("bulk_deal", names[1], today, "1", 100.0, 1, {"side": "SELL", "client": "OTHER"})])
     out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], quarters=[quarter_row(s, end, revenue, revenue / 10) for s in names for end, revenue in (("2025-09-30", 100.0), ("2026-09-30", 150.0))],
                    pledges=[owner_row(pick, "2026-09-30", promoter=48.0, public=52.0)], token="TOK", company=pick, prices=lambda key: fresh_bars())
     said = [t.value for t in out.text]
@@ -1192,7 +1192,7 @@ def test_one_stock_has_everything_on_one_page(monkeypatch):
     captions = " ".join(c.value for c in out.caption)
     assert f"next results {today + timedelta(days=20):%d %b %Y}" in captions and "at most 5% a day" in captions
     tables = [d.value for d in out.dataframe]
-    assert next(t for t in tables if "client" in t.columns)["client"].tolist() == ["A FUND"] and any("middle" in t.index for t in tables) and any("NIFTY 50 %" in t.columns for t in tables)
+    assert next(t for t in tables if "client" in t.columns)["client"].tolist() == ["A FUND", "B FUND"] and any("middle" in t.index for t in tables) and any("NIFTY 50 %" in t.columns for t in tables)
     assert out.metric[0].label.startswith("Close of") and not any("strong buy" in t.lower() for t in said)
 
 
@@ -1216,11 +1216,11 @@ def test_lists_that_cannot_be_read_never_look_clean(monkeypatch):
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
     assert not out.exception and any("NSE's lists could not be read (RuntimeError)" in w.value for w in out.warning) and any("Not known" in c.value and "NSE's lists" in c.value for c in out.caption)
     captions = " ".join(c.value for c in out.caption)
-    assert "secret" not in " ".join(w.value for w in out.warning) and "no bulk deal" not in captions and "Could not be read just now." in captions
+    assert "secret" not in " ".join(w.value for w in out.warning) and "No large-holder filing" not in captions and "Could not be read just now." in captions
     monkeypatch.setattr(FakeRepo, "facts_fail", None)
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], quarters_fail=RuntimeError("x"), pledge_fail=RuntimeError("x"))
     captions = " ".join(c.value for c in out.caption)
-    assert not out.exception and "No quarterly results are stored for this company" not in captions and "No ownership figures are stored" not in captions and "Not shown: the quarterly results could not be read." in captions and "no bulk deal" in captions
+    assert not out.exception and "No quarterly results are stored for this company" not in captions and "No ownership figures are stored" not in captions and "Not shown: the quarterly results could not be read." in captions and "No large-holder filing" in captions
 
 
 def test_a_stock_searched_on_the_open_page_draws_the_tabs_anew(monkeypatch):

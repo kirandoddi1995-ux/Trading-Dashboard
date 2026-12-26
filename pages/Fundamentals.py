@@ -399,10 +399,10 @@ def _show_company(symbol: str) -> None:
 
     st.subheader("Deals", anchor="deals")
     mine_only = [r for r in facts["facts"] or () if r["symbol"] == symbol]
-    tables = [t for t in (xv.holder_table(mine_only), xv.deals_table(r for r in mine_only if r["kind"] == "bulk_deal")) if len(t)]
+    tables = [t for t in (xv.holder_table(mine_only), xv.deals_table(r for r in mine_only if r["kind"] in ("bulk_deal", "block_deal"))) if len(t)]
     for t in tables:
         st.dataframe(t.drop(columns="stock"), hide_index=True, width="stretch")
-    st.caption("Could not be read just now." if facts["facts"] is None else f"Large-holder filings and bulk deals of the last {safety.LOOKBACK_DAYS} days." if tables else f"No large-holder filing and no bulk deal in the last {safety.LOOKBACK_DAYS} days.")
+    st.caption("Could not be read just now." if facts["facts"] is None else f"Large-holder filings, bulk and block deals of the last {safety.LOOKBACK_DAYS} days." if tables else f"No large-holder filing, bulk or block deal in the last {safety.LOOKBACK_DAYS} days.")
 
     _show_news(symbol, anchored=True)
     st.subheader("Years", anchor="years")

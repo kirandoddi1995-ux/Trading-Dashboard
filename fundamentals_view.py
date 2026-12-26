@@ -18,7 +18,7 @@ import fundamental_ingest as fi
 import fundamental_ratios as fr
 from swing_setups import closed_day
 
-FILINGS_SQL = ("SELECT symbol, period_end, period_type, basis, statement, available_at, lines FROM quant_app.fundamental_filings "
+FILINGS_SQL = ("SELECT symbol, period_end, period_type, basis, statement, source, available_at, lines FROM quant_app.fundamental_filings "
                "WHERE period_type = 'annual' AND source NOT LIKE 'nse-xbrl/integrated-annual-v1#%' ORDER BY symbol, period_end")          # v1: 2,443 rows of 23 Dec 2026 with the wrong profit line for companies that issued shares and one file in the wrong unit
 QUARTERLY_SQL = ("SELECT symbol, period_end, basis, available_at, observed_at, lines FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' ORDER BY symbol, period_end, available_at")
 ANNOUNCED_SQL = ("SELECT symbol, period_end, min(available_at) AS announced FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' AND source LIKE 'nse-xbrl/%' GROUP BY symbol, period_end ORDER BY symbol, period_end")
