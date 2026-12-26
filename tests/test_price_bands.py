@@ -83,3 +83,17 @@ def test_an_open_or_close_outside_the_band_is_out_of_band_even_with_high_and_low
     """The band applies to all four prices, so a bar whose Open or Close is outside it is refused as bad data."""
     assert pb.fill_check("BUY", row, 100, 5) == (False, "OUT_OF_BAND")
     assert pb.fill_check("SELL", row, 100, 5) == (False, "OUT_OF_BAND")
+
+
+def test_a_cheap_stock_at_its_real_limit_is_locked_and_not_bad_data():
+    """Previous close 20.03, band 5%: the limit is 21.03 in steps of 0.01 and was 21.00 in steps of 0.05."""
+    for limit in (21.03, 21.00):
+        assert pb.fill_check("BUY", bar(limit, limit, limit, limit), 20.03, 5) == (False, "UPPER_LOCK")
+    assert pb.fill_check("BUY", bar(20.5, 21.03, 20.4, 21.03), 20.03, 5) == (True, "OK")
+    assert pb.fill_check("BUY", bar(20.5, 21.10, 20.4, 21.10), 20.03, 5) == (False, "OUT_OF_BAND")
+
+
+def test_a_dear_stock_is_judged_on_its_own_step():
+    """Previous close 2,345.70, band 10%: 2,580.27 is no price in steps of 0.10; the limit is 2,580.20."""
+    assert pb.band_limits(2345.70, 10) == (2111.2, 2580.2)
+    assert pb.fill_check("BUY", bar(2580.2, 2580.2, 2580.2, 2580.2), 2345.70, 10) == (False, "UPPER_LOCK")

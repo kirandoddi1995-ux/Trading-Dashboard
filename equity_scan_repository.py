@@ -221,7 +221,8 @@ class EquityScanRepository:
                     SET fencing_token=fencing_token+1,status='RECOVERING',
                         heartbeat_at=clock_timestamp(),error_kind=NULL
                     WHERE run_id=%s AND owner_id=%s
-                      AND status IN ('RUNNING','INTERRUPTED','CANCELLED','COMPLETE')
+                      AND (status IN ('RUNNING','INTERRUPTED','CANCELLED','COMPLETE')
+                           OR (status='RECOVERING' AND heartbeat_at < clock_timestamp()-interval '30 minutes'))  -- a restart ended that recovery
                       AND EXISTS (SELECT 1 FROM equity_operations.scan_candidates c
                         WHERE c.run_id=scan_runs.run_id
                           AND (c.status<>'COMPLETE' OR c.checkpoint_fencing_token IS NULL))

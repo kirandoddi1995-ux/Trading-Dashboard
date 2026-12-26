@@ -3,7 +3,8 @@
 WHY: a backtest that fills a buy at the open of a stock locked at its upper circuit, or a new F&O position in a ban-period stock, books profit nobody could take.
 `fill_check` answers for one bar and one side, with a reason, so a replay can count the refused fills instead of hiding them.
 
-Band: today's limits are the previous close +/- band %, rounded to the 0.05 tick (upper down, lower up, as the exchange does). Bands are 2, 5, 10 or 20 %;
+Band: today's limits are the previous close +/- band %, rounded to the price step (upper down, lower up, as the exchange does). Steps by price: NSE/CMTR/67133
+of 13 March 2025. Below 250 rupees the step has been 0.01 since June 2024 and 0.05 before it, so a lock is judged on the wider step and OUT_OF_BAND on the exact limit. Bands are 2, 5, 10 or 20 %;
 `None` means no fixed band (F&O stocks and indices have dynamic ones): then only the other checks run. The band of a given day is a fact the caller supplies;
 it is never guessed here.
 LOCK: a bar that traded only at the upper limit (Low at or above it) cannot be bought; one that traded only at the lower limit (High at or below it) cannot be sold.
@@ -17,7 +18,7 @@ import math
 from collections.abc import Mapping
 
 BANDS = (2, 5, 10, 20)
-TICK = 0.05
+TICKS = ((1_000, 0.05), (5_000, 0.10), (10_000, 0.50), (20_000, 1.0), (math.inf, 5.0))     # (up to this price, step)
 INTRADAY_SERIES = ("EQ",)
 REASONS = ("OK", "OUT_OF_BAND", "UPPER_LOCK", "LOWER_LOCK", "BAN", "SERIES", "NO_VOLUME")
 
@@ -37,9 +38,10 @@ def band_limits(prev_close: float, band_pct: float | None) -> tuple[float, float
     if band_pct not in BANDS:
         raise ValueError(f"band must be one of {BANDS} or None, got {band_pct!r}")
     prev = _positive(prev_close, "prev_close")
-    units = round(prev / TICK, 6)                       # work in ticks so 0.05 steps never meet float error
-    upper = math.floor(round(units * (1 + band_pct / 100), 6)) * TICK
-    lower = math.ceil(round(units * (1 - band_pct / 100), 6)) * TICK
+    tick = next(step for top, step in TICKS if prev <= top)
+    units = round(prev / tick, 6)                       # work in ticks so 0.05 steps never meet float error
+    upper = math.floor(round(units * (1 + band_pct / 100), 6)) * tick
+    lower = math.ceil(round(units * (1 - band_pct / 100), 6)) * tick
     return round(lower, 2), round(upper, 2)
 
 
@@ -62,7 +64,8 @@ def fill_check(side: str, bar: Mapping[str, float], prev_close: float, band_pct:
     limits = band_limits(prev_close, band_pct)
     if limits is not None:
         lower, upper = limits
-        if any(float(bar[k]) > upper + 1e-9 or float(bar[k]) < lower - 1e-9 for k in ("Open", "High", "Low", "Close")):
+        exact = prev_close * band_pct / 100 + 0.01      # the wider step would call a cheap stock at its real limit bad data
+        if any(abs(float(bar[k]) - prev_close) > exact + 1e-9 for k in ("Open", "High", "Low", "Close")):
             return False, "OUT_OF_BAND"
         if side == "BUY" and low >= upper - 1e-9:
             return False, "UPPER_LOCK"

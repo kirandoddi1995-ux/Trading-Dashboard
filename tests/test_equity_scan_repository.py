@@ -342,6 +342,9 @@ process.stdin.on('data',c=>input+=c);process.stdin.on('end',async()=>{
  // Explicit interruption permits the normal retry, advancing the fence once.
  await db.exec("UPDATE equity_operations.scan_runs SET status='INTERRUPTED' WHERE run_id='run'");
  if((await q(c.claim[0])).rows[0].fencing_token!==3)throw Error('Interrupted recovery cannot resume');
+ // A recovery that a restart ended is still RECOVERING: after 30 silent minutes it may be taken up again.
+ await db.exec("UPDATE equity_operations.scan_runs SET status='RECOVERING',heartbeat_at=clock_timestamp()-interval '31 minutes' WHERE run_id='run'");
+ if((await q(c.claim[0])).rows[0]?.fencing_token!==4)throw Error('A dead recovery stays locked for ever');
  console.log('CHECKPOINT_POSTGRES_PASS');
  }catch(e){console.error(e.message);process.exitCode=1;}finally{await db.close();}
 });
@@ -373,7 +376,7 @@ def test_rejected_recovery_claim_rolls_back_without_reading_or_committing_items(
     assert conn.rollbacks == 1
     assert conn.commits == 0
     assert len(conn.calls) == 1
-    assert "'RECOVERING'" not in conn.calls[0][0].split('WHERE', 1)[1]
+    assert "status='RECOVERING' AND heartbeat_at <" in conn.calls[0][0].split('WHERE', 1)[1]
 
 
 def test_manual_review_is_append_only_at_repository_boundary():
