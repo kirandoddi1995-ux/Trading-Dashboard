@@ -9,8 +9,8 @@ An AI of today has read about the past. Asking it about old filings would prove 
 Every session, between 06:00 and 09:00 IST: the announcements on NSE's list by companies of the NIFTY 500, told between 15:30 of the last session and now. Routine kinds (`ROUTINE` in `ai_news.py`: newspaper copies, trading windows, certificates, lost shares, meeting notices and the like) are left out. A stock with several filings is one case. At most 160 cases; results, outcomes of board meetings and orders first. The AI gets the company's name and industry, the kind, the company's own words, and the filing itself (PDF) where it is smaller than 3 MB. It gets no price.
 
 ## What it says
-Google's `gemini-3.8-flash`, temperature 0, the fixed text `ASK` in `ai_news.py`, at most 10 stocks a request. For each stock: `up`, `down` or `none` over the next five sessions against the average large stock, counted from the next open, a strength from 1 to 5, and the reason in a few words. A stock it does not answer counts as `none`. If more than a fifth are not answered, nothing is stored that day. Stored before 09:00 in `quant_app.ranked_lists` (lane `models`, version `prereg18-v1`), never changed afterwards.
-Another model, text or rule is a new version that starts at zero. If Google withdraws the model, this count ends where it stands.
+One of four free models of Google (v1.1 below), temperature 0, the fixed text `ASK` in `ai_news.py`, at most 10 stocks a request. For each stock: `up`, `down` or `none` over the next five sessions against the average large stock, counted from the next open, a strength from 1 to 5, and the reason in a few words. A stock it does not answer counts as `none`. If more than a fifth are not answered, nothing is stored that day. Stored before 09:00 in `quant_app.ranked_lists` (lane `models`, version `prereg18-v1`), never changed afterwards.
+Another model, text or rule is a new version that starts at zero.
 
 ## Judged
 A guess counts from the first open after it to the close of the fifth session (that day is the first), against the mean of all NIFTY 500 stocks over the same time, times 1 for up and -1 for down. Only guesses of strength 3 or more. A day's figure is the mean of its guesses; days without any are left out.
@@ -25,3 +25,7 @@ Nothing. The first counted day is the first session in 2027 on which guesses are
 
 ## Limits
 Free use: about 20 requests a day; Google may use what is sent, which is public already. The reader sees one morning, not what was expected beforehand. Text inside a filing could try to steer it: it can only answer up, down or none for the stocks it was asked about.
+
+## v1.1, 26 December 2026, 21:00 IST, before any guess was stored or looked at
+The first trial (nothing stored, counts only) failed: `gemini-3.8-flash` was overloaded or silent in 14 of 16 requests, and only 20 of 80 stocks were answered. That is known of the free service. So the reader is now a fixed ladder: `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`. Each request goes to the first that answers. One that is busy twice running is left alone for that round; one that refuses for good (its daily limit, an unknown name) for that morning. What stays open is asked again after five minutes, up to four rounds, and no request starts after 08:50.
+Who read which stock is stored with each guess (`by`) and described at the look. The verdict is on all guesses together, whoever read them: that is what the app shows every morning. Another ladder is a new version. If one of the four is withdrawn, the others go on; if all are, the count ends.

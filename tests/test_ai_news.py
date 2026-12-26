@@ -53,9 +53,9 @@ def says(call="up", strength=4):
     """A reader that answers every stock it is asked about, and remembers what it got."""
     got = []
 
-    def read(sent):
+    def read(model, sent):
         """One request."""
-        got.append(sent)
+        got.append((model, sent))
         return json.dumps([{"symbol": p.split()[1].rstrip(":"), "call": call, "strength": strength, "why": "profit doubled"} for p in sent if isinstance(p, str) and p.startswith("STOCK")])
     read.got = got
     return read
@@ -117,9 +117,9 @@ def test_a_morning_is_stored_once(exchange):
     exchange.extend(filed(s) for s in NAMES)
     repo, read, waits = Repo(), says(), []
     out = an.run(repo, door, read, NAMES, lambda: MONDAY, sleep=waits.append)
-    assert out == {"status": "STORED", "stocks": 25, "loud": 25, "said": {"up": 25}, "strong": 25, "unanswered": 0} and waits == [an.PAUSE] * 2 and repo.commits == 1
+    assert out == {"status": "STORED", "stocks": 25, "loud": 25, "said": {"up": 25}, "strong": 25, "unanswered": 0, "read_by": {an.READERS[0]: 25}} and waits == [an.PAUSE] * 2 and repo.commits == 1
     lane, version, day, members, universe, _ = repo.rows[0]
-    assert (lane, version, day, json.loads(universe)) == ("models", "prereg18-v1", dt.date(2026, 12, 24), [25, an.MODEL]) and json.loads(members)[0]["file"] == PDF
+    assert (lane, version, day, json.loads(universe)) == ("models", "prereg18-v1", dt.date(2026, 12, 24), [25, [an.READERS[0], 25]]) and json.loads(members)[0]["file"] == PDF and json.loads(members)[0]["by"] == an.READERS[0]
     assert an.run(repo, door, read, NAMES, lambda: MONDAY)["status"] == "STORED BEFORE" and len(repo.rows) == 1
 
 
@@ -128,31 +128,63 @@ def test_not_at_other_times(exchange):
     exchange.append(filed("CO01"))
     for at in (MONDAY.replace(hour=19), MONDAY.replace(hour=9), MONDAY.replace(day=27), MONDAY.replace(day=25)):
         assert an.run(Repo(), door, says(), NAMES, lambda at=at: at) == {"status": "NOT NOW"}
-    times, repo = iter([MONDAY, MONDAY.replace(hour=9, minute=0)]), Repo()
+    repo, slow = Repo(), [MONDAY]
+
+    def late(model, sent):
+        """Answers, but it is nine by then."""
+        slow[0] = MONDAY.replace(hour=9, minute=0)
+        return says()(model, sent)
     with pytest.raises(RuntimeError, match="too late"):
-        an.run(repo, door, says(), NAMES, lambda: next(times))
+        an.run(repo, door, late, NAMES, lambda: slow[0])
     assert repo.rows == []
 
 
-def test_silence_is_not_none(exchange):
-    """One failing request of three is asked again; a reader that never answers stores nothing and stays inside the day's requests."""
-    exchange.extend(filed(s) for s in NAMES)
-    good, calls = says(), []
+def many(n):
+    """Cases without filings."""
+    return [{"symbol": f"S{i}", "name": "n", "industry": "i", "filings": []} for i in range(n)]
 
-    def once(sent):
-        """Fails the first time."""
-        calls.append(1)
-        if len(calls) == 1:
-            raise RuntimeError("the reader answered 429")
-        return good(sent)
-    repo = Repo()
-    assert an.run(repo, door, once, NAMES, lambda: MONDAY, sleep=lambda s: None)["unanswered"] == 0 and len(calls) == 4
+
+def test_the_next_reader_takes_over():
+    """The first is busy: after two tries it is left alone for the round. The second has no quota: once and never again. The third reads, and its name stands with each answer."""
+    seen, waits = [], []
+
+    def read(model, sent):
+        """Two that fail, one that works."""
+        seen.append(model)
+        if model == an.READERS[0]:
+            raise an.Refused(503)
+        if model == an.READERS[1]:
+            raise an.Refused(429)
+        return says()(model, sent)
+    out = an.ask_all(many(30), door, read, lambda: MONDAY, MONDAY.replace(hour=8), waits.append)
+    a, b, c, _ = an.READERS
+    assert seen == [a, b, c, a, c, c] and len(out) == 30 and {r["by"] for r in out.values()} == {c} and waits == [an.PAUSE] * 3
+
+
+def test_a_busy_evening_is_asked_again_after_a_rest():
+    """All busy in the first round, the first one awake in the second."""
+    calls, waits = [], []
+
+    def read(model, sent):
+        """Busy for the first eight requests."""
+        calls.append(model)
+        if len(calls) <= 8:
+            raise TimeoutError("no answer, key=secret")
+        return says()(model, sent)
+    out = an.ask_all(many(30), door, read, lambda: MONDAY, MONDAY.replace(hour=8), waits.append)
+    assert len(out) == 30 and calls[:8] == [*an.READERS, *an.READERS] and waits.count(an.REST) == 1
+
+
+def test_silence_is_not_none(exchange):
+    """Readers that never answer, or answer nothing of use, store nothing, and no one is asked more often than allowed or after the time."""
+    exchange.extend(filed(s) for s in NAMES)
     with pytest.raises(RuntimeError, match="only 0 of 25"):
-        an.run(Repo(), door, lambda sent: "[]", NAMES, lambda: MONDAY, sleep=lambda s: None)
+        an.run(Repo(), door, lambda model, sent: "[]", NAMES, lambda: MONDAY, sleep=lambda s: None)
     tried = []
-    many = [{"symbol": f"S{i}", "name": "n", "industry": "i", "filings": []} for i in range(an.MOST)]
-    an.ask_all(many, door, lambda sent: tried.append(1) or "[]", lambda s: None)
-    assert len(tried) == an.MAX_REQUESTS
+    an.ask_all(many(an.MOST), door, lambda model, sent: tried.append(model) or "[]", lambda: MONDAY, MONDAY.replace(hour=8), lambda s: None)
+    assert {tried.count(m) for m in an.READERS} == {an.MAX_REQUESTS}
+    late = []
+    assert an.ask_all(many(5), door, lambda model, sent: late.append(model) or "[]", lambda: MONDAY, MONDAY, lambda s: None) == {} and late == []
 
 
 def test_a_few_unanswered_become_none():
@@ -169,7 +201,7 @@ def test_without_a_key_it_only_gathers(exchange, monkeypatch):
     evening = MONDAY.replace(hour=20)
     assert an.run(Repo(), door, None, NAMES, lambda: evening, dry=True) == {"status": "GATHERED", "stocks": 1, "loud": 1}
     repo = Repo()
-    assert an.run(repo, door, says("down", 2), NAMES, lambda: evening, dry=True) == {"status": "DRY RUN", "stocks": 1, "loud": 1, "said": {"down": 1}, "strong": 0, "unanswered": 0} and repo.rows == []
+    assert an.run(repo, door, says("down", 2), NAMES, lambda: evening, dry=True) == {"status": "DRY RUN", "stocks": 1, "loud": 1, "said": {"down": 1}, "strong": 0, "unanswered": 0, "read_by": {an.READERS[0]: 1}} and repo.rows == []
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     assert an.main([]) == 2
@@ -187,19 +219,20 @@ def test_the_request(monkeypatch):
         seen.update(url=url, headers=headers, json=json)
         return SimpleNamespace(status_code=200, json=lambda: {"candidates": [{"content": {"parts": [{"text": "thinking", "thought": True}, {"text": "[]"}]}}]})
     monkeypatch.setattr(requests, "post", post)
-    assert an.gemini("secret")(["words", b"%PDF"]) == "[]"
-    assert "secret" not in seen["url"] and seen["headers"] == {"x-goog-api-key": "secret"} and an.MODEL in seen["url"]
+    assert an.gemini("secret")("a-model", ["words", b"%PDF"]) == "[]"
+    assert "secret" not in seen["url"] and seen["headers"] == {"x-goog-api-key": "secret"} and "/a-model:" in seen["url"]
     assert seen["json"]["contents"][0]["parts"][1]["inline_data"] == {"mime_type": "application/pdf", "data": "JVBERg=="} and seen["json"]["system_instruction"]["parts"][0]["text"] == an.ASK
     monkeypatch.setattr(requests, "post", lambda *a, **k: SimpleNamespace(status_code=429, text="secret"))
-    with pytest.raises(RuntimeError, match="^the reader answered 429$"):
-        an.gemini("secret")(["words"])
+    with pytest.raises(an.Refused, match="^answered 429$") as told:
+        an.gemini("secret")("a-model", ["words"])
+    assert told.value.final and not an.Refused(503).final
 
 
 def test_the_registered_rules_match_the_code():
     """The document names the numbers the code uses."""
     here = Path(an.__file__).parent
     text = (here / "PREREG18_AI_READS_FILINGS_2026-12-26.md").read_text(encoding="utf-8")
-    assert all(x in text for x in (an.MODEL, an.VERSION, "between 06:00 and 09:00", "At most 160 cases", "at most 10 stocks a request", "smaller than 3 MB", "more than a fifth", "temperature 0"))
-    assert (an.MOST, an.AT_ONCE, an.PDF_BYTES, an.HOURS) == (160, 10, 3_000_000, (6, 9))
+    assert all(x in text for x in (*an.READERS, an.VERSION, "busy twice running", "after five minutes, up to four rounds", "after 08:50", "between 06:00 and 09:00", "At most 160 cases", "at most 10 stocks a request", "smaller than 3 MB", "more than a fifth", "temperature 0"))
+    assert (an.MOST, an.AT_ONCE, an.PDF_BYTES, an.HOURS, an.ROUNDS, an.REST, an.BUSY, an.LAST_START) == (160, 10, 3_000_000, (6, 9), 4, 300, 2, dt.time(8, 50))
     job = (here / ".github/workflows/ai-news.yml").read_text(encoding="utf-8")
     assert "secrets.GEMINI_API_KEY" in job and "--dry-run" in job
