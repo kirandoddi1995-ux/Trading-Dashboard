@@ -210,6 +210,26 @@ def owner_screen(history: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     return pd.DataFrame.from_dict(out, orient="index")
 
 
+MOVED = 0.1          # percentage points of a company's shares: less is rounding or new shares
+
+
+def sector_owners(table: pd.DataFrame, industries: Mapping[str, str], who: str = "foreign institutions", least: int = 5) -> tuple[pd.DataFrame, int]:
+    """(`owner_screen` by industry for one group of owners, companies left out). The middle company's share and change, and how many companies saw the share rise or fall by MOVED points or more on the quarter before.
+    Only companies whose newest quarter is the one most companies have, with a known industry and share; an industry with fewer than `least` of them is left out. By name: a description, not a ranking."""
+    if table.empty:
+        return pd.DataFrame(), 0
+    known = table[(table["quarter"] == table["quarter"].mode().max()) & table[who].notna()]
+    known = known.assign(industry=[industries.get(s) for s in known.index]).dropna(subset="industry")
+    out = {}
+    for industry, group in known.groupby("industry"):
+        if len(group) < least:
+            continue
+        step = group[f"{who} vs last quarter"].round(6)
+        out[industry] = {"companies": len(group), f"{who} hold % (middle company)": group[who].median(), "change on last quarter (points)": step.median(), "companies up": int((step >= MOVED).sum()),
+                         "companies down": int((step <= -MOVED).sum()), "change on a year ago (points)": group[f"{who} vs year ago"].median()}
+    return pd.DataFrame.from_dict(out, orient="index").rename_axis("industry"), len(table) - sum(r["companies"] for r in out.values())
+
+
 def pledge_changes(history: pd.DataFrame) -> pd.DataFrame:
     """Companies with a pledge in any stored quarter: the quarter columns and the latest value's change (percentage points) on the previous quarter and since the company's own first
     quarter with a known pledge. A company with no figure for the newest quarter keeps both changes blank (its latest state is unknown), as does one with a single known quarter. Largest latest pledge first."""

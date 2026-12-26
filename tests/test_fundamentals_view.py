@@ -323,6 +323,17 @@ def test_owners_show_their_change_on_the_quarter_before_and_on_a_year_ago():
     assert fv.owner_history([owner_row("A", "2026-08-14", promoter=1.0, public=99.0)], NOW) == {}          # a listing day
 
 
+def test_owners_by_industry_take_the_middle_company_and_one_quarter():
+    """Steel has five companies: the middle share and change, two up, one down by the threshold or more. Another quarter, no industry, no figure and a small industry are left out and counted."""
+    row = lambda share, step, quarter="2026-09-30": {"quarter": quarter, "foreign institutions": share, "foreign institutions vs last quarter": step, "foreign institutions vs year ago": step * 2}
+    nan = float("nan")
+    table = pd.DataFrame.from_dict({"A": row(10.0, 0.1), "B": row(20.0, 3.0), "C": row(30.0, -0.1), "D": row(40.0, 0.05), "E": row(90.0, nan), "OLD": row(1.0, -9.0, "2026-06-30"), "NEW": row(1.0, -9.0), "NONE": row(nan, -9.0), "ONE": row(1.0, 1.0)}, orient="index")
+    steel = dict.fromkeys(["A", "B", "C", "D", "E", "OLD", "NONE"], "Steel") | {"ONE": "Paper"}
+    out, left = fv.sector_owners(table, steel)
+    assert list(out.index) == ["Steel"] and left == 4 and out.loc["Steel"].tolist() == [5, 30.0, pytest.approx(0.075), 2, 1, pytest.approx(0.15)]
+    assert fv.sector_owners(fv.owner_screen({}), steel)[0].empty and fv.sector_owners(table, {})[0].empty
+
+
 def test_an_ownership_row_does_not_blank_the_pledge_figure():
     """Both kinds of row live in one table: the ownership row, observed later, says nothing about pledges."""
     rows = [pledge_row("A", "2026-09-30", 7.0, seen=1), owner_row("A", "2026-09-30", seen=2, promoter=50.0, public=50.0)]
@@ -663,6 +674,17 @@ def test_the_page_shows_quarters_and_owners_beside_the_yearly_figures(monkeypatc
     box = next(b for b in out.selectbox if b.label == "Company (quarters)")
     box.select(maker).run()
     assert any("2026-09-30" in d.value.columns and "revenue" in d.value.index for d in out.dataframe) and any("Consolidated figures." in c.value for c in out.caption)
+
+
+def test_the_ownership_tab_shows_the_industries_and_links_to_nsdl(monkeypatch):
+    """Five companies of one industry with two quarters: its line, for foreign and then for domestic institutions, and the link to NSDL instead of its figures."""
+    industry, names = one_industry(5)
+    held = [owner_row(s, end, promoter=50.0, public=50.0, fii=fii, dii=10.0) for s in names for end, fii in (("2026-06-30", 20.0), ("2026-09-30", 21.0))]
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], pledges=held)
+    line = next(d.value for d in out.dataframe if "companies up" in d.value.columns).loc[industry]
+    assert not out.exception and [line["companies"], line["change on last quarter (points)"], line["companies up"], line["companies down"]] == [5, 1.0, 5, 0] and any("fpi.nsdl.co.in" in m.value for m in out.markdown)
+    next(r for r in out.radio if r.key == "sector_who").set_value("domestic institutions").run()
+    assert not out.exception and next(d.value for d in out.dataframe if "companies up" in d.value.columns).loc[industry, "companies up"] == 0
 
 
 def test_a_failed_quarterly_read_or_an_empty_store_leaves_the_page_up(monkeypatch):

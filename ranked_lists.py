@@ -31,6 +31,7 @@ import index_analytics as ia
 log = logging.getLogger("ranked_lists")
 
 VERSION = "prereg5-v1"
+QUALITY_VERSION, QUALITY_FROM = "prereg5-quality-v2", dt.date(2027, 1, 1)          # the same rule on the right equity (rules file, 26 Dec 2026); the one list of v1 stays stored and is not continued
 INDEX_NAMES = ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "NIFTYFPI")
 SECTORS = ("Nifty Auto", "Nifty Bank", "Nifty Energy", "Nifty FMCG", "Nifty Healthcare Index", "Nifty IT", "Nifty Media", "Nifty Metal", "Nifty Oil & Gas", "Nifty Pharma", "Nifty Private Bank",
            "Nifty PSU Bank", "Nifty Realty")
@@ -46,7 +47,7 @@ TITLES = {
     "futures": ("Futures: open interest building up", "Largest 5-session growth in futures open interest: 10 among stocks that rose (long side) and 10 among stocks that fell (short side). Tested over 5 sessions, long minus short. No list in the week after a monthly expiry."),
     "options": ("Options: dear and cheap volatility", "Implied volatility divided by the last 20 days' realised volatility: the 10 dearest and the 10 cheapest. Only described: it asks whether dear volatility really was too high, not whether an option trade pays. No list in the last week before the monthly expiry."),
     "sectors": ("Sectors: 3 strongest NSE sector indices", "126-session return of 13 sector indices, followed over 21 sessions against all 13. Only described: most of them cannot be bought directly."),
-    "quality": ("Long term: 20 quality companies", "High return on capital, cash behind the profit and low debt, from the latest annual filing; financial companies are left out. One list a month, held 126 sessions; only described, never called an edge."),
+    "quality": ("Long term: 20 quality companies", "High return on capital, cash behind the profit and low debt, from the latest annual filing; financial companies are left out. One list a month, held 126 sessions; only described, never called an edge. Counted anew from January 2027: before, the debt of some companies was held against an equity that included other owners' money."),
 }
 SIDES = {"long": "buy side", "short": "sell side", "rich": "dear", "cheap": "cheap"}
 LOOKS, DRAWS, SEED, USABLE = (125, 250), 10_000, 20261222, 0.8
@@ -60,7 +61,12 @@ INSERT_SQL = """INSERT INTO quant_app.ranked_lists (lane, version, list_date, me
 VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s) ON CONFLICT (lane, version, list_date) DO NOTHING"""
 MONTH_SQL = "SELECT count(*) FROM quant_app.ranked_lists WHERE lane = 'quality' AND version = %s AND list_date >= %s"
 PAGE_SQL = """SELECT lane, version, list_date, members, jsonb_array_length(universe) AS ranked, count(*) OVER (PARTITION BY lane, version) AS days,
-row_number() OVER (PARTITION BY lane, version ORDER BY list_date DESC) AS newest FROM quant_app.ranked_lists WHERE version = %s"""
+row_number() OVER (PARTITION BY lane, version ORDER BY list_date DESC) AS newest FROM quant_app.ranked_lists WHERE version = ANY(%s)"""
+
+
+def version_of(lane: str) -> str:
+    """The version a lane's lists are stored and counted under."""
+    return QUALITY_VERSION if lane == "quality" else VERSION
 
 
 class NoList(ValueError):
@@ -300,7 +306,7 @@ def build(repo: Any, *, load: Callable[[str], pd.DataFrame], get: ed.Get, member
         day = cur.fetchone()[0]
         if day is None:
             raise NoList("no F&O figures are stored")
-        cur.execute(MONTH_SQL, (VERSION, day.replace(day=1)))
+        cur.execute(MONTH_SQL, (QUALITY_VERSION, day.replace(day=1)))
         quality_done = cur.fetchone()[0] > 0
     if not in_time(day, now):
         raise NoList(f"too late for {day}: the next session may have begun")
@@ -328,7 +334,9 @@ def build(repo: Any, *, load: Callable[[str], pd.DataFrame], get: ed.Get, member
         attempt("futures", lambda: futures(closes, chain, _facts(repo, sessions[-1 - OI_DAYS])))
         attempt("options", lambda: options(day, closes, chain))
     attempt("sectors", lambda: (sectors(_sector_file(get, day), _sector_file(get, sessions[-1 - SECTOR_DAYS])), list(SECTORS)))
-    if quality_done:
+    if day < QUALITY_FROM:
+        why["quality"] = f"its new count begins on {QUALITY_FROM}"
+    elif quality_done:
         why["quality"] = "this month's list is stored"
     else:
         attempt("quality", lambda: quality(day, filings(), {s for s, m in members.items() if m["industry"] == "Financial Services"}))
@@ -339,7 +347,7 @@ def build(repo: Any, *, load: Callable[[str], pd.DataFrame], get: ed.Get, member
     with repo.connect() as conn:
         with conn.cursor() as cur:
             for lane, (rows, universe) in lists.items():
-                cur.execute(INSERT_SQL, (lane, VERSION, day, json.dumps(rows), json.dumps(universe), now))
+                cur.execute(INSERT_SQL, (lane, version_of(lane), day, json.dumps(rows), json.dumps(universe), now))
                 stored[lane] = cur.rowcount > 0
         conn.commit()
     return {"day": day.isoformat(), "stored": stored, "no_list": why}
@@ -351,13 +359,13 @@ def table(members: Sequence[Mapping[str, Any]], notes: Mapping[str, Mapping[str,
 
 
 def read_page(repo: Any) -> dict[str, dict[str, Any]]:
-    """{lane: its newest list, that list's day, stocks ranked, list days stored} for the page, in one READ ONLY transaction after the repository's role and schema checks."""
+    """{lane: its newest list, that list's day, stocks ranked, list days stored} for the page (the quality lane's old version only until its new one has a list), in one READ ONLY transaction after the repository's role and schema checks."""
     repo.ensure_schema()
     with repo.connect() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
-        cur = conn.execute("SELECT * FROM (" + PAGE_SQL + ") q WHERE newest = 1", (VERSION,))
+        cur = conn.execute("SELECT * FROM (" + PAGE_SQL + ") q WHERE newest = 1", ([VERSION, QUALITY_VERSION],))
         names = [d[0] for d in cur.description]
-        return {r["lane"]: r for r in (dict(zip(names, row)) for row in cur.fetchall())}
+        return {r["lane"]: r for r in sorted((dict(zip(names, row)) for row in cur.fetchall()), key=lambda r: r["version"] == version_of(r["lane"]))}          # a lane's own version last: it wins
 
 
 def main(argv: Sequence[str] | None = None) -> int:

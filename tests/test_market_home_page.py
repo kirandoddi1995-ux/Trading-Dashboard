@@ -302,7 +302,7 @@ def test_the_ranked_tab_says_unproven_warns_when_old_and_survives_a_failure(monk
     import ranked_lists as rl
     sql = "SELECT * FROM (" + rl.PAGE_SQL + ") q WHERE newest = 1"
     member = {"symbol": "AAA", "side": "long", "rank": 1, "score": 0.99, "price": 100.0}
-    extra = {sql: (("lane", "list_date", "members", "ranked", "days"), [("swing", dt.date(2025, 12, 2), [member], 180, 3)])}
+    extra = {sql: (("lane", "version", "list_date", "members", "ranked", "days"), [("swing", rl.VERSION, dt.date(2025, 12, 2), [member], 180, 3)])}
     out = run_page(monkeypatch, rows=TWO, extra=extra)
     table = next(d.value for d in out.dataframe if "price that day" in d.value.columns)
     assert not out.exception and table["name"].tolist() == ["AAA"] and any("UNPROVEN" in c.value for c in out.caption) and any("125 list days" in c.value for c in out.caption)
@@ -318,7 +318,7 @@ def ranked_rows(*members):
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
     named = [{"symbol": s, "side": "long", "rank": i, "score": 0.9, "price": p} for i, (s, p) in enumerate(members, 1)]
     sector = [{"symbol": "Nifty IT", "side": "long", "rank": 1, "score": 0.2, "price": 1.0}]
-    return {"SELECT * FROM (" + rl.PAGE_SQL + ") q WHERE newest = 1": (("lane", "list_date", "members", "ranked", "days"), [("swing", today, named, 180, 3), ("quality", today, [{**m, "price": None} for m in named], 180, 3), ("sectors", today, sector, 13, 3)])}
+    return {"SELECT * FROM (" + rl.PAGE_SQL + ") q WHERE newest = 1": (("lane", "version", "list_date", "members", "ranked", "days"), [("swing", rl.version_of("swing"), today, named, 180, 3), ("quality", rl.version_of("quality"), today, [{**m, "price": None} for m in named], 180, 3), ("sectors", rl.version_of("sectors"), today, sector, 13, 3)])}
 
 
 def test_outside_the_session_no_prices_are_asked_for_the_lists(monkeypatch):
