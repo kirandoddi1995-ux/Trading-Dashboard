@@ -169,3 +169,11 @@ def test_a_corporate_action_is_found_under_the_old_and_the_new_code(monkeypatch)
     rows = [{"action_type": "Dividend", "ratio": None, "amount": 5.0, "ex_date": day, "details": [], "isin": isin} for isin in (None, new, "INE000000000")]
     out = tech.stock_page(monkeypatch, rows, lambda k: bars)
     assert not out.exception and len(next(d.value for d in out.dataframe if "price_factor" in d.value.columns)) == 2
+
+
+def test_a_stock_on_a_frozen_list_is_read_under_its_new_code():
+    """Bosch, 23 Dec 2026: same company, new code. Another company's code, no code and an index keep the old key."""
+    old = "NSE_EQ|INE323A01026"
+    assert sc.key_now(old, "BOSCHLTD", {"BOSCHLTD": "INE323A01034"}) == "NSE_EQ|INE323A01034"
+    assert sc.key_now(old, "BOSCHLTD", {"BOSCHLTD": "INE999A01034"}) == old and sc.key_now(old, "BOSCHLTD", {}) == old
+    assert sc.key_now("NSE_INDEX|Nifty 200", "Nifty 200", {}) == "NSE_INDEX|Nifty 200"

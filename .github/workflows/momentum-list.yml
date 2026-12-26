@@ -77,6 +77,7 @@ jobs:
       - name: Run (the result is printed to the log and kept as an artifact)
         env:
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}          # f2 only: the new share code of a stock that split
           SCHEDULE: ${{ github.event.schedule }}
           MODE: ${{ inputs.mode || 'rank' }}
           CUTOFF: ${{ inputs.cutoff }}
