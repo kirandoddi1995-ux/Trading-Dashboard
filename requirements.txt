@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-26 (#279): a line only one filing source has stays; the old quality list is named as such
+# deploy-restart 2026-12-26 (#281): what is proven names the market switch
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

@@ -15,6 +15,7 @@ TESTED = (
     ("Holding a month after strong or weak results", "2016 to February 2025", "No. A day's average was -0.09% after costs."),
     ("Swing set-up: a stock that calms down, then breaks out", "4,563 entries in 3,000 days", "No. The typical entry ended 1.6% behind the market after costs."),
     ("A model that learns from 13 monthly signals", "500 stocks, 110 months, 2016 to February 2025", "Not shown. It led by 0.43% a month after costs, but luck can explain that, and in the later years the lead was gone."),
+    ("Leaving stocks for cash while the whole market is below its ten-month average", "the whole Indian market, 385 months, 1994 to 2026", "Not shown. It halved the great falls around 2001 and 2008, but since 2010 it cost growth and protected less than simply keeping a third of the money in the bank."),
     ("The words of company announcements", "the same 110 months", "Not shown. It led by 0.19% a month, which luck can explain."),
 )
 COUNTING = (
