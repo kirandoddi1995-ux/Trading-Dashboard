@@ -179,7 +179,7 @@ def test_the_options_range_and_ours_cover_the_same_days():
     assert oc.options_beside(now, {"atm_iv": 13.5, "option_expiry": "2027-01-07"}, now["day"])["ours"][0] == pytest.approx(1000 * 0.975 ** (9 / 5) ** 0.5)
 
 
-@pytest.mark.parametrize("figures,today", [({}, "2026-12-27"), ({"atm_iv": None, "option_expiry": "2026-12-29"}, "2026-12-27"), ({"atm_iv": 13.5, "option_expiry": "2026-12-29"}, "2026-12-30"),
+@pytest.mark.parametrize("figures,today", [({}, "2026-12-27"), ({"atm_iv": None, "option_expiry": "2026-12-29"}, "2026-12-27"), ({"atm_iv": 13.5, "option_expiry": "2026-12-29"}, "2026-12-30"), ({"atm_iv": 13.5, "option_expiry": "2026-12-29"}, "2026-12-29"),
                                            ({"atm_iv": 13.5, "option_expiry": "2026-12-24"}, "2026-12-24"), ({"atm_iv": 13.5, "option_expiry": "2027-02-23"}, "2026-12-27")])
 def test_no_comparison_where_none_is_fair(figures, today):
     """No options, no volatility, an expiry gone by or on the day itself, or further off than our longest forecast."""

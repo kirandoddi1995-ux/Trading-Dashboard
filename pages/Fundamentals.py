@@ -309,21 +309,29 @@ def _show_screen() -> None:
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _range(_repo, marker: str, symbol: str) -> tuple[dict | None, dict, dict]:
-    """(the stock's newest stored ranges, how many of the stored ones were right, the option figures of the same day, empty for a stock without options). `marker` keeps two databases apart."""
+def _range(_repo, marker: str, symbol: str) -> tuple[dict | None, dict]:
+    """(the stock's newest stored ranges, how many of the stored ones were right). `marker` keeps two databases apart."""
     _repo.ensure_schema()
     with _repo.connect() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
-        now = stock_ranges.one(conn, symbol)
-        options = conn.execute(fop.ONE_DAY_SQL, (symbol, now["day"])).fetchall() if now else []
-        return now, stock_ranges.so_far(conn), options[0][0] or {} if options else {}
+        return stock_ranges.one(conn, symbol), stock_ranges.so_far(conn)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _options(_repo, marker: str, symbol: str, day: dt.date) -> dict:
+    """The stored option figures of one stock and day, empty for a stock without options. Read apart from the ranges: its failure must not hide them."""
+    _repo.ensure_schema()
+    with _repo.connect() as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        found = conn.execute(fop.ONE_DAY_SQL, (symbol, day)).fetchall()
+        return found[0][0] or {} if found else {}
 
 
 def _show_range(symbol: str, last: dt.date | None) -> None:
     """How far the stock usually moves: the one forecast of this app that passed its test. `last`: the day of the newest close on the page."""
     st.subheader("How far it usually moves", anchor="range")
     try:
-        now, seen, options = _range(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], symbol)
+        now, seen = _range(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], symbol)
     except Exception as exc:
         LOGGER.exception("ranges not read")
         st.warning(f"The ranges could not be read ({type(exc).__name__}).")
@@ -343,7 +351,12 @@ def _show_range(symbol: str, last: dt.date | None) -> None:
                + (f"Live so far, next session: right {good:,} of {known:,} ({good / known * 100:.0f}%)." if known else "Live count: begins with the second morning.")
                + (" That is outside what the test promised: take the ranges with care." if days >= 60 and not 0.74 <= good / known <= 0.86 else "")
                + " A stop inside the next-session range can be hit by an ordinary day.")
-    beside = oc.options_beside(now, options, dt.datetime.now(IST).date())
+    try:
+        beside = oc.options_beside(now, _options(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], symbol, now["day"]), dt.datetime.now(IST).date())
+    except Exception as exc:
+        LOGGER.exception("option figures not read")
+        st.caption(f"What option prices assume could not be read ({type(exc).__name__}).")
+        return
     if beside:
         said = ["{:,.0f} to {:,.0f}".format(*beside[k]) if now["price"] >= 100 else "{:,.2f} to {:,.2f}".format(*beside[k]) for k in ("options", "ours")]
         st.markdown(f"**What option prices assume until their expiry on {beside['until']:%d %b}** ({beside['sessions']} session{'s' * (beside['sessions'] > 1)}): {said[0]}. Our range for as long: {said[1]}. The options assume **{beside['says']}**.")

@@ -519,6 +519,7 @@ class FakeRepo:
     ranges: list = []
     ranges_right: list = []
     options: list = []
+    options_fail: Exception | None = None
     ranges_fail: Exception | None = None
     facts: list = []
     lists: list = []
@@ -563,6 +564,8 @@ class FakeRepo:
                         raise FakeRepo.ranges_fail
                     return FakeCursor([r for r in FakeRepo.ranges if r[1]["s"] == params[2]], ("list_date", "m"))
                 if sql == fop.ONE_DAY_SQL:
+                    if FakeRepo.options_fail:
+                        raise FakeRepo.options_fail
                     return FakeCursor([(r[2],) for r in FakeRepo.options if r[:2] == tuple(params)], ("detail",))
                 if sql == stock_ranges.RIGHT_SQL:
                     return FakeCursor(FakeRepo.ranges_right, ("universe",))
@@ -1279,6 +1282,11 @@ def test_the_options_own_range_stands_beside_ours(monkeypatch):
         out = run_page(monkeypatch, rows=rows_for(pick), company=pick)
         words = " ".join(m.value for m in out.markdown)
         assert not out.exception and [w.value for w in out.warning if "range" in w.value] == [] and (f"until their expiry on {until:%d %b}" in words) == shown and ("**more movement than our range**" in words) == shown
+    monkeypatch.setattr(FakeRepo, "options_fail", RuntimeError("secret detail"))
+    st.cache_data.clear()
+    out = run_page(monkeypatch, rows=rows_for(pick), company=pick)
+    words = " ".join(t.value for t in [*out.markdown, *out.caption])
+    assert not out.exception and "**After the next session**" in words and "assume could not be read (RuntimeError)" in words and "secret detail" not in words
 
 
 def test_a_bank_and_a_stock_without_filings_open_too(monkeypatch):

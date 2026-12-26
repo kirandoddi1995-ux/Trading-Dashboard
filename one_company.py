@@ -188,9 +188,9 @@ def exchange_facts(symbol: str, lists: Sequence[Mapping[str, Any]], today: dt.da
 
 def options_beside(now: Mapping[str, Any], figures: Mapping[str, Any], today: dt.date) -> dict[str, Any] | None:
     """How far the option prices say the stock goes until their expiry, beside our own range for the same sessions: {"until", "sessions", "options", "ours" (low, high), "says"}. `now`: `stock_ranges.one`; `figures`: the stored option figures of the same day.
-    Ours: the nearest shorter forecast, wider with the root of the time. None without a volatility, and when the expiry is past, or further off than our longest forecast."""
+    Ours: the nearest shorter forecast, wider with the root of the time. None without a volatility, and when the expiry is today or past, or further off than our longest forecast."""
     iv, until = _number(figures.get("atm_iv")), figures.get("option_expiry")
-    if not iv or iv <= 0 or not until or (until := dt.date.fromisoformat(until)) < today:
+    if not iv or iv <= 0 or not until or (until := dt.date.fromisoformat(until)) <= today:
         return None
     days = (until - now["day"]).days
     sessions = sum(not closed_day(now["day"] + dt.timedelta(days=n)) for n in range(1, days + 1))
