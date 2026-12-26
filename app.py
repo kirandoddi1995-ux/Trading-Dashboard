@@ -1144,6 +1144,7 @@ def _flush_evidence_outbox(limit=50):
         except Exception as exc:
             failed += 1
             EVIDENCE_LEDGER.queue_delivery(pending, type(exc).__name__)
+            break  # the rest waits: with the database away, fifty events tried three times each would hold the page for minutes
     return {"delivered": delivered, "failed": failed}
 
 
@@ -2598,7 +2599,7 @@ _SHOW_LIVE_HEADER = selected_tab in {
 _NEEDS_VIX_CONTEXT = selected_tab in {
     "Options & Derivatives Chain", "Equities Screener & Risk", "AI Copilot",
 }
-_NEEDS_NIFTY_HISTORY = selected_tab == "Equities Screener & Risk"
+_NEEDS_NIFTY_HISTORY = selected_tab in {"Equities Screener & Risk", "SMC & Technical Analysis"}  # both compare a stock with NIFTY
 _NEEDS_EXCHANGE_STATUS = selected_tab in _MARKET_STATUS_PAGES
 
 
@@ -2964,7 +2965,7 @@ def _provider_failure_guidance(health):
     code = (health or {}).get("code")
     code_note = f" ({code})" if code else ""
     if status in (401, 403):
-        return f"Upstox rejected the access token{code_note}. Generate a fresh token, replace UPSTOX_TOKEN in Streamlit Secrets, and reboot the app."
+        return f"Upstox rejected the access token{code_note}. Generate a fresh token, replace it in Streamlit Secrets (UPSTOX_ANALYTICS_TOKEN is used first, then UPSTOX_TOKEN), and reboot the app."
     if status == 429:
         return f"Upstox rate-limited the requests{code_note}. Wait briefly and run the scan again."
     if status in (400, 414, 422):
@@ -3522,8 +3523,11 @@ def get_full_nse_instrument_dictionary():
 
         # Belt-and-suspenders regardless of whether the 'series' filter above ran:
         # bonds/NCDs/preference-share-style instruments (e.g. "1003IIFL29") use
-        # numeric-prefixed trading symbols — no legitimate NSE equity ticker starts
-        # with a digit.
+        # numeric-prefixed trading symbols. A few companies do too (360ONE, 3MINDIA):
+        # an ISIN with 01 at the eighth place is a share, so those stay pickable, but out
+        # of the archived scan universe, which must match the collector's.
+        shares = nse_df[nse_df['isin'].astype(str).str[7:9] == '01'] if 'isin' in nse_df.columns else nse_df.iloc[:0]
+        digit_shares = shares[shares['tradingsymbol'].astype(str).str.match(r'^\d', na=False)]
         before_digit_filter = len(nse_df)
         nse_df = nse_df[~nse_df['tradingsymbol'].astype(str).str.match(r'^\d', na=False)]
         LOGGER.info("NSE_UNIVERSE_DIAG: rows after digit-prefix exclusion = %d (removed %d)", len(nse_df), before_digit_filter - len(nse_df))
@@ -3578,7 +3582,7 @@ def get_full_nse_instrument_dictionary():
             # instrument master into an empty universe.
             LOGGER.error("PIT universe archival failed: %s", exc)
 
-        return result_dict
+        return result_dict | dict(zip(digit_shares['tradingsymbol'], digit_shares['instrument_key']))
     except Exception as e:
         LOGGER.warning("NSE_UNIVERSE_DIAG: EXCEPTION during instrument load/filter: %s", e)
         raise
@@ -3863,7 +3867,7 @@ class MarketDataBuffer:
                 return
             # Exponential backoff for non-auth failures (network blips, timeouts, etc.):
             # 5s, 10s, 20s, 40s... capped at 60s between attempts.
-            backoff = min(60.0, 5.0 * (2 ** self.consecutive_failures))
+            backoff = min(60.0, 5.0 * (2 ** min(self.consecutive_failures, 4)))  # 2 ** 1024 is no float: a day without a feed would end in an error
             if time.time() - self.last_attempt_ts < backoff:
                 return
             self.last_attempt_ts = time.time()
@@ -4590,23 +4594,26 @@ def get_lot_size_from_row(row, default=None):
         return default
 
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=300, show_spinner=False)
+def _option_contracts_cached(instrument_key, token):
+    """The contracts of an underlying, kept five minutes. A refused or failed request raises, so it is never kept as 'no contracts'."""
+    url = "https://api.upstox.com/v2/option/contract"
+    headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
+    with get_robust_session() as session:
+        res = upstox_request("GET", url, session=session, headers=headers, params={"instrument_key": instrument_key}, timeout=(3, 8))
+        res.raise_for_status()
+        return res.json().get("data", []) or []
+
+
 def fetch_option_contracts(instrument_key, token):
-    """Fetches the list of option contracts (all expiries/strikes) for an underlying via Upstox v2 API."""
+    """Fetches the list of option contracts (all expiries/strikes) for an underlying via Upstox v2 API; empty when they cannot be read now."""
     if not token or not instrument_key:
         return []
     try:
-        url = "https://api.upstox.com/v2/option/contract"
-        headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
-        params = {"instrument_key": instrument_key}
-        with get_robust_session() as session:
-            res = upstox_request("GET", url, session=session, headers=headers, params=params, timeout=(3, 8))
-            if res.status_code == 200:
-                return res.json().get("data", []) or []
+        return _option_contracts_cached(instrument_key, token)
     except Exception as e:
-        LOGGER.debug("Suppressed exception: %s", e)
-        pass
-    return []
+        LOGGER.warning("Option contracts unavailable for %s: %s", instrument_key, type(e).__name__)
+        return []
 
 
 def derivative_entry_preflight(instrument_key, token, *, quantity=None, side="BUY"):
@@ -7220,6 +7227,7 @@ elif selected_tab == "Options & Derivatives Chain":
                 "original_stop_premium": original_stop_premium,
                 "stop_was_tightened": stop_was_tightened,
                 "estimated_costs_per_lot": round(estimated_costs_per_lot, 2),
+                "cost_bps": ESTIMATED_ROUND_TRIP_COST_PCT * 100,
                 "strike_offset_steps": strike_offset_steps,
                 "reward_risk": reward_risk,
                 "total_risk": total_risk,
@@ -7410,7 +7418,7 @@ elif selected_tab == "Options & Derivatives Chain":
             }]), width="stretch", hide_index=True)
             render_trade_transparency_panel(
                 best["premium"], best["stop_premium"], best["target_premium"],
-                direction="long", cost_bps=70.0,
+                direction="long", cost_bps=best["cost_bps"],
                 label=f"{selected_opt_asset} {int(best['strike'])} {best['side']}",
                 governance=best.get("governance"),
             )
@@ -7428,7 +7436,7 @@ elif selected_tab == "Options & Derivatives Chain":
                     "expiry": selected_expiry, "strike": best["strike"], "direction": best["side"],
                     "entry": best["premium"], "stop": best["stop_premium"],
                     "target": best["target_premium"], "net_reward_risk": best["reward_risk"],
-                    "round_trip_cost_bps": 70.0, "entry_at": best["entry_at_text"],
+                    "round_trip_cost_bps": best["cost_bps"], "entry_at": best["entry_at_text"],
                     "entry_valid_until": best["entry_valid_until_text"],
                     "mandatory_exit_at": best["mandatory_exit_at_text"],
                     "indicators": option_indicators, "rule_confidence": best["confidence"],
@@ -8021,7 +8029,7 @@ elif selected_tab == "Equities Screener & Risk":
             scan_workers = 6
             st.caption(f"{len(universe_tickers)} liquid large/mid-cap stocks")
         else:
-            total_nse = len(all_nse_tickers)
+            total_nse = sum(not t[:1].isdigit() for t in all_nse_tickers)
             # Backend-determined, not user-exposed: "Full NSE" means the entire
             # eligible universe gets quote-scanned; this only caps how many of
             # the diversified stage-1 shortlist go through the expensive
@@ -8031,7 +8039,7 @@ elif selected_tab == "Equities Screener & Risk":
             # now just applied automatically instead of asked as a question
             # the user has no principled way to answer.
             technical_candidate_limit = min(250, max(100, total_nse))
-            universe_tickers = list(all_nse_tickers)
+            universe_tickers = [t for t in all_nse_tickers if not t[:1].isdigit()]  # the archived universe
             scan_workers = min(12, max(6, technical_candidate_limit // 25))
             st.caption(
                 f"{total_nse:,} eligible NSE equities will all be quote-scanned. "
@@ -9773,7 +9781,7 @@ elif selected_tab == "Equities Screener & Risk":
                     key = instrument_dict.get(s["Ticker"])
                     if not key:
                         continue
-                    hdf = get_cached_history(key, access_token, days=400, fetch_fn=fetch_upstox_history)
+                    hdf = get_cached_history(key, access_token, days=1200, fetch_fn=fetch_upstox_history)  # 20 trades of 15 days do not fit in 400
                     if hdf.empty:
                         continue
                     result = backtest_signal(hdf, custom_days)

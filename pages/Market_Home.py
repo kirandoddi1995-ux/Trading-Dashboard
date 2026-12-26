@@ -536,7 +536,7 @@ with filings_tab:
                     ("Rupee, crude, yields, S&P 500 and the dollar", macro, "Background, not a morning signal: from the US Federal Reserve's free service, which posts them days (India's yield: months) late.")):
                 st.subheader(title)
                 if part.empty:
-                    st.info("Nothing is stored yet.")
+                    st.info("Nothing to show: there was none in this time, or the evening load has not brought it yet.")
                 else:
                     st.caption(about)
                     st.dataframe(part, hide_index=True, use_container_width=True, column_config={"filing": st.column_config.LinkColumn(display_text="open")})

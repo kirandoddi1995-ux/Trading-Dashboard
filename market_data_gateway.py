@@ -55,7 +55,7 @@ class MarketDataGateway:
             for key in list(self._cache)[:len(self._cache) - self._max_entries]:
                 self._cache.pop(key, None)
 
-    def get_or_load(self, namespace: str, key: tuple, loader: Callable[[], Any], *, ttl: float):
+    def get_or_load(self, namespace: str, key: tuple, loader: Callable[[], Any], *, ttl: float, keep: Callable[[Any], bool] = lambda value: True):
         cache_key = (str(namespace),) + tuple(key)
         now = time.monotonic()
         with self._lock:
@@ -86,7 +86,8 @@ class MarketDataGateway:
         try:
             value = loader()
             with self._lock:
-                self._cache[cache_key] = _CacheEntry(self._copy(value), time.monotonic() + max(float(ttl), 0.0))
+                if keep(value):
+                    self._cache[cache_key] = _CacheEntry(self._copy(value), time.monotonic() + max(float(ttl), 0.0))
                 self._trim(time.monotonic())
                 flight.value = self._copy(value)
             self._metrics.record("cache", namespace, time.perf_counter() - started, cache_hit=False)
@@ -166,7 +167,7 @@ class MarketDataGateway:
         return result
 
     def history(self, instrument_key: str, days: int, loader: Callable[[], Any], *, ttl: float = 30.0):
-        return self.get_or_load("history", (str(instrument_key), int(days)), loader, ttl=ttl)
+        return self.get_or_load("history", (str(instrument_key), int(days)), loader, ttl=ttl, keep=lambda frame: not getattr(frame, "empty", False))  # a failed read comes back empty: ask again
 
     def stats(self) -> dict:
         with self._lock:

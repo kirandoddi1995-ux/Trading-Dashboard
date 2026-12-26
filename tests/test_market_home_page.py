@@ -376,7 +376,7 @@ def test_the_filings_tab_shows_each_part_and_names_an_empty_one(monkeypatch):
     out = run_page(monkeypatch, extra=extra)
     frames = [d.value for d in out.dataframe]
     assert not out.exception and any("held after %" in f.columns for f in frames) and any("shares on loan" in f.columns for f in frames) and any("shares on loan: 2026-12-22" in c.value for c in out.caption)
-    assert sum(i.value == "Nothing is stored yet." for i in out.info) == 4
+    assert sum(i.value == "Nothing to show: there was none in this time, or the evening load has not brought it yet." for i in out.info) == 4
     out = run_page(monkeypatch, rows=TWO, extra={xv.ROWS_SQL: RuntimeError("secret detail")})
     assert not out.exception and any("filings and deals could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2
 

@@ -44,7 +44,7 @@ COST_PCT = {"swing": 0.60, "futures": 0.40, "options": 0.0, "sectors": 0.40, "qu
 TITLES = {
     "swing": ("Swing: 10 stocks nearest their yearly high", "F&O stocks by last close against the highest close of 252 sessions. Tested over 10 sessions against all ranked stocks."),
     "futures": ("Futures: open interest building up", "Largest 5-session growth in futures open interest: 10 among stocks that rose (long side) and 10 among stocks that fell (short side). Tested over 5 sessions, long minus short. No list in the week after a monthly expiry."),
-    "options": ("Options: dear and cheap volatility", "Implied volatility divided by the last 20 days' realised volatility: the 10 dearest and the 10 cheapest. Only described: it asks whether dear volatility really was too high, not whether an option trade pays."),
+    "options": ("Options: dear and cheap volatility", "Implied volatility divided by the last 20 days' realised volatility: the 10 dearest and the 10 cheapest. Only described: it asks whether dear volatility really was too high, not whether an option trade pays. No list in the last week before the monthly expiry."),
     "sectors": ("Sectors: 3 strongest NSE sector indices", "126-session return of 13 sector indices, followed over 21 sessions against all 13. Only described: most of them cannot be bought directly."),
     "quality": ("Long term: 20 quality companies", "High return on capital, cash behind the profit and low debt, from the latest annual filing; financial companies are left out. One list a month, held 126 sessions; only described, never called an edge."),
 }

@@ -11,7 +11,7 @@ from market_context_sources import collect_quotes, import_manual, parse_particip
 
 
 def render_market_context(token, vix_history=None):
-    with st.expander('Market context — descriptive only, not a recommendation', expanded=False):
+    with st.expander('Market background (empty until you load it; not advice)', expanded=False):
         st.caption('No trade votes, position sizing, entry permission or event blackout is produced here. '
                    'GIFT, US futures and Asian markets can reflect the same news, not independent confirmations.')
         st.warning('A missing calendar is UNKNOWN, not “no event risk”. Event warnings below do not enforce a trading blackout.')
