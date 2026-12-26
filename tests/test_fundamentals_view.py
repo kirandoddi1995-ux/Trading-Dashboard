@@ -1317,3 +1317,30 @@ def test_a_company_without_promoters_gets_no_point_for_them(monkeypatch):
         held = [owner_row(names[0], "2026-06-30", promoter=before, public=95.0), owner_row(names[0], "2026-09-30", promoter=0.0, public=100.0), pledge_row(names[0], "2026-09-30", 0.0)]
         out = run_page(monkeypatch, rows=rows, pledges=held, company=names[0])
         assert not out.exception and sum("romoter" in t.value for t in out.text) == lines and any(c.value == "It has no promoters." for c in out.caption) is (lines == 0)
+
+
+def test_profit_growth_counts_losses_and_leaves_out_what_cannot_be_said():
+    """Doubled in three years: +26% a year. Ended in a loss: -100. Began in a loss, or too few years: left out."""
+    four = (2026, 2025, 2024, 2023)
+    def years(symbol, *profits):
+        """One company, newest year first."""
+        return [r | {"lines": r["lines"] | ({"net_profit": p} if "net_profit" in r["lines"] else {})} for y, p in zip(four, profits) for r in rows_for(symbol, (y,))]
+    found = fv.profit_growth([*years("UP", 200.0, 1.0, 1.0, 100.0), *years("DOWN", -5.0, 1.0, 1.0, 100.0), *years("FROMLOSS", 50.0, 1.0, 1.0, -9.0), *years("YOUNG", 5.0, 4.0, 3.0)])
+    lender = [r | {"lines": r["lines"] | {"net_profit": p}} for y, p in zip(four, (200.0, 1.0, 1.0, 100.0)) for r in (bank_row("BANK", y),)]
+    assert fv.profit_growth(lender).round(1).to_dict() == {"BANK": 26.0} and fv.profit_growth(lender[:2]).empty
+    assert sorted(found.index) == ["DOWN", "UP"] and found["UP"] == pytest.approx(25.99, abs=0.01) and found["DOWN"] == -100
+
+
+def test_the_company_page_reads_the_price_backwards(monkeypatch):
+    """Five alike at P/E 20: both cards ask for the wanted 12%, and more when more is wanted; the count says how many managed. Without a price the reason is given."""
+    import intraday_view as iv
+    names = one_industry(5)[1]
+    rows = [r for s in names for r in rows_for(s, (2026, 2025, 2024, 2023))]
+    monkeypatch.setattr(iv, "fetch", fake_quotes())
+    out = run_page(monkeypatch, rows=rows, token="TOK", company=names[0])
+    said = [m.value for m in out.markdown]
+    assert not out.exception and said.count("#### Profit must grow 12% a year") == 2 and any("still pay 20.0 times" in m for m in said) and any("of 5 companies on file did at least that" in c.value for c in out.caption) and any(m.startswith("#### Profit +") for m in said)
+    next(n for n in out.number_input if n.key == "assumed_return").set_value(20.0).run()
+    assert not out.exception and [m.value for m in out.markdown].count("#### Profit must grow 20% a year") == 2
+    blank = run_page(monkeypatch, rows=rows, company=names[0])
+    assert not blank.exception and any("Needs a price and a yearly profit" in i.value for i in blank.info)

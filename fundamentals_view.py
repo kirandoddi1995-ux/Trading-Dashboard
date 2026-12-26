@@ -376,6 +376,17 @@ def history(rows: Sequence[Mapping[str, Any]], symbol: str, basis: str = "consol
     return pd.DataFrame(out).set_index("fy_end").sort_index() if out else pd.DataFrame()
 
 
+def profit_growth(rows: Sequence[Mapping[str, Any]], basis: str = "consolidated", years: int = 3) -> pd.Series:
+    """{company: growth of its net profit in % a year over its last `years` stored years}. One that made no profit at the start is left out (a % of a loss means nothing); one that ended in a loss lost everything: -100."""
+    out = {}
+    for symbol, rs in _by_symbol(rows).items():
+        lines = [y[1] for y in fi.ratio_years(rs, basis) or fi.ratio_years(rs, basis, bank=True)]          # banks and lenders are filed apart
+        now, then = (_finite(lines[i].get("net_profit")) for i in (0, years)) if len(lines) > years else (None, None)
+        if now is not None and then is not None and then > 0:
+            out[symbol] = ((max(now, 0.0) / then) ** (1 / years) - 1) * 100
+    return pd.Series(out, dtype=float)
+
+
 def peers(table: pd.DataFrame, members: Mapping[str, Mapping[str, str]], min_peers: int = fr.MIN_PEERS) -> pd.DataFrame:
     """Per symbol: industry, peer-group size, the fiscal year ranked in, peer percentile of the quality ratios and their equal-weight composite (0-100, 100 = best of its group).
     Ranked only inside one NSE industry AND one fiscal year: each industry uses the latest fiscal year that at least `min_peers` of its companies share, and a company whose latest year differs
