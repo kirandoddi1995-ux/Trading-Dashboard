@@ -21,14 +21,9 @@ def world(stocks=40, first="2013-06-03", last="2025-03-07", seed=3):
     return step, pd.DataFrame(True, index=ends, columns=step.columns)
 
 
-@pytest.fixture(scope="module")
-def looked():
-    """One study of the invented world."""
-    return rm.study(*world())
-
-
-def test_where_size_lasts_the_range_is_right_and_sharper(looked):
-    """Every horizon of one and five sessions holds what it says and beats both simple ways."""
+def test_where_size_lasts_the_range_is_right_and_sharper():
+    """Ranges of one and five sessions hold what they say and beat both simple ways."""
+    looked = rm.study(*world())
     for h in ("1", "5"):
         out = looked[h]
         assert out["PASSED"] and 78 < out["inside"] < 82 and all(v["interval"][0] > 0 for v in out["against"].values()) and out["moved_over_5"][-1] > out["moved_over_5"][0]
