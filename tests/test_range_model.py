@@ -45,6 +45,17 @@ def test_nothing_is_known_beforehand():
     assert not rows.loc[before, "y"].equals(rows2.loc[before, "y"])
 
 
+def test_days_without_a_simple_range_are_learnt_from(monkeypatch):
+    """The rules learn from every day whose move is known, also where the simple ways have no range yet; judged are only days with both."""
+    step, inside = world(stocks=8)
+    move, now = np.log1p(step), inside.reindex(step.index).shift().ffill().eq(True)
+    plain, whole = rm.cases(move, now, 5), rm.simple
+    late = move.index < "2016-03-01"
+    monkeypatch.setattr(rm, "simple", lambda m, n: {k: tuple(np.where(late[:, None], np.nan, e) for e in pair) for k, pair in whole(m, n).items()})
+    rows, learnt, _ = rm.cases(move, now, 5)
+    assert learnt == plain[1] and rows["day"].min() >= pd.Timestamp("2016-03-01") > plain[0]["day"].min()
+
+
 def test_the_move_ahead():
     """From this close to the one two sessions later; a blank day blanks every window over it."""
     move = pd.DataFrame({"A": [0.1, 0.2, 0.3, np.nan, 0.5, 0.6]})

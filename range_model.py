@@ -78,8 +78,9 @@ def cases(move: Frame, now: Frame, sessions: int) -> tuple[Frame, dict[int, list
     """(one row a stock and day judged: day, y and both ends of every way, {year: what was learnt for it}, cases left out for a missing day of the move)."""
     days, x, y = move.index, inputs(move, now), ahead(move, sessions).to_numpy()
     ways = simple(move, sessions)
-    ready = now.to_numpy() & np.isfinite(x).all(axis=2) & (x[..., OWN.index(BASE)] > 0) & np.all([np.isfinite(e) for pair in ways.values() for e in pair], axis=0)
-    use, parts, learnt = ready & np.isfinite(y), [], {}
+    known = now.to_numpy() & np.isfinite(x).all(axis=2) & (x[..., OWN.index(BASE)] > 0)          # to learn from: also days on which a simple way has no range yet
+    ready = known & np.all([np.isfinite(e) for pair in ways.values() for e in pair], axis=0)
+    use, parts, learnt = known & np.isfinite(y), [], {}
     judged = np.asarray((days >= FIRST) & (days <= LAST))
     for year in sorted(set(days[judged].year)):
         start = int(np.argmax(days.year == year))
@@ -87,7 +88,7 @@ def cases(move: Frame, now: Frame, sessions: int) -> tuple[Frame, dict[int, list
         before[max(start - sessions, 0):] = False          # a move that ends in the new year has not ended before it
         weights, low, high = learn(x[before], y[before])
         learnt[int(year)] = [round(float(w), 4) for w in (*weights, low, high)]
-        rows = use & (judged & (days.year == year))[:, None]
+        rows = ready & use & (judged & (days.year == year))[:, None]
         size = expected(x[rows], weights)
         parts.append(pd.DataFrame({"day": days[np.nonzero(rows)[0]], "y": y[rows], "low": size * low, "high": size * high, **{f"{way}_{end}": e[rows] for way, pair in ways.items() for end, e in zip(("low", "high"), pair)}}))
     return pd.concat(parts, ignore_index=True), learnt, int((ready & ~np.isfinite(y) & judged[:, None]).sum())
@@ -136,7 +137,7 @@ def check(step: Frame, inside: Frame) -> dict[str, Any]:
     now = inside.reindex(step.index).shift().ffill().eq(True)
     judged = (step.index >= FIRST) & (step.index <= LAST)
     return {"sessions": int(judged.sum()), "months": len(set(step.index[judged].to_period("M"))), "stocks_a_day": float(now[judged].sum(axis=1).mean()), "blank_moves": int((step.isna() & now)[judged].sum().sum()), "last_day": str(step.index[-1].date()),
-            "over_30": int((step.abs().where(now)[judged] > rh.BIG).sum().sum())}
+            "over_a_third": int((step.abs().where(now)[judged] > rh.BIG).sum().sum())}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
