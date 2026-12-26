@@ -56,6 +56,8 @@ OR (kind = 'fo_chain' AND trade_date = (SELECT max(trade_date) FROM quant_app.ex
 # The results and ex-date calendars are stored once per reading: their key (the time) is dropped, so only the newest reading comes back.
 LISTS_SQL = """SELECT DISTINCT ON (kind, name) kind, name AS key, detail FROM (SELECT *, CASE WHEN kind IN ('results_date', 'ex_date') THEN '' ELSE key END AS name FROM quant_app.exchange_daily_facts
 WHERE kind IN ('surveillance', 'price_band', 'mwpl', 'results_date', 'ex_date') AND symbol = '*' AND trade_date >= %s) f ORDER BY kind, name, trade_date DESC, observed_at DESC"""
+# The same lists cut down to one share in the database: a page of one stock does not need 3,000 names.
+ONE_LIST_SQL = LISTS_SQL.replace("name AS key, detail FROM", "name AS key, jsonb_strip_nulls(jsonb_build_object(%s::text, detail -> %s::text)) AS detail FROM", 1)
 VOLUME_SQL = "SELECT instrument_key, trade_date, max_captured_volume FROM quant_app.market_daily_volumes WHERE instrument_key = ANY(%s) AND trade_date >= %s ORDER BY trade_date"
 QUARTERS_SQL = "SELECT symbol, period_end, basis, available_at, observed_at, lines FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' AND symbol = ANY(%s) AND period_end >= %s"
 HOLDERS_SQL = "SELECT symbol, quarter_end, available_at, observed_at, holding_pct FROM quant_app.shareholding_snapshots WHERE symbol = ANY(%s) AND quarter_end >= %s"
@@ -74,13 +76,14 @@ def _num(value: Any) -> float | None:
     return number if math.isfinite(number) and number > 0 else None
 
 
-def read_facts(repo: Any, symbols: Sequence[str], keys: Sequence[str], today: dt.date) -> dict[str, list[dict[str, Any]]]:
-    """{"facts", "volumes", "actions", "lists", "quarters", "holders", "news_day"}: the stored rows the checks need for these stocks, in one READ ONLY transaction after the repository's role and schema checks."""
+def read_facts(repo: Any, symbols: Sequence[str], keys: Sequence[str], today: dt.date, *, only: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    """{"facts", "volumes", "actions", "lists", "quarters", "holders", "news_day"}: the stored rows the checks need for these stocks, in one READ ONLY transaction after the repository's role and schema checks.
+    `only`: the market-wide lists hold this one stock's entries."""
     since = today - dt.timedelta(days=LOOKBACK_DAYS)
     isins = [k.split("|", 1)[1] for k in keys if "|" in k]
     queries = {"facts": (FACTS_SQL, (since, list(symbols))), "volumes": (VOLUME_SQL, (list(keys), since)),
                "actions": (ACTIONS_SQL, (isins, today - dt.timedelta(days=EX_AFTER), today + dt.timedelta(days=EX_BEFORE))),
-               "lists": (LISTS_SQL, (today - dt.timedelta(days=FRESH_DAYS),)),
+               "lists": (ONE_LIST_SQL if only else LISTS_SQL, ((only, only) if only else ()) + (today - dt.timedelta(days=FRESH_DAYS),)),
                "quarters": (QUARTERS_SQL, (list(symbols), today - dt.timedelta(days=RESULT_DAYS + 380))), "holders": (HOLDERS_SQL, (list(symbols), today - dt.timedelta(days=RESULT_DAYS + 100))), "news_day": (NEWS_DAY_SQL, ())}
     repo.ensure_schema()
     out = {}
@@ -271,8 +274,8 @@ def _banned(symbol: str, facts: Sequence[Mapping[str, Any]], today: dt.date) -> 
     return any(r["kind"] == "fo_ban" and r["symbol"] == symbol and r["trade_date"] == max(files) for r in facts)
 
 
-def check(row: Mapping[str, Any], stored: Mapping[str, Sequence[Mapping[str, Any]]], today: dt.date) -> dict[str, str]:
-    """{"look twice": reasons, "not checked": what could not be judged} for one candidate or ranked name (keys symbol, key, entry; entry None when no price is stored). Both are plain text, empty when there is nothing to say."""
+def reasons(row: Mapping[str, Any], stored: Mapping[str, Sequence[Mapping[str, Any]]], today: dt.date) -> tuple[list[str], list[str]]:
+    """(reasons to look twice, what could not be judged) for one candidate or ranked name (keys symbol, key, entry; entry None when no price is stored)."""
     symbol, key, entry = row["symbol"], str(row.get("key") or ""), _num(row["entry"])
     facts, fresh = stored["facts"], today - dt.timedelta(days=FRESH_DAYS)
     notes, gaps = listed(symbol, stored, today)
@@ -300,6 +303,12 @@ def check(row: Mapping[str, Any], stored: Mapping[str, Sequence[Mapping[str, Any
         notes.append("one client bought and sold in bulk")
     if "ex-dates" in gaps and "|" in key:          # no fresh exchange calendar: name what the older per-stock table knows, still marked not checked
         notes += [f"{r['action_type'].lower()} ex-date {r['ex_date']:%d %b}" for r in stored["actions"] if r["isin"] == key.split("|", 1)[1]]
+    return notes, gaps
+
+
+def check(row: Mapping[str, Any], stored: Mapping[str, Sequence[Mapping[str, Any]]], today: dt.date) -> dict[str, str]:
+    """{"look twice", "not checked"}: `reasons` as plain text for a table, empty when there is nothing to say."""
+    notes, gaps = reasons(row, stored, today)
     return {"look twice": "; ".join(notes), "not checked": ", ".join(gaps)}
 
 

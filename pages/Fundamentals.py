@@ -25,7 +25,12 @@ import fundamentals_view as fv  # noqa: E402
 import holding_notes as hn  # noqa: E402
 import intraday_view as iv  # noqa: E402
 import nse_industry  # noqa: E402
+import one_company as oc  # noqa: E402
+import page_charts  # noqa: E402
 import page_stocks  # noqa: E402
+import safety_filter as safety  # noqa: E402
+import scan_guard as guard  # noqa: E402
+from daily_candles import NIFTY_KEY  # noqa: E402
 from production_repository import ProductionRepository, RepositoryUnavailable  # noqa: E402
 
 LOGGER = logging.getLogger("fundamentals_page")
@@ -81,6 +86,12 @@ def _quarters(_repo: ProductionRepository, identity: str) -> tuple:
 def _stock_news(_repo: ProductionRepository, identity: str, symbol: str, today_iso: str) -> list:
     """One stock's kept announcements, cached like `_filings`."""
     return xv.read_stock_news(_repo, symbol, dt.date.fromisoformat(today_iso))
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _exchange(_repo: ProductionRepository, identity: str, symbol: str, key: str, today_iso: str) -> dict:
+    """What the exchange's files say about one stock, cached like `_filings`."""
+    return safety.read_facts(_repo, [symbol], [key], dt.date.fromisoformat(today_iso), only=symbol)
 
 
 def _financial() -> set:
@@ -172,7 +183,7 @@ def _show_checklist(pick: str, latest: dict) -> None:
     st.caption(f"Fiscal year ended {latest['fy_end']}. The limits are rules of thumb, not proof: some good businesses miss one of them. 'not known' means that no filing here answers it.")
 
 
-def _show_news(pick: str) -> None:
+def _show_news(pick: str, anchored: bool = False) -> None:
     """What the company filed lately of the kinds that matter. A failed read is said and stops nothing else."""
     try:
         news = xv.news_table(_stock_news(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], pick, dt.datetime.now(IST).date().isoformat()))
@@ -180,7 +191,7 @@ def _show_news(pick: str) -> None:
         LOGGER.exception("company news read failed")
         st.warning(f"Company news could not be read ({type(exc).__name__}). See the server log.")
         return
-    st.subheader(f"Company news, last {xv.STOCK_NEWS_BACK} days")
+    st.subheader(f"Company news, last {xv.STOCK_NEWS_BACK} days", anchor="news" if anchored else None)
     if news.empty:
         st.caption(f"Nothing of the kinds that matter in the last {xv.STOCK_NEWS_BACK} days (rating, auditor, top managers, orders, courts, missed payments).")
         return
@@ -237,6 +248,147 @@ def _show_reason(pick: str, before: list, book, owner: str, day: dt.date) -> Non
         with st.expander(f"Note of {n['saved_at'].astimezone(IST):%d %b %Y, %H:%M}"):
             st.text(f"Why: {n['reason']}\n\nMust stay true: {n['must_hold']}\n\nLook again: {n['look_again']:%d %b %Y}")
             st.text("\n".join(f"{q} {n['answers'][k]}" for k, q in hn.QUESTIONS.items() if n["answers"].get(k)))
+
+
+def _company_bars(symbol: str) -> tuple:
+    """(the stock's daily bars, NIFTY's closes or None, why there are none)."""
+    if not token:
+        return pd.DataFrame(), None, "The Upstox token is not configured on the server: prices are unavailable."
+    if symbol not in (listed := page_stocks.members(url)):
+        return pd.DataFrame(), None, "This stock is not in the NIFTY 500 today: its prices are not read."
+    try:
+        bars = page_stocks.bars("NSE_EQ|" + listed[symbol]["isin"], today, token, url)
+    except guard.ScanWindowOpen:
+        return pd.DataFrame(), None, "The live scan (10:07 / 14:37 IST) shares the Upstox quota: prices are read again after it ends."
+    except Exception as exc:
+        LOGGER.warning("daily prices of one company not read (%s)", type(exc).__name__)
+        return pd.DataFrame(), None, "Upstox rejected the server's token: prices are unavailable until it is renewed." if isinstance(exc, PermissionError) else f"Daily prices could not be read ({guard.reason(exc)})."
+    try:
+        return bars, page_stocks.bars(NIFTY_KEY, today, token, url)["Close"], ""
+    except Exception as exc:          # the stock alone still says something
+        LOGGER.warning("NIFTY's prices not read (%s)", type(exc).__name__)
+        return bars, None, ""
+
+
+def _show_company(symbol: str) -> None:
+    """Everything stored about one stock on one page. Each part that cannot be read says so and stops no other."""
+    st.markdown("  ·  ".join(f"[{words}](#{anchor})" for words, anchor in (("Good and bad", "good-and-bad"), ("Figures", "figures"), ("Price", "price"), ("Similar companies", "similar"), ("Quarters", "quarters"),
+                                                                     ("Owners", "owners"), ("Deals", "deals"), ("News", "news"), ("Years", "years"))))
+    day, key = dt.datetime.now(IST).date(), "NSE_EQ|" + page_stocks.members(url).get(symbol, {}).get("isin", "")
+    bars, bench, no_price = _company_bars(symbol)
+    bars, broken = oc.usable_bars(bars)
+    place = oc.year_range(bars)
+    group, figures, group_name = oc.group_of(symbol, table, finance, members)
+    row = group.loc[symbol].to_dict() if symbol in group.index else {}
+    try:
+        screen_of_quarters, stored_quarters = _quarters(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
+        quarters = fv.quarter_history(stored_quarters, symbol, dt.datetime.now(dt.timezone.utc), symbol in _financial())
+    except Exception as exc:
+        LOGGER.exception("quarters of one company not read")
+        screen_of_quarters, quarters = pd.DataFrame(), pd.DataFrame()
+        st.warning(f"The quarterly results could not be read ({type(exc).__name__}). See the server log.")
+    try:
+        facts = _exchange(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], symbol, key, day.isoformat())
+        reasons, unchecked = safety.reasons({"symbol": symbol, "key": key, "entry": place and place["last"]}, {k: v for k, v in facts.items() if k not in ("quarters", "holders")}, day)
+    except Exception as exc:
+        LOGGER.exception("exchange facts of one company not read")
+        facts, reasons, unchecked = {"facts": [], "lists": []}, [], ["NSE's lists"]
+        st.warning(f"NSE's lists could not be read ({type(exc).__name__}): a stock under watch would not be named here.")
+
+    said = oc.exchange_facts(symbol, facts["lists"], day)
+    st.caption(" · ".join([members.get(symbol, {}).get("industry", "Industry not known"), *said]) + ".")
+    if place:
+        a, b = st.columns([1, 3], vertical_alignment="center")
+        a.metric(f"Close of {place['day']:%d %b}", f"{place['last']:,.2f}", f"{place['change']:+.2f}%")
+        b.progress(place["place"], f"Lowest {place['low']:,.2f} and highest {place['high']:,.2f} " + ("of the last year" if place["whole"] else f"since {place['since']:%d %b %Y}") + ": where the price stands between them")
+        if b.button("Open its chart", icon=":material/show_chart:"):
+            app_menu.go(st, "pages/Technical_Analysis.py", chart_stock=symbol)
+    else:
+        st.info(no_price or "No usable daily prices for this stock.")
+
+    st.subheader("Good and bad", anchor="good-and-bad")
+    promoters = owned[symbol]["promoters"].tolist() if symbol in owned else []
+    pledged = pledges.loc[symbol].tolist()[::-1] if symbol in pledges.index else []
+    lender = symbol in finance.index
+    checks = [oc.quarter_lines(quarters), *([oc.bank_lines(row)] if lender else []), hn.checklist({} if lender else row, pd.DataFrame() if lender else fv.history(rows, symbol, basis), promoters, pledged)]
+    asked = {name for name, *_ in hn.RATIO_CHECKS}
+    flagged = fv.flags({k: v for k, v in row.items() if k not in asked})          # the rules of thumb the checklist does not ask
+    good, careful, unknown = oc.for_and_against(checks, [*reasons, *flagged])
+    if lender:          # a factory's checks were not asked of a bank: they are not missing
+        unknown = [u for u in unknown if u in {*checks[0]["check"], *checks[1]["check"], "Promoters' share of the company", "Promoter shares pledged"}]
+    for slot, title, lines in zip(st.columns(2, gap="medium"), (":green[:material/thumb_up:] **Speaks for it**", ":orange[:material/visibility:] **Look twice**"), (good, careful)):
+        with slot.container(border=True, height="stretch"):
+            st.markdown(title)
+            for line in lines:
+                st.text("• " + line)          # st.text: a filing's own words are never read as formatting
+            if not lines:
+                st.caption("Nothing found.")
+    st.caption((f"Not known: {', '.join([*unknown, *unchecked])}. " if unknown or unchecked else "") + "Facts held against rules of thumb. They are not added up to a score, and nobody has shown that they tell where the price goes.")
+
+    st.subheader("Figures", anchor="figures")
+    if row:
+        middle = oc.middles(group, figures)
+        for slot, (column, words) in zip(st.columns(len(figures)), figures.items()):
+            value = hn._number(row.get(column))
+            slot.metric(words, "n/a" if value is None else f"{value:,.2f}", help="P/E uses the profit of the last full year on file, so other sites, which use the last four quarters, show another figure." if column in ("pe", "P/E") else None)
+            slot.caption(f"middle: {middle[column]:,.2f}" if middle[column] is not None else "middle: n/a")
+        st.caption(f"Year ended {row.get('fy_end') or row.get('year')}. 'middle' is the middle figure of the {len(group)} on file: {group_name}.")
+    else:
+        st.info("No yearly figures of this kind are stored for this company.")
+
+    st.subheader("Price", anchor="price")
+    if place:
+        if broken:
+            st.warning(f"A price of {broken:%d %b %Y} cannot be compared with those before it (a split the provider missed, or a wrong figure): the history begins after it.")
+        page_charts.line(st, oc.against_nifty(bars["Close"], bench, symbol), "100 = first day shown", decimals=1)
+        st.dataframe(oc.returns(bars["Close"], bench).round(1), width="stretch")
+        st.caption("Without dividends. Blank: the price history does not reach that far back (a new share, or a new share code after a split)." + ("" if bench is not None else " NIFTY could not be read."))
+    else:
+        st.caption(no_price or "No usable daily prices.")
+
+    st.subheader("Similar companies", anchor="similar")
+    alike = oc.similar(symbol, group, figures, screen_of_quarters)
+    if alike.empty:
+        st.caption("Needs this company's yearly figures and its last quarter.")
+    else:
+        st.dataframe(alike.round(2), width="stretch")
+        st.caption(f"The companies on file nearest to it in sales, largest first: {group_name}. Sales in INR crore. By size, not by quality.")
+
+    st.subheader("Quarters", anchor="quarters")
+    if quarters.empty:
+        st.caption("No quarterly results are stored for this company.")
+    else:
+        st.bar_chart(quarters[["revenue", "net profit"]].iloc[::-1], stack=False)
+        st.dataframe(quarters.drop(columns=["basis", "turned"]).astype(float).round(1).T, width="stretch")
+        st.caption(f"{quarters['basis'].iloc[0].capitalize()} figures in INR crore, newest first.")
+
+    st.subheader("Owners", anchor="owners")
+    if symbol in owned:
+        st.dataframe(owned[symbol].T.round(2), width="stretch")
+    else:
+        st.caption("No ownership figures are stored for this company.")
+    if symbol in pledges.index:
+        st.caption("Promoter shares pledged (% of promoter holding): " + ", ".join(f"{q}: {v:.2f}" for q, v in pledges.loc[symbol].dropna().items()) + ".")
+
+    st.subheader("Deals", anchor="deals")
+    mine_only = [r for r in facts["facts"] if r["symbol"] == symbol]
+    tables = [t for t in (xv.holder_table(mine_only), xv.deals_table(r for r in mine_only if r["kind"] == "bulk_deal")) if len(t)]
+    for t in tables:
+        st.dataframe(t.drop(columns="stock"), hide_index=True, width="stretch")
+    st.caption(f"Large-holder filings and bulk deals of the last {safety.LOOKBACK_DAYS} days." if tables else f"No large-holder filing and no bulk deal in the last {safety.LOOKBACK_DAYS} days.")
+
+    _show_news(symbol, anchored=True)
+    st.subheader("Years", anchor="years")
+    if lender or symbol not in table.index:
+        st.caption("The latest year of every bank and lender is under the tab Banks and lenders." if lender else "No yearly figures of this kind are stored for this company.")
+        return
+    hist = fv.history(rows, symbol, basis)
+    trend = [c for c in fv.TREND_LINES if c in hist.columns]
+    st.line_chart(hist[trend])
+    st.dataframe(hist[trend].T.round(0), width="stretch")
+    st.dataframe(hist.drop(columns=trend).T.round(2), width="stretch")
+    st.caption("INR crore, then ratios. Yearly ratios use that year and the two before it and carry no price, so price-based rows (P/E, P/B, EV/EBITDA, yields) stay blank here. A ratio that cannot be defined "
+               "(missing line, zero or negative denominator) is blank, never guessed. Share count is implied (net profit / EPS), not filed.")
 
 
 def _show_notes() -> None:
@@ -357,6 +509,7 @@ if table.empty:
     st.stop()
 table = fv.altman_manufacturers_only(table, members)
 peer = fv.peers(table, members)
+finance = fv.bank_table(bank_rows, usable, dt.datetime.now(dt.timezone.utc), ex_dates or (), dt.date.fromisoformat(today))
 st.caption(f"{len(table)} companies with {basis} statements" + (f"; {_some(skipped)} filed none of this kind" if skipped else "") + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
            + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}." if closes["prices"] else ""))
 
@@ -382,34 +535,10 @@ with screen:
                "The composite is the plain average of the six quality ratios: a description, not a score to act on.")
     st.dataframe(peer.round(1).sort_values(["industry", "quality_composite"], ascending=[True, False], na_position="last", kind="stable"), width="stretch")
 with company:
-    app_menu.arrive(st, "company_stock", list(table.index))
-    symbol = st.selectbox("Company", list(table.index), format_func=lambda s: f"{s}: {members.get(s, {}).get('name', '')}".rstrip(": "), key="company_stock")
-    latest = table.loc[symbol]
-    st.caption(f"Fiscal year ended {latest['fy_end']}; {int(latest['years'])} annual years in an unbroken run. Industry: {peer.loc[symbol, 'industry'] or 'unknown'}.")
-    flagged = fv.flags(latest.to_dict())
-    if flagged:
-        st.warning("Context flags (textbook rules of thumb, not a signal): " + "; ".join(flagged) + ".")
-    else:
-        st.success("No context rule flagged on the latest year (a missing ratio raises no flag).")
-    cols = st.columns(4)
-    for slot, (name, label, unit) in zip(cols, (("roce", "ROCE", "%"), ("roe", "ROE", "%"), ("net_margin", "Net margin", "%"), ("debt_to_equity", "Debt / equity", "x"))):
-        value = latest.get(name)
-        slot.metric(label, "n/a" if pd.isna(value) else f"{value:.2f}{unit}")
-    for slot, (name, label) in zip(st.columns(4), (("price", "Last price"), ("pe", "P/E"), ("pb", "Price / book"), ("dividend_yield", "Dividend yield, %"))):
-        value = latest.get(name)
-        slot.metric(label, "n/a" if value is None or pd.isna(value) else f"{value:,.2f}")
-    if symbol in pledges.index:
-        st.caption("Promoter shares pledged (% of promoter holding): " + ", ".join(f"{q}: {v:.2f}" for q, v in pledges.loc[symbol].dropna().items()) + ".")
-    _show_news(symbol)
-    hist = fv.history(rows, symbol, basis)
-    st.subheader("Key lines by year (INR crore)")
-    trend = [c for c in fv.TREND_LINES if c in hist.columns]
-    st.line_chart(hist[trend])
-    st.dataframe(hist[trend].T.round(0), width="stretch")
-    st.subheader("Ratios by year")
-    st.dataframe(hist.drop(columns=trend).T.round(2), width="stretch")
-    st.caption("Yearly ratios use that year and the two before it and carry no price, so price-based rows (P/E, P/B, EV/EBITDA, yields) stay blank here. A ratio that cannot be defined "
-               "(missing line, zero or negative denominator) is blank, never guessed. Share count is implied (net profit / EPS), not filed.")
+    names = sorted({*members, *table.index, *finance.index, *owned})
+    app_menu.arrive(st, "company_stock", names)
+    st.session_state.setdefault("company_stock", "RELIANCE" if "RELIANCE" in names else names[0])
+    _show_company(st.selectbox("Company", names, format_func=_named, key="company_stock"))
 with mine:
     _show_notes()
 with banks:

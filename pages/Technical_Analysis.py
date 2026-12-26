@@ -33,7 +33,6 @@ from daily_candles import NIFTY_KEY  # noqa: E402
 LOGGER = logging.getLogger("technical_page")
 PAPER_COST_PCT = 0.20          # a round trip in a stock the same day, as in PREREG6 and PREREG7
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
-HISTORY_DAYS = 1500                      # about six years: enough for 20 monthly bars and the 200-day average
 STALE_DAYS = 10
 INDEX_LABEL = "NIFTY 50 (index)"
 
@@ -79,14 +78,6 @@ def _regime(close: pd.Series) -> dict:
     return tv.regime(close)
 
 
-@st.cache_data(ttl=900, show_spinner=False)
-def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
-    """One instrument's cleaned daily bars, kept for 15 minutes (the token is left out of the cache key)."""
-    import momentum_paper as paper
-    today = dt.date.fromisoformat(today_iso)
-    return tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS, attempts=1, client=candle_relay.client(_secret("DATABASE_URL"))), key))
-
-
 @st.cache_data(ttl=60, show_spinner=False)
 def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
     """One stock's minute bars of one day, kept a minute; read only outside the live scans."""
@@ -117,7 +108,7 @@ app_menu.arrive(st, "chart_stock", [INDEX_LABEL, *names])
 choice = st.selectbox("Instrument", [INDEX_LABEL] + list(names), format_func=lambda s: names.get(s, s), key="chart_stock")
 key = NIFTY_KEY if choice == INDEX_LABEL else "NSE_EQ|" + members[choice]["isin"]
 try:
-    bars = _bars(key, today, token)
+    bars = page_stocks.bars(key, today, token, _secret("DATABASE_URL"))
 except PermissionError:
     st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
     st.stop()
@@ -130,8 +121,8 @@ except Exception as exc:
 bench = None
 if choice != INDEX_LABEL:
     try:
-        bench = _bars(NIFTY_KEY, today, token)["Close"]
-    except guard.ScanWindowOpen:     # the guard also runs inside _bars, before every attempt
+        bench = page_stocks.bars(NIFTY_KEY, today, token, _secret("DATABASE_URL"))["Close"]
+    except guard.ScanWindowOpen:     # the guard also runs inside page_stocks.bars, before every attempt
         st.caption("The live scan started, so NIFTY's bars were not read: relative strength is not shown.")
     except Exception:
         st.caption("NIFTY's bars could not be read: relative strength is not shown.")
