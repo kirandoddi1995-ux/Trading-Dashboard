@@ -91,14 +91,15 @@ def test_the_search_box_opens_a_stock_once():
 
 
 def test_the_menu_stands_without_the_stock_list(monkeypatch):
-    """The list cannot be read: no box, every link."""
+    """The list cannot be read or is empty: no box, every link."""
     def broken():
         """No file."""
         raise OSError("no file")
-    monkeypatch.setattr("nse_industry.members", broken)
-    st = Recorder()
-    app_menu.show(st)
-    assert st.found is None and len(st.links) == sum(len(x) for _, x in app_menu.GROUPS)
+    for members in (broken, dict):
+        monkeypatch.setattr("nse_industry.members", members)
+        st = Recorder()
+        app_menu.show(st)
+        assert st.found is None and len(st.links) == sum(len(x) for _, x in app_menu.GROUPS)
 
 
 def test_a_choice_is_handed_over_or_forgotten():

@@ -334,6 +334,9 @@ def _show_company(symbol: str) -> None:
     pledged = pledges.loc[symbol].tolist()[::-1] if symbol in pledges.index else []
     lender = symbol in finance.index
     filed = hn.checklist({} if lender else row, pd.DataFrame() if lender else fv.history(rows, symbol, basis), promoters, pledged)
+    if promoters and not any(hn._number(v) for v in promoters):          # nobody to hold or pledge shares: that speaks neither for nor against it
+        filed = filed[~filed["check"].isin(hn.OWNER_CHECKS)]
+        st.caption("It has no promoters.")
     checks = [oc.quarter_lines(quarters), oc.bank_lines(row) if lender else pd.DataFrame(), filed[filed["check"].isin(hn.OWNER_CHECKS)] if lender else filed]          # a factory's questions are not asked of a bank
     asked = {name for name, *_ in hn.RATIO_CHECKS}
     flagged = fv.flags({k: v for k, v in row.items() if k not in asked})          # the rules of thumb the checklist does not ask
@@ -399,10 +402,10 @@ def _show_company(symbol: str) -> None:
 
     st.subheader("Deals", anchor="deals")
     mine_only = [r for r in facts["facts"] or () if r["symbol"] == symbol]
-    tables = [t for t in (xv.holder_table(mine_only), xv.deals_table(r for r in mine_only if r["kind"] == "bulk_deal")) if len(t)]
+    tables = [t for t in (xv.holder_table(mine_only), xv.deals_table(r for r in mine_only if r["kind"] in ("bulk_deal", "block_deal"))) if len(t)]
     for t in tables:
         st.dataframe(t.drop(columns="stock"), hide_index=True, width="stretch")
-    st.caption("Could not be read just now." if facts["facts"] is None else f"Large-holder filings and bulk deals of the last {safety.LOOKBACK_DAYS} days." if tables else f"No large-holder filing and no bulk deal in the last {safety.LOOKBACK_DAYS} days.")
+    st.caption("Could not be read just now." if facts["facts"] is None else f"Large-holder filings, bulk and block deals of the last {safety.LOOKBACK_DAYS} days." if tables else f"No large-holder filing, bulk or block deal in the last {safety.LOOKBACK_DAYS} days.")
 
     _show_news(symbol, anchored=True)
     st.subheader("Years", anchor="years")

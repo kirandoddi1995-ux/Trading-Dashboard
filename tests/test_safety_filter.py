@@ -381,7 +381,7 @@ def test_owners_who_left_are_named(facts, said):
 
 def test_the_reader_asks_for_the_owner_rows_too():
     """Filings and index changes come with the delivery rows, for the asked stocks only."""
-    assert "symbol = ANY(%s) AND (kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop', 'notice')" in sf.FACTS_SQL and sf.FACTS_SQL.count("%s") == 2 and sf.FACTS_SQL.endswith("ORDER BY trade_date, observed_at")
+    assert "symbol = ANY(%s) AND (kind IN ('delivery', 'bulk_deal', 'block_deal', 'holder_filing', 'index_add', 'index_drop', 'notice')" in sf.FACTS_SQL and sf.FACTS_SQL.count("%s") == 2 and sf.FACTS_SQL.endswith("ORDER BY trade_date, observed_at")
 
 
 def test_a_ranked_name_without_a_price_is_still_checked():

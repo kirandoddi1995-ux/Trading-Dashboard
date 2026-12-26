@@ -51,7 +51,7 @@ NIFTY_CHANGE, MSCI_CHANGE = ((3, 9), 3), ((2, 5, 8, 11), 5)          # (months, 
 WATCHLISTS = {"GSM": "GSM", "LTASM": "long-term ASM", "STASM": "short-term ASM", "ESM": "ESM", "INSOLVENCY": "insolvency"}
 
 FACTS_SQL = """SELECT kind, symbol, trade_date, key, value, qty, detail FROM quant_app.exchange_daily_facts
-WHERE trade_date >= %s AND ((symbol = ANY(%s) AND (kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop', 'notice')
+WHERE trade_date >= %s AND ((symbol = ANY(%s) AND (kind IN ('delivery', 'bulk_deal', 'block_deal', 'holder_filing', 'index_add', 'index_drop', 'notice')
 OR (kind = 'fo_chain' AND trade_date = (SELECT max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain')))) OR kind IN ('fo_ban', 'fo_ban_file')) ORDER BY trade_date, observed_at"""
 # The results and ex-date calendars are stored once per reading: their key (the time) is dropped, so only the newest reading comes back.
 LISTS_SQL = """SELECT DISTINCT ON (kind, name) kind, name AS key, detail FROM (SELECT *, CASE WHEN kind IN ('results_date', 'ex_date') THEN '' ELSE key END AS name FROM quant_app.exchange_daily_facts
