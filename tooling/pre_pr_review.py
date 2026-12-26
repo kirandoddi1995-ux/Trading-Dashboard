@@ -19,7 +19,7 @@ Exit status 1 when a FAIL is found: a missing docstring/JSDoc on a named functio
 a pyflakes message, secret-like added text, an unparsable changed file, or (with
 --coverage) a changed Python function whose body no test function executes, or a
 failing coverage test run. WARN lines (complexity, fan-out, undocumented anonymous
-callbacks) do not fail the gate; they are for the review. A missing review tool
+callbacks, docstrings of a deleted file brought back byte for byte) do not fail the gate; they are for the review. A missing review tool
 (pyflakes, tree-sitter, coverage.py) stops the gate with an install hint; it never
 passes silently.
 
@@ -201,6 +201,15 @@ def _base_text(base: str, path: str) -> str | None:
         return git("show", f"{base}:{path}")
     except subprocess.CalledProcessError:
         return None
+
+
+def brought_back(base: str, path: str) -> bool:
+    """True when `path` is not in `base` but an earlier commit of `base` deleted it with exactly this content: old code, not new."""
+    if _base_text(base, path) is not None:
+        return False
+    blob = git("hash-object", "--", path).strip()
+    removed = git("log", "--full-history", "--format=", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=D", base, "--", path)
+    return any(line.split()[2] == blob for line in removed.splitlines() if line.startswith(":"))
 
 
 # --------------------------------------------------------------- Python ---
@@ -628,7 +637,9 @@ def review(base: str, coverage_tests: list[str] | None = None) -> tuple[list[str
     base = merge_base(base)
     lines = changed_lines(base)
     units, fails = collect_units(base, lines)
-    unit_fails, warns = unit_findings(units)
+    old = {path for path in {unit.path for unit in units} if brought_back(base, path)}
+    unit_fails, warns = unit_findings([unit for unit in units if unit.path not in old])
+    warns += [f"BROUGHT BACK unchanged, docstrings not asked for: {path}" for path in sorted(old)]
     fails += unit_fails
     fails += pyflakes_findings(sorted(path for path in lines if path.endswith(".py")))
     fails += leak_findings(base)
