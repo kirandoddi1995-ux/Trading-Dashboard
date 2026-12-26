@@ -53,7 +53,7 @@ def _search(st: Any) -> None:
         return
     st.sidebar.selectbox("Find a stock", list(names), index=None, format_func=names.get, placeholder="Find a stock", label_visibility="collapsed", key=BOX, on_change=_hand_over, args=(st.session_state,))
     if stock := st.session_state.pop(CHOSEN, None):
-        go(st, COMPANIES, company_stock=stock, fundamentals_tab="One company", fundamentals_tabs="One company")          # the second is the tab itself, for when that page is open already
+        go(st, COMPANIES, company_stock=stock, fundamentals_tab="One company")
 
 
 def show(st: Any) -> None:

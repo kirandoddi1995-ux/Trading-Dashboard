@@ -19,7 +19,7 @@ class Recorder:
 
     def __init__(self, broken=()):
         """`broken`: pages without a link."""
-        self.session_state, self.sidebar, self.links, self.broken, self.opened, self.said = {}, self, [], broken, None, []
+        self.session_state, self.sidebar, self.links, self.broken, self.opened, self.said, self.found = {}, self, [], broken, None, [], None
 
     def page_link(self, page, **kw):
         """Keep or refuse the link."""
@@ -40,6 +40,10 @@ class Recorder:
 
     def divider(self):
         """Nothing."""
+
+    def selectbox(self, label, options, **kw):
+        """Keep the search box."""
+        self.found = (options, kw)
 
 
 def test_every_page_is_in_the_menu_once():
@@ -70,6 +74,33 @@ def test_only_the_first_opening_of_the_main_file_goes_home(monkeypatch):
     assert text.index("app_menu.first_visit(") < text.index("AUTHENTICATED_USER = require_streamlit_auth(st)") < text.index("st.switch_page(app_menu.HOME)") < text.index("\n_ensure_cache_schema()\n")
 
 
+def test_the_search_box_opens_a_stock_once():
+    """Every NIFTY 500 stock by name. Using it empties the box and opens the company tab; the next run opens nothing."""
+    st = Recorder()
+    app_menu.show(st)
+    options, kw = st.found
+    assert len(options) == 500 and kw["format_func"]("INFY").startswith("INFY: Infosys") and kw["index"] is None and st.opened is None and st.links[0] == app_menu.HOME
+    st.session_state[app_menu.BOX] = "INFY"
+    kw["on_change"](*kw["args"])
+    assert st.session_state[app_menu.BOX] is None
+    app_menu.show(st)
+    assert st.opened == app_menu.COMPANIES and st.session_state["company_stock"] == "INFY" and st.session_state["fundamentals_tab"] == "One company"
+    st.opened = None
+    app_menu.show(st)
+    assert st.opened is None
+
+
+def test_the_menu_stands_without_the_stock_list(monkeypatch):
+    """The list cannot be read: no box, every link."""
+    def broken():
+        """No file."""
+        raise OSError("no file")
+    monkeypatch.setattr("nse_industry.members", broken)
+    st = Recorder()
+    app_menu.show(st)
+    assert st.found is None and len(st.links) == sum(len(x) for _, x in app_menu.GROUPS)
+
+
 def test_a_choice_is_handed_over_or_forgotten():
     """The stock chosen on Home arrives; one the page has no figures for is dropped, and that is said."""
     st = Recorder()
@@ -86,7 +117,7 @@ def test_the_tabs_and_views_named_on_home_exist():
     main, companies = (ROOT / "app.py").read_text(encoding="utf-8"), (ROOT / "pages" / "Fundamentals.py").read_text(encoding="utf-8")
     sections = next(ast.literal_eval(n.value) for n in ast.walk(ast.parse(main)) if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "_section_pages")
     assert names["MORE"] and all(view in sections[section] for _, section, view in names["MORE"])
-    tabs = companies[companies.index("st.tabs(["):companies.index('default=st.session_state.pop("fundamentals_tab"')]
+    tabs = companies[companies.index("st.tabs(["):companies.index("default=tab_asked")]
     assert all(f'"{tab}"' in tabs for tab in ("My stocks and reasons", "Screen", "One company"))
 
 

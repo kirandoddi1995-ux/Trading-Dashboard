@@ -518,7 +518,10 @@ finance = fv.bank_table(bank_rows, usable, dt.datetime.now(dt.timezone.utc), ex_
 st.caption(f"{len(table)} companies with {basis} statements" + (f"; {_some(skipped)} filed none of this kind" if skipped else "") + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
            + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}." if closes["prices"] else ""))
 
-screen, company, mine, banks, quarterly, owners, pledge = st.tabs(["Screen", "One company", "My stocks and reasons", "Banks and lenders", "Quarterly results", "Ownership", "Promoter pledge"], default=st.session_state.pop("fundamentals_tab", "One company"), key="fundamentals_tabs")          # handed over by Home once; the menu opens the first tab again
+tab_asked = st.session_state.pop("fundamentals_tab", None)          # handed over once by Home or the search box; the menu opens the first choice again
+if tab_asked:
+    st.session_state["fundamentals_turn"] = st.session_state.get("fundamentals_turn", 0) + 1          # a new key draws the tabs anew, for when this page is open already
+screen, company, mine, banks, quarterly, owners, pledge = st.tabs(["Screen", "One company", "My stocks and reasons", "Banks and lenders", "Quarterly results", "Ownership", "Promoter pledge"], default=tab_asked or "One company", key=f"fundamentals_tabs_{st.session_state.get('fundamentals_turn', 0)}")
 with screen:
     group = st.selectbox("Ratios", list(fv.GROUPS))
     cols = [c for c in fv.GROUPS[group] if c in table.columns]
