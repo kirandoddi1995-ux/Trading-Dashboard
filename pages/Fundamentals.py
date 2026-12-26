@@ -351,7 +351,7 @@ def _show_assumed(symbol: str, pe: float | None, usual: float | None, group_name
     a, b, _ = st.columns([1, 1, 2])
     wanted = a.number_input("I want to earn, % a year", min_value=0.0, max_value=50.0, value=12.0, step=1.0, key="assumed_return")
     years = int(b.number_input("Over how many years", min_value=1, max_value=20, value=5, key="assumed_years"))
-    grown = fv.profit_growth(rows, basis, hn.YEARS_BACK)
+    grown = fv.profit_growth([*rows, *bank_rows], basis, hn.YEARS_BACK)
     cards = [(f"If buyers still pay {pe:,.1f} times the profit then", hn.needed_growth(pe, pe, wanted, years))]
     if usual is not None:
         cards.append((f"If they pay {usual:,.1f} times, the middle of its kind today", hn.needed_growth(pe, usual, wanted, years)))

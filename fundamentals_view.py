@@ -380,7 +380,7 @@ def profit_growth(rows: Sequence[Mapping[str, Any]], basis: str = "consolidated"
     """{company: growth of its net profit in % a year over its last `years` stored years}. One that made no profit at the start is left out (a % of a loss means nothing); one that ended in a loss lost everything: -100."""
     out = {}
     for symbol, rs in _by_symbol(rows).items():
-        lines = [y[1] for y in fi.ratio_years(rs, basis)]
+        lines = [y[1] for y in fi.ratio_years(rs, basis) or fi.ratio_years(rs, basis, bank=True)]          # banks and lenders are filed apart
         now, then = (_finite(lines[i].get("net_profit")) for i in (0, years)) if len(lines) > years else (None, None)
         if now is not None and then is not None and then > 0:
             out[symbol] = ((max(now, 0.0) / then) ** (1 / years) - 1) * 100

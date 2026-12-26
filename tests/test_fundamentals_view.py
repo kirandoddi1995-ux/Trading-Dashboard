@@ -1326,6 +1326,8 @@ def test_profit_growth_counts_losses_and_leaves_out_what_cannot_be_said():
         """One company, newest year first."""
         return [r | {"lines": r["lines"] | ({"net_profit": p} if "net_profit" in r["lines"] else {})} for y, p in zip(four, profits) for r in rows_for(symbol, (y,))]
     found = fv.profit_growth([*years("UP", 200.0, 1.0, 1.0, 100.0), *years("DOWN", -5.0, 1.0, 1.0, 100.0), *years("FROMLOSS", 50.0, 1.0, 1.0, -9.0), *years("YOUNG", 5.0, 4.0, 3.0)])
+    lender = [r | {"lines": r["lines"] | {"net_profit": p}} for y, p in zip(four, (200.0, 1.0, 1.0, 100.0)) for r in (bank_row("BANK", y),)]
+    assert fv.profit_growth(lender).round(1).to_dict() == {"BANK": 26.0} and fv.profit_growth(lender[:2]).empty
     assert sorted(found.index) == ["DOWN", "UP"] and found["UP"] == pytest.approx(25.99, abs=0.01) and found["DOWN"] == -100
 
 
