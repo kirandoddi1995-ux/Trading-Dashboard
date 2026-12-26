@@ -35,6 +35,7 @@ def read(factors: str, sizes: str) -> pd.DataFrame:
         raise ValueError("the two files have different months")
     small = next(c for c in b if "WS" in c)
     out = pd.DataFrame({"market": a["MF"] + a["RF"], "small_winners": b[small], "cash": a["RF"]}).astype(float) / 100.0
+    out = out.iloc[1:] if out.iloc[0].isna().any() else out          # the library's first month has no market figure
     if out.isna().any().any():
         raise ValueError("a month without a figure")
     return out

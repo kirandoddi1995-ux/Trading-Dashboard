@@ -32,3 +32,6 @@ Not a clean slate. The rule is famous because it worked elsewhere in 2000 to 200
 
 ## Limits
 Month-ends hide falls inside a month. The step from the reading to the first open is not counted. One country, a handful of great falls: "deepest fall" rests on two or three events in each half.
+
+## v1.1, 26 December 2026, before any result
+The first run broke off without a figure: October 1993, the first month of the library, has no market return. The months begin in November 1993. All others are complete for the three rows used. Nothing else changes.

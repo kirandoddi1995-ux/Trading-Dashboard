@@ -62,6 +62,12 @@ def test_the_files_must_hold_the_same_whole_months(tmp_path, capsys):
     second.to_csv(b, index=False)
     assert ms.read(a, b).iloc[0].tolist() == pytest.approx([-0.025, 0.02, 0.005])
     assert ms.main([str(a), str(b)]) == 0 and json.loads(capsys.readouterr().out)["months"] == n - ms.MEAN_MONTHS
+    first.assign(MF=first["MF"].where(first.index > 0)).to_csv(a, index=False)
+    assert str(ms.read(a, b).index[0]) == "2000-02"          # only a blank at the very beginning is let go
+    first.assign(MF=first["MF"].where(first.index != 9)).to_csv(a, index=False)
+    with pytest.raises(ValueError, match="without a figure"):
+        ms.read(a, b)
+    first.to_csv(a, index=False)
     second.iloc[1:].to_csv(b, index=False)
     with pytest.raises(ValueError, match="different months"):
         ms.read(a, b)
