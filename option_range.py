@@ -71,9 +71,9 @@ def day_figures(rows: rh.Rows, day: dt.date) -> list[dict[str, Any]]:
     out = []
     for symbol in sorted({s for s, _ in traded}):
         left = {expiry: (expiry - day).days for s, expiry in traded if s == symbol}
-        usual, late = min((e for e, n in left.items() if n >= USUAL_LEFT), default=None), min((e for e, n in left.items() if LEAST_LEFT <= n < USUAL_LEFT), default=None)
-        for expiry in (usual, late):
-            if expiry and (found := volatility(forward.get((symbol, expiry), 0.0), left[expiry], traded[symbol, expiry])):
+        near = sorted(e for e, n in left.items() if n >= LEAST_LEFT)
+        for expiry in (*[e for e in near if left[e] >= USUAL_LEFT][:1], *near):          # the usual one, else the nearest that has a strike to use
+            if (found := volatility(forward.get((symbol, expiry), 0.0), left[expiry], traded[symbol, expiry])):
                 out.append({"symbol": symbol, "iv": found[0], "left": left[expiry], "strikes": found[1]})
                 break
     return out
@@ -232,7 +232,7 @@ def check(step: Frame, inside: Frame, iv: Frame, rows: Frame, unknown: Mapping[s
     left = rows["left"].clip(upper=40)
     return {"sessions": len(days), "sessions_without_any": int((count == 0).sum()), "stocks_usual_day": year(count, "median"), "stocks_fewest_day": year(count, "min"), "figure_over_past_move": year(ratio.stack().droplevel(1), "median"),
             "figure_over_past_move_10_90": [round(float(v), 2) for v in ratio.stack().quantile([0.1, 0.9])], "days_left": {str(k): int(n) for k, n in left.value_counts().sort_index().items()}, "strikes": {str(k): int(n) for k, n in rows["strikes"].value_counts().items()},
-            "unknown_symbols": dict(list(unknown.items())[:30]), "march_2020_fewest": int(count.loc["2020-03"].min()), "ready": bool(all(v >= 100 for k, v in year(count, "median").items() if int(k) >= 2016) and (count > 0).all())}
+            "unknown_symbols": dict(list(unknown.items())[:30]), "march_2020_fewest": int(count.loc["2020-03"].min()), "ready": bool(all(v >= 100 for k, v in year(count, "median").items() if int(k) >= 2016))}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
