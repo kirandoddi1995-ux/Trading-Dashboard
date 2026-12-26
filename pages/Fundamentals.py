@@ -156,7 +156,7 @@ def _show_owners(history: dict) -> None:
         st.caption("Change of their share since the quarter before, in points: the middle company of each industry.")
         st.bar_chart(sectors["change on last quarter (points)"], horizontal=True, x_label="", y_label="")
         st.dataframe(sectors.round(2), width="stretch")
-        st.caption(f"The quarter to {everyone['quarter'].mode().max()}, worked out from the companies' own filed shareholding patterns; {left} companies left out (another quarter, no figure, or fewer than five in the industry). "
+        st.caption(f"The quarter to {everyone['quarter'].mode().max()}, worked out from the companies' own filed shareholding patterns; {left} companies left out (another quarter, no figure, no known industry, or fewer than five in the industry). "
                    f"'up' and 'down' count companies whose share moved by {fv.MOVED} points or more. It is the share of the companies that changes here, not rupees, and nobody has shown that it tells where prices will go.")
     st.markdown("The rupees bought and sold by foreign investors in each sector, every two weeks, are on [NSDL's own page](https://www.fpi.nsdl.co.in/web/Reports/FPI_Fortnightly_Selection.aspx). Its terms do not allow copying them here.")
     pick = st.selectbox("Company (ownership)", sorted(history), format_func=_named)

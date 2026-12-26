@@ -525,6 +525,8 @@ def test_the_page_reads_after_the_role_check_and_only_reads():
     found = [("swing", rl.VERSION, 3), new, old]
     shown = rl.read_page(Page())
     assert {k: (v["version"], v["days"]) for k, v in shown.items()} == {"swing": (rl.VERSION, 3), "quality": (rl.QUALITY_VERSION, 2)} and log == ["checked", ("SET", None), ("SELECT", ([rl.VERSION, rl.QUALITY_VERSION],))]
+    found = [old, new]
+    assert rl.read_page(Page())["quality"]["version"] == rl.QUALITY_VERSION          # in whatever order the rows come
     found = [old]
     assert rl.read_page(Page())["quality"]["version"] == rl.VERSION          # until January the old one is what there is
 
