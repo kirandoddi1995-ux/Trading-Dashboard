@@ -213,3 +213,6 @@ def test_equity_is_that_of_the_parents_own_shareholders():
     assert get(sheet(2026, 100.0, nse), sheet(2026, 105.0, nse, public=later))[0]["equity"] == 105.0          # a corrected file of the exchange
     assert get(sheet(2026, 100.0, nse, public=later), sheet(2026, 120.0, other), as_of=datetime(2026, 8, 1, tzinfo=timezone.utc))[0]["equity"] == 120.0          # not before NSE's was public
     assert get(sheet(2026, 100.0, nse, basis="standalone"), sheet(2026, 120.0, other))[0]["equity"] == 120.0
+    silent = {**sheet(2026, 1.0, nse), "lines": {"total_assets": 300.0}}          # a file of the exchange without the equity line
+    kept = get(silent, sheet(2026, 120.0, other, public=later))[0]
+    assert kept["equity"] == 120.0 and kept["total_debt"] == 40.0
