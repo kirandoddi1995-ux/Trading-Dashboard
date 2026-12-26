@@ -1,0 +1,65 @@
+name: Option prices in the range (PREREG19, unproven)
+
+# option_range.py: does PREREG17's range get better with what option prices expect? Reads the exchange's old end-of-day F&O files (2012 to 2024) and the price files month-model.yml has kept.
+# MANUAL ONLY. No secret, no database, no order, no schedule; the log gets counts, shares and intervals, never a price.
+# `collect` = the option figures not there yet, up to 5 hours; exit code 3 says that the rest needs another run. `check` = what the data is like, no result: as often as needed. `study` = the registered look, ONCE.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: collect, check (no result) or study (the registered look, once)
+        required: true
+        default: collect
+        type: choice
+        options: [collect, check, study]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: option-range
+  cancel-in-progress: false
+
+jobs:
+  options:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Price files read by the month model
+        uses: actions/cache/restore@v5
+        with:
+          path: old_days
+          key: old-days-only-restored
+          restore-keys: old-days-
+          fail-on-cache-miss: true
+      - name: Option figures read by earlier runs
+        uses: actions/cache/restore@v5
+        with:
+          path: old_options
+          key: old-options-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: old-options-
+      - name: Read the option files that are not there yet
+        if: ${{ inputs.mode == 'collect' }}
+        run: python option_range.py --collect 300
+      - name: Keep them, also when the time was up
+        if: ${{ always() && inputs.mode == 'collect' }}
+        uses: actions/cache/save@v5
+        with:
+          path: old_options
+          key: old-options-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check or look
+        if: ${{ inputs.mode != 'collect' }}
+        run: python option_range.py "--$MODE"
