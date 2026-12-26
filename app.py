@@ -1,5 +1,6 @@
 import streamlit as st
 import app_menu
+import commodity_view
 import index_strip
 import my_settings
 import plain_words
@@ -9984,21 +9985,18 @@ elif selected_tab == "Evidence Readiness":
 # TAB: COMMODITIES (MCX)
 # ==========================================
 elif selected_tab == "Commodities (MCX)":
-    st.subheader("MCX Commodity Derivatives Terminal")
-    st.markdown("Research MCX contract prices and technical levels. No executable position size or margin estimate is implied.")
+    st.subheader("Commodities")
+    st.caption("Futures on the MCX exchange: price, usual daily move and the trend of the last weeks. No order size and no margin is worked out.")
 
     mcx_fut_df = get_mcx_futures_instruments()
     mcx_dict = get_mcx_instrument_dictionary()
     if not mcx_fut_df.empty:
-        mcx_fut_df = mcx_fut_df.copy()
-        mcx_fut_df['expiry'] = pd.to_datetime(mcx_fut_df['expiry'], errors='coerce')
-        mcx_fut_df = mcx_fut_df[mcx_fut_df['expiry'].dt.date >= datetime.datetime.now(IST).date()]
-        mcx_fut_df = mcx_fut_df.sort_values(['expiry', 'tradingsymbol'])
+        mcx_fut_df = commodity_view.ordered(mcx_fut_df, datetime.datetime.now(IST).date())
     all_mcx_tickers = [t for t in mcx_fut_df.get('tradingsymbol', []) if t in mcx_dict]
     if not all_mcx_tickers or mcx_fut_df.empty:
-        st.warning("Couldn't load current MCX futures contracts. Check the connection and instrument master.")
+        st.warning("The list of commodity futures could not be read now. Try again in a few minutes.")
     else:
-        selected_commodity = st.selectbox("Select Commodity Symbol:", all_mcx_tickers, key="mcx_ticker_select")
+        selected_commodity = st.selectbox("Commodity", all_mcx_tickers, key="mcx_ticker_select")
         mcx_key = mcx_dict.get(selected_commodity)
 
         if mcx_key:
@@ -10012,7 +10010,7 @@ elif selected_tab == "Commodities (MCX)":
             hist_df = fetch_upstox_history(mcx_key, access_token, days=120)
             
             mcx_col1, mcx_col2, mcx_col3 = st.columns(3)
-            mcx_col1.metric("Commodity Price (snapshot)", f"₹{mcx_ltp:,.2f}" if mcx_ltp else "N/A")
+            mcx_col1.metric("Price", f"₹{mcx_ltp:,.2f}" if mcx_ltp else "N/A")
             
             if not hist_df.empty:
                 atr_series = ta.atr(hist_df['High'], hist_df['Low'], hist_df['Close'], length=14).dropna()
@@ -10022,10 +10020,10 @@ elif selected_tab == "Commodities (MCX)":
                 ema_20 = ta.ema(hist_df['Close'], length=20)
                 ema_50 = ta.ema(hist_df['Close'], length=50)
 
-                mcx_col2.metric("ATR (14)", f"₹{curr_atr:,.2f}" if not atr_series.empty else "N/A")
-                mcx_col3.metric("RSI (14)", f"{curr_rsi:.1f}" if not rsi_series.empty else "N/A")
+                mcx_col2.metric("Usual daily move (ATR)", f"₹{curr_atr:,.2f}" if not atr_series.empty else "N/A")
+                mcx_col3.metric("RSI, 0 to 100", f"{curr_rsi:.1f}" if not rsi_series.empty else "N/A")
 
-                st.markdown("### 🎯 Commodity Setup")
+                st.markdown("**What the rules find now (unproven)**")
                 indicators_ready = not ema_20.dropna().empty and not ema_50.dropna().empty
                 bullish_setup = bool(
                     indicators_ready and mcx_ltp > float(ema_20.dropna().iloc[-1]) > float(ema_50.dropna().iloc[-1])
@@ -10055,7 +10053,7 @@ elif selected_tab == "Commodities (MCX)":
                         direction="long" if bullish_setup else "short",
                         round_trip_cost_bps=mcx_cost.round_trip_bps,
                     )
-                    mcx_timing = trade_contracts.build_trade_timing(datetime.datetime.now(IST), intraday=True)
+                    mcx_timing = trade_contracts.build_trade_timing(datetime.datetime.now(IST), intraday=True, time_exit=commodity_view.last_exit(selected_commodity))
                     mcx_adv = (float(pd.to_numeric(hist_df.get("Volume"), errors="coerce").tail(20).mean()) * mcx_ltp
                                if "Volume" in hist_df else 0.0)
                     mcx_feature_values = {
@@ -10174,19 +10172,18 @@ elif selected_tab == "Commodities (MCX)":
                         mcx_reasons.append("A current MCX quote is unavailable")
                     st.info(plain_words.no_idea(runtime.no_trade_message(
                         "MCX contract", blocking_reasons=mcx_reasons,
-                        context="Research snapshot only",
                     )))
                 elif mcx_ltp > 0 and curr_atr > 0:
                     st.info(plain_words.no_idea(runtime.no_trade_message(
                         "MCX contract",
                         bias="Neutral",
                         bias_passed=False,
-                        blocking_reasons=["Price, EMA20/EMA50 alignment, and RSI do not agree"],
+                        blocking_reasons=["Price, the two averages and RSI do not point the same way"],
                     )))
                 else:
                     st.info(plain_words.no_idea(runtime.no_trade_message(
                         "MCX contract",
-                        blocking_reasons=["Insufficient price-action data to derive a setup"],
+                        blocking_reasons=["Too few past prices"],
                     )))
 
                 fig = go.Figure(data=[go.Candlestick(
@@ -10198,7 +10195,7 @@ elif selected_tab == "Commodities (MCX)":
                 fig.update_layout(xaxis_rangeslider_visible=False, height=450, template="plotly_dark", paper_bgcolor="#050505", plot_bgcolor="#0a0a0a")
                 render_chart(fig, st, "commodity")
             else:
-                st.warning("Could not fetch historical data for this commodity contract.")
+                st.warning("The past prices of this contract could not be read, or it has none yet.")
         else:
             st.warning("Select a valid MCX commodity from the list above.")
 
@@ -10409,14 +10406,14 @@ elif selected_tab == "Mutual Funds":
 # TAB 3: SMC & TECHNICAL ANALYSIS
 # ==========================================
 elif selected_tab == "SMC & Technical Analysis":
-    st.subheader("Technical Structure & Price Chart")
-    st.markdown("FVG, swing-based Order Blocks, BOS vs CHoCH, Liquidity Sweeps, and Volume Profile.")
+    st.subheader("Chart patterns")
+    st.caption("Gaps left open, zones where big orders stood, breaks of the last high or low, and prices with most trading. Many traders draw these; none has been shown to earn money here.")
 
     col_l1, col_l2 = st.columns([2, 2])
     with col_l1:
-        search_ticker = st.selectbox("Select NSE Stock:", options=["-- Select Stock --"] + all_nse_tickers, key="stock_lookup_select")
+        search_ticker = st.selectbox("Stock", options=["-- Select Stock --"] + all_nse_tickers, key="stock_lookup_select")
     with col_l2:
-        lookup_days = st.number_input("Target Horizon (Days)", min_value=1, max_value=365, value=15, step=1, key="lookup_days_input")
+        lookup_days = st.number_input("How long you would hold it (days)", min_value=1, max_value=365, value=15, step=1, key="lookup_days_input")
 
     if search_ticker != "-- Select Stock --":
         s_key = instrument_dict.get(search_ticker)
