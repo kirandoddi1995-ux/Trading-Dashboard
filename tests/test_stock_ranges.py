@@ -117,7 +117,9 @@ def test_a_day_without_a_trade_is_no_move():
 def test_what_stores_nothing():
     """Nine o'clock, too few stocks, too few with a year of prices."""
     close, repo = closes(), Repo()
-    assert live.run(repo, bars(close), 30, lambda: dt.datetime(2026, 12, 25, 9, 0, tzinfo=rl.ed.IST)) == "TOO LATE"
+    at = lambda day, hour: lambda: dt.datetime(2026, 12, day, hour, 0, tzinfo=rl.ed.IST)
+    assert live.run(repo, bars(close), 30, at(28, 9)) == live.run(repo, bars(close), 30, at(29, 7)) == "TOO LATE"
+    assert live.in_time(dt.date(2026, 12, 24), at(28, 8)()) and live.in_time(dt.date(2026, 12, 27), at(28, 8)()) and not live.in_time(dt.date(2026, 12, 28), at(29, 9)())          # Christmas, a Friday, costs no day
     with pytest.raises(RuntimeError, match="only 30 of 40"):
         live.run(repo, bars(close), 40, MORNING)
     close.iloc[:200, :10] = np.nan
