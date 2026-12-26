@@ -5,7 +5,8 @@ Failure model (written before the code):
 - A late run would know the session: refused from 09:00, checked again when storing. A stored day is never changed.
 - A filing could tell the reader what to answer: it may only answer up, down or none for stocks it was asked about; everything else is thrown away. The app shows its words as plain text.
 - Silence could pass for "none": more than a fifth unanswered and nothing is stored, the run fails.
-- The free service refuses after about 20 requests a day: at most MAX_REQUESTS are made, tries included, with pauses between them.
+- The free service is often busy (503, or no answer for minutes) and refuses a model after about 20 requests a day: the next model of READERS takes over, one that stays busy is left alone for the round, no model is asked more than MAX_REQUESTS times in a run, tries included (over the day the service counts itself).
+- Waiting could eat the morning: no request and no rest starts that would go beyond LAST_START, so that what was read can still be stored.
 - A key in an error text would end in the public log: only the kind of an error is written.
 """
 from __future__ import annotations
@@ -30,10 +31,12 @@ import ranked_lists as rl
 import results_hold as rh
 
 log = logging.getLogger("ai_news")
-VERSION, LANE, MODEL = "prereg18-v1", "models", "gemini-3.8-flash"
+VERSION, LANE = "prereg18-v1", "models"
+READERS = ("gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.5-flash-lite")          # asked in this order, all free of charge
 HOURS, CLOSED = (6, 9), dt.time(15, 30)
 MOST, AT_ONCE, FILINGS, WORDS, WHY = 160, 10, 3, 600, 140
 MAX_REQUESTS, PAUSE, ANSWERED = 19, 30, 0.8
+ROUNDS, REST, BUSY, TIMEOUT, LAST_START, DRY_MINUTES = 4, 300, 2, 240, dt.time(8, 50), 45
 PDF_BYTES, REQUEST_BYTES = 3_000_000, 19_000_000          # the second as sent: a file grows by a third
 CALLS = ("up", "down", "none")
 ROUTINE = re.compile(r"newspaper|trading window|certificate|loss of|duplicate|esop|esos|esps|allotment|analyst|institutional investor|con\.? call|shareholders? meeting|general meeting|notice of|postal ballot|scrutini[sz]er|voting"
@@ -49,7 +52,16 @@ Answer with one entry for every stock listed, using its symbol exactly."""
 SCHEMA = {"type": "ARRAY", "items": {"type": "OBJECT", "required": ["symbol", "call", "strength", "why"],
                                      "properties": {"symbol": {"type": "STRING"}, "call": {"type": "STRING", "enum": list(CALLS)}, "strength": {"type": "INTEGER"}, "why": {"type": "STRING"}}}}
 Part = str | bytes                                      # words, or a PDF
-Reader = Callable[[Sequence[Part]], str]
+Reader = Callable[[str, Sequence[Part]], str]            # (model, what is sent) -> the answer's text
+
+
+class Refused(RuntimeError):
+    """The service said no. `final`: asking this model again today cannot help."""
+
+    def __init__(self, status: int, body: str = ""):
+        """Only the number goes into the words. Too many requests a minute (429) passes; too many a day does not: Google names the quota in the body."""
+        super().__init__(f"answered {status}")
+        self.final = "PerDay" in body if status == 429 else status < 500
 
 
 def last_close(now: dt.datetime) -> dt.datetime:
@@ -77,14 +89,20 @@ def cases(records: Sequence[Mapping[str, Any]], names: Mapping[str, Mapping[str,
 
 
 def parts(batch: Sequence[Mapping[str, Any]], get: rh.Get) -> list[Part]:
-    """What the reader is sent for these stocks: words, and the filed PDFs that are small enough."""
+    """What the reader is sent for these stocks: words, and the filed PDFs that are small enough. When the exchange stops giving files, the words go alone."""
     out: list[Part] = []
-    room = REQUEST_BYTES
+    room, giving = REQUEST_BYTES, True
     for case in batch:
         out.append(f"STOCK {case['symbol']}: {case['name']} ({case['industry']})")
         for f in case["filings"]:
             out.append(f"Filing, {f['at']:%d %b %Y %H:%M}, kind: {f['kind']}. The company's words: {f['said'] or '(none)'}")
-            code, body = get(f["file"]) if f["file"] and f["file"].lower().endswith(".pdf") else (None, b"")
+            code, body = None, b""
+            if giving and f["file"] and f["file"].lower().endswith(".pdf"):
+                try:
+                    code, body = get(f["file"])
+                except Exception as exc:          # noqa: BLE001 - what was read before must not be lost with a file
+                    log.warning("no files for this request: %s", type(exc).__name__)
+                    giving = False
             if code == 200 and body.startswith(b"%PDF") and len(body) <= PDF_BYTES and len(body) * 4 / 3 <= room:
                 room -= len(body) * 4 / 3
                 out.append(body)
@@ -105,37 +123,55 @@ def answers(text: str, batch: Sequence[Mapping[str, Any]]) -> dict[str, dict[str
 
 
 def gemini(key: str) -> Reader:
-    """Google's model as a reader. The request carries the fixed text and asks for JSON of SCHEMA."""
+    """Google's models as readers. The request carries the fixed text and asks for JSON of SCHEMA."""
     import requests
 
-    def read(sent: Sequence[Part]) -> str:
-        """One request; the answer's text. RuntimeError names only the status."""
+    def read(model: str, sent: Sequence[Part]) -> str:
+        """One request; the answer's text. Refused names only the status."""
         made = [{"text": p} if isinstance(p, str) else {"inline_data": {"mime_type": "application/pdf", "data": base64.b64encode(p).decode()}} for p in sent]
         body = {"system_instruction": {"parts": [{"text": ASK}]}, "contents": [{"role": "user", "parts": made}], "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "responseSchema": SCHEMA}}
-        got = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent", headers={"x-goog-api-key": key}, json=body, timeout=180)
+        got = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", headers={"x-goog-api-key": key}, json=body, timeout=TIMEOUT)
         if got.status_code != 200:
-            raise RuntimeError(f"the reader answered {got.status_code}")
+            raise Refused(got.status_code, got.text)
         return "".join(p.get("text", "") for p in got.json()["candidates"][0]["content"]["parts"] if not p.get("thought"))
     return read
 
 
-def ask_all(todo: Sequence[Mapping[str, Any]], get: rh.Get, read: Reader, sleep: Callable[[float], None] = time.sleep) -> dict[str, dict[str, Any]]:
-    """Every case put to the reader, AT_ONCE stocks a request; what stays unanswered is asked once more, as long as requests are left."""
+def ask_all(todo: Sequence[Mapping[str, Any]], get: rh.Get, read: Reader, clock: Callable[[], dt.datetime], until: dt.datetime, sleep: Callable[[float], None] = time.sleep) -> dict[str, dict[str, Any]]:
+    """Every case put to the first reader that answers, AT_ONCE stocks a request; what stays open is asked again after a rest, up to ROUNDS times, while readers, requests and time are left. Each answer says who gave it (`by`)."""
     out: dict[str, dict[str, Any]] = {}
-    left = MAX_REQUESTS
-    for _ in range(2):
+    asked, gone = Counter(), set()
+    for turn in range(ROUNDS):
         open_ = [c for c in todo if c["symbol"] not in out]
+        if not open_ or len(gone) == len(READERS) or clock() + dt.timedelta(seconds=REST if turn else 0) >= until:
+            break
+        if turn:
+            sleep(REST)
+        busy: Counter[str] = Counter()
         for i in range(0, len(open_), AT_ONCE):
-            if not left:
-                return out
-            if left < MAX_REQUESTS:
-                sleep(PAUSE)
-            left -= 1
             batch = open_[i:i + AT_ONCE]
-            try:
-                out |= answers(read(parts(batch, get)), batch)
-            except Exception as exc:          # noqa: BLE001 - one request must not cost the others; its text could carry the key
-                log.warning("a request failed: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
+            sent = parts(batch, get) if clock() < until else []
+            for model in READERS if sent else ():
+                if model in gone or busy[model] >= BUSY or asked[model] >= MAX_REQUESTS or clock() >= until:
+                    continue
+                if asked[model]:
+                    sleep(PAUSE)
+                    if clock() >= until:
+                        break
+                asked[model] += 1
+                try:
+                    found = answers(read(model, sent), batch)
+                except Exception as exc:          # noqa: BLE001 - one request must not cost the others; its text could carry the key
+                    log.warning("%s: %s", model, exc if isinstance(exc, Refused) else type(exc).__name__)
+                    busy[model] += 1
+                    if isinstance(exc, Refused) and exc.final:
+                        gone.add(model)
+                    continue
+                busy[model] = 0
+                out |= {s: {**a, "by": model} for s, a in found.items()}
+                if found:
+                    break
+    log.info("requests: %s", dict(asked))
     return out
 
 
@@ -161,15 +197,16 @@ def run(repo: Any, get: rh.Get, read: Reader | None, names: Mapping[str, Mapping
     out: dict[str, Any] = {"status": "GATHERED", "stocks": len(todo), "loud": sum(c["filings"][0]["loud"] for c in todo)}
     if not todo or read is None:
         return out
-    rows = rows_of(todo, ask_all(todo, get, read, sleep))
-    out |= {"status": "DRY RUN", "said": dict(Counter(r["call"] for r in rows)), "strong": sum(r["call"] != "none" and r["strength"] >= 3 for r in rows), "unanswered": sum("unanswered" in r for r in rows)}
+    until = now + dt.timedelta(minutes=DRY_MINUTES) if dry else dt.datetime.combine(today, LAST_START, tzinfo=now.tzinfo)
+    rows = rows_of(todo, ask_all(todo, get, read, clock, until, sleep))
+    out |= {"status": "DRY RUN", "said": dict(Counter(r["call"] for r in rows)), "strong": sum(r["call"] != "none" and r["strength"] >= 3 for r in rows), "unanswered": sum("unanswered" in r for r in rows), "read_by": dict(Counter(r["by"] for r in rows if "by" in r))}
     if dry:
         return out
     written = clock()
     if written.date() != today or written.hour >= HOURS[1]:
         raise RuntimeError("too late: the next session begins")
     with repo.connect() as conn, conn.cursor() as cur:
-        cur.execute(rl.INSERT_SQL, (LANE, VERSION, since.date(), json.dumps(rows), json.dumps([len(todo), MODEL]), written))
+        cur.execute(rl.INSERT_SQL, (LANE, VERSION, since.date(), json.dumps(rows), json.dumps([len(todo), *out["read_by"].items()]), written))
         conn.commit()
     return out | {"status": "STORED"}
 
