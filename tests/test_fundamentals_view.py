@@ -9,7 +9,9 @@ import pytest
 import exchange_view as xv
 import safety_filter as sf
 import stock_ranges
+import fo_positioning as fop
 import fundamentals_view as fv
+import holding_notes as hn
 
 UTC = timezone.utc
 
@@ -516,6 +518,8 @@ class FakeRepo:
     news_fail: Exception | None = None
     ranges: list = []
     ranges_right: list = []
+    options: list = []
+    options_fail: Exception | None = None
     ranges_fail: Exception | None = None
     facts: list = []
     lists: list = []
@@ -559,6 +563,10 @@ class FakeRepo:
                     if FakeRepo.ranges_fail:
                         raise FakeRepo.ranges_fail
                     return FakeCursor([r for r in FakeRepo.ranges if r[1]["s"] == params[2]], ("list_date", "m"))
+                if sql == fop.ONE_DAY_SQL:
+                    if FakeRepo.options_fail:
+                        raise FakeRepo.options_fail
+                    return FakeCursor([(r[2],) for r in FakeRepo.options if r[:2] == tuple(params)], ("detail",))
                 if sql == stock_ranges.RIGHT_SQL:
                     return FakeCursor(FakeRepo.ranges_right, ("universe",))
                 if sql == sf.FACTS_SQL and FakeRepo.facts_fail:
@@ -1262,6 +1270,25 @@ def test_how_far_a_stock_moves(monkeypatch):
     assert "ranges could not be read (RuntimeError)" in words and "secret detail" not in words
 
 
+def test_the_options_own_range_stands_beside_ours(monkeypatch):
+    """The option figures of the range's own day are used, never another day's; a stock without options shows nothing of it."""
+    import streamlit as st
+    pick, today = one_industry(5)[1][0], datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    day, until = today - timedelta(days=1), today + timedelta(days=7)
+    monkeypatch.setattr(FakeRepo, "ranges", [(day, {"s": pick, "p": 200.0, "e": [0.01, 0.02, 0.05]})])
+    for stored, shown in ((day, True), (day - timedelta(days=1), False)):
+        monkeypatch.setattr(FakeRepo, "options", [(pick, stored, {"atm_iv": 90.0, "option_expiry": until.isoformat()})])
+        st.cache_data.clear()
+        out = run_page(monkeypatch, rows=rows_for(pick), company=pick)
+        words = " ".join(m.value for m in out.markdown)
+        assert not out.exception and [w.value for w in out.warning if "range" in w.value] == [] and (f"until their expiry on {until:%d %b}" in words) == shown and ("**more movement than our range**" in words) == shown
+    monkeypatch.setattr(FakeRepo, "options_fail", RuntimeError("secret detail"))
+    st.cache_data.clear()
+    out = run_page(monkeypatch, rows=rows_for(pick), company=pick)
+    words = " ".join(t.value for t in [*out.markdown, *out.caption])
+    assert not out.exception and "**After the next session**" in words and "assume could not be read (RuntimeError)" in words and "secret detail" not in words
+
+
 def test_a_bank_and_a_stock_without_filings_open_too(monkeypatch):
     """A bank is held against banks, not asked for a factory's debt ratio. A NIFTY 500 stock with nothing on file says so part by part and breaks nothing."""
     names = one_industry(5)[1]
@@ -1332,15 +1359,27 @@ def test_profit_growth_counts_losses_and_leaves_out_what_cannot_be_said():
 
 
 def test_the_company_page_reads_the_price_backwards(monkeypatch):
-    """Five alike at P/E 20: both cards ask for the wanted 12%, and more when more is wanted; the count says how many managed. Without a price the reason is given."""
+    """Five at P/E 20 and one at 40: the dear one needs more than the wanted 12%, and more when more is wanted; its own growth and that of its kind stand beside it. Without a price the reason is given; with too few of its kind the P/E stays."""
     import intraday_view as iv
-    names = one_industry(5)[1]
+    names = one_industry(6)[1]
     rows = [r for s in names for r in rows_for(s, (2026, 2025, 2024, 2023))]
-    monkeypatch.setattr(iv, "fetch", fake_quotes())
+    def fetch(token, keys):
+        """The first one costs twice as much."""
+        found = fake_quotes()(token, keys)
+        found["quotes"].get(names[0], {})["last_price"] = 400.0
+        return found
+    monkeypatch.setattr(iv, "fetch", fetch)
+    def cards(out):
+        """The three figures, after the page ran without an error."""
+        assert not out.exception
+        return [m.value for m in out.markdown if m.value.startswith("#### ") and ("a year" in m.value or "Not known" in m.value)]
     out = run_page(monkeypatch, rows=rows, token="TOK", company=names[0])
-    said = [m.value for m in out.markdown]
-    assert not out.exception and said.count("#### Profit must grow 12% a year") == 2 and any("still pay 20.0 times" in m for m in said) and any("of 5 companies on file did at least that" in c.value for c in out.caption) and any(m.startswith("#### Profit +") for m in said)
+    first = cards(out)
+    assert first[0] == f"#### {hn.needed_growth(40, 20, 12, 5):+.0f}% a year" == "#### +29% a year" and first[1] == first[2] != "#### Not known"
+    assert any("**40.0 times**" in m.value and "**20.0 times**" in m.value for m in out.markdown) and any("of 6 companies on file did at least that" in c.value for c in out.caption)
     next(n for n in out.number_input if n.key == "assumed_return").set_value(20.0).run()
-    assert not out.exception and [m.value for m in out.markdown].count("#### Profit must grow 20% a year") == 2
+    assert cards(out)[0] == f"#### {hn.needed_growth(40, 20, 20, 5):+.0f}% a year"
+    few = run_page(monkeypatch, rows=[r for r in rows if r["symbol"] in names[:2]], token="TOK", company=names[0])
+    assert cards(few)[0] == "#### +12% a year" and cards(few)[2] == "#### Not known" and any("Too few companies on file" in c.value for c in few.caption)
     blank = run_page(monkeypatch, rows=rows, company=names[0])
     assert not blank.exception and any("Needs a price and a yearly profit" in i.value for i in blank.info)
