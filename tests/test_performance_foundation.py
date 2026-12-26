@@ -98,7 +98,7 @@ def test_gateway_replaces_invalid_websocket_quote_with_rest_snapshot():
 def test_app_defers_settings_master_and_non_market_live_feed():
     source = open('app.py', encoding='utf-8').read()
     assert 'primary_section == "Settings" and st.session_state.get("settings_symbols_requested", False)' in source
-    assert 'Load NSE Watchlist Symbols' in source
+    assert 'Change the watchlist' in source
     assert 'Live market feed deferred on this page' in source
     assert 'def reconcile(self, scope, keys)' in source
     assert 'self.streamer.unsubscribe' in source
