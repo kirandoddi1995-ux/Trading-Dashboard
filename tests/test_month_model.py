@@ -29,15 +29,15 @@ def door(url, holidays=(), names=1000):
     new = found[2] is not None
     if "/fo" in url:
         return 200, zipped([{"A": 1}])
-    head = ("TckrSymb", "SctySrs", "ISIN", "OpnPric", "ClsPric", "TtlTrfVal") if new else ("SYMBOL", "SERIES", "ISIN", "OPEN", "CLOSE", "TOTTRDVAL")
-    return 200, zipped([dict(zip(head, (s, "EQ", f"INE{i:06d}011", 100, 101, 5e7))) for i, s in enumerate(shares)] + [dict(zip(head, ("GOLDFUND", "EQ", "INF000000001", 5, 5, 1))), dict(zip(head, (shares[0], "N1", "INE999999999", 5, 5, 1)))])
+    head = ("TckrSymb", "SctySrs", "ISIN", "OpnPric", "ClsPric", "TtlTrfVal", "TtlTradgVol") if new else ("SYMBOL", "SERIES", "ISIN", "OPEN", "CLOSE", "TOTTRDVAL", "TOTTRDQTY")
+    return 200, zipped([dict(zip(head, (s, "EQ", f"INE{i:06d}011", 100, 101, 5e7, 4e5))) for i, s in enumerate(shares)] + [dict(zip(head, ("GOLDFUND", "EQ", "INF000000001", 5, 5, 1, 1))), dict(zip(head, (shares[0], "N1", "INE999999999", 5, 5, 1, 1)))])
 
 
 @pytest.mark.parametrize("day", [dt.date(2012, 6, 12), dt.date(2021, 6, 10), dt.date(2024, 9, 10)])
 def test_a_day_of_each_layout(day):
     """Old and new price files with their delivery: shares only, no fund and no bond, half delivered."""
     rows = mm.day_rows(door, day)
-    assert len(rows) == 1000 and list(rows.iloc[0])[1:] == ["AAA0000", "INE000000011", 100.0, 101.0, 5e7, 0.5] and rows["share"].eq(0.5).all()
+    assert len(rows) == 1000 and list(rows.iloc[0])[1:] == ["AAA0000", "INE000000011", 100.0, 101.0, 5e7, 4e5, 0.5] and rows["share"].eq(0.5).all()
 
 
 def test_a_saturday_with_trading_counts(tmp_path):
@@ -79,6 +79,12 @@ def test_collect_goes_on_where_it_stopped(tmp_path, monkeypatch):
     monkeypatch.setattr(mm, "PRICES", (dt.date(2012, 6, 28), dt.date(2012, 7, 3)))
     companies, t = mm.tables(tmp_path)
     assert t["close"].shape == (4, 1000) and t["close"].notna().all().all() and t["share"].eq(0.5).all().all() and companies.find({"symbol": "AAA0003"}) in t["close"].columns and not companies.reused
+    kept = tmp_path / "2012Q2.parquet"
+    pd.read_parquet(kept).drop(columns="shares").to_parquet(kept)          # a file from before the column
+    mixed = mm.tables(tmp_path)[1]["shares"]
+    later = tmp_path / "2012Q3.parquet"
+    pd.read_parquet(later).drop(columns="shares").to_parquet(later)
+    assert t["shares"].eq(4e5).all().all() and mixed.isna().iloc[0].all() and mixed.iloc[-1].eq(4e5).all() and mm.tables(tmp_path)[1]["shares"].isna().all().all()
     monkeypatch.setattr(mm, "PRICES", (dt.date(2011, 6, 28), dt.date(2013, 7, 3)))
     with pytest.raises(RuntimeError, match="only 4 sessions in 2012"):
         mm.tables(tmp_path)
@@ -110,7 +116,7 @@ def market(seed=1, stocks=80, edge=0.0, start="2011-09-12", end="2025-03-07"):
     close = pd.DataFrame(100.0 * np.exp(np.cumsum(rng.normal(drift, 0.02, (len(days), stocks)), axis=0)), index=days, columns=names)
     opens = close.shift().fillna(100.0) * np.exp(rng.normal(0, 0.005, close.shape))
     value = pd.DataFrame(rng.lognormal(18, 0.5, close.shape), index=days, columns=names)
-    return {"open": opens, "close": close, "value": value, "share": pd.DataFrame(rng.uniform(0.2, 0.8, close.shape), index=days, columns=names)}
+    return {"open": opens, "close": close, "value": value, "shares": value / close, "share": pd.DataFrame(rng.uniform(0.2, 0.8, close.shape), index=days, columns=names)}
 
 
 def shrink(monkeypatch):

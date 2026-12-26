@@ -146,7 +146,7 @@ def run(repo: Any, get: rh.Get, folder: Path, day: dt.date, now: dt.datetime, cl
     scores = sums(step, t, inside, value)
     usual = t["value"].fillna(0.0).rolling(mm.HALF_YEAR, min_periods=mm.HALF_YEAR).median().iloc[-1]
     large = set(usual[scores["sum13"].index].nlargest(mm.LARGE).index)
-    out: dict[str, Any] = {"day": day.isoformat(), "stocks": len(scores["sum13"]), "accounts": int(value.notna().sum()), "lists": {}}
+    out: dict[str, Any] = {"day": day.isoformat(), "stocks": len(scores["sum13"]), "accounts": int(value.notna().sum()), "shares_known": int((t["shares"].iloc[-1] > 0).sum()), "lists": {}}
     for name, score in scores.items():
         with repo.connect() as conn, conn.cursor() as cur:
             cur.execute(BEFORE_SQL, (LANE, VERSIONS[name]))
@@ -175,6 +175,19 @@ def lead(hold: pd.DataFrame, after: pd.DataFrame, inside: pd.DataFrame, large: p
     return pd.DataFrame({"mine": mine, "average": after.where(inside).mean(axis=1), "traded": moved.sum(axis=1), "cost": (moved * np.where(large, COST["large"], COST["others"])).sum(axis=1)})
 
 
+def after_the_open(hold: pd.DataFrame, t: Mapping[str, pd.DataFrame], large: pd.DataFrame) -> dict[str, Any]:
+    """What waiting would have changed: on the day after each ranking, the day's average price (rupees by shares traded) against the open, in %, for the stocks bought and those sold. Bought below 0 or sold above 0: the open was the worse moment."""
+    step = (t["value"] / t["shares"].where(t["shares"] > 0) / t["open"] - 1.0) * 100.0
+    sessions, before = t["open"].index, hold.shift().eq(True)
+    then = pd.DataFrame(step.to_numpy()[sessions.get_indexer(hold.index) + 1], index=hold.index, columns=hold.columns)
+    out = {}
+    for name, traded in (("bought", hold & ~before), ("sold", before & ~hold)):
+        for size, group in (("large", large), ("others", ~large)):
+            known = then.where(traded & group).stack().dropna()
+            out[f"{name}_{size}"] = {"trades": len(known), "mean": float(known.mean()), "middle": float(known.median())} if len(known) else {"trades": 0}
+    return out
+
+
 def first_look(step: pd.DataFrame, t: Mapping[str, pd.DataFrame], inside: pd.DataFrame) -> dict[str, Any]:
     """PREREG15's first look at `sum13` on the rankings kept aside: closed at 0 or below after cost, otherwise it goes on. Nothing is shown by it either way."""
     marks, after = mm.signals(step, t["value"], t["share"], inside), mm.month_returns(step, t["open"], t["close"], inside)
@@ -188,7 +201,7 @@ def first_look(step: pd.DataFrame, t: Mapping[str, pd.DataFrame], inside: pd.Dat
     net = (months["mine"] - months["average"] - months["cost"]) * 100.0
     worst = months["average"].nsmallest(mm.WORST)
     return {"version": VERSIONS["sum13"], "ranked": f"{days[0].date()} to {days[-1].date()}", "months": len(net), "after_cost": float(net.mean()), "status": "GOES ON" if net.mean() > 0 else "CLOSED",
-            "described": {**mm.big_and_small(hold, after.loc[days], inside.loc[days], t["value"]), "traded": float(months["traded"].mean()), "worst_months": [[str(d.date()), round(float(x) * 100.0, 2), round(float(net[d]), 2)] for d, x in worst.items()]}}
+            "described": {**mm.big_and_small(hold, after.loc[days], inside.loc[days], t["value"]), "traded": float(months["traded"].mean()), "after_the_open": after_the_open(hold, t, large), "worst_months": [[str(d.date()), round(float(x) * 100.0, 2), round(float(net[d]), 2)] for d, x in worst.items()]}}
 
 
 def main(argv: list[str] | None = None) -> int:
