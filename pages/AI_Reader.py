@@ -36,7 +36,7 @@ def _mornings(_url: str, identity: str) -> tuple[list, int]:
     with repo.connect() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
         days = [tuple(r) for r in conn.execute(view.DAYS_SQL, (view.LANE, view.VERSION)).fetchall()]
-        return days, int(conn.execute(view.COUNT_SQL, (view.LANE, view.VERSION, view.START)).fetchall()[0][0])
+        return days, int(conn.execute(view.COUNT_SQL, (view.LANE, view.VERSION, view.START, view.END)).fetchall()[0][0])
 
 
 st.title("AI reads the news (unproven)")
@@ -74,5 +74,5 @@ for title, icon, table in (("Should do better", ":material/trending_up:", up), (
         st.caption("None.")
     else:
         st.dataframe(table, hide_index=True, width="stretch", column_config=link)
-st.caption(f"Counted mornings so far: {counted} of {view.LOOK}. Only guesses with 3 or more count, from the first session of 2027. The result is worked out once, after {view.LOOK} mornings or on 30 June 2027, and not before: a good week proves nothing. "
+st.caption(f"The newest 20 mornings can be opened here. Counted mornings so far: {min(counted, view.LOOK)} of {view.LOOK}. Only guesses with 3 or more count, from the first session of 2027. The result is worked out once, after {view.LOOK} mornings or on 30 June 2027, and not before: a good week proves nothing. "
            "The AI can misread a filing; open it before you believe it.")

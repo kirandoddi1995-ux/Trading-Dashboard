@@ -95,3 +95,10 @@ def test_nothing_to_show_is_said(monkeypatch, stored, url, where, words):
     """No guess yet, no database, a failed read: words, no detail."""
     out = run(monkeypatch, stored, url=url)
     assert not out.exception and any(words in x.value for x in getattr(out, where)) and not any("secret" in e.value for e in out.error)
+
+
+def test_the_count_ends_with_the_look(monkeypatch):
+    """Mornings after the hundredth or after 30 June 2027 are shown, not counted."""
+    out = run(monkeypatch, [(dt.date(2027, 6, 28), [said("LT")])], counted=112)
+    assert "Counted mornings so far: 100 of 100" in " ".join(c.value for c in out.caption)
+    assert "list_date < %s" in view.COUNT_SQL and view.END == dt.date(2027, 6, 30)

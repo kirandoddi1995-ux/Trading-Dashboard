@@ -10,8 +10,9 @@ import pandas as pd
 
 LANE, VERSION, LOOK, STRONG = "models", "prereg18-v1", 100, 3
 START = dt.date(2026, 12, 31)                           # the close before the first session of 2027: the first counted morning
+END = dt.date(2027, 6, 30)                              # the last day of the one look; later mornings are shown, not counted
 DAYS_SQL = "SELECT list_date, members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s ORDER BY list_date DESC LIMIT 20"
-COUNT_SQL = """SELECT count(*) FROM quant_app.ranked_lists WHERE lane = %s AND version = %s AND list_date >= %s
+COUNT_SQL = """SELECT count(*) FROM quant_app.ranked_lists WHERE lane = %s AND version = %s AND list_date >= %s AND list_date < %s
 AND jsonb_path_exists(members, '$[*] ? (@.call != "none" && @.strength >= 3)')"""
 FILING = re.compile(r"https://(?:nsearchives|www|archives)\.nseindia\.com/")
 COLUMNS = ["stock", "company", "how sure (1 to 5)", "why, in the AI's words", "filing"]
