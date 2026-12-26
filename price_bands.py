@@ -64,7 +64,7 @@ def fill_check(side: str, bar: Mapping[str, float], prev_close: float, band_pct:
     limits = band_limits(prev_close, band_pct)
     if limits is not None:
         lower, upper = limits
-        exact = prev_close * band_pct / 100 + 0.01      # the wider step would call a cheap stock at its real limit bad data
+        exact = prev_close * band_pct / 100 + 0.005     # the wider step would call a cheap stock at its real limit bad data; half a paisa is rounding
         if any(abs(float(bar[k]) - prev_close) > exact + 1e-9 for k in ("Open", "High", "Low", "Close")):
             return False, "OUT_OF_BAND"
         if side == "BUY" and low >= upper - 1e-9:

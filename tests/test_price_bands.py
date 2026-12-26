@@ -90,7 +90,8 @@ def test_a_cheap_stock_at_its_real_limit_is_locked_and_not_bad_data():
     for limit in (21.03, 21.00):
         assert pb.fill_check("BUY", bar(limit, limit, limit, limit), 20.03, 5) == (False, "UPPER_LOCK")
     assert pb.fill_check("BUY", bar(20.5, 21.03, 20.4, 21.03), 20.03, 5) == (True, "OK")
-    assert pb.fill_check("BUY", bar(20.5, 21.10, 20.4, 21.10), 20.03, 5) == (False, "OUT_OF_BAND")
+    assert pb.fill_check("BUY", bar(20.5, 21.04, 20.4, 21.04), 20.03, 5) == (False, "OUT_OF_BAND")
+    assert pb.fill_check("BUY", bar(100, 105.01, 100, 101), 100, 5) == (False, "OUT_OF_BAND")
 
 
 def test_a_dear_stock_is_judged_on_its_own_step():
