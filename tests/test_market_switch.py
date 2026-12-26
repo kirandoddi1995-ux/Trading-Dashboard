@@ -37,6 +37,7 @@ def test_each_change_is_paid_and_a_long_slide_is_protected():
     held = ms.in_stocks(market)
     stocks, cash = market[held.index], months([0.004] * len(market))[held.index]
     free, dear = (ms.judge(stocks, cash, held, cost, 1) for cost in (0.0, 0.01))
+    assert ms.judge(*(pd.concat([s] * 4, ignore_index=True) for s in (stocks, cash, held)), 0.0, 1)["PAYS"]          # the same slides often enough
     assert free["PROTECTS"] and free["changes"] == int(held.ne(held.shift()).iloc[1:].sum()) > 0
     years = len(held) / 12
     assert (1 + dear["growth_a_year"]["switch"] / 100) ** years == pytest.approx((1 + free["growth_a_year"]["switch"] / 100) ** years * 0.99 ** free["changes"])
@@ -64,6 +65,11 @@ def test_the_files_must_hold_the_same_whole_months(tmp_path, capsys):
     assert ms.main([str(a), str(b)]) == 0 and json.loads(capsys.readouterr().out)["months"] == n - ms.MEAN_MONTHS
     first.assign(MF=first["MF"].where(first.index > 0)).to_csv(a, index=False)
     assert str(ms.read(a, b).index[0]) == "2000-02"          # only a blank at the very beginning is let go
+    first.to_csv(a, index=False)
+    second.assign(**{"Portfolio WS returns (%)": second["Portfolio WS returns (%)"].where(second.index > 0)}).to_csv(b, index=False)
+    with pytest.raises(ValueError, match="without a figure"):          # only the market's blank is the known one
+        ms.read(a, b)
+    second.to_csv(b, index=False)
     first.assign(MF=first["MF"].where(first.index != 9)).to_csv(a, index=False)
     with pytest.raises(ValueError, match="without a figure"):
         ms.read(a, b)
