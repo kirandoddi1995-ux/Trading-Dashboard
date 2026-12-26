@@ -338,7 +338,7 @@ def mfi(high, low, close, volume, length=14) -> pd.Series:
     up = flow.where(typical.diff() > 0, 0.0).rolling(length, min_periods=length).sum()
     down = flow.where(typical.diff() < 0, 0.0).rolling(length, min_periods=length).sum()
     out = 100.0 - 100.0 / (1.0 + up / down.replace(0.0, np.nan))
-    return out.where(down != 0.0, 100.0).where(up.notna() & down.notna()).rename(f"MFI_{_w(length)}")
+    return out.where(down != 0.0, 100.0).where(up + down > 0.0).rename(f"MFI_{_w(length)}")
 
 
 def vwap(high, low, close, volume, anchor=None) -> pd.Series:

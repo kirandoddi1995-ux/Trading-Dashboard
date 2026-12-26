@@ -241,3 +241,18 @@ class PositionRepository:
             with conn.cursor() as cur:
                 cur.execute('INSERT INTO equity_operations.watchlist(owner_id,ticker) VALUES (%s,%s) ON CONFLICT DO NOTHING' if wanted
                             else 'DELETE FROM equity_operations.watchlist WHERE owner_id=%s AND ticker=%s', (owner, ticker))
+
+    def choices(self, owner):
+        """The owner's stored money and limits; {} when none are stored."""
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('SELECT choices FROM equity_operations.choices WHERE owner_id=%s', (owner,))
+                row = cur.fetchone()
+                return dict(row[0]) if row else {}
+
+    def keep_choices(self, owner, choices):
+        """Store them in place of the earlier ones."""
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('INSERT INTO equity_operations.choices(owner_id,choices) VALUES (%s,%s::jsonb) '
+                            'ON CONFLICT (owner_id) DO UPDATE SET choices=excluded.choices,saved_at=clock_timestamp()', (owner, json.dumps(choices, allow_nan=False)))

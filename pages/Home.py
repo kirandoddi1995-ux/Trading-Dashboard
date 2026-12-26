@@ -35,7 +35,7 @@ DOORS = (
 )
 MORE = (
     ("Options", "Today's Picks", "Options & Derivatives Chain"), ("Futures", "Today's Picks", "Futures & Derivatives"), ("Equity screener", "Today's Picks", "Equities Screener & Risk"),
-    ("Commodities", "Research", "Commodities (MCX)"), ("AI Copilot", "Research", "AI Copilot"),
+    ("Commodities", "Research", "Commodities (MCX)"), ("Ask the AI", "Research", "AI Copilot"),
 )
 
 

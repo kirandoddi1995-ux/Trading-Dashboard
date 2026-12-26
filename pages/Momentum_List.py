@@ -1,5 +1,5 @@
 """Momentum list page: the PREREG4 list in force and its paper portfolio. Research display only: no orders,
-no Buy label, no database. The list is shown only while the latest checked review passed its F1 check against
+no Buy label; the database gives only a split stock's new share code. The list is shown only while the latest checked review passed its F1 check against
 NSE's list (DECISION 4 Dec 2026; PREREG4 v1.2: from NSE's announcement on); the paper portfolio's history stays
 visible after that.
 
@@ -21,6 +21,9 @@ import pandas as pd  # noqa: E402
 
 import momentum_list as ml  # noqa: E402
 import momentum_paper as paper  # noqa: E402
+import page_charts  # noqa: E402
+import page_stocks  # noqa: E402
+import share_codes  # noqa: E402
 
 LOGGER = logging.getLogger("momentum_page")
 NOTES = {
@@ -43,9 +46,9 @@ def _confirmation(report: dict, today: dt.date) -> str:
             else f"; NSE's file switches around {due}, then it is confirmed")
 
 
-def _token() -> str:
-    """The app's server-side Upstox token (same order as app.py); never shown or put in a widget."""
-    for name in ("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
+def _secret(*names: str) -> str:
+    """The first configured server-side value among `names`; never shown or put in a widget."""
+    for name in names:
         value = os.environ.get(name)
         if not value:
             try:
@@ -125,17 +128,17 @@ slippage = c3.number_input("Slippage per side (%)", min_value=0.0, max_value=1.0
                            value=paper.DEFAULT_SLIPPAGE * 100, step=0.01) / 100
 dp_charge = c4.number_input("Demat (DP) charge per sell (rupees)", min_value=0.0, max_value=100.0,
                             value=paper.DEFAULT_DP, step=1.0)
-token = _token()
+token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")          # same order as app.py
 if not token:
     st.warning("The Upstox token is not configured on the server: prices are unavailable.")
     st.stop()
 days = paper.load_days(today)
 needed_from = paper.needed_from(reviews)
-frames, failed = {}, None
+frames, failed, codes = {}, None, page_stocks.codes(_secret("DATABASE_URL"))
 with st.spinner("Loading daily prices..."):
     for key, symbol in paper.needed_keys(reviews).items():   # stop at the first failure: the page fails closed
         try:
-            frame = _bars(key, days, today.isoformat(), token)
+            frame = _bars(share_codes.key_now(key, symbol, codes), days, today.isoformat(), token)          # Bosch, 23 Dec 2026: a split gave it a new code and the old one is refused
         except PermissionError:
             LOGGER.warning("momentum page: Upstox rejected the token")
             st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
@@ -202,7 +205,8 @@ st.caption(f"Bought at the close of {result['start_session']}; last price {resul
            "until the next one. Price returns (no dividends), like "
            "both benchmarks; before income tax on gains. The official monthly record (PREREG4 F2) re-weights "
            "every month, so its numbers differ. A share split that changes the ISIN is booked as a sale and a "
-           "purchase at the next review (small extra cost).")
+           "purchase at the next review (small extra cost). Prices from before a split are shown in today's "
+           "shares, so the number of shares bought then is counted in today's shares too.")
 if gated is None:
     st.caption("Comparison line unavailable: it could not be computed now (the paper portfolio above is not "
                "affected).")
@@ -210,9 +214,9 @@ else:
     st.caption(f"Comparison (pre-registered 6 Dec 2026, not the PREREG4 measure): the same lists held only while "
                f"NIFTY 50 closes above its 200-day average, checked at each switch and each month's first close: "
                f"₹{nav['gated'].iloc[-1]:,.0f} ({nav['gated'].iloc[-1] / capital - 1:+.2%}).")
-st.line_chart(nav.rename(columns={"portfolio": "Paper portfolio", "nifty200": "Nifty 200",
+page_charts.line(st, nav.rename(columns={"portfolio": "Paper portfolio", "nifty200": "Nifty 200",
                                   "official_index": "NSE momentum index",
-                                  "gated": "Same lists, only while NIFTY > 200-day average"}))
+                                  "gated": "Same lists, only while NIFTY > 200-day average"}), "rupees")
 last_trade = max((t["date"] for t in result["trades"]), default="")
 for item in result["notes"]:
     if item["date"] >= last_trade:       # the latest trade day's notes; older ones are in the expander below

@@ -1682,7 +1682,7 @@ class ProductionRepository:
                 SELECT
                     (SELECT COUNT(*) FROM {SCHEMA}.universe_snapshots),
                     (SELECT COUNT(*) FROM {SCHEMA}.scanner_observations),
-                    (SELECT COUNT(*) FROM {SCHEMA}.prediction_targets WHERE target_version='net-excess-app-contract-v2'),
+                    (SELECT COUNT(*) FROM {SCHEMA}.prediction_targets),
                     (SELECT COUNT(*) FROM {SCHEMA}.mf_nav),
                     (SELECT MAX(finished_at) FROM {SCHEMA}.collection_runs WHERE status='SUCCESS'),
                     (SELECT COUNT(*) FROM {SCHEMA}.evidence_ledger_events)

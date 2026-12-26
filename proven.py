@@ -1,0 +1,39 @@
+"""What was tested, on what, and how it ended: the one place that answers "does anything here work?". Written by hand after each look; the rules and results are the PREREG and RESULT files.
+
+A row is added when its verdict is in, never before; no figure here is read by any score, list or gate."""
+from __future__ import annotations
+
+import pandas as pd
+
+UPDATED = "26 December 2026"
+ANSWER = "No idea in this app has passed its test yet. Use it to study and to protect your money; do not put real money behind a list or signal."
+TESTED = (
+    ("Thirteen day-trading models: breakouts, VWAP, gaps, candles", "every F&O stock, 2024 and 2025", "No. Every one lost after costs, like the coin toss."),
+    ("A cross of VWAP or of the first 15 minutes, also on heavy volume", "306,915 crosses, 2024 and 2025", "No. About 0.24% lost a trade after costs; heavy volume did not help."),
+    ("A gap without news comes back the same day", "2022 and 2023", "No. A day's average was -0.14% after costs. The search for day-trading signals ended here."),
+    ("Six reasons for a move: strong sector, big news, big buyers and others", "217 stocks for five sessions, 2019 to 2023", "Not shown. Right about half of the time, which is luck."),
+    ("Holding a month after strong or weak results", "2016 to February 2025", "No. A day's average was -0.09% after costs."),
+    ("Swing set-up: a stock that calms down, then breaks out", "4,563 entries in 3,000 days", "No. The typical entry ended 1.6% behind the market after costs."),
+    ("A model that learns from 13 monthly signals", "500 stocks, 110 months, 2016 to February 2025", "Not shown. It led by 0.43% a month after costs, but luck can explain that, and in the later years the lead was gone."),
+    ("The words of company announcements", "the same 110 months", "Not shown. It led by 0.19% a month, which luck can explain."),
+)
+COUNTING = (
+    ("The scanner's stocks, held 15 sessions", "first look on 2 January 2027; the verdict comes later"),
+    ("The swing and futures lists of every evening", "after 125 list days, and once more after 250"),
+    ("The ten o'clock list", "a first look after 125 list days that judges nothing; the verdict after 250"),
+    ("The day-trading models and the reasons, on new days", "from 28 December 2026, 125 sessions"),
+    ("Two monthly lists of 50 stocks", "first list on 31 December 2026; the verdict after 48 months"),
+    ("The momentum list, beside the Nifty 200", "monthly from January 2027, 36 months"),
+    ("Profits that surprise", "old results are being read; then one test on past years"),
+)
+
+
+def show(st) -> None:
+    """The answer, then both tables."""
+    st.subheader("What is proven")
+    st.warning(ANSWER)
+    st.write("**Tested on the past, with rules fixed beforehand**")
+    st.dataframe(pd.DataFrame(TESTED, columns=["idea", "tested on", "did it work?"]), hide_index=True, width="stretch")
+    st.write("**Being counted on new days**")
+    st.dataframe(pd.DataFrame(COUNTING, columns=["idea", "when it is judged"]), hide_index=True, width="stretch")
+    st.caption(f"As of {UPDATED}. An idea is judged only on the days fixed beforehand, after costs, and is not changed and tried again on the same years: that would only find luck.")

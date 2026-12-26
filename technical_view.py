@@ -122,6 +122,8 @@ def readings(wide: pd.DataFrame) -> pd.DataFrame:
     add("Volume", "Chaikin money flow 20", cmf, None if cmf is None else "positive: closes sit in the upper part of the range" if cmf > 0 else "negative: closes sit in the lower part of the range" if cmf < 0 else "neutral")
     obv_now = v("OBV")
     obv_avg = _num(pd.to_numeric(wide["OBV"], errors="coerce").tail(20).mean()) if "OBV" in wide.columns else None
+    if "Volume" in wide.columns and not pd.to_numeric(wide["Volume"], errors="coerce").tail(20).sum() > 0:          # an index has no shares of its own
+        obv_now = None
     add("Volume", "OBV vs its 20-bar average", None if obv_now is None or obv_avg is None else obv_now - obv_avg,
         None if obv_now is None or obv_avg is None else "rising" if obv_now > obv_avg else "falling" if obv_now < obv_avg else "flat")
     pos, off = v("RANGE_POS_252"), v("PCT_FROM_HIGH_252")

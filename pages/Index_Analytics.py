@@ -18,6 +18,7 @@ import os  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import index_analytics as ia  # noqa: E402
+import page_charts  # noqa: E402
 
 LOGGER = logging.getLogger("index_page")
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -75,7 +76,7 @@ def _show_stored() -> bool:
     chosen = st.multiselect("Compare over the stored days (first shared day = 100)", names, default=[n for n in names if ia.key(n) in (ia.BENCHMARK, "nifty bank", "nifty it")], key="stored_lines")
     lines = pd.DataFrame({n: {r["date"]: r["close"] for r in rows if r["name"] == n} for n in chosen}).sort_index().dropna()
     if len(lines) > 1:
-        st.line_chart(lines / lines.iloc[0] * 100.0)
+        page_charts.line(st, lines / lines.iloc[0] * 100.0, "first day = 100")
     return True
 
 

@@ -26,7 +26,6 @@ import holding_notes as hn  # noqa: E402
 import intraday_view as iv  # noqa: E402
 import nse_industry  # noqa: E402
 import page_stocks  # noqa: E402
-import swing_setups as setups  # noqa: E402
 from production_repository import ProductionRepository, RepositoryUnavailable  # noqa: E402
 
 LOGGER = logging.getLogger("fundamentals_page")
@@ -116,22 +115,13 @@ def _show_quarters() -> None:
 
 
 def _show_banks(filed: list) -> None:
-    """Banks, lenders and other finance companies on their own ratios; prices in one request on a click."""
+    """Banks, lenders and other finance companies on their own ratios."""
     names = sorted({str(r["symbol"]) for r in filed})
     if not names:
         st.info("No bank or lender has a yearly statement stored yet.")
         return
-    members, today = page_stocks.members(_secret("DATABASE_URL")), dt.datetime.now(IST).date().isoformat()
-    key = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
-    if key and st.button(f"Read last prices of these {len(names)} from Upstox (one request)", key="bank_prices"):
-        answer = iv.fetch(key, {s: "NSE_EQ|" + members[s]["isin"] for s in names if s in members})
-        if "error" in answer:
-            st.session_state.pop("bank_closes", None)
-            st.error(f"The prices could not be read ({answer['error']}).")
-        else:
-            st.session_state["bank_closes"] = (today, {s: q.get("last_price") for s, q in answer["quotes"].items()})
-    kept = st.session_state.get("bank_closes")
-    table = fv.bank_table(filed, kept[1] if kept and kept[0] == today and ex_dates is not None else None, dt.datetime.now(dt.timezone.utc), ex_dates or (), dt.date.fromisoformat(today))
+    today = dt.datetime.now(IST).date()
+    table = fv.bank_table(filed, usable, dt.datetime.now(dt.timezone.utc), ex_dates or (), today)
     st.caption(f"The latest year of {len(table)} finance companies from NSE's filings, in INR crore, by kind and name: a description, not a ranking. Debt and margins mean something else here than for a factory, so these companies have their own table. "
                "Where a bank's group figures leave out bad loans or core capital they come from the bank's own file of the same year, when there is one (named under 'from the bank alone'). 'other finance' are brokers, fund houses and exchanges: interest figures are left blank. Insurers are not covered.")
     st.dataframe(table.round(2), width="stretch")
@@ -275,69 +265,21 @@ def _show_notes() -> None:
     _show_reason(pick, notes.get(pick, []), book, owner, day)
 
 
-class ScanWindowOpen(Exception):
-    """The live collector's session (or scan window) is open: nothing is requested and nothing is kept for that read."""
+@st.cache_data(ttl=300, show_spinner="Reading the last prices...")
+def _prices(symbols: tuple, today_iso: str, _token_value: str, _url: str) -> dict:
+    """{"prices": {stock: {"price", "date"}}, "missing", "failed", "error"} for every stored company, up to 400 a request. A failed read is kept five minutes too, so a provider that is down does not slow every click."""
+    members, quotes, error = page_stocks.members(_url), {}, None
+    known = [s for s in symbols if s in members]
+    for start in range(0, len(known), fv.PRICES_A_REQUEST):
+        answer = iv.fetch(_token_value, {s: "NSE_EQ|" + members[s]["isin"] for s in known[start:start + fv.PRICES_A_REQUEST]})
+        quotes |= answer.get("quotes", {})
+        error = answer.get("error") or error
+    prices = fv.last_prices(quotes, dt.date.fromisoformat(today_iso))
+    return {"prices": prices, "missing": [s for s in symbols if s not in members], "failed": [s for s in known if s not in prices], "error": error}
 
 
-class NoRecentClose(Exception):
-    """Upstox answered but has no close within the last few days for this stock."""
-
-
-ATTEMPTS = 2
-
-
-def _blocked(now: dt.datetime) -> bool:
-    """True during the NSE session (09:15-15:30 weekdays: covers the collector's own, broader window and any manual or delayed scan) and the nominal scan windows."""
-    return fv.in_nse_session(now) or setups.in_scan_window(now)
-
-
-@st.cache_data(ttl=6 * 3600, show_spinner=False)
-def _close(isin: str, today_iso: str, _token_value: str) -> dict:
-    """One stock's last close {"price", "date"}, kept six hours. A failure raises, so a transient error is never cached.
-    The guard runs before every attempt, retries included."""
-    import time
-    import momentum_paper as paper
-    today = dt.date.fromisoformat(today_iso)
-    load = paper.upstox_loader(_token_value, today=today, days=30, attempts=1)
-    for attempt in range(ATTEMPTS):
-        if _blocked(dt.datetime.now(IST)):     # re-checked before every request: a read that started earlier must not run into the live scan
-            raise ScanWindowOpen()
-        try:
-            hit = fv.last_close(load("NSE_EQ|" + isin), today)
-            break
-        except PermissionError:
-            raise
-        except Exception:
-            if attempt + 1 >= ATTEMPTS:
-                raise
-            time.sleep(1.0)
-    if hit is None:
-        raise NoRecentClose()
-    return {"price": hit[0], "date": hit[1].isoformat()}
-
-
-def _closes(symbols: tuple, today_iso: str, token_value: str) -> dict:
-    """Last closes for `symbols` (NIFTY 500 members only): {"prices", "missing", "failed"}. Each success is cached per stock; failures are not."""
-    members = page_stocks.members(_secret("DATABASE_URL"))
-    prices, missing, failed = {}, [], []
-    for symbol in symbols:
-        if symbol not in members:
-            missing.append(symbol)
-            continue
-        try:
-            prices[symbol] = _close(members[symbol]["isin"], today_iso, token_value)
-        except (PermissionError, ScanWindowOpen):
-            raise
-        except NoRecentClose:
-            failed.append(f"{symbol} (no recent close)")
-        except Exception as exc:
-            failed.append(f"{symbol} ({type(exc).__name__})")
-    return {"prices": prices, "missing": missing, "failed": failed}
-
-
-st.title("Fundamentals (research)")
-st.caption("Annual statements as published (INR crore), point-in-time: a year is used only from the day it was filed. Ratios are descriptive: nothing here is "
-           "scored, ranked across unlike companies or a signal. No orders, no Buy label.")
+st.title("Companies and my notes")
+st.caption("Yearly figures as the companies filed them, in INR crore; a year counts only from the day it was filed. For study: nothing here is a score or a signal, and nothing places an order.")
 
 url = _secret("DATABASE_URL")
 if not url.startswith(("postgresql://", "postgres://")):
@@ -368,6 +310,11 @@ except Exception as exc:     # without it a P/E after a bonus would be wrong, so
     st.warning(f"Bonuses and splits could not be read ({type(exc).__name__}): valuation columns stay blank.")
 
 
+def _some(names: list, shown: int = 5) -> str:
+    """The first few names and how many more there are."""
+    return ", ".join(names[:shown]) + (f" and {len(names) - shown} more" if len(names) > shown else "")
+
+
 def _without_annual() -> None:
     """The tables that need no company's annual statement: banks, pledges, quarters and ownership."""
     st.subheader("Banks and lenders")
@@ -380,6 +327,17 @@ def _without_annual() -> None:
     _show_owners(owned)
 
 
+token, today = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"), dt.datetime.now(IST).date().isoformat()
+closes = _prices(tuple(sorted({str(r["symbol"]) for r in rows})), today, token, url) if token and rows else {"prices": {}, "missing": [], "failed": [], "error": None}
+usable = {s: v["price"] for s, v in closes["prices"].items()} if ex_dates is not None else {}
+if not token:
+    st.caption("No Upstox token on this server: valuation columns (P/E, P/B, EV/EBITDA, yields) stay blank.")
+elif closes["error"]:
+    st.warning("Upstox rejected the server's token: prices are unavailable until it is renewed." if closes["error"] == "AUTH_REQUIRED"
+               else f"Some or all prices could not be read ({closes['error']}): those valuation columns stay blank. The page asks again after five minutes.")
+unpriced = closes["missing"] + closes["failed"]
+if unpriced and not closes["error"]:
+    st.caption(f"No price for {_some(unpriced)}: blank where a price is needed.")
 bank_rows = [r for r in rows if r["statement"] == "bank"]
 rows = [r for r in rows if r["statement"] != "bank"]
 if not rows:
@@ -389,32 +347,8 @@ if not rows:
 
 basis = st.radio("Statements", ["consolidated", "standalone"], horizontal=True)
 members = nse_industry.members()
-symbols = sorted({str(r["symbol"]) for r in rows})
-token, today = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"), dt.datetime.now(IST).date().isoformat()
-window = _blocked(dt.datetime.now(IST))
-batch = symbols[:fv.PRICE_READ_MAX]
-if token and window:
-    st.info("The live collector shares the Upstox quota, so prices are read only outside the NSE session (before 09:15 or after 15:30 IST, and on weekends).")
-elif token and st.button(f"Read last closes from Upstox for {len(batch)} stocks (one request each; cached 6 hours) to fill the valuation columns"):
-    with st.spinner("Reading daily prices..."):
-        try:
-            st.session_state["closes"] = (today, _closes(tuple(batch), today, token))
-        except PermissionError:
-            st.session_state.pop("closes", None)
-            st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
-        except ScanWindowOpen:
-            st.info("The live scan started while prices were being read, so the read was stopped and nothing was kept. Try again after it ends.")
-kept = st.session_state.get("closes")
-closes = kept[1] if token and kept and kept[0] == today else {"prices": {}, "missing": [], "failed": []}
-if len(symbols) > len(batch):
-    st.caption(f"Prices are read for the first {len(batch)} of {len(symbols)} stored stocks (alphabetical) per click, to protect the shared Upstox quota; the rest stay blank.")
-if not token:
-    st.caption("No Upstox token on this server: valuation columns (P/E, P/B, EV/EBITDA, yields) stay blank.")
-for label, names in (("No NIFTY 500 instrument key for", closes["missing"]), ("No usable price for", closes["failed"])):
-    if names:
-        st.warning(f"{label} {len(names)} stocks: " + ", ".join(names[:20]))
 
-table, skipped = fv.ratio_table(rows, basis, {s: v["price"] for s, v in closes["prices"].items()} if ex_dates is not None else {}, ex_dates=ex_dates or (), until=dt.date.fromisoformat(today))
+table, skipped = fv.ratio_table(rows, basis, usable, ex_dates=ex_dates or (), until=dt.date.fromisoformat(today))
 if ex_dates is None and not table.empty:
     table["eps"] = float("nan")          # a filed EPS may be from before a bonus: blank like the rest
 if table.empty:
@@ -423,11 +357,10 @@ if table.empty:
     st.stop()
 table = fv.altman_manufacturers_only(table, members)
 peer = fv.peers(table, members)
-st.caption(f"{len(table)} companies with {basis} statements" + (f"; none stored for {', '.join(skipped)}" if skipped else "")
-           + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
+st.caption(f"{len(table)} companies with {basis} statements" + (f"; {_some(skipped)} filed none of this kind" if skipped else "") + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
            + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}." if closes["prices"] else ""))
 
-screen, company, mine, banks, quarterly, owners, pledge = st.tabs(["Screen", "One company", "My stocks and reasons", "Banks and lenders", "Quarterly results", "Ownership", "Promoter pledge"], default=st.session_state.pop("fundamentals_tab", None), key="fundamentals_tabs")          # handed over by Home once; the menu opens the first tab again
+screen, company, mine, banks, quarterly, owners, pledge = st.tabs(["Screen", "One company", "My stocks and reasons", "Banks and lenders", "Quarterly results", "Ownership", "Promoter pledge"], default=st.session_state.pop("fundamentals_tab", "One company"), key="fundamentals_tabs")          # handed over by Home once; the menu opens the first tab again
 with screen:
     group = st.selectbox("Ratios", list(fv.GROUPS))
     cols = [c for c in fv.GROUPS[group] if c in table.columns]
@@ -462,6 +395,9 @@ with company:
     for slot, (name, label, unit) in zip(cols, (("roce", "ROCE", "%"), ("roe", "ROE", "%"), ("net_margin", "Net margin", "%"), ("debt_to_equity", "Debt / equity", "x"))):
         value = latest.get(name)
         slot.metric(label, "n/a" if pd.isna(value) else f"{value:.2f}{unit}")
+    for slot, (name, label) in zip(st.columns(4), (("price", "Last price"), ("pe", "P/E"), ("pb", "Price / book"), ("dividend_yield", "Dividend yield, %"))):
+        value = latest.get(name)
+        slot.metric(label, "n/a" if value is None or pd.isna(value) else f"{value:,.2f}")
     if symbol in pledges.index:
         st.caption("Promoter shares pledged (% of promoter holding): " + ", ".join(f"{q}: {v:.2f}" for q, v in pledges.loc[symbol].dropna().items()) + ".")
     _show_news(symbol)

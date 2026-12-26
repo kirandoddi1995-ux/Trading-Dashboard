@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-26 (#267): faults found by reading the whole live app (saving, live prices, option costs, digit names, price limits)
+# deploy-restart 2026-12-26 (#269): company prices without a button, true money-flow reading, split stocks on the momentum page, what is proven, settings kept
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

@@ -119,24 +119,17 @@ def test_market_home_asks_prices_under_the_new_code(monkeypatch):
 
 
 def test_fundamentals_and_the_swing_page_read_prices_under_the_new_code(monkeypatch):
-    """A price click on Fundamentals and a scan on Swing Radar."""
-    import momentum_paper
-    import pandas as pd
+    """The prices of the company page and a scan on Swing Radar."""
     import swing_setups
     from tests import test_fundamentals_view as fund
     from tests import test_swing_setups as swing
     _, names = fund.one_industry(5)
     new = nse_industry.members()[names[0]]["isin"][:7] + "09999"
     monkeypatch.setattr(page_stocks, "codes", lambda url: {names[0]: new, "FORM": "INE000000999"})
-    asked = []
-
-    def loader(token, today, days, attempts=2):
-        """Record every key."""
-        return lambda key: asked.append(key) or pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today]))
-    monkeypatch.setattr(momentum_paper, "upstox_loader", loader)
+    asked = {}
+    monkeypatch.setattr("intraday_view.fetch", lambda token, keys: asked.update(keys) or {"read_at": 1.0, "quotes": {}})
     out = fund.run_page(monkeypatch, rows=[r for s in names for r in fund.rows_for(s)], token="TOK")
-    out.button[0].click().run()
-    assert not out.exception and "NSE_EQ|" + new in asked and "NSE_EQ|" + nse_industry.members()[names[0]]["isin"] not in asked
+    assert not out.exception and asked[names[0]] == "NSE_EQ|" + new and set(asked) == set(names)
     scanned = []
     monkeypatch.setattr(swing_setups, "radar", lambda m, load, last: scanned.append(m) or {"triggered": [], "forming": [], "failed": [], "stale": []})
     swing._radar_page(monkeypatch, members=swing.MEMBERS, token="T", click=True)
@@ -156,3 +149,11 @@ def test_a_corporate_action_is_found_under_the_old_and_the_new_code(monkeypatch)
     rows = [{"action_type": "Dividend", "ratio": None, "amount": 5.0, "ex_date": day, "details": [], "isin": isin} for isin in (None, new, "INE000000000")]
     out = tech.stock_page(monkeypatch, rows, lambda k: bars)
     assert not out.exception and len(next(d.value for d in out.dataframe if "price_factor" in d.value.columns)) == 2
+
+
+def test_a_stock_on_a_frozen_list_is_read_under_its_new_code():
+    """Bosch, 23 Dec 2026: same company, new code. Another company's code, no code and an index keep the old key."""
+    old = "NSE_EQ|INE323A01026"
+    assert sc.key_now(old, "BOSCHLTD", {"BOSCHLTD": "INE323A01034"}) == "NSE_EQ|INE323A01034"
+    assert sc.key_now(old, "BOSCHLTD", {"BOSCHLTD": "INE999A01034"}) == old and sc.key_now(old, "BOSCHLTD", {}) == old
+    assert sc.key_now("NSE_INDEX|Nifty 200", "Nifty 200", {}) == "NSE_INDEX|Nifty 200"
