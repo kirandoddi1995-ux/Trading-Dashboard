@@ -39,6 +39,8 @@ from typing import Any
 
 import pandas as pd
 
+import share_codes
+
 LOGGER = logging.getLogger("momentum_list")
 
 VERSION = "prereg4-momentum-list-v1"
@@ -551,6 +553,16 @@ def _symbols(text: str) -> list[str]:
     return symbols
 
 
+def _codes_now(today: dt.date) -> dict[str, str]:
+    """Today's share codes, for a list stock that a split gave a new one (Bosch, 23 Dec 2026: the provider refuses the old code and
+    the month could not be recorded). {} without the database: the old codes are read and a refused one still stops the run."""
+    url = os.environ.get("DATABASE_URL", "")
+    if not url:
+        return {}
+    import fundamental_load as fl
+    return share_codes.read(fl.Db(url), today)
+
+
 def _f2(args: argparse.Namespace, today: dt.date, client, token: str, replay) -> int:
     """F2 for one finished month: the list in force against Nifty 200 (and the official index, descriptive)."""
     month = args.month or _previous_month_end(today).strftime("%Y-%m")
@@ -574,8 +586,11 @@ def _f2(args: argparse.Namespace, today: dt.date, client, token: str, replay) ->
     print(f"{month}: {reason}", file=sys.stderr if code else sys.stdout)
     if report is None:
         return code
-    load = lambda key: replay.load_bars(client, token, key, today=month_end, days=F2_DAYS)  # noqa: E731
+    codes = _codes_now(today)
+    now = {key: share_codes.key_now(key, symbol, codes) for symbol, key in report["members_list"]}
+    load = lambda key: replay.load_bars(client, token, now.get(key, key), today=month_end, days=F2_DAYS)  # noqa: E731
     record = month_record(report, month, load, _sessions(load, replay.NIFTY_KEY, month_end))
+    record["new_codes"] = {symbol: now[key] for symbol, key in report["members_list"] if symbol in record["list"] and now[key] != key}
     _emit(record, args.out)
     return 0 if record["status"] == "COMPLETE" else 1
 

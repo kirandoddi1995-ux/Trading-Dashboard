@@ -38,21 +38,22 @@ pytestmark = pytest.mark.skipif(not os.environ.get('EQUITY_TEST_PGLITE_MODULE'),
 
 
 def canonical(db, day, *, complete=True, observed=None):
+    """One dated stock list with one stock, KEY."""
     observed = observed or day + 'T00:00:00Z'
     db.execute('INSERT INTO quant_app.universe_snapshots VALUES (%s,%s,%s)',
                (day, observed, complete))
     db.execute("""INSERT INTO quant_app.universe_membership
         (snapshot_date,instrument_key,trading_symbol,observed_at,source,raw)
-        VALUES (%s,'K','SYMBOL',%s,'original','{"precision":1.123456789123456789}')""",
+        VALUES (%s,'KEY','SYMBOL',%s,'original','{"precision":1.123456789123456789}')""",
                (day, observed))
 
 
-def test_only_outcomes_get_seven_days():
+def test_only_outcomes_get_seven_days_and_the_ledger_sixty():
+    """Every other table keeps 14 days."""
     today = dt.date(2026, 9, 30)
-    from drive_archive import APPEND_ONLY  # never deleted: no retention cutoff (ROLLING_WINDOW_2026-11-07.md)
-    for table in set(SPECS) - APPEND_ONLY:
+    for table in SPECS:
         assert cutoff_for(table, today) == today - dt.timedelta(
-            days=7 if table == 'equity_research.outcomes' else 14)
+            days={'equity_research.outcomes': 7, 'evidence_ledger_events': 60}.get(table, 14))
 
 
 def test_per_source_batch_defaults_and_bounds():
@@ -83,6 +84,26 @@ def test_scanner_dependency_index_is_narrow_and_valid(pg):
         FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0]
         WHERE i.indexrelid='quant_app.scanner_universe_snapshot_date_idx'::regclass""").fetchone()
     assert row == (True, True, 1, 'universe_snapshot_date')
+
+
+def test_a_kept_scan_row_holds_its_own_stock_not_the_whole_day(pg):
+    """Three stocks listed that day, one with a kept scan row: the other two go, in the job and in the guard."""
+    pg.send({'script': (ROOT / 'sql/storage_retention_2026-12-24.sql').read_text(encoding='utf-8')})
+    canonical(pg, '2020-01-01')
+    canonical(pg, '2020-01-02')
+    for key in ('A', 'B'):
+        pg.execute("INSERT INTO quant_app.universe_membership (snapshot_date,instrument_key,observed_at,source,raw) "
+                   "VALUES ('2020-01-01',%s,'2020-01-01Z','original','{}')", (key,))
+    scanner(pg, 'kept', day='2020-01-01', passed=True)
+    pg.execute('SET ROLE quant_archive_worker')
+    repo, cutoff = ArchiveRepository('postgres://test'), dt.date(2026, 9, 16)
+    with pytest.raises(RuntimeError, match='protected'):
+        pg.execute("DELETE FROM quant_app.universe_membership WHERE instrument_key='KEY' "
+                   "AND snapshot_date='2020-01-01'")
+    result = run_batch(repo, MemoryDrive(), 'universe_membership', cutoff, delete=True)
+    assert result['selected'] == result['deleted'] == 2
+    assert pg.execute('SELECT snapshot_date::text,instrument_key FROM quant_app.universe_membership ORDER BY 1').fetchall() == [
+        ('2020-01-01', 'KEY'), ('2020-01-02', 'KEY')]
 
 
 def test_relief_diagnostics_execute_read_only(pg):

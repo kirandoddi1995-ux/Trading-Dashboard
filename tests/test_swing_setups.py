@@ -119,11 +119,14 @@ def test_radar_stops_on_a_rejected_token():
 
 
 def test_scan_windows_are_the_live_collector_windows():
-    """Weekdays 09:55-10:40 and 14:25-15:10 IST are closed; weekends and other times are open."""
+    """Session days 09:55-10:40 and 14:25-15:10 IST are closed; weekends, NSE holidays and other times are open. A year without a reviewed calendar counts every weekday."""
     ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
     assert setups.in_scan_window(dt.datetime(2026, 12, 7, 10, 7, tzinfo=ist))
     assert not setups.in_scan_window(dt.datetime(2026, 12, 7, 11, 0, tzinfo=ist))
     assert not setups.in_scan_window(dt.datetime(2026, 12, 6, 10, 7, tzinfo=ist))
+    assert not setups.in_scan_window(dt.datetime(2026, 12, 25, 10, 7, tzinfo=ist))
+    assert [setups.closed_day(dt.date(2028, 1, d)) for d in (3, 8)] == [False, True]
+    assert setups.closed_day(dt.date(2026, 11, 8)) and not setups.closed_day(dt.date(2027, 10, 29))          # special sessions: a Sunday, and a Friday that keeps the scan's hours free
 
 
 def test_radar_page_signs_in_first():

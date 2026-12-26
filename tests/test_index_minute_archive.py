@@ -202,8 +202,9 @@ def test_an_empty_month_after_data_is_failed_marked_held_and_retried_on_request(
     assert fixed['status'] == 'COMPLETE' and fixed['archived_now'] == 1 and reader.calls == calls + 1
 
 
-def test_index_without_data_in_any_month_is_never_complete():
+def test_index_without_data_in_any_month_is_never_complete(monkeypatch):
     """An index that is empty in every due month is listed in no_history and keeps the run incomplete."""
+    monkeypatch.delitem(archive.ANNUAL, 2027)          # a year whose holiday list is not loaded
     reader = FakeReader(lambda k, f: [] if k == 'NSE_INDEX|India VIX' else month_rows(f))
     result = archive.run(reader, FakeDrive(), 'sealed', 15, wall=wall(date(2022, 4, 5)), emit=lambda line: None)
     assert result['no_history'] == ['indiavix'] and result['status'] == 'INCOMPLETE'
@@ -271,8 +272,9 @@ def test_drive_without_checksum_is_hashed_and_drive_errors_stop_the_run():
         archive.run(reader, drive, 'sealed', 15, wall=wall(date(2022, 2, 5)), emit=lambda line: None)
 
 
-def test_year_outside_nse_calendar_waits_unfetched():
+def test_year_outside_nse_calendar_waits_unfetched(monkeypatch):
     """A month of a year NSE's calendar does not cover yet waits without a call."""
+    monkeypatch.delitem(archive.ANNUAL, 2027)          # a year whose holiday list is not loaded
     drive, reader = FakeDrive(), FakeReader(lambda k, f: month_rows(f) if f.year < 2027 else AssertionError())
     result = archive.run(reader, drive, 'sealed', 15, wall=wall(date(2027, 2, 6)), emit=lambda line: None)
     assert result['waiting_calendar'] == ['nifty50 2027-01', 'indiavix 2027-01'] and result['status'] == 'INCOMPLETE'

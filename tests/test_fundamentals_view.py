@@ -250,6 +250,104 @@ def pledge_row(symbol, quarter, value, *, public=None, seen=1):
 NOW = datetime(2026, 12, 22, tzinfo=timezone.utc)
 
 
+QUARTER_COLS = ["symbol", "period_end", "basis", "available_at", "observed_at", "lines"]
+
+
+def quarter_row(symbol, end, revenue=None, profit=None, *, basis="consolidated", public=NOW - timedelta(days=1), seen=1, **lines):
+    """One stored quarterly result."""
+    from datetime import date
+    given = {"revenue": revenue, "net_profit": profit, **lines}
+    return {"symbol": symbol, "period_end": date.fromisoformat(end), "basis": basis, "available_at": public, "observed_at": datetime(2026, 12, seen, tzinfo=timezone.utc), "lines": {k: v for k, v in given.items() if v is not None}}
+
+
+def owner_row(symbol, quarter, *, seen=1, **held):
+    """One stored shareholding pattern."""
+    return {**pledge_row(symbol, quarter, None, seen=seen), "holding_pct": held}
+
+
+def test_quarters_compare_with_a_year_ago_and_with_the_quarter_before():
+    """By hand: revenue 120 on 100 a year ago is +20%, on 150 the quarter before -20%; profit 12 on 10 and on 8; margin 30 / 120. The oldest quarter has nothing to compare with. Newest first."""
+    rows = [quarter_row("A", "2025-09-30", 100.0, 10.0), quarter_row("A", "2026-06-30", 150.0, 8.0), quarter_row("A", "2026-09-30", 120.0, 12.0, ebitda=30.0, eps=3.5)]
+    h = fv.quarter_history(rows, "A", NOW)
+    top = h.iloc[0]
+    assert list(h.index) == ["2026-09-30", "2026-06-30", "2025-09-30"] and top["eps"] == 3.5 and top["basis"] == "consolidated"
+    assert [top[c] for c in ("revenue vs year ago %", "revenue vs last quarter %", "profit vs year ago %", "profit vs last quarter %", "operating margin %")] == pytest.approx([20.0, -20.0, 20.0, 50.0, 25.0])
+    assert h.loc["2025-09-30", ["revenue vs year ago %", "profit vs last quarter %", "operating margin %"]].isna().all()
+    assert pd.isna(fv.quarter_history(rows, "A", NOW, financial=True).iloc[0]["operating margin %"]) and fv.quarter_history(rows, "B", NOW).empty
+
+
+def test_a_change_on_a_loss_is_said_in_words():
+    """A loss a year ago has no %; so has a zero."""
+    for then, now, words in ((-5.0, 5.0, "loss to profit"), (5.0, -5.0, "profit to loss"), (-5.0, -1.0, "loss in both"), (5.0, 6.0, ""), (5.0, 0.0, ""), (0.0, 5.0, ""), (0.0, 0.0, "")):
+        top = fv.quarter_history([quarter_row("A", "2025-09-30", 0.0, then), quarter_row("A", "2026-09-30", 10.0, now)], "A", NOW).iloc[0]
+        assert top["turned"] == words and pd.isna(top["profit vs year ago %"]) is (then <= 0) and pd.isna(top["revenue vs year ago %"])
+    assert fv.quarter_history([quarter_row("A", "2026-09-30", 10.0, 1.0)], "A", NOW).iloc[0]["turned"] == ""
+
+
+def test_quarters_never_mix_bases_or_use_a_filing_before_it_was_public():
+    """The newest quarter is consolidated: an older standalone one is not compared with it. A restated quarter replaces the first, but not before it was filed."""
+    old = quarter_row("A", "2025-09-30", 50.0, 5.0, basis="standalone")
+    new = quarter_row("A", "2026-09-30", 100.0, 10.0)
+    assert list(fv.quarter_history([old, new], "A", NOW).index) == ["2026-09-30"]
+    late = quarter_row("A", "2026-09-30", 90.0, 9.0, public=NOW)
+    later = quarter_row("A", "2026-09-30", 80.0, 8.0, public=NOW + timedelta(seconds=1))
+    assert [fv.quarter_history(rows, "A", NOW).iloc[0]["revenue"] for rows in ([late, new, later], [new, late])] == [90.0, 90.0] and fv.quarter_history([later], "A", NOW).empty
+
+
+def test_one_filing_read_twice_speaks_as_it_was_read_last():
+    """The same publication read again by a corrected parser: the later reading wins, whatever the order of the rows. A later publication beats both."""
+    first, again = quarter_row("A", "2026-09-30", 100.0, 1.0, seen=1), quarter_row("A", "2026-09-30", 100.0, 60.0, seen=2)
+    assert [fv.quarter_history(rows, "A", NOW).iloc[0]["net profit"] for rows in ([first, again], [again, first])] == [60.0, 60.0]
+    blank = fv.quarter_history([first, quarter_row("A", "2026-09-30", 100.0, None, seen=2)], "A", NOW).iloc[0]["net profit"]
+    assert blank is None or blank != blank          # the later reading left the profit out: the earlier one is not shown in its place
+    assert fv.quarter_history([again, quarter_row("A", "2026-09-30", 100.0, 70.0, public=NOW, seen=1)], "A", NOW).iloc[0]["net profit"] == 70.0 and "observed_at" in fv.QUARTERLY_SQL
+
+
+def test_growth_that_speeds_up_is_said_in_points():
+    """Revenue +10% on the year in June 2026 and +25% in September: 15 points faster; profit +50% then +20%: 30 slower. June has no quarter before it with a year ago: blank."""
+    rows = [quarter_row("A", "2025-06-30", 100.0, 10.0), quarter_row("A", "2025-09-30", 100.0, 10.0), quarter_row("A", "2026-06-30", 110.0, 15.0), quarter_row("A", "2026-09-30", 125.0, 12.0)]
+    table = fv.quarter_history(rows, "A", NOW)
+    assert table.loc["2026-09-30", "revenue growth faster by (points)"] == pytest.approx(15.0) and table.loc["2026-09-30", "profit growth faster by (points)"] == pytest.approx(-30.0)
+    assert pd.isna(table.loc["2026-06-30", "revenue growth faster by (points)"])
+
+
+def test_the_quarter_screen_lists_companies_by_name():
+    """Each company's own newest quarter; one whose only filing is not public yet is left out."""
+    rows = [quarter_row("B", "2026-09-30", 10.0, 1.0, ebitda=5.0), quarter_row("A", "2026-06-30", 99.0, 1.0, ebitda=5.0), quarter_row("C", "2026-09-30", 1.0, 1.0, public=NOW + timedelta(days=1))]
+    table = fv.quarter_screen(rows, NOW, {"B"})
+    assert list(table.index) == ["A", "B"] and list(table["quarter"]) == ["2026-06-30", "2026-09-30"] and table.columns[0] == "quarter" and pd.isna(table.loc["B", "operating margin %"]) and table.loc["A", "operating margin %"] > 5
+    assert fv.quarter_screen([], NOW).empty
+
+
+def test_owners_show_their_change_on_the_quarter_before_and_on_a_year_ago():
+    """Promoters 50, 49, 47 at September 2025, June and September 2026: -2 on the quarter, -3 on the year. A group the older file did not name leaves the change blank; a pledge-only row neither replaces nor adds a quarter."""
+    rows = [owner_row("B", "2026-09-30", promoter=10.0, public=90.0), owner_row("A", "2025-09-30", promoter=50.0, public=50.0), owner_row("A", "2026-06-30", promoter=49.0, public=51.0, fii=10.0),
+            owner_row("A", "2026-09-30", promoter=47.0, public=53.0, fii=12.5), pledge_row("A", "2026-09-30", 5.0, seen=9), pledge_row("A", "2026-12-31", 5.0)]
+    history = fv.owner_history(rows, NOW)
+    assert list(history["A"].index) == ["2026-09-30", "2026-06-30", "2025-09-30"] and list(history["A"].columns) == list(fv.OWNER_NAMES.values())
+    table = fv.owner_screen(history)
+    a = table.loc["A"]
+    assert list(table.index) == ["A", "B"] and [a["promoters"], a["promoters vs last quarter"], a["promoters vs year ago"], a["foreign institutions vs last quarter"]] == [47.0, -2.0, -3.0, 2.5]
+    assert pd.isna(a["foreign institutions vs year ago"]) and pd.isna(table.loc["B", "promoters vs last quarter"]) and fv.owner_screen({}).empty
+    assert list(fv.owner_screen(dict(reversed(list(history.items())))).index) == ["A", "B"]
+    assert fv.owner_history([{**owner_row("A", "2026-09-30", promoter=1.0, public=99.0), "available_at": NOW + timedelta(seconds=1)}], NOW) == {}          # filed after `as_of`
+    assert fv.owner_history([owner_row("A", "2026-08-14", promoter=1.0, public=99.0)], NOW) == {}          # a listing day
+
+
+def test_an_ownership_row_does_not_blank_the_pledge_figure():
+    """Both kinds of row live in one table: the ownership row, observed later, says nothing about pledges."""
+    rows = [pledge_row("A", "2026-09-30", 7.0, seen=1), owner_row("A", "2026-09-30", seen=2, promoter=50.0, public=50.0)]
+    assert fv.pledge_history(rows, NOW).loc["A", "2026-09-30"] == 7.0
+    assert fv.pledge_history([rows[0], owner_row("A", "2026-09-30", seen=2, promoter=50.0, pledged=8.0)], NOW).loc["A", "2026-09-30"] == 8.0
+
+
+def test_read_quarters_is_read_only_and_checked_like_the_filings():
+    """Same path as the filings; the yearly rows are not in it."""
+    repo = _Repo()
+    fv.read_quarters(repo)
+    assert repo.conn.sql == ["SET TRANSACTION READ ONLY", fv.QUARTERLY_SQL] and "period_type = 'quarterly'" in fv.QUARTERLY_SQL and "period_type = 'annual'" in fv.FILINGS_SQL
+
+
 def test_pledge_history_is_point_in_time_and_keeps_missing_quarters_blank():
     """Quarters run oldest first; a snapshot public later than as_of is not used; a quarter with no filing stays NaN (never zero); a snapshot without a pledge figure is skipped."""
     rows = [pledge_row("AAA", "2026-06-30", 5.0), pledge_row("AAA", "2026-03-31", 0.0), pledge_row("BBB", "2026-06-30", 0.0),
@@ -325,6 +423,13 @@ def test_read_actions_is_read_only_and_checked_like_the_filings():
     assert repo.conn.sql == ["SET TRANSACTION READ ONLY", fv.ACTIONS_SQL] and repo.events == ["ensure_schema", "connect"] and fv.ACTIONS_SQL.startswith("SELECT")
 
 
+def test_read_ex_dates_takes_single_shares_only_and_never_the_calendar_row():
+    """Same path once more; the '*' calendar is not an action of a stock."""
+    repo = _Repo()
+    fv.read_ex_dates(repo)
+    assert repo.conn.sql == ["SET TRANSACTION READ ONLY", fv.EX_DATES_SQL] and repo.events == ["ensure_schema", "connect"] and fv.EX_DATES_SQL.startswith("SELECT") and "symbol <> '*'" in fv.EX_DATES_SQL
+
+
 def test_altman_is_kept_only_for_manufacturing_industries():
     """A manufacturer keeps its Z, a services company and an unknown one are blanked, other columns are untouched, and every listed industry really exists in the NSE snapshot."""
     table = pd.DataFrame({"altman_z": [1.5, 1.5, 1.5, None], "roe": [1.0, 2.0, 3.0, 4.0]}, index=["MFG", "SVC", "UNK", "MFG2"])
@@ -391,10 +496,22 @@ class FakeCursor:
         return self._rows
 
 
+EX_COLS = ("symbol", "ex_date", "purpose", "observed_at")
+
+
+def ex_row(symbol, day, purpose, seen=1):
+    """One stored ex-date in NSE's words."""
+    return {"symbol": symbol, "ex_date": date.fromisoformat(day), "purpose": purpose, "observed_at": datetime(2026, 12, seen, tzinfo=UTC)}
+
+
 class FakeRepo:
     """Stand-in for ProductionRepository: serves invented filings, or raises when `fail` is set."""
     rows: list = []
     pledges: list = []
+    quarters: list = []
+    quarters_fail: Exception | None = None
+    ex_dates: list = []
+    ex_dates_fail: Exception | None = None
     pledge_fail: Exception | None = None
     fail: Exception | None = None
     schema_fail: Exception | None = None
@@ -425,6 +542,14 @@ class FakeRepo:
                     if FakeRepo.pledge_fail:
                         raise FakeRepo.pledge_fail
                     return FakeCursor([tuple(r[c] for c in PLEDGE_COLS) for r in FakeRepo.pledges], PLEDGE_COLS)
+                if sql == fv.QUARTERLY_SQL:
+                    if FakeRepo.quarters_fail:
+                        raise FakeRepo.quarters_fail
+                    return FakeCursor([tuple(r[c] for c in QUARTER_COLS) for r in FakeRepo.quarters], QUARTER_COLS)
+                if sql == fv.EX_DATES_SQL:
+                    if FakeRepo.ex_dates_fail:
+                        raise FakeRepo.ex_dates_fail
+                    return FakeCursor([tuple(r[c] for c in EX_COLS) for r in FakeRepo.ex_dates], EX_COLS)
                 return FakeCursor([tuple(r[c] for c in COLS) for r in FakeRepo.rows])
 
         @contextmanager
@@ -433,7 +558,7 @@ class FakeRepo:
         return cm()
 
 
-def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, window=lambda now: False, session=lambda now: False, pledges=(), pledge_fail=None):
+def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, window=lambda now: False, session=lambda now: False, pledges=(), pledge_fail=None, quarters=(), quarters_fail=None, ex_dates=(), ex_dates_fail=None):
     """Run the page with a fake repository and a patched live-scan window (default: closed); returns the AppTest after the first run."""
     import streamlit as st
     from streamlit.testing.v1 import AppTest
@@ -443,6 +568,8 @@ def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="",
     st.cache_resource.clear()
     FakeRepo.rows, FakeRepo.fail, FakeRepo.schema_fail, FakeRepo.made_with, FakeRepo.events = list(rows), fail, schema_fail, [], []
     FakeRepo.pledges, FakeRepo.pledge_fail = list(pledges), pledge_fail
+    FakeRepo.quarters, FakeRepo.quarters_fail = list(quarters), quarters_fail
+    FakeRepo.ex_dates, FakeRepo.ex_dates_fail = list(ex_dates), ex_dates_fail
     monkeypatch.setattr(production_repository, "ProductionRepository", FakeRepo)
     monkeypatch.setattr(swing_setups, "in_scan_window", window)
     monkeypatch.setattr("fundamentals_view.in_nse_session", session)     # the real clock must not decide a test
@@ -498,14 +625,47 @@ def test_the_page_builds_the_repository_with_the_restricted_role_and_validated_s
     assert FakeRepo.made_with and FakeRepo.made_with[0][1] == {"schema_mode": "validate", "enforce_restricted_role": True}
 
 
+def test_the_page_shows_quarters_and_owners_beside_the_yearly_figures(monkeypatch):
+    """A maker and a bank with two quarters a year apart: the screen has both, the bank no operating margin, and the chosen company its own quarters. Ownership shows the change on a year ago. A pledge-only row is no ownership."""
+    import nse_industry
+    _, names = one_industry(5)
+    bank = sorted(s for s, m in nse_industry.members().items() if m["industry"] == "Financial Services")[0]
+    maker = next(s for s in names if s != bank)
+    quarters = [quarter_row(s, end, revenue, revenue / 10, ebitda=revenue / 5) for s in (maker, bank) for end, revenue in (("2025-09-30", 100.0), ("2026-09-30", 150.0))]
+    held = [owner_row(maker, "2025-09-30", promoter=50.0, public=50.0, fii=20.0), owner_row(maker, "2026-09-30", promoter=48.0, public=52.0, fii=23.0), pledge_row(bank, "2026-09-30", 1.0)]
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], quarters=quarters, pledges=held)
+    screen = next(d.value for d in out.dataframe if "revenue vs year ago %" in d.value.columns)
+    assert not out.exception and not out.error and sorted(screen.index) == sorted([maker, bank]) and (screen["revenue vs year ago %"] == 50.0).all()
+    assert screen.loc[maker, "operating margin %"] == 20.0 and pd.isna(screen.loc[bank, "operating margin %"])
+    owners = next(d.value for d in out.dataframe if "promoters vs year ago" in d.value.columns)
+    assert list(owners.index) == [maker] and owners.loc[maker, ["promoters vs year ago", "foreign institutions vs year ago"]].tolist() == [-2.0, 3.0]
+    box = next(b for b in out.selectbox if b.label == "Company (quarters)")
+    box.select(maker).run()
+    assert any("2026-09-30" in d.value.columns and "revenue" in d.value.index for d in out.dataframe) and any("Consolidated figures." in c.value for c in out.caption)
+
+
+def test_a_failed_quarterly_read_or_an_empty_store_leaves_the_page_up(monkeypatch):
+    """The error names its class only; the yearly tables and the pledge tab stay. With nothing stored both tabs say so."""
+    _, names = one_industry(5)
+    rows = [r for s in names for r in rows_for(s)]
+    out = run_page(monkeypatch, rows=rows, quarters_fail=RuntimeError("marker-db-host is down"))
+    text = " ".join(e.value for e in out.error)
+    assert not out.exception and "The quarterly results could not be read (RuntimeError)" in text and "marker-db-host" not in text and any("quality_composite" in d.value.columns for d in out.dataframe)
+    alone = run_page(monkeypatch, quarters=[quarter_row("INFY", "2026-09-30", 100.0, 10.0)], pledges=[owner_row("INFY", "2026-09-30", promoter=10.0, public=90.0)])
+    assert not alone.exception and any("No annual filings" in i.value for i in alone.info) and any("revenue vs year ago %" in d.value.columns for d in alone.dataframe) and any("promoters vs year ago" in d.value.columns for d in alone.dataframe)
+    out = run_page(monkeypatch, rows=rows)
+    notes = " ".join(i.value for i in out.info)
+    assert "No quarterly results are stored yet." in notes and "No ownership figures are stored yet." in notes
+
+
 def test_signed_in_with_filings_shows_the_screen_and_the_peer_table(monkeypatch):
-    """Five same-industry companies: three tabs, the company count caption, and a peer table whose composite has numbers for a group of five."""
+    """Five same-industry companies: seven tabs, the company count caption, and a peer table whose composite has numbers for a group of five."""
     industry, names = one_industry(5)
     rows = []
     for i, s in enumerate(names):
         rows += rows_for(s, total_debt=100 + 600 * i, interest_expense=30 + 40 * i)
     out = run_page(monkeypatch, rows=rows)
-    assert not out.exception and not out.error and len(out.tabs) == 3
+    assert not out.exception and not out.error and len(out.tabs) == 7
     assert any("5 companies with consolidated statements" in c.value for c in out.caption)
     peer_table = next(d.value for d in out.dataframe if "quality_composite" in d.value.columns)
     assert peer_table["quality_composite"].notna().all() and set(peer_table["group_size"]) == {5}
@@ -688,7 +848,7 @@ def test_a_schema_or_role_refusal_stops_the_page_before_any_filing_is_read(monke
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], schema_fail=RepositoryUnavailable("runtime role is privileged"))
     assert any("runtime role is privileged" in e.value for e in out.error) and FakeRepo.events == ["ensure_schema"] and not out.dataframe
     ok = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
-    assert FakeRepo.events == ["ensure_schema", "connect"] * 2 and not ok.error   # filings, then pledges
+    assert FakeRepo.events == ["ensure_schema", "connect"] * 4 and not ok.error   # filings, pledges, ex-dates, quarters
 
 
 def test_a_different_database_is_never_served_the_previous_ones_rows(monkeypatch):
@@ -726,7 +886,7 @@ def test_prices_are_not_read_during_the_live_scan_window_and_a_window_that_opens
     served = []
     monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: (served.append(key), pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today])))[1]))
     out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: True)
-    assert any("shares the Upstox quota" in i.value for i in out.info) and not out.button and served == []
+    assert any("shares the Upstox quota" in i.value for i in out.info) and [b.label for b in out.button] == ["Save my note"] and served == []
     answers = itertools.chain([False, False], itertools.repeat(True))
     out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: next(answers))
     out.button[0].click().run()
@@ -769,7 +929,7 @@ def test_prices_are_read_only_outside_the_nse_session_and_one_click_reads_at_mos
     served = []
     monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: (served.append(key), pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today])))[1]))
     out = run_page(monkeypatch, rows=rows, token="TOK", session=lambda now: True)
-    assert not out.button and any("outside the NSE session" in i.value for i in out.info) and served == []
+    assert [b.label for b in out.button] == ["Save my note"] and any("outside the NSE session" in i.value for i in out.info) and served == []
     monkeypatch.setattr("fundamentals_view.PRICE_READ_MAX", 3)
     out = run_page(monkeypatch, rows=rows, token="TOK")
     assert any("first 3 of 5 stored stocks" in c.value for c in out.caption) and "for 3 stocks" in out.button[0].label
@@ -777,13 +937,15 @@ def test_prices_are_read_only_outside_the_nse_session_and_one_click_reads_at_mos
     assert len(served) == 3
 
 
-def test_nse_session_is_weekday_0915_to_1530_ist_and_refuses_a_naive_clock():
+def test_nse_session_is_0915_to_1530_ist_on_open_days_and_refuses_a_naive_clock():
     """Edges: 09:14 closed, 09:15 open, 15:29 open, 15:30 closed, Saturday closed, and the same instant given in UTC gives the same answer."""
     import datetime as dt
     ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
     mon = lambda h, m: dt.datetime(2026, 12, 21, h, m, tzinfo=ist)
     assert [fv.in_nse_session(mon(h, m)) for h, m in ((9, 14), (9, 15), (15, 29), (15, 30))] == [False, True, True, False]
     assert not fv.in_nse_session(dt.datetime(2026, 12, 19, 11, 0, tzinfo=ist))
+    assert not fv.in_nse_session(dt.datetime(2026, 12, 25, 11, 0, tzinfo=ist))          # Christmas, a Friday
+    assert not fv.in_nse_session(dt.datetime(2026, 12, 24, 20, 0, tzinfo=dt.timezone.utc))          # already the 25th in India
     assert fv.in_nse_session(mon(11, 0).astimezone(dt.timezone.utc))
     with pytest.raises(ValueError):
         fv.in_nse_session(dt.datetime(2026, 12, 21, 11, 0))
@@ -825,3 +987,268 @@ def test_a_stock_with_only_old_bars_is_listed_as_having_no_recent_close_and_is_n
     out = run_page(monkeypatch, rows=rows, token="TOK")
     out.button[0].click().run()
     assert not out.exception and any("no recent close" in w.value for w in out.warning) and not any("Prices as of" in c.value for c in out.caption)
+
+
+# ---------------------------------------------------------------- banks and the checked profit
+
+def bank_row(symbol, year, *, kind=0.0, basis="consolidated", public=None, **over):
+    """One stored year of a bank with round numbers."""
+    lines = {"kind": kind, "interest_earned": 9000.0, "interest_expended": 5000.0, "other_income": 2000.0, "opex": 3000.0, "provisions": 500.0, "total_assets": 100000.0, "equity": 10000.0, "deposits": 80000.0, "net_advances": 69000.0,
+             "gross_advances": 70000.0, "gnpa": 1400.0, "nnpa": 400.0, "provisions_held_npa": 1000.0, "cet1": 16.0, "net_profit": 1500.0, "eps": 15.0} | over
+    return {"symbol": symbol, "period_end": date(year, 3, 31), "period_type": "annual", "basis": basis, "statement": "bank", "available_at": public or datetime(year, 5, 1, tzinfo=UTC), "lines": {k: v for k, v in lines.items() if v is not None}}
+
+
+def test_the_bank_table_by_kind_and_name():
+    """Worked by hand on one year: 100 crore shares; margin 4000 / 100000, costs 3000 / 6000, price 150 on a book of 100 a share. The interest figures of a broker are blank, and of a lender the loans-to-deposits figure."""
+    rows = [bank_row("Z", 2026), bank_row("L", 2026, kind=1.0), bank_row("B", 2026, kind=2.0), bank_row("A", 2026, basis="standalone", gnpa=None, nnpa=None, gross_advances=None, provisions_held_npa=None, cet1=None)]
+    table = fv.bank_table(rows, {"Z": 150.0})
+    assert list(table.index) == ["A", "Z", "L", "B"] and list(table["kind"]) == ["bank", "bank", "lender", "other finance"]
+    z = table.loc["Z"]
+    assert [round(z[c], 3) for c in ("interest margin %", "costs of income %", "bad loans % (gross)", "bad loans % (net)", "loans of deposits %", "core capital %", "return on equity %", "assets / equity", "P/B", "P/E")] == [4.0, 50.0, 2.0, 0.58, 87.5, 16.0, 15.0, 10.0, 1.5, 10.0]
+    assert pd.isna(table.at["A", "bad loans % (gross)"]) and pd.isna(table.at["A", "core capital %"]) and pd.isna(table.at["A", "P/B"]) and pd.isna(table.at["L", "loans of deposits %"]) and not pd.isna(table.at["L", "interest margin %"])
+    assert table.loc["B", ["interest margin %", "costs of income %", "bad-loan cost %"]].isna().all() and table.at["B", "return on equity %"] == 15.0
+    grown = fv.bank_table([*rows, bank_row("Z", 2025, net_profit=1000.0, equity=6000.0)]).loc["Z"]
+    assert grown["profit growth %"] == 50.0 and grown["return on equity %"] == pytest.approx(1500 / 8000 * 100)
+    assert fv.bank_table(rows, as_of=datetime(2026, 4, 1, tzinfo=UTC)).empty and fv.bank_table([]).empty and pd.isna(fv.bank_table([bank_row("N", 2026, equity=-5.0)]).at["N", "assets / equity"])
+
+
+def test_a_silent_group_figure_comes_from_the_banks_own_file():
+    """The group leaves out bad loans, not core capital: 3% and 1500 of 2100 covered come from the bank alone, 16% stays the group's, and so does everything else. Another year's own file is not used, and a lender gets none."""
+    silent = {"gnpa": None, "nnpa": None, "gross_advances": None, "provisions_held_npa": None}
+    own = {"basis": "standalone", "gnpa": 2100.0, "nnpa": 600.0, "provisions_held_npa": 1500.0, "cet1": 12.0, "net_profit": 1.0}
+    row = fv.bank_table([bank_row("Z", 2026, **silent), bank_row("Z", 2026, **own)]).loc["Z"]
+    assert (row["bad loans % (gross)"], row["core capital %"], row["net profit"], row["from the bank alone"]) == (pytest.approx(3.0), 16.0, 1500.0, "bad loans") and row["bad loans covered %"] == pytest.approx(1500 / 21)
+    old = fv.bank_table([bank_row("Z", 2026, **silent), bank_row("Z", 2025, **own)]).loc["Z"]
+    assert pd.isna(old["bad loans % (gross)"]) and old["from the bank alone"] == "" and fv.bank_table([bank_row("Z", 2026), bank_row("Z", 2026, **own)]).at["Z", "from the bank alone"] == ""
+    assert fv.bank_table([bank_row("L", 2026, kind=1.0, **silent), bank_row("L", 2026, **{**own, "kind": 1.0})]).at["L", "from the bank alone"] == ""
+    named = [fv.bank_table([bank_row("Z", 2026, **gaps), bank_row("Z", 2026, **own)]).at["Z", "from the bank alone"] for gaps in ({**silent, "cet1": None}, {"cet1": None})]
+    assert named == ["bad loans, core capital", "core capital"]
+    late = bank_row("Z", 2026, public=datetime(2026, 7, 1, tzinfo=UTC), **own)
+    assert fv.bank_table([bank_row("Z", 2026, **silent), late], as_of=datetime(2026, 6, 1, tzinfo=UTC)).at["Z", "from the bank alone"] == ""
+
+
+def test_bank_rows_never_reach_the_ordinary_ratios():
+    """A bank's row alone is no company year."""
+    table, skipped = fv.ratio_table([*rows_for("MAKER"), bank_row("BANK", 2026)])
+    assert list(table.index) == ["MAKER"] and skipped == ["BANK"]
+
+
+def test_a_profit_the_eps_contradicts_is_replaced_by_the_checked_one():
+    """The later source says 100, an earlier filing's checked profit 140: 140 speaks. Within 5% the stored one stays; another basis, or one not yet public, says nothing; the later check wins."""
+    def check(value, public=datetime(2026, 5, 1, tzinfo=UTC), basis="consolidated"):
+        """NSE's row of the year."""
+        return {"symbol": "A", "period_end": date(2026, 3, 31), "period_type": "annual", "basis": basis, "statement": "profit-loss", "available_at": public, "lines": {"net_profit": value, "net_profit_checked": value}}
+
+    def told(*extra, as_of=None):
+        """The profit used for the newest year."""
+        return fv.fi.ratio_years([*extra, *rows_for("A")], "consolidated", as_of)[0][1]["net_profit"]
+    assert told(check(140.0)) == 140.0 and told(check(104.0)) == 100 and told(check(106.0)) == 106.0 and told(check(140.0, basis="standalone")) == 100 and told() == 100
+    assert told(check(140.0), check(130.0, public=datetime(2026, 5, 20, tzinfo=UTC))) == 130.0 and told(check(130.0, public=datetime(2026, 5, 20, tzinfo=UTC)), check(140.0)) == 130.0
+    assert told(check(140.0, public=datetime(2026, 8, 1, tzinfo=UTC)), as_of=datetime(2026, 7, 1, tzinfo=UTC)) == 100
+
+
+def test_the_banks_tab_shows_banks_and_reads_prices_in_one_request(monkeypatch):
+    """Banks stay out of the company table and its captions. Without a token there is no price button; with one a click asks once for all of them; a failed read is named."""
+    import intraday_view as iv
+    industry, names = one_industry(5)
+    bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
+    rows = [r for s in names for r in rows_for(s)] + [bank_row(bank, 2026)]
+    out = run_page(monkeypatch, rows=rows)
+    shown = next(d.value for d in out.dataframe if "interest margin %" in d.value.columns)
+    assert not out.exception and list(shown.index) == [bank] and any("5 companies with consolidated" in c.value and bank not in c.value for c in out.caption) and not [b for b in out.button if b.key == "bank_prices"]
+    asked = []
+
+    def fetch(token, keys):
+        """Prices of 150."""
+        asked.append(keys)
+        return {"read_at": 1.0, "quotes": {s: {"last_price": 150.0} for s in keys}}
+    monkeypatch.setattr(iv, "fetch", fetch)
+    out = run_page(monkeypatch, rows=rows, token="T")
+    out.button(key="bank_prices").click().run()
+    assert next(d.value for d in out.dataframe if "P/B" in d.value.columns).at[bank, "P/B"] == 1.5 and len(asked) == 1 and list(asked[0]) == [bank]
+    monkeypatch.setattr(iv, "fetch", lambda token, keys: {"read_at": 1.0, "error": "HTTP_500"})
+    out.button(key="bank_prices").click().run()
+    assert any("HTTP_500" in e.value for e in out.error) and pd.isna(next(d.value for d in out.dataframe if "P/B" in d.value.columns).at[bank, "P/B"])
+    monkeypatch.setattr(iv, "fetch", fetch)
+    ex_day = (datetime.now(UTC).date() - timedelta(days=5)).isoformat()
+    for kw, wanted in (({"ex_dates": [ex_row(bank, ex_day, "Bonus 1:1")]}, 3.0), ({"ex_dates_fail": RuntimeError("down")}, None)):          # twice the shares at the same price; no list, no price
+        out = run_page(monkeypatch, rows=rows, token="T", **kw)
+        out.button(key="bank_prices").click().run()
+        shown = next(d.value for d in out.dataframe if "P/B" in d.value.columns).at[bank, "P/B"]
+        assert pd.isna(shown) if wanted is None else shown == wanted
+
+
+def test_banks_show_when_no_company_has_a_year(monkeypatch):
+    """Only a bank's year on file."""
+    bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
+    out = run_page(monkeypatch, rows=[bank_row(bank, 2026)])
+    assert not out.exception and any("interest margin %" in d.value.columns for d in out.dataframe) and any("No annual filings are stored yet" in i.value for i in out.info)
+
+
+def test_a_quarters_announcement_is_its_first_filing_unless_that_came_too_late(monkeypatch):
+    """65 days after the quarter is the last day that counts; a later one is a corrected filing. Dates stay oldest first."""
+    end = date(2026, 6, 30)
+    at = lambda days: datetime(2026, 6, 30, 12, tzinfo=timezone.utc) + timedelta(days=days)          # noqa: E731
+    rows = [{"symbol": "A", "period_end": end, "announced": at(20)}, {"symbol": "A", "period_end": date(2026, 9, 30), "announced": at(92 + 65)}, {"symbol": "B", "period_end": end, "announced": at(66)}, {"symbol": "C", "period_end": end, "announced": datetime(2026, 9, 3, 19, 30, tzinfo=timezone.utc)}, {"symbol": "D", "period_end": end, "announced": datetime(2026, 9, 3, 18, 29, tzinfo=timezone.utc)}]          # C: 1 a.m. IST of day 66, D: 23:59 of day 65
+    monkeypatch.setattr(fv, "_read", lambda repo, sql: rows if "min(available_at)" in sql and "nse-xbrl/" in sql else [])
+    assert fv.read_announced(None) == {"A": [at(20), at(157)], "D": [datetime(2026, 9, 3, 18, 29, tzinfo=timezone.utc)]}
+
+
+# ---------------------------------------------------------------- bonuses and splits after the results
+
+SPLIT_5 = "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"
+
+
+def grown(rows, actions, until=date(2026, 12, 25), **kw):
+    """How many shares the table counts for one filed share of company A (100 crore of profit, EPS 10)."""
+    eps = fv.ratio_table(rows, ex_dates=actions, until=until, **kw)[0].at["A", "eps"]
+    return None if pd.isna(eps) else round(10.0 / eps, 6)
+
+
+def test_a_bonus_after_the_results_counts_and_one_before_or_still_to_come_does_not():
+    """Results out on 1 June. A 3:1 bonus and a 10 to 2 split in December make 20 shares of one. An ex-date on the day itself, before it, or tomorrow counts nothing; neither does a dividend or a bonus in preference shares."""
+    assert grown(rows_for("A"), [ex_row("A", "2026-12-23", "Bonus 3:1"), ex_row("A", "2026-12-23", SPLIT_5)]) == 20.0
+    assert grown(rows_for("A"), [ex_row("A", "2026-12-25", "Bonus 1:1")]) == 2.0
+    for day, words in (("2026-06-01", "Bonus 1:1"), ("2026-05-01", "Bonus 1:1"), ("2026-12-26", "Bonus 1:1"), ("2026-08-01", "Dividend - Rs 5 Per Share"), ("2026-08-01", "Scheme Of Arrangement - Bonus Ncrps 4:1")):
+        assert grown(rows_for("A"), [ex_row("A", day, words)]) == 1.0
+    assert grown(rows_for("A"), [ex_row("B", "2026-12-23", "Bonus 1:1")]) == 1.0
+    assert grown(rows_for("A"), [ex_row("A", "2026-12-23", "Bonus 1:1"), ex_row("A", "2026-12-23", "Bonus 2:1", seen=2)]) == 3.0
+    assert fv.ratio_table(rows_for("A"), ex_dates=[ex_row("A", "2026-12-23", "Bonus 1:1")])[0].at["A", "eps"] == 5.0          # no day named: every action listed
+
+
+def test_the_first_publication_of_the_eps_in_use_decides():
+    """NSE had the results on 20 April; another source's copy, rounded to 10.04, is dated 1 July: a bonus of June came after them. An EPS of 5 published in July is new: it counts that bonus already. The other basis and a year not public yet decide nothing."""
+    bonus = [ex_row("A", "2026-06-04", "Bonus 1:1")]
+    first, july = rows_for("A", available=datetime(2026, 4, 20, tzinfo=UTC)), datetime(2026, 7, 1, tzinfo=UTC)
+    copy = [r for r in rows_for("A", years=(2026,), available=july, eps=10.04) if r["statement"] == "profit-loss"]
+    assert fv.ratio_table(first + copy, ex_dates=bonus, until=date(2026, 12, 25))[0].at["A", "eps"] == pytest.approx(5.02)
+    assert fv.ratio_table(first + rows_for("A", years=(2026,), available=july, eps=5.0), ex_dates=bonus, until=date(2026, 12, 25))[0].at["A", "eps"] == 5.0
+    assert grown(rows_for("A", available=july) + rows_for("A", basis="standalone", available=datetime(2026, 4, 20, tzinfo=UTC)), bonus) == 1.0
+    assert grown(rows_for("A", available=july) + rows_for("A", years=(2025,), available=datetime(2025, 4, 20, tzinfo=UTC)), bonus) == 1.0
+    late = datetime(2026, 5, 10, 20, 0, tzinfo=UTC)          # 01:30 on the 11th in India
+    assert grown(rows_for("A", years=(2026,), available=late), [ex_row("A", "2026-05-11", "Bonus 1:1")]) == 1.0
+
+
+def test_valuation_uses_todays_shares_and_is_blank_when_an_action_cannot_be_read():
+    """EPS 10 and a price of 200: P/E 20. After a 1:1 bonus the price is 100 and the P/E still 20, EPS 5, the book value the same. An unreadable consolidation blanks what needs the share count and nothing else."""
+    bonus, odd = ([ex_row("A", "2026-12-01", words)] for words in ("Bonus 1:1", "Consolidation Of Equity Shares From Re 1 Per Share To Rs 10 Per Share"))
+    plain, after, blank = (fv.ratio_table(rows_for("A"), prices={"A": price}, ex_dates=actions)[0].loc["A"] for price, actions in ((200.0, ()), (100.0, bonus), (100.0, odd)))
+    assert after["eps"] == 5.0 and all(after[k] == pytest.approx(plain[k]) for k in ("pe", "pb", "ps", "ev_ebitda", "earnings_yield", "dividend_yield", "altman_z"))
+    assert all(blank[k] is None for k in ("pe", "pb", "ev_ebitda", "eps", "altman_z")) and blank["roe"] == plain["roe"]
+
+
+def test_a_banks_price_ratios_follow_a_bonus():
+    """Its results are out on 1 May: the bonus of June triples the shares, that of July is after the day asked for, one of April is counted already."""
+    def row(price, *days):
+        """The bank's line with a 2:1 bonus on each day."""
+        return fv.bank_table([bank_row("Z", 2026)], {"Z": price}, ex_dates=[ex_row("Z", d, "Bonus 2:1") for d in days], until=date(2026, 6, 30)).loc["Z"]
+    plain, after = row(150.0), row(50.0, "2026-04-15", "2026-06-15", "2026-07-15")
+    assert after["P/E"] == pytest.approx(plain["P/E"]) and after["P/B"] == pytest.approx(plain["P/B"]) and row(50.0, "2026-04-15")["P/E"] == pytest.approx(plain["P/E"] / 3)
+
+
+def test_the_page_corrects_a_bonus_and_uses_no_price_when_the_list_cannot_be_read(monkeypatch):
+    """Closes of 200 on an EPS of 10: P/E 20, and 40 for the company whose 1:1 bonus came after its results. A failed read names its class only and leaves P/E blank."""
+    import momentum_paper
+    _, names = one_industry(5)
+    rows = [r for s in names for r in rows_for(s)]
+    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: pd.DataFrame({"Close": [200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1)]))))
+    ex_day = (datetime.now(UTC).date() - timedelta(days=5)).isoformat()
+
+    def pe(**kw):
+        """The P/E column after the prices were read."""
+        out = run_page(monkeypatch, rows=rows, token="TOK", **kw)
+        out.button[0].click().run()
+        out.selectbox[0].select("Valuation (needs a price)").run()
+        assert not out.exception
+        table = next(d.value for d in out.dataframe if "pe" in d.value.columns)
+        assert table["eps"].isna().all() == ("ex_dates_fail" in kw)
+        return table["pe"], " ".join(w.value for w in out.warning)
+    found, _ = pe(ex_dates=[ex_row(names[0], ex_day, "Bonus 1:1")])
+    assert found[names[0]] == 40.0 and all(found[s] == 20.0 for s in names[1:])
+    found, said = pe(ex_dates_fail=RuntimeError("marker-db-host is down"))
+    assert found.isna().all() and "Bonuses and splits could not be read (RuntimeError)" in said and "marker-db-host" not in said
+
+
+class Book:
+    """The owner's journal in memory."""
+    held, stored, fail, read_again_fails = [], {}, None, False
+
+    def __init__(self, repository):
+        """Any repository."""
+
+    def list_open(self, owner):
+        """Open positions."""
+        return Book.held
+
+    def notes(self, owner):
+        """Stored notes, or the failure."""
+        if Book.fail:
+            raise Book.fail
+        return Book.stored
+
+    def add_note(self, owner, ticker, **note):
+        """Newest first, like the database."""
+        Book.stored.setdefault(ticker, []).insert(0, {"ticker": ticker, "saved_at": datetime(2026, 12, 25, 6, tzinfo=UTC), **note})
+        Book.fail = RuntimeError("away") if Book.read_again_fails else None
+
+
+def notes_page(monkeypatch, held=(), stored=None, fail=None, key="k", **page):
+    """The page with this journal."""
+    import equity_positions
+    from streamlit.testing.v1 import AppTest
+    Book.held, Book.stored, Book.fail = list(held), stored or {}, fail
+    monkeypatch.setattr(equity_positions, "PositionRepository", Book)
+    real = AppTest.from_file
+
+    def with_key(*args, **kw):
+        """The server's secret names the owner."""
+        app = real(*args, **kw)
+        app.secrets["positions"] = {"owner_key": key}
+        return app
+    monkeypatch.setattr(AppTest, "from_file", with_key)
+    _, names = one_industry(5)
+    return run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], **page), names
+
+
+def test_a_held_stock_without_a_reason_is_named_and_a_note_can_be_saved(monkeypatch):
+    """The held company comes first; the checklist and the return table are there; after saving, the note is shown and the warning is gone at the next run."""
+    _, names = one_industry(5)
+    out, _ = notes_page(monkeypatch, held=[{"ticker": names[3], "entry_price": 200.0}])
+    assert not out.exception and any(f"without a written reason: {names[3]}" in w.value for w in out.warning)
+    pick = next(s for s in out.selectbox if s.label.startswith("Company (your stocks first)"))
+    assert pick.value == names[3] and any("reading" in d.value.columns for d in out.dataframe) and any("% a year" in " ".join(map(str, d.value.columns)) for d in out.dataframe)
+    assert next(n for n in out.number_input if n.label == "Price").value == 200.0
+    for area, words in zip(out.text_area, ("cheap and growing", "profit grows")):
+        area.set_value(words)
+    next(b for b in out.button if b.label == "Save my note").click().run()
+    assert not out.exception and any("Saved" in s.value for s in out.success) and Book.stored[names[3]][0]["reason"] == "cheap and growing" and any("cheap and growing" in t.value for t in out.text)
+    assert not any("without a written reason" in w.value for w in out.run().warning)
+
+
+def test_a_stored_note_is_never_called_unsaved(monkeypatch):
+    """The database goes away after the note is in: it says saved, and that the list is old."""
+    monkeypatch.setattr(Book, "read_again_fails", True)
+    out, names = notes_page(monkeypatch)
+    for area in out.text_area:
+        area.set_value("words")
+    next(b for b in out.button if b.label == "Save my note").click().run()
+    assert not out.exception and any("Saved" in s.value for s in out.success) and not out.error and any("open the page again" in i.value for i in out.info) and len(Book.stored) == 1
+
+
+def test_an_older_pledge_never_stands_for_a_quarter_not_yet_filed(monkeypatch):
+    """The newest quarter is only filed by another company: this one's line says not known, not last quarter's 'good'."""
+    _, names = one_industry(5)
+    out, _ = notes_page(monkeypatch, held=[{"ticker": names[3], "entry_price": 200.0}], pledges=[pledge_row(names[3], "2026-06-30", 0.0), pledge_row(names[0], "2026-09-30", 1.0)])
+    lines = next(d.value for d in out.dataframe if "reading" in d.value.columns).set_index("check")["reading"]
+    assert not out.exception and lines["Promoter shares pledged"] == "not known"
+
+
+def test_a_note_whose_day_has_come_is_named_and_faults_are_said(monkeypatch):
+    """A review day in the past; no owner key; a database that is away: each is said, the rest of the page stays, saving is off."""
+    _, names = one_industry(5)
+    old = {names[0]: [{"saved_at": datetime(2026, 1, 1, tzinfo=UTC), "reason": "r", "must_hold": "m", "look_again": date(2026, 2, 1), "answers": {"edge": "brand"}}]}
+    out, _ = notes_page(monkeypatch, stored=old)
+    assert not out.exception and any(f"look again: {names[0]}" in i.value for i in out.info) and any("brand" in t.value for t in out.text)
+    for kw, words in (({"key": None}, "owner_key"), ({"fail": RuntimeError("marker-db-host")}, "could not be read (RuntimeError)")):
+        out, _ = notes_page(monkeypatch, **kw)
+        assert not out.exception and any(words in w.value for w in out.warning) and "marker-db-host" not in str([w.value for w in out.warning]) and next(b for b in out.button if b.label == "Save my note").disabled

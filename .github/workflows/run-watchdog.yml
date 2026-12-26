@@ -4,6 +4,7 @@ name: Run watchdog
 # exists for it and sends a Telegram alert when it does not (run_watchdog.py). Catches what
 # the in-job alert cannot: no dispatch, a run dropped from the queue, a failed checkout.
 # The 04:00 IST slot also checks the pg_cron VACUUM job (db_maintenance_watch.py).
+# The 11:30 IST slot also counts what the last session and this morning should have stored (data_watch.py).
 on:
   schedule:
     - cron: '0 6 * * 1-5'     # 11:30 IST: the 10:07 scan
@@ -67,3 +68,31 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           JOB_STATUS: ${{ job.status }}
         run: python3 run_failure_alert.py --label run-watchdog
+
+  # The rows themselves, whatever job writes them (exchange files, lists, paper models, alerts, price snapshots, weekly load).
+  data:
+    if: ${{ contains(fromJSON('["0 6 * * 1-5", ""]'), github.event.schedule || inputs.slot || '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install the database driver for the data check
+        run: python -m pip install --quiet -c constraints.txt "psycopg[binary]"
+      - name: Check the stored data
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python data_watch.py
+      - name: Phone alert when this data check fails
+        if: failure() || cancelled()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+        run: python3 run_failure_alert.py --label stored-data-watch

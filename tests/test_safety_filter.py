@@ -34,9 +34,9 @@ def bulk(client, side, day=TODAY, symbol="AAA"):
 
 
 def lists(**named):
-    """Every market-wide list, empty unless named (GSM, LTASM, STASM, ESM, INSOLVENCY, SERIES, band, limit, results)."""
+    """Every market-wide list, empty unless named (GSM, LTASM, STASM, ESM, INSOLVENCY, SERIES, band, limit, results, ex_dates)."""
     return ([{"kind": "surveillance", "key": k, "detail": named.get(k)} for k in (*sf.WATCHLISTS, "SERIES")]
-            + [{"kind": "price_band", "key": "", "detail": named.get("band")}, {"kind": "mwpl", "key": "", "detail": named.get("limit")}, {"kind": "results_date", "key": "", "detail": named.get("results")}])
+            + [{"kind": "price_band", "key": "", "detail": named.get("band")}, {"kind": "mwpl", "key": "", "detail": named.get("limit")}, {"kind": "results_date", "key": "", "detail": named.get("results")}, {"kind": "ex_date", "key": "", "detail": named.get("ex_dates")}])
 
 
 def run(facts=(), volumes=(), actions=(), entry=100.0, symbol="AAA", key="NSE_EQ|INE1", today=TODAY, listed=None):
@@ -55,7 +55,7 @@ def test_a_normal_liquid_stock_has_nothing_to_say():
 
 def test_a_stock_outside_the_delivery_file_is_not_checked_never_clean():
     """No delivery row, no volumes, no ban file, no instrument key: each gap is named and nothing is called clean."""
-    assert run(key="") == ("", "turnover, F&O ban, delivery, ex-dates")
+    assert run(key="") == ("", "turnover, F&O ban, delivery")
     assert run(delivery(symbol="BBB", **BIG) + ban_file()) == ("", "turnover, delivery")
 
 
@@ -93,12 +93,17 @@ def test_a_low_price_is_named_at_the_line():
 
 
 def test_only_the_newest_and_recent_ban_file_counts():
-    """In today's file: named. Only in yesterday's file, gone today: not named. The newest file 5 days old still speaks; 6 days old does not."""
+    """In today's file: named. Only in yesterday's file, gone today: not named. On a trading day, or in a year without a calendar, only the day's own file counts; on a closed day the newest one does, up to 5 days back."""
     base = delivery(**BIG)
     assert run(base + ban_file(TODAY, "AAA"))[0] == "F&O ban: no new futures or options"
     assert run(base + ban_file(TODAY - dt.timedelta(days=1), "AAA") + ban_file(TODAY, "BBB")) == ("", "")
-    assert run(base + ban_file(TODAY - dt.timedelta(days=5), "AAA"))[0].startswith("F&O ban")
-    assert run(base + ban_file(TODAY - dt.timedelta(days=6), "AAA")) == ("", "F&O ban")
+    assert run(base + ban_file(TODAY - dt.timedelta(days=1), "AAA")) == ("", "F&O ban")          # a trading day has its own list: yesterday's does not count
+    unknown = dt.date(2099, 1, 5)
+    assert [run(delivery(**BIG, end=unknown) + ban_file(unknown - dt.timedelta(days=back), "AAA"), today=unknown)[1] for back in (0, 1)] == ["", "F&O ban"]
+    saturday = dt.date(2026, 12, 26)
+    for back, answer in ((5, "banned"), (6, "not checked")):          # a closed day: the last list, up to five days back
+        note, missing = run(delivery(**BIG, end=saturday) + ban_file(saturday - dt.timedelta(days=back), "AAA"), today=saturday)
+        assert ("F&O ban" in note, "F&O ban" in missing) == ((True, False) if answer == "banned" else (False, True))
 
 
 def test_a_delivery_jump_matters_only_when_the_price_did_not_rise():
@@ -172,16 +177,25 @@ def test_every_market_wide_list_speaks_for_its_own_stock():
 
 
 def test_a_missing_list_is_a_gap_not_a_pass():
-    """No lists and no results calendar: all four are named as not checked; one missing surveillance list is enough."""
+    """No lists and no results calendar: all five are named as not checked; one missing surveillance list is enough."""
     base = delivery(**BIG) + ban_file()
-    assert run(base, listed=[]) == ("", "surveillance, circuit band, F&O limit, results date")
+    assert run(base, listed=[]) == ("", "surveillance, circuit band, F&O limit, results date, ex-dates")
     assert run(base, listed=[r for r in lists() if r["key"] != "ESM"])[1] == "surveillance"
 
 
-def test_an_ex_date_is_named_for_its_own_stock_only():
-    """The stock's bonus ex-date is written out; another ISIN's is not."""
+def test_ex_dates_come_from_the_exchange_calendar_for_the_days_that_matter():
+    """Yesterday to four days ahead, in the exchange's words, cut at 60 characters; another stock's is not named; the older per-stock table is not read twice."""
+    days = {"AAA": [["2026-12-20", "Early"], ["2026-12-21", "Demerger"], ["2026-12-26", "Bonus 1:1 " + "x" * 80], ["2026-12-27", "Late"]], "BBB": [["2026-12-22", "Other"]]}
+    acts = [{"isin": "INE1", "action_type": "Bonus", "ex_date": dt.date(2026, 12, 26)}]
+    assert run(delivery(**BIG) + ban_file(), actions=acts, listed=lists(ex_dates=days)) == ("ex-date 21 Dec: Demerger; ex-date 26 Dec: Bonus 1:1 " + "x" * 50, "")
+
+
+def test_without_a_fresh_calendar_ex_dates_are_not_checked_but_a_known_one_is_still_named():
+    """The per-stock table reads few stocks: its row is shown, silence is never clean. Another ISIN's is not shown."""
     acts = [{"isin": "INE1", "action_type": "Bonus", "ex_date": dt.date(2026, 12, 24)}, {"isin": "INE2", "action_type": "Split", "ex_date": dt.date(2026, 12, 23)}]
-    assert run(delivery(**BIG) + ban_file(), actions=acts)[0] == "bonus ex-date 24 Dec"
+    without = [r for r in lists() if r["kind"] != "ex_date"]
+    assert run(delivery(**BIG) + ban_file(), actions=acts, listed=without) == ("bonus ex-date 24 Dec", "ex-dates")
+    assert run(delivery(**BIG) + ban_file(), actions=acts, listed=without, key="") == ("", "ex-dates")
 
 
 def test_numbers_from_the_database_may_be_decimal():
@@ -213,9 +227,10 @@ def test_the_live_note_covers_every_side_of_the_levels():
 
 
 def test_the_expiry_line_knows_its_own_limit():
-    """Tuesday 22 Dec 2026 is an expiry, Monday the day before it, Wednesday nothing; in 2027 it says it does not know."""
+    """Tuesday 22 Dec 2026 is an expiry, Monday the day before it, Wednesday nothing. In 2027 the January monthly one is Monday the 25th (the 26th is a holiday); in 2028 it says it does not know."""
     assert sf.expiry_note(TODAY).startswith("NIFTY expiry today") and sf.expiry_note(dt.date(2026, 12, 21)) == "NIFTY expiry is tomorrow." and sf.expiry_note(dt.date(2026, 12, 23)) == ""
-    assert "not known" in sf.expiry_note(dt.date(2027, 1, 1)) and "not known" not in sf.expiry_note(dt.date(2026, 12, 31))
+    assert sf.expiry_note(dt.date(2027, 1, 25)).startswith("NIFTY expiry today") and sf.expiry_note(dt.date(2027, 1, 26)) == ""
+    assert "not known" in sf.expiry_note(dt.date(2028, 1, 1)) and "not known" not in sf.expiry_note(dt.date(2027, 12, 31))
 
 
 class Repo:
@@ -246,15 +261,51 @@ class Repo:
 
 
 def test_the_reader_checks_the_role_then_reads_only_with_bound_values():
-    """Role check first, READ ONLY next, then four SELECTs whose stock names travel as parameters; 45 days back; ex-dates from yesterday to 4 days ahead."""
+    """Role check first, READ ONLY next, then six SELECTs whose stock names travel as parameters; 45 days back; ex-dates from yesterday to 4 days ahead."""
     repo = Repo()
     out = sf.read_facts(repo, ["AAA"], ["NSE_EQ|INE1", "bad"], TODAY)
-    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and out == {k: [{"a": 1, "b": 2}] for k in ("facts", "volumes", "actions", "lists")}
+    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and out == {k: [{"a": 1, "b": 2}] for k in ("facts", "volumes", "actions", "lists", "quarters", "holders")}
     since = dt.date(2026, 11, 7)
     assert repo.log[2:] == [(sf.FACTS_SQL, (since, ["AAA"])), (sf.VOLUME_SQL, (["NSE_EQ|INE1", "bad"], since)),
                             (sf.ACTIONS_SQL, (["INE1"], dt.date(2026, 12, 21), dt.date(2026, 12, 26))),
-                            (sf.LISTS_SQL, (dt.date(2026, 12, 17),))]
-    assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL, sf.LISTS_SQL)) and "'results_date'" in sf.LISTS_SQL
+                            (sf.LISTS_SQL, (dt.date(2026, 12, 17),)), (sf.QUARTERS_SQL, (["AAA"], TODAY - dt.timedelta(days=580))), (sf.HOLDERS_SQL, (["AAA"], TODAY - dt.timedelta(days=300)))]
+    assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL, sf.LISTS_SQL, sf.QUARTERS_SQL, sf.HOLDERS_SQL)) and "'results_date'" in sf.LISTS_SQL
+
+
+def chain(day=TODAY, symbol="AAA", **detail):
+    """One stored day of F&O figures: contracts expire Tuesday 29 Dec, strikes far away unless given."""
+    return {"kind": "fo_chain", "symbol": symbol, "trade_date": day, "key": "", "value": None, "qty": None, "detail": {"spot": 1000.0, "option_expiry": "2026-12-29", "future_expiry": "2026-12-29", "call_wall": 1200, "put_wall": 800, "max_pain": 1100, **detail}}
+
+
+def test_the_last_four_sessions_before_expiry_are_named():
+    """Christmas is a holiday: from Wednesday 23 Dec to Tuesday 29 Dec there are 23, 24, 28, 29 = 4 sessions; from Tuesday 22 there are 5. On the day itself it is still said, after it the old figures say nothing."""
+    note = "its futures and options expire 29 Dec: settled in shares, so the margin rises before it"
+    days = {dt.date(2026, 12, 22): [], dt.date(2026, 12, 23): [note], dt.date(2026, 12, 29): [note], dt.date(2026, 12, 30): []}
+    for today, said in days.items():
+        assert sf.near_expiry([chain(today - dt.timedelta(days=1))], "AAA", today) == said, today
+    assert sf.near_expiry([chain(dt.date(2026, 12, 24), option_expiry=None, call_wall=1000)], "AAA", dt.date(2026, 12, 28)) == [note.replace("futures and options", "futures")]
+    split = chain(dt.date(2026, 12, 24), option_expiry="2027-01-25", call_wall=1000)          # only the future ends now: no word on strikes
+    assert sf.near_expiry([split], "AAA", dt.date(2026, 12, 28)) == [note.replace("futures and options", "futures")]
+    assert sf.near_expiry([chain(dt.date(2026, 12, 24), future_expiry="2027-01-25")], "AAA", dt.date(2026, 12, 28)) == [note.replace("futures and options", "options")]
+
+
+def test_a_price_on_a_heavy_strike_is_named_in_those_sessions_only():
+    """1,010 against a last close of 1,000 is exactly 1%; 1,011 is not near. The nearer of two heavy strikes is named; max pain is no heavy strike and has its own words. A week earlier it is not said."""
+    late, early = dt.date(2026, 12, 24), dt.date(2026, 12, 21)
+    assert sf.near_expiry([chain(call_wall=1010)], "AAA", late)[1] == "last close within 1% of the heavy 1,010 strike: the price can stick there until expiry"
+    assert "heavy 995" in sf.near_expiry([chain(call_wall=1010, put_wall=995, max_pain=1000)], "AAA", late)[1] and "the 1,005 strike where open options lose the most (max pain)" in sf.near_expiry([chain(max_pain=1005)], "AAA", late)[1] and "995" in sf.near_expiry([chain(put_wall=995)], "AAA", late)[1]
+    assert len(sf.near_expiry([chain(call_wall=1011)], "AAA", late)) == 1 and len(sf.near_expiry([chain(call_wall=1010, spot=None)], "AAA", late)) == 1
+    assert sf.near_expiry([chain(early, call_wall=1000)], "AAA", early) == []
+
+
+def test_expiry_notes_need_recent_figures_of_the_stock_itself():
+    """No contracts, another stock's contracts, figures six days old, a year without a holiday list: nothing. Five days old still speaks. In `check` the note stands beside the others."""
+    today = dt.date(2026, 12, 28)
+    assert sf.near_expiry([], "AAA", today) == sf.near_expiry([chain(today, symbol="BBB")], "AAA", today) == sf.near_expiry([chain(dt.date(2026, 12, 22))], "AAA", today) == []
+    assert len(sf.near_expiry([chain(dt.date(2026, 12, 23))], "AAA", today)) == 1
+    assert sf.near_expiry([chain(dt.date(2030, 1, 28), option_expiry="2030-01-29")], "AAA", dt.date(2030, 1, 28)) == []
+    said = run([chain(today)], today=today)[0]
+    assert "its futures and options expire 29 Dec" in said
 
 
 def owner(kind, value=None, days=1, promoter=True, symbol="AAA", mode="Open Market"):
@@ -285,7 +336,7 @@ def test_owners_who_left_are_named(facts, said):
 
 def test_the_reader_asks_for_the_owner_rows_too():
     """Filings and index changes come with the delivery rows, for the asked stocks only."""
-    assert "kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop') AND symbol = ANY" in sf.FACTS_SQL and sf.FACTS_SQL.endswith("ORDER BY trade_date, observed_at")
+    assert "symbol = ANY(%s) AND (kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop')" in sf.FACTS_SQL and sf.FACTS_SQL.count("%s") == 2 and sf.FACTS_SQL.endswith("ORDER BY trade_date, observed_at")
 
 
 def test_a_ranked_name_without_a_price_is_still_checked():
@@ -306,3 +357,47 @@ def test_moves_are_flagged_only_while_the_day_trades(when, speaks):
 def test_only_a_large_move_is_spoken_of(change, said):
     """From 4.5% either way; a smaller move is not told, a missing price is."""
     assert sf.move_note({"change_pct": change}) == said and sf.move_note(None) == "no live price"
+
+
+def quarter(end, profit, symbol="AAA"):
+    """One stored quarterly result."""
+    seen = dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc)
+    return {"symbol": symbol, "period_end": dt.date.fromisoformat(end), "basis": "consolidated", "available_at": seen, "observed_at": seen, "lines": {"revenue": 100.0, "net_profit": profit}}
+
+
+def holding(end, promoter, symbol="AAA"):
+    """One stored ownership table."""
+    seen = dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc)
+    return {"symbol": symbol, "quarter_end": dt.date.fromisoformat(end), "available_at": seen, "observed_at": seen, "holding_pct": {"promoter": promoter, "public": 100.0 - promoter}}
+
+
+HELD = [holding("2026-09-30", 50.0), holding("2026-06-30", 50.0)]
+
+
+@pytest.mark.parametrize("quarters, holders, notes, gaps", [
+    ([quarter("2026-09-30", 60.0), quarter("2025-09-30", 100.0)], HELD, [], []),
+    ([quarter("2026-09-30", 50.0), quarter("2025-09-30", 100.0)], HELD, ["profit of the quarter to Sep 2026 fell 50% on a year ago"], []),
+    ([quarter("2026-09-30", -1.0), quarter("2025-09-30", 100.0)], HELD, ["made a loss in the quarter to Sep 2026"], []),
+    ([quarter("2026-09-30", 50.0), quarter("2026-06-30", 500.0)], HELD, [], []),          # no year ago on file
+    ([quarter("2026-09-30", 50.0)], [holding("2026-09-30", 49.0), HELD[1]], ["promoters hold 1.0 points less than a quarter before"], []),
+    ([quarter("2026-09-30", 50.0)], [holding("2026-09-30", 49.1), HELD[1]], [], []),
+    ([quarter("2026-09-30", 50.0)], [holding("2026-09-30", 63.1), holding("2026-06-30", 64.1)], ["promoters hold 1.0 points less than a quarter before"], []),
+    ([quarter("2026-09-30", None), quarter("2025-09-30", 100.0)], HELD, [], ["last results"]),
+    ([quarter("2026-09-30", 50.0)], [holding("2026-09-30", 40.0), holding("2026-03-31", 50.0)], [], []),          # the quarter before is missing
+    ([quarter("2026-09-30", -5.0, "BBB")], [holding("2026-09-30", 10.0, "BBB"), holding("2026-06-30", 60.0, "BBB")], [], ["last results", "ownership"]),
+    ([quarter("2026-06-05", -5.0)], [holding("2026-03-31", 40.0), holding("2025-12-31", 60.0)], [], ["ownership"]),
+])
+def test_the_last_quarter_speaks_up(quarters, holders, notes, gaps):
+    """A loss, a profit halved on a year ago, a promoter share down by a point: said. Anything not on file or too old: not checked."""
+    stored = {"quarters": quarters, "holders": holders}
+    said, missing = sf.last_quarter("AAA", stored, TODAY)
+    if gaps == ["ownership"]:          # a quarter that ended exactly 200 days ago still speaks, one of 201 days does not
+        assert missing == ["ownership"] and said == ["made a loss in the quarter to Jun 2026"] and sf.last_quarter("AAA", stored, TODAY + dt.timedelta(days=1))[1] == ["last results", "ownership"]
+    else:
+        assert (said, missing) == (notes, gaps)
+
+
+def test_the_last_quarter_stands_beside_the_other_notes():
+    """`check` adds it when the rows were read."""
+    out = sf.check({"symbol": "AAA", "key": "NSE_EQ|INE1", "entry": 100.0}, {"facts": delivery(**BIG) + ban_file(), "volumes": [], "actions": [], "lists": lists(), "quarters": [quarter("2026-09-30", -1.0)], "holders": []}, TODAY)
+    assert out == {"look twice": "made a loss in the quarter to Sep 2026", "not checked": "ownership"}

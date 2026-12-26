@@ -12,6 +12,7 @@ from typing import TypedDict, cast
 import pytest
 
 import daily_owner_upload_check as check
+from security_profile_successors import regression_hash
 
 
 ANCHOR = '1251530731cce5b75fad8601567b9320d07b710d'
@@ -69,6 +70,7 @@ def test_public_frozen_prerequisite_commitment_constant() -> None:
 
 
 def test_commitment_matches_unchanged_public_continuity_manifest_and_bytes() -> None:
+    """The manifest's own hashes still give the frozen commitment. Each file is those exact bytes, or the exact reviewed successor recorded in SOURCE_SUPERSESSIONS.json."""
     root = Path(__file__).resolve().parents[1]
     original = json.loads((root / 'CONTINUITY_UPLOAD_2026-10-15.json').read_text())
     pins: list[Pin] = []
@@ -78,10 +80,10 @@ def test_commitment_matches_unchanged_public_continuity_manifest_and_bytes() -> 
         name = row['destination']
         actual = sha((root / name).read_bytes())
         if name != 'CONTINUITY_UPLOAD_2026-10-15.json':
-            assert actual == row['sha256_lf'], name
+            assert actual == regression_hash(root, name, row['sha256_lf']), name
         else:
             assert row['sha256_lf'] is None
-        pins.append({'path': name, 'sha256_lf': actual})
+        pins.append({'path': name, 'sha256_lf': row['sha256_lf'] or actual})
     assert prerequisite_commitment(pins) == check.PREREQUISITE_SET_SHA256
 
 

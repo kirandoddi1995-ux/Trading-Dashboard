@@ -17,10 +17,12 @@ import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
-import nse_industry  # noqa: E402
+import opening_range as orb  # noqa: E402
 import option_strategy as strategy  # noqa: E402
+import page_stocks  # noqa: E402
 import risk_lab as lab  # noqa: E402
 import risk_view as rv  # noqa: E402
+import candle_relay  # noqa: E402
 import scan_guard as guard  # noqa: E402
 import span_margin as margin  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
@@ -51,7 +53,106 @@ def _secret(*names: str) -> str:
 def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
     """One instrument's daily bars (High / Low / Close), kept for 15 minutes (the token is left out of the cache key)."""
     import momentum_paper as paper
-    return guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1), key)
+    return guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1, client=candle_relay.client(_secret("DATABASE_URL"))), key)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
+    """One stock's minute bars of one past day; read only outside the live scans."""
+    return guard.guarded(lambda k: orb.fetch_minutes(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key, attempts=1)
+
+
+def _gap_days(gaps: list, key: str, short: bool) -> None:
+    """For each exit forced by a day that opened past the stop: what waiting for the first 15 minutes would have done. One request a day; a day that cannot be read is said, the rest of the replay stays."""
+    rows, failed = [], []
+    for name, day, stop, opened in gaps:
+        try:
+            if day < orb.FIRST_DAY:
+                raise ValueError(f"minute prices begin in {orb.FIRST_DAY:%B %Y}")
+            rows.append({"rules": name, "day": day.isoformat(), "stop": stop, "out at the open": opened, **orb.gap_wait(_minutes(key, day.isoformat(), token), stop, opened, short=short)})
+        except guard.ScanWindowOpen:
+            failed.append("the live scan is about to start or running")
+        except ValueError as exc:
+            failed.append(f"{day}: {exc}")
+        except Exception as exc:
+            failed.append(f"{day}: {type(exc).__name__}")
+    st.write("The price opened past the stop. Leaving at that open, against waiting for the first 15 minutes (9:15 to 9:30):")
+    if rows:
+        st.dataframe(pd.DataFrame(rows).rename(columns={"better_pct": "better than the open by %"}).round(2), hide_index=True, width="stretch")
+    if failed:
+        st.caption("Not worked out: " + "; ".join(dict.fromkeys(failed)) + ".")
+
+
+@st.cache_resource(show_spinner=False)
+def _repository(url: str) -> ProductionRepository:
+    return ProductionRepository(url, schema_mode="validate", enforce_restricted_role=True)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _parameters(_url: str, identity: str, today_iso: str) -> dict:
+    """The exchange's stored margin parameters, kept 15 minutes."""
+    return margin.read(_repository(_url), dt.date.fromisoformat(today_iso))
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _announced(_url: str, identity: str) -> dict:
+    """When each company's stored quarters were published, kept an hour; a failure raises, so it is never cached."""
+    import fundamentals_view
+    return fundamentals_view.read_announced(_repository(_url))
+
+
+def _results_days(symbol: str) -> tuple[list, str]:
+    """(when this stock's results were published, what to say about it)."""
+    url = _secret("DATABASE_URL")
+    try:
+        known = _announced(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]).get(symbol, []) if url.startswith(("postgresql://", "postgres://")) else []
+    except Exception as exc:
+        return [], f"Results dates could not be read ({type(exc).__name__}): nights before results are not marked."
+    return known, "Results dates known here: " + ", ".join(f"{d.astimezone(IST):%d %b %Y}" for d in known) + "." if known else "No results dates are stored for this stock: nights before results are not marked."
+
+
+def _margin(legs: list, spot: float, days: float, volatility: float) -> None:
+    """The margin estimate under the position, or why there is none."""
+    url = _secret("DATABASE_URL")
+    if not url.startswith(("postgresql://", "postgres://")):
+        st.info("No margin estimate: the research database is not configured on the server.")
+        return
+    try:
+        stored = _parameters(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], today)
+    except Exception as exc:
+        st.warning(f"No margin estimate: the exchange's parameters could not be read ({type(exc).__name__}).")
+        return
+    if not stored:
+        st.info("No margin estimate: the exchange's parameters of the last week are not stored yet (they load each weekday evening).")
+        return
+    symbols = sorted(stored["scan"], key=lambda s: (s not in margin.INDICES, s))
+    symbol = st.selectbox("Underlying", symbols, key="opt_margin_symbol")
+    scan = stored["scan"][symbol]
+    expires_today = symbol in margin.INDICES and st.checkbox("It expires today", key="opt_margin_expiry", help="The exchange adds 2% on sold index options on their expiry day.")
+    if abs(spot / scan[2] - 1.0) > 0.2:
+        st.warning(f"{symbol} closed at {scan[2]:,.2f} on {stored['scan_day']}, far from the price of {spot:,.2f} typed above. No margin estimate: a figure would mix the two. Type the legs and the price of {symbol}.")
+        return
+    if far := margin.far_strikes(legs, scan[2]):
+        st.warning(f"{symbol} closed at {scan[2]:,.2f} on {stored['scan_day']}, far from these strikes or traded prices: {', '.join(f'{k:,.2f}' for k in far)}. No margin estimate: type the legs of {symbol}.")
+        return
+    try:
+        need = margin.estimate(legs, symbol=symbol, spot=spot, days=days, volatility_pct=volatility, scan=scan, elm=stored["elm"].get(symbol), expires_today=expires_today)
+    except ValueError as exc:
+        st.info(f"No margin estimate: {exc}.")
+        return
+    m1, m2, m3 = st.columns(3)
+    m1.metric("SPAN margin", f"{need['span']:,.0f}")
+    m2.metric("Extreme loss margin", f"{need['extreme']:,.0f}")
+    m3.metric("Margin to keep (estimate)", f"{need['total']:,.0f}")
+    days_read = f"{stored['scan_day']}" + ("" if stored["elm_day"] == stored["scan_day"] else f" (extreme loss rates of {stored['elm_day']})")
+    st.caption(f"From the exchange's files of {days_read}: {symbol}'s own range is a {scan[0]:.1f}% move each way. The premium of bought options is paid on top. For sold options the figure includes the cost of buying them back; the premium you receive is credited to you. An estimate only: your broker's figure decides. "
+               "It uses one volatility for all legs, and leaves out extra margins on very volatile or concentrated stocks, the higher margin near a stock contract's expiry, and the broker's own add-ons.")
+
+
+@st.cache_data(ttl=900, show_spinner=False, max_entries=5)
+def _verdict(content: bytes, tried: int) -> dict:
+    """The backtest check of one uploaded file, kept 15 minutes so another widget on the page does not repeat it; a refused file raises and is never kept."""
+    return lab.check_backtest(lab.parse_variants(content.decode("utf-8-sig", errors="replace")), tried)
 
 
 @st.cache_resource(show_spinner=False)
@@ -164,7 +265,7 @@ def _extras(closes: dict, rets: pd.DataFrame, held: dict, horizon: int, max_loss
                        + (" " + "; ".join(notes) + "." if notes else ""))
 
 
-members = nse_industry.members()
+members = page_stocks.members(_secret("DATABASE_URL"))
 token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 now = dt.datetime.now(IST)
 today = now.date().isoformat()
@@ -206,7 +307,7 @@ with sizing:
             except ValueError as exc:
                 st.error(str(exc))
             except Exception as exc:
-                st.error(f"Daily bars could not be read for {symbol} ({type(exc).__name__}).")
+                st.error(f"Daily bars could not be read for {symbol} ({guard.reason(exc)}).")
         held = st.session_state.get("atr_stop")
         if held and held[:4] == (symbol, float(entry), direction, float(multiple)):
             stop = held[5]
@@ -299,7 +400,7 @@ with portfolio:
                 st.error(str(exc))
             else:
                 st.caption(f"{out['sessions']} common sessions to {rets.index[-1].date()}.")
-                p1, p2, p3, p4 = st.columns(4)
+                (p1, p2), (p3, p4) = st.columns(2), st.columns(2)  # four in a row cut the paired figures off
                 p1.metric("Volatility (annual)", f"{out['vol_annual_pct']:.1f}%")
                 p2.metric("1-day VaR 95 / 99", f"{out['var95_pct']:.2f}% / {out['var99_pct']:.2f}%")
                 p3.metric("1-day shortfall 95 / 99", f"{out['es95_pct']:.2f}% / {out['es99_pct']:.2f}%")
@@ -314,19 +415,32 @@ with portfolio:
                 _extras(closes, rets, {s: amounts[s] for s in rets.columns}, horizon, max_loss, view)
 
 with exits:
-    st.write("Pick a past day and see how the same trade would have ended under seven sets of exit rules. The trade buys at that day's close.")
-    low_stop = st.radio("First stop", ["ATRs below the entry", f"Just under the {lab.LOW_DAYS}-day low"], horizontal=True, key="exit_stop_kind") != "ATRs below the entry"
+    st.write("Pick a past day and see how the same trade would have ended under different exit rules. The trade starts at that day's close.")
+    trade = st.radio("Trade", ["Buy the stock", "Short the stock", "Option"], horizontal=True, key="exit_trade")
+    option = trade == "Option"
+    low_stop = st.radio("First stop", ["ATRs from the entry", f"Just past the {lab.LOW_DAYS}-day low (high for a short)"], horizontal=True, key="exit_stop_kind") != "ATRs from the entry"
     f1, f2, f3 = st.columns(3)
     chosen = f1.selectbox("Stock", list(names), format_func=names.get, key="exit_symbol")
-    entry_day = f2.date_input("Bought on", value=now.date() - dt.timedelta(days=60), min_value=now.date() - dt.timedelta(days=HISTORY_DAYS - 60), max_value=now.date(), key="exit_day")
-    first_stop = f3.number_input("First stop (ATRs below the entry)", min_value=0.25, max_value=10.0, value=2.0, step=0.25, key="exit_atr", disabled=low_stop)
+    entry_day = f2.date_input("Entered on", value=now.date() - dt.timedelta(days=60), min_value=now.date() - dt.timedelta(days=HISTORY_DAYS - 60), max_value=now.date(), key="exit_day")
+    first_stop = f3.number_input("First stop (ATRs from the entry)", min_value=0.25, max_value=10.0, value=2.0, step=0.25, key="exit_atr", disabled=low_stop)
+    if option:
+        h1, h2, h3, h4 = st.columns(4)
+        kind = h1.selectbox("Option", ["Buy a call", "Buy a put", "Sell a call", "Sell a put"], key="exit_option")
+        strike = h2.number_input("Strike (0 = the entry price)", min_value=0.0, value=0.0, step=5.0, key="exit_strike")
+        days = int(h3.number_input("Days from entry to expiry", min_value=1, max_value=365, value=30, step=1, key="exit_days"))
+        vol_then = h4.number_input("Implied volatility then (%)", min_value=1.0, max_value=300.0, value=25.0, step=1.0, key="exit_vol")
     g1, g2, g3 = st.columns(3)
-    band = g1.selectbox("Circuit band", [None, 2, 5, 10, 20], format_func=lambda b: "None (F&O stock) or not known" if b is None else f"{b}%", key="exit_band")
-    trip_cost = g2.number_input("Round-trip cost (% of the entry)", min_value=0.0, max_value=5.0, value=0.3, step=0.05, key="exit_cost")
+    band = g1.selectbox("Circuit band", [None, 2, 5, 10, 20], format_func=lambda b: "None (F&O stock) or not known" if b is None else f"{b}%", key="exit_band", disabled=option)
+    trip_cost = g2.number_input(f"Round-trip cost (% of the {'premium' if option else 'entry'})", min_value=0.0, max_value=20.0 if option else 5.0, value=3.0 if option else 0.3, step=0.05, key="exit_option_cost" if option else "exit_cost")
     flat_bars = int(g3.number_input("Time stop (sessions without progress)", min_value=1, max_value=100, value=10, step=1, key="exit_time"))
     if st.button("Replay the trade") and _ready(token, now):
         try:
-            replay = lab.exit_replay(_bars("NSE_EQ|" + members[chosen]["isin"], today, token), entry_day, None if low_stop else float(first_stop), band_pct=band, cost_pct=float(trip_cost), time_stop_bars=flat_bars)
+            history, multiple = _bars("NSE_EQ|" + members[chosen]["isin"], today, token), None if low_stop else float(first_stop)
+            if option:
+                replay = lab.option_replay(history, entry_day, multiple, kind="CE" if kind.endswith("call") else "PE", sold=kind.startswith("Sell"), strike=float(strike) or None, days=days, volatility_pct=float(vol_then),
+                                           cost_pct=float(trip_cost), time_stop_bars=flat_bars)
+            else:
+                replay = lab.exit_replay(history, entry_day, multiple, short=trade == "Short the stock", band_pct=band, cost_pct=float(trip_cost), time_stop_bars=flat_bars, announced=(told := _results_days(chosen))[0])
         except guard.ScanWindowOpen:
             st.info("The live scan is about to start or running, so the read was stopped. Try again after it ends.")
         except PermissionError:
@@ -334,16 +448,33 @@ with exits:
         except ValueError as exc:
             st.error(str(exc))
         except Exception as exc:
-            st.error(f"Daily bars could not be read for {chosen} ({type(exc).__name__}).")
+            st.error(f"Daily bars could not be read for {chosen} ({guard.reason(exc)}).")
         else:
-            st.write(f"Bought at {replay['entry']:,.2f} on {replay['entry_date']}, first stop {replay['stop']:,.2f}.")
-            if replay["entry_fill"] != "OK":
-                st.warning(f"That buy could not have been filled ({replay['entry_fill'].replace('_', ' ').lower()}), so the results below are not real.")
-            stuck = replay["table"].loc[~replay["table"]["sale_possible"].isin(["OK", "n/a"]), "rules"].tolist()
-            if stuck:
-                st.warning("The sale could not have been made on the exit day under: " + ", ".join(stuck) + ". The real exit would have been later and probably worse.")
-            st.dataframe(replay["table"].round(2), hide_index=True, width="stretch")
-            st.caption("Result in R: 1 R is the distance from the entry to the first stop, after the cost you typed. Daily bars only: when a bar touches both the stop and the target, the stop counts. "
+            opened = f"{replay['entry']:,.2f} on {replay['entry_date']}, first stop {replay['stop']:,.2f}"
+            if option:
+                st.write(f"{chosen} at {opened} (share price). {kind}, strike {replay['strike']:,.2f}, estimated premium {replay['premium']:,.2f}, last day {replay['settles']}.")
+                st.dataframe(replay["table"].round(2), hide_index=True, width="stretch")
+                st.caption("Stops and targets follow the share price, not the premium. Every option price here is an ESTIMATE from one typed volatility, not a price that traded: real spreads, strikes and volatility differ. "
+                           f"Results are in % of the premium after your cost; the second column shows the same trade if volatility had moved {lab.VOLATILITY_SHOCK:.0%} of its level against you."
+                           + (" A sold option can lose many times its premium and needs margin: see the Option strategy tab." if kind.startswith("Sell") else ""))
+            else:
+                st.write(f"{'Sold short' if trade == 'Short the stock' else 'Bought'} at {opened}.")
+                if replay["entry_fill"] != "OK":
+                    st.warning(f"That entry could not have been filled ({replay['entry_fill'].replace('_', ' ').lower()}), so the results below are not real.")
+                stuck = replay["table"].loc[~replay["table"]["exit_possible"].isin(["OK", "n/a"]), "rules"].tolist()
+                if stuck:
+                    st.warning("The exit could not have been made on its day under: " + ", ".join(stuck) + ". The real exit would have been later and probably worse.")
+                st.dataframe(replay["table"].round(2), hide_index=True, width="stretch")
+                if replay["results"]:
+                    st.write("Results came after the close of " + ", ".join(f"{d:%d %b %Y}" for d in replay["results"]) + ". A row that was still open then was held over them; the last two rows show a tighter stop, and getting out, before them.")
+                if replay["into_results"]:
+                    st.warning("The entry was the last close before results: the first night was already a bet on them.")
+                st.caption(told[1])
+                if replay["gaps"]:
+                    _gap_days(replay["gaps"], "NSE_EQ|" + members[chosen]["isin"], trade == "Short the stock")
+                if trade == "Short the stock":
+                    st.caption("Shares cannot be held short overnight in the cash market: this stands for selling the stock's future. Share prices are used, so the future's premium over the share and the cost of rolling it are left out.")
+            st.caption("R is the distance from the entry to the first stop" + ("" if option else "; results are after the cost you typed") + ". Daily bars only: when a bar touches both the stop and the target, the stop counts. "
                        "One trade proves nothing about a rule; choosing rules from replays like this one is how backtests get overfitted.")
 
 with options:

@@ -19,7 +19,7 @@ from test_prospective_collection import MemoryRepository
 UTC = dt.timezone.utc
 HOLIDAY = dt.datetime(2026, 11, 10, 10, 7, tzinfo=collector.IST)      # Diwali-Balipratipada
 TRADING_DAY = dt.datetime(2026, 11, 11, 10, 7, tzinfo=collector.IST)
-UNREVIEWED_DAY = dt.datetime(2027, 1, 5, 10, 7, tzinfo=collector.IST)  # calendar ends 2026
+UNREVIEWED_DAY = dt.datetime(2028, 1, 4, 10, 7, tzinfo=collector.IST)  # calendar ends 2027
 REAL_STATUS = collector.fetch_nse_exchange_status
 
 
@@ -149,7 +149,7 @@ def test_trading_day_keeps_the_fail_closed_status_check(repo):
 def test_unreviewed_year_fails_with_a_calendar_hint_and_never_skips(repo):
     """No calendar for the year: not assumed open or closed; the failure says what to add."""
     stale = StatusClient("NORMAL_CLOSE", UNREVIEWED_DAY - dt.timedelta(hours=18))
-    with pytest.raises(RuntimeError, match="calendar for 2027 is not reviewed"):
+    with pytest.raises(RuntimeError, match="calendar for 2028 is not reviewed"):
         _scan(repo, stale, UNREVIEWED_DAY)
     with pytest.raises(StopAfterStatus):
         _scan(repo, StatusClient("NORMAL_OPEN", UNREVIEWED_DAY - dt.timedelta(minutes=52)),

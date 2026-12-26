@@ -18,15 +18,19 @@ import os  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import corporate_actions_view as cav  # noqa: E402
+import candle_relay  # noqa: E402
 import nse_industry  # noqa: E402
 import opening_range as orb  # noqa: E402
+import page_stocks  # noqa: E402
 import research_labels as rl  # noqa: E402
 import scan_guard as guard  # noqa: E402
 import swing_setups as setups  # noqa: E402
 import technical_view as tv  # noqa: E402
+import volume_profile as vp  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
 
 LOGGER = logging.getLogger("technical_page")
+PAPER_COST_PCT = 0.20          # a round trip in a stock the same day, as in PREREG6 and PREREG7
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 HISTORY_DAYS = 1500                      # about six years: enough for 20 monthly bars and the 200-day average
 STALE_DAYS = 10
@@ -55,10 +59,11 @@ def _repository(url: str):
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def _actions(_url: str, identity: str) -> list:
-    """Every stored corporate action, kept an hour. `identity` (a one-way tag of the database URL) is the cache key; a failure raises, so it is never cached."""
+def _actions(_url: str, identity: str) -> tuple[list, list]:
+    """Every stored corporate action, the provider's and NSE's own list, kept an hour. `identity` (a one-way tag of the database URL) is the cache key; a failure raises, so it is never cached."""
     import fundamentals_view
-    return fundamentals_view.read_actions(_repository(_url))
+    repo = _repository(_url)
+    return fundamentals_view.read_actions(repo), fundamentals_view.read_ex_dates(repo)
 
 
 @st.cache_data(ttl=900, show_spinner=False, max_entries=20)
@@ -78,7 +83,19 @@ def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
     """One instrument's cleaned daily bars, kept for 15 minutes (the token is left out of the cache key)."""
     import momentum_paper as paper
     today = dt.date.fromisoformat(today_iso)
-    return tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS, attempts=1), key))
+    return tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS, attempts=1, client=candle_relay.client(_secret("DATABASE_URL"))), key))
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
+    """One stock's minute bars of one day, kept a minute; read only outside the live scans."""
+    return guard.guarded(lambda k: orb.fetch_minutes(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _profile(key: str, sessions: int, day_iso: str, _token_value: str) -> dict:
+    """The volume by price of a stock's last sessions, kept five minutes; read only outside the live scans."""
+    return vp.profile(guard.guarded(lambda k: vp.read(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, sessions, now=dt.datetime.now(IST)), key))
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -90,7 +107,7 @@ def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
 st.title("Technical analysis (research)")
 st.caption("Conventional indicator readings on daily bars. Descriptive only: no orders, no Buy / Sell label, and nothing here is validated or a signal.")
 
-members = nse_industry.members()
+members = page_stocks.members(_secret("DATABASE_URL"))
 token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 now = dt.datetime.now(IST)
 today = now.date().isoformat()
@@ -112,7 +129,7 @@ except guard.ScanWindowOpen:
     st.info("The live scan is about to start or running, so the read was stopped. Try again after it ends.")
     st.stop()
 except Exception as exc:
-    st.error(f"Daily prices could not be read for {choice} ({type(exc).__name__}).")
+    st.error(f"Daily prices could not be read for {choice} ({guard.reason(exc)}).")
     st.stop()
 bench = None
 if choice != INDEX_LABEL:
@@ -133,8 +150,9 @@ if choice != INDEX_LABEL:
         actions_note = "The database is not configured on this server, so stored corporate actions cannot be checked."
     else:
         try:
-            stored = [r for r in _actions(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]) if r["isin"] == members[choice]["isin"]]
-            actions, missed = cav.review(stored, bars, today)
+            told, listed = _actions(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
+            stored = [r for r in told if r["isin"] in (members[choice]["isin"], nse_industry.members()[choice]["isin"])]          # a split may be stored under the old code
+            actions, missed = cav.review(cav.combine(stored, [r for r in listed if r["symbol"] == choice]), bars, today)
             bars = cav.correct(bars, missed, today)
             if missed:
                 st.warning("The price history had missed " + ", ".join(f"{a['purpose']} ({a['ex_date']})" for a in missed) + ": earlier prices are corrected on this page.")
@@ -151,7 +169,7 @@ left.metric("Last close", f"{bars['Close'].iloc[-1]:,.2f}", f"{change:+.2f}%")
 mid.metric("Bar date", str(last_day))
 right.metric("Daily bars read", f"{len(bars):,}")
 
-chart, read, level, frames, extras, opening_tab, regime_tab, actions_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Opening range", "Calm or stress", "Corporate actions"])
+chart, read, level, frames, extras, opening_tab, volume_tab, regime_tab, actions_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Opening range", "Volume by price", "Calm or stress", "Corporate actions"])
 with chart:
     top = min(len(wide), 750)
     shown = st.slider("Bars shown", 60, top, min(250, top)) if top > 60 else top     # a slider needs min < max
@@ -202,7 +220,9 @@ with opening_tab:
         if st.button("Replay the day", key="orb_run"):
             st.session_state.pop("orb_kept", None)
             try:
-                st.session_state["orb_kept"] = (asked, orb.replay(_minutes(key, orb_day.isoformat(), token), orb_minutes, over=orb_day < now.date() or now.time() >= orb.CLOSE))
+                minutes = _minutes(key, orb_day.isoformat(), token)
+                found = orb.replay(minutes, orb_minutes, over=orb_day < now.date() or now.time() >= orb.CLOSE)
+                st.session_state["orb_kept"] = (asked, found, orb.exits(minutes, found) if "exit" in found else None)
             except ValueError as exc:
                 st.info(f"Not shown: {exc}.")
             except PermissionError:
@@ -211,7 +231,7 @@ with opening_tab:
                 st.info("The live scan is about to start or running: try again after it ends.")
             except Exception as exc:
                 LOGGER.exception("minute bars failed")
-                st.error(f"Minute prices could not be read ({type(exc).__name__}).")
+                st.error(f"Minute prices could not be read ({guard.reason(exc)}).")
         kept = st.session_state.get("orb_kept")
         if kept and kept[0] == asked:          # stays while other tabs are used; gone when the stock, day or range changes
             result = kept[1]
@@ -224,9 +244,64 @@ with opening_tab:
                 w2.metric("In", f"{result['entry']:,.2f}", f"{result['entry_at']:%H:%M}, stop {result['stop']:,.2f}", delta_color="off")
                 w3.metric("Last price" if result["status"] == "OPEN" else "Out", f"{result['exit']:,.2f}", f"{result['exit_at']:%H:%M}, {result['reason']}", delta_color="off")
                 w4.metric("Result before costs", f"{result['result_pct']:+.2f}%", f"{result['result_R']:+.2f} R", delta_color="off")
+                st.write("The same trade under other same-day exits, before costs:")
+                st.dataframe(kept[2].round(2), hide_index=True, width="stretch")
                 if result["missing"]:
                     st.warning(f"{result['missing']} minute(s) are missing while the trade was on: the real path may differ.")
+        with st.form("own_trade"):
+            st.write("Follow a paper trade of your own on that day's minute prices. No order is placed and nothing is stored.")
+            t1, t2, t3, t4 = st.columns(4)
+            own_side = t1.selectbox("Side", ["long", "short"])
+            own_entry = t2.number_input("In at", min_value=0.0, value=0.0, format="%.2f")
+            own_at = t3.time_input("Time (IST)", value=dt.time(9, 45), step=60)
+            own_stop = t4.number_input("Stop", min_value=0.0, value=0.0, format="%.2f")
+            follow = st.form_submit_button("Follow it")
+        if follow:
+            try:
+                own, gaps = orb.own_trade(_minutes(key, orb_day.isoformat(), token), own_side, own_entry, own_at, own_stop)
+                st.dataframe(own.assign(**{f"after {PAPER_COST_PCT:.2f}% costs": own["result %"] - PAPER_COST_PCT}).round(2), hide_index=True, width="stretch")
+                if gaps:
+                    st.warning(f"{gaps} minute(s) are missing after the entry: the real path may differ.")
+            except ValueError as exc:
+                st.info(f"Not shown: {exc}.")
+            except PermissionError:
+                st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
+            except guard.ScanWindowOpen:
+                st.info("The live scan is about to start or running: try again after it ends.")
+            except Exception as exc:
+                LOGGER.exception("minute bars failed")
+                st.error(f"Minute prices could not be read ({guard.reason(exc)}).")
         st.caption("One day says nothing about the rule. Costs and slippage are left out, and on many days they are larger than the move.")
+with volume_tab:
+    st.write("At which prices the shares changed hands: each minute's shares are spread over its low to high.")
+    if choice == INDEX_LABEL:
+        st.info("Stocks only: an index has no shares of its own.")
+    else:
+        sessions = st.selectbox("Sessions", vp.SESSIONS, index=1, key="vp_sessions", help="The newest ones; today's finished minutes count as a session.")
+        if st.button("Show volume by price", key="vp_run"):
+            st.session_state.pop("vp_kept", None)
+            try:
+                st.session_state["vp_kept"] = ((key, sessions), _profile(key, sessions, now.date().isoformat(), token))
+            except ValueError as exc:
+                st.info(f"Not shown: {exc}.")
+            except PermissionError:
+                st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
+            except guard.ScanWindowOpen:
+                st.info("The live scan is about to start or running: try again after it ends.")
+            except Exception as exc:
+                LOGGER.exception("volume by price failed")
+                st.error(f"Minute prices could not be read ({guard.reason(exc)}).")
+        shown_profile = st.session_state.get("vp_kept")
+        if shown_profile and shown_profile[0] == (key, sessions):
+            held = shown_profile[1]
+            v1, v2, v3 = st.columns(3)
+            v1.metric("Busiest price", f"{held['busiest']:,.2f}")
+            v2.metric("70% of shares from", f"{held['low']:,.2f}")
+            v3.metric("to", f"{held['high']:,.2f}")
+            st.write(vp.words(held))
+            by_price = held["table"].iloc[::-1]  # the highest price on top; a horizontal chart swaps its two labels
+            st.bar_chart(by_price.set_index(by_price["price"].round(2))["% of shares"], horizontal=True, sort=False, x_label="price", y_label="% of shares")
+            st.caption(f"{len(held['sessions'])} session(s): {held['sessions'][0]:%d %b} to {held['sessions'][-1]:%d %b}. A stock often moves slowly where much was traded and quickly where little was. That is a common belief, not tested here, and no signal.")
 with regime_tab:
     mood = _regime(bars["Close"])
     if mood["status"] != "OK":

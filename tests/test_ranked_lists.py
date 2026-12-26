@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 import ranked_lists as rl
+import share_codes
 
 DAY = dt.date(2026, 12, 22)
 SESSIONS = pd.bdate_range(end="2026-12-21", periods=300)
@@ -272,7 +273,7 @@ class Repo:
         if sql == rl.DAY_SQL:
             self.out = [(max(self.facts, default=None),)]
         elif sql == rl.MONTH_SQL:
-            assert params == (rl.VERSION, dt.date(2026, 12, 1))
+            assert params == (rl.QUALITY_VERSION, dt.date(2026, 12, 1))
             self.out = [(self.month,)]
         elif sql == rl.FACTS_SQL:
             self.out = list(self.facts.get(params[0], {}).items())
@@ -306,6 +307,21 @@ def world(**over):
     return Repo(facts), kw | over
 
 
+@pytest.fixture(autouse=True)
+def _count_already_begun(monkeypatch):
+    """The invented evenings lie in December 2026: let the quality lane's new count begin before them."""
+    monkeypatch.setattr(rl, "QUALITY_FROM", dt.date(2026, 12, 1))
+
+
+def test_the_new_quality_count_begins_in_january(monkeypatch):
+    """No list of the new version in December, so January's first evening is its first; the other lanes go on."""
+    monkeypatch.undo()
+    assert rl.QUALITY_FROM == dt.date(2027, 1, 1) and rl.version_of("quality") != rl.version_of("swing") == rl.VERSION
+    repo, kw = world()
+    out = rl.build(repo, **kw)
+    assert out["no_list"] == {"quality": "its new count begins on 2027-01-01"} and set(out["stored"]) == {"swing", "futures", "options", "sectors"}
+
+
 def test_an_evening_stores_all_five_lists_once():
     """Every lane is stored for the file's day with its universe, in one commit; a second run changes nothing."""
     repo, kw = world()
@@ -313,7 +329,7 @@ def test_an_evening_stores_all_five_lists_once():
     assert out == {"day": "2026-12-22", "stored": dict.fromkeys(("swing", "futures", "options", "sectors", "quality"), True), "no_list": {}} and repo.commits == 1
     kept = dict(repo.lists)
     members, universe = kept["sectors", rl.VERSION, DAY]
-    assert members[0]["symbol"] == "Nifty IT" and universe == list(rl.SECTORS) and kept["swing", rl.VERSION, DAY][1] == NAMES and kept["quality", rl.VERSION, DAY][1] == NAMES[:63]
+    assert members[0]["symbol"] == "Nifty IT" and universe == list(rl.SECTORS) and kept["swing", rl.VERSION, DAY][1] == NAMES and kept["quality", rl.QUALITY_VERSION, DAY][1] == NAMES[:63]
     assert set(rl.build(repo, **kw)["stored"].values()) == {False} and repo.lists == kept
 
 
@@ -432,6 +448,8 @@ def test_a_real_run_only_fails_when_something_is_wrong(monkeypatch, capsys, erro
         return lambda url: (200, b"")
     monkeypatch.setattr(nfl, "make_get", make_get)
 
+    read_at = []
+
     class Db:
         """One stored filing."""
 
@@ -445,14 +463,16 @@ def test_a_real_run_only_fails_when_something_is_wrong(monkeypatch, capsys, erro
             """Itself."""
             yield self
 
-        def execute(self, sql):
-            """The filings statement only."""
-            assert sql == fv.FILINGS_SQL
+        def execute(self, sql, params=None):
+            """The share codes in a read-only transaction, or the filings."""
+            assert sql in (fv.FILINGS_SQL, share_codes.CODES_SQL, "SET TRANSACTION READ ONLY")
+            self.sql = sql
             return self
 
         def fetchall(self):
-            """One row."""
-            return [("AAA", {})]
+            """One filing, or a stock whose code changed today."""
+            read_at.append(dt.datetime.now(dt.timezone.utc))
+            return [("AAA", {})] if self.sql == fv.FILINGS_SQL else [("RELIANCE", "NSE_EQ|INE002A09999")]
 
     def ratios(rows, basis, as_of):
         """Rows arrive by column name, consolidated, as public now."""
@@ -463,7 +483,8 @@ def test_a_real_run_only_fails_when_something_is_wrong(monkeypatch, capsys, erro
 
     def build(repo, **kw):
         """The run itself is tested above; here only its wiring."""
-        assert set(kw) == {"load", "get", "members", "filings", "now"} and len(kw["members"]) > 400 and kw["filings"]() == "ratios" and not opened
+        assert set(kw) == {"load", "get", "members", "filings", "now"} and len(kw["members"]) > 400 and kw["members"]["RELIANCE"]["isin"] == "INE002A09999" and kw["filings"]() == "ratios" and not opened
+        assert kw["now"] >= read_at[0]          # the cutoff clock starts after the share codes are read
         with pytest.raises(rl.NoList, match="NSE refused"):          # costs its own lane, not the run
             kw["get"]("u")
         assert kw["get"]("u") == kw["get"]("u") == (200, b"") and len(opened) == 2
@@ -481,7 +502,7 @@ def test_the_page_reads_after_the_role_check_and_only_reads():
     class Page:
         """A repository that records."""
 
-        description = [("lane",), ("days",)]
+        description = [("lane",), ("version",), ("days",)]
 
         def ensure_schema(self):
             """The role check."""
@@ -498,9 +519,16 @@ def test_the_page_reads_after_the_role_check_and_only_reads():
             return self
 
         def fetchall(self):
-            """One lane."""
-            return [("swing", 3)]
-    assert rl.read_page(Page()) == {"swing": {"lane": "swing", "days": 3}} and log == ["checked", ("SET", None), ("SELECT", (rl.VERSION,))]
+            """A lane, and both versions of the quality lane, the new one first."""
+            return found
+    old, new = ("quality", rl.VERSION, 1), ("quality", rl.QUALITY_VERSION, 2)
+    found = [("swing", rl.VERSION, 3), new, old]
+    shown = rl.read_page(Page())
+    assert {k: (v["version"], v["days"]) for k, v in shown.items()} == {"swing": (rl.VERSION, 3), "quality": (rl.QUALITY_VERSION, 2)} and log == ["checked", ("SET", None), ("SELECT", ([rl.VERSION, rl.QUALITY_VERSION],))]
+    found = [old, new]
+    assert rl.read_page(Page())["quality"]["version"] == rl.QUALITY_VERSION          # in whatever order the rows come
+    found = [old]
+    assert rl.read_page(Page())["quality"]["version"] == rl.VERSION          # until January the old one is what there is
 
 
 def test_the_shown_table_uses_plain_words():
@@ -514,7 +542,7 @@ def test_the_registered_rules_match_the_code():
     """The locked document names this version and the numbers the code uses."""
     from pathlib import Path
     text = (Path(rl.__file__).parent / "PREREG5_RANKED_LISTS_2026-12-22.md").read_text(encoding="utf-8")
-    assert all(x in text for x in (rl.VERSION, str(rl.SEED), "first 125 and the first 250", "twice the holding period, 21 and 63", "at most 18 months", "13 fixed NSE sector")) and (rl.YEAR, rl.OI_DAYS, rl.VOL_DAYS, rl.SECTOR_DAYS) == (252, 5, 20, 126)
+    assert all(x in text for x in (rl.VERSION, rl.QUALITY_VERSION, "first list day of January 2027", str(rl.SEED), "first 125 and the first 250", "twice the holding period, 21 and 63", "at most 18 months", "13 fixed NSE sector")) and (rl.YEAR, rl.OI_DAYS, rl.VOL_DAYS, rl.SECTOR_DAYS) == (252, 5, 20, 126)
     for lane, held in rl.HELD.items():
         line = next(x for x in text.splitlines() if x.startswith(f"| {lane} |"))
         assert f"| {held} sessions |" in line and (lane == "options" or f"{rl.COST_PCT[lane]:.2f}%" in line)

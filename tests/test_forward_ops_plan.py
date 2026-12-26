@@ -47,7 +47,7 @@ def test_launcher_no_time_or_task_mutation() -> None:
         assert forbidden not in text
 
 
-@pytest.mark.parametrize('day', [date(2026,10,20), date(2026,10,18), date(2026,11,8), date(2027,1,4)])
+@pytest.mark.parametrize('day', [date(2026,10,20), date(2026,10,18), date(2026,11,8), date(2027,1,26), date(2028,1,4)])
 def test_nonregular_and_unknown_year(day: date) -> None:
     with pytest.raises(ValueError):
         plans(day, **ARGS)

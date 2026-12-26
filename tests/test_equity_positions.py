@@ -322,3 +322,27 @@ render_pnl_journal_panel()
     assert at.metric[0].value == '₹0.00'
     assert at.metric[-1].value == '1'
     assert any('no exit price' in message.value for message in at.warning)
+
+
+def test_the_watchlist_is_the_owners_and_adding_twice_is_harmless():
+    """Read, add and take off, always inside the owner's own transaction; an odd symbol is refused before the database is asked."""
+    journal, conn, backend = repo()
+    conn.fetchall_values = [[('TCS',), ('M&M',)]]
+    assert journal.watchlist(OWNER) == ['TCS', 'M&M'] and backend.closed
+    for wanted, words in ((True, 'ON CONFLICT DO NOTHING'), (False, 'DELETE FROM equity_operations.watchlist WHERE owner_id=%s AND ticker=%s')):
+        journal, conn, backend = repo()
+        journal.watch(OWNER, ' m&m ', wanted=wanted)
+        sql, params = conn.calls[-1]
+        assert words in sql and params == (OWNER, 'M&M') and conn.commits == 1 and backend.closed
+        assert any("set_config('app.position_owner',%s,true)" in q for q, _ in conn.calls)
+    journal, conn, _ = repo()
+    with pytest.raises(PositionError):
+        journal.watch(OWNER, "ABC';--", wanted=True)
+    assert conn.calls == []
+
+
+def test_the_watchlist_table_lets_an_owner_touch_only_its_own_rows():
+    """Row security is on and forced; each of the three policies names the owner; no update right."""
+    sql = (Path(__file__).resolve().parents[1] / 'sql' / 'watchlist.sql').read_text(encoding='utf-8')
+    assert 'ENABLE ROW LEVEL SECURITY' in sql and 'FORCE ROW LEVEL SECURITY' in sql and 'GRANT SELECT,INSERT,DELETE ON' in sql
+    assert sql.count('CREATE POLICY') == sql.count("owner_id = current_setting('app.position_owner',true)") == 3

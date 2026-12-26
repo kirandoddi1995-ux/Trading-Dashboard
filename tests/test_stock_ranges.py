@@ -1,0 +1,137 @@
+"""The live ranges on invented prices: the same as in the look, stored once, and counted by today's own prices."""
+import datetime as dt
+import json
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import range_live as live
+import ranked_lists as rl
+import stock_ranges as sr
+
+
+def closes(stocks=30, sessions=300, seed=5):
+    """Daily closes of invented stocks to Thursday 24 December 2026."""
+    rng = np.random.default_rng(seed)
+    days = pd.bdate_range(end="2026-12-24", periods=sessions)
+    return pd.DataFrame(100 * np.exp(np.cumsum(rng.normal(0, 1, (sessions, stocks)) * np.linspace(0.005, 0.03, stocks), axis=0)), index=days, columns=[f"S{i:02d}" for i in range(stocks)])
+
+
+def bars(close):
+    """The provider's daily bars for these closes; a blank close is a day without a bar."""
+    return {s: pd.DataFrame({"Open": c, "Close": c, "Volume": 1000.0}) for s in close if len(c := close[s].dropna())}
+
+
+class Repo:
+    """The table of lists in memory."""
+
+    def __init__(self):
+        """Nothing stored."""
+        self.rows, self.rowcount = {}, 0
+
+    @contextmanager
+    def connect(self):
+        """One connection."""
+        yield self
+
+    cursor = connect
+
+    def commit(self):
+        """Nothing to do."""
+
+    def execute(self, sql, params):
+        """The statements of the module and the page."""
+        if sql == rl.INSERT_SQL:
+            _, _, day, members, universe, _ = params
+            self.rowcount = int(day not in self.rows)
+            self.rows.setdefault(day, (json.loads(members), json.loads(universe)))
+            return self
+        assert params[:2] == ("models", "prereg17-live-v1")
+        newest = max(self.rows, default=None)
+        if sql == sr.RIGHT_SQL:
+            return SimpleNamespace(fetchall=lambda: [(u,) for _, u in self.rows.values()])
+        if sql == sr.ONE_SQL:
+            return SimpleNamespace(fetchall=lambda: [(newest, m) for m in (self.rows[newest][0] if newest else []) if m["s"] == params[2]])
+        return SimpleNamespace(fetchone=lambda: (self.rows[params[2]][0],) if params[2] in self.rows else None)
+
+
+MORNING = lambda: dt.datetime(2026, 12, 25, 7, 45, tzinfo=rl.ed.IST)
+
+
+def test_the_same_sizes_as_in_the_look():
+    """The live figure of the last evening is the study's figure with the same weights."""
+    import range_model as rm
+    move = np.log(closes()).diff()
+    x = rm.inputs(move, move.notna())[-1]
+    live_sizes = sr.sizes(move)
+    for h, (w, _, _) in sr.LEARNT.items():
+        assert live_sizes[h].to_numpy() == pytest.approx(rm.expected(x, np.array(w)))
+    assert (sr.OWN, sr.MARKET, sr.LEAST, tuple(sr.LEARNT)) == (rm.OWN, rm.MARKET, rm.LEAST, rm.HORIZONS)
+
+
+def test_a_stock_without_a_year_has_no_range():
+    """One listed lately, one that never moves, one with a day that cannot be read: left out, and the others stay as they are but for the market."""
+    move = np.log(closes()).diff()
+    move.iloc[:150, 0] = np.nan
+    move.iloc[:, 1] = 0.0
+    move.iloc[-100, 2] = np.nan
+    assert set(move.columns) - set(sr.sizes(move).index) == {"S00", "S01", "S02"} and sr.sizes(move.iloc[-200:]).empty
+
+
+def test_ends_and_counts():
+    """100 rupees and an expected move of 1%: 98.52 to 101.63. A move on the edge is right, a blank one is not counted."""
+    low, high = sr.ends(100.0, dict.fromkeys(sr.LEARNT, 0.01))[1]
+    assert (round(low, 2), round(high, 2)) == (98.52, 101.63)
+    move = pd.Series([0.0, sr.LEARNT[1][1] * 0.01, 0.05, np.nan])
+    assert sr.inside(move, pd.Series([0.01] * 4), 1) == (2, 3) and sr.right([[500, [4, 5], [0, 0], [1, 2]], [500, [3, 5], [1, 1], [0, 0]]]) == {1: (7, 10, 2), 5: (1, 1, 1), 20: (1, 2, 1)}
+
+
+def test_a_morning_is_stored_once_and_judges_the_ones_before():
+    """Every session of a month stored: about 8 of 10 one-session ranges right. A split between the forecast and today changes nothing. A second run stores nothing."""
+    close, repo = closes(), Repo()
+    for n in range(25, 0, -1):
+        part = close.iloc[:-n]
+        after = part.index[-1] + pd.offsets.BDay(1)
+        assert live.run(repo, bars(part), 30, lambda a=after: dt.datetime.combine(a.date(), dt.time(7, 45), tzinfo=rl.ed.IST)) == "STORED"
+    whole = {s: b.assign(Open=b["Open"] / 2, Close=b["Close"] / 2) if s == "S05" else b for s, b in bars(close).items()}          # the provider's adjusted history after a split
+    assert live.run(repo, whole, 30, MORNING) == "STORED" and live.run(repo, whole, 30, MORNING) == "ALREADY STORED"
+    members, universe = repo.rows[dt.date(2026, 12, 24)]
+    assert len(members) == 30 and universe[0] == 30 and [k for _, k in universe[1:]] == [30, 30, 30]
+    found = sr.so_far(repo)
+    assert found[1][1] == 25 * 30 and 0.7 < found[1][0] / found[1][1] < 0.9 and found[20][1:] == (6 * 30, 6)
+    shown = sr.one(repo, "S05")
+    assert shown["day"] == dt.date(2026, 12, 24) and shown["ends"][1][0] < shown["price"] < shown["ends"][1][1] and sr.one(repo, "NONE") is None and sr.one(Repo(), "S05") is None
+
+
+def test_a_day_without_a_trade_is_no_move():
+    """A stock that did not trade one day keeps its range, with the whole move on the day after."""
+    close, repo = closes(), Repo()
+    close.iloc[-10, 3] = np.nan
+    assert live.run(repo, bars(close), 30, MORNING) == "STORED" and "S03" in {m["s"] for m in repo.rows[dt.date(2026, 12, 24)][0]}
+
+
+def test_what_stores_nothing():
+    """Nine o'clock, too few stocks, too few with a year of prices."""
+    close, repo = closes(), Repo()
+    at = lambda day, hour: lambda: dt.datetime(2026, 12, day, hour, 0, tzinfo=rl.ed.IST)
+    assert live.run(repo, bars(close), 30, at(28, 9)) == live.run(repo, bars(close), 30, at(29, 7)) == "TOO LATE"
+    assert live.in_time(dt.date(2026, 12, 24), at(28, 8)()) and live.in_time(dt.date(2026, 12, 27), at(28, 8)()) and not live.in_time(dt.date(2026, 12, 28), at(29, 9)())          # Christmas, a Friday, costs no day
+    with pytest.raises(RuntimeError, match="only 30 of 40"):
+        live.run(repo, bars(close), 40, MORNING)
+    close.iloc[:200, :10] = np.nan
+    with pytest.raises(RuntimeError, match="20 of 30 stocks have a year"):
+        live.run(repo, bars(close), 30, MORNING)
+    assert repo.rows == {}
+
+
+def test_the_command_and_its_job(monkeypatch):
+    """Without secrets it says so; the morning job runs it last; the rules name what is live."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert live.main() == 2
+    here = Path(live.__file__).parent
+    assert "python range_live.py || a=$?" in (here / ".github/workflows/paper-models.yml").read_text(encoding="utf-8")
+    assert "## Live" in (here / "PREREG17_RANGE_FORECAST_2026-12-26.md").read_text(encoding="utf-8")

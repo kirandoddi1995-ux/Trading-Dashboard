@@ -8,6 +8,7 @@ import security_profile_successors as s
 
 
 def test_enrolled_originals_and_current_bytes_are_both_pinned():
+    """Every enrolled file is the pinned one; only the named retired tests may be missing."""
     root = Path(__file__).resolve().parents[1]
     value = json.loads((root / s.RECORD).read_bytes())
     assert len(value["files"]) == 12

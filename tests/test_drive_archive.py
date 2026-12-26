@@ -132,6 +132,7 @@ def test_export_only_and_retry_after_upload_crash_reuse_files():
 
 
 def test_cutoff_bounds_and_14_calendar_day_policy():
+    """Fourteen days; a one-time NAV date only for NAV and only in the past; no rule for protected tables."""
     today = dt.date(2026, 9, 20)
     assert maintenance.cutoff_for('market_quotes', today) == dt.date(2026, 9, 6)
     assert maintenance.cutoff_for('mf_nav', today) == dt.date(2026, 9, 6)
@@ -141,7 +142,7 @@ def test_cutoff_bounds_and_14_calendar_day_policy():
     with pytest.raises(ArchiveError):
         maintenance.cutoff_for('mf_nav', today, today)
     with pytest.raises(ArchiveError):
-        maintenance.predicate('evidence_ledger_events')
+        maintenance.predicate('prediction_targets')
 
 
 def test_delete_switch_is_checked_before_any_connection(monkeypatch, capsys):
@@ -153,7 +154,7 @@ def test_delete_switch_is_checked_before_any_connection(monkeypatch, capsys):
     assert 'DELETION_NOT_ENABLED' in capsys.readouterr().out
 
 
-@pytest.mark.parametrize('table', ['evidence_ledger_events',
+@pytest.mark.parametrize('table', [
     'prediction_targets', 'market_daily_volumes', 'positions', 'orders',
     'scan_runs', 'outcomes', 'observations'])
 def test_protected_tables_never_enter_archive_retention(table):

@@ -1,15 +1,18 @@
 """Phone messages (Telegram) while the market is open: a stock on one of our lists crosses its average price of the day (VWAP) or leaves its first 15 minutes, in the list's own direction, on heavy volume.
 
 A message states what happened. The lists are UNPROVEN and under forward tests (PREREG5, PREREG6): not a signal, an order or advice, and nothing here works out how a list or an alert did.
+PREREG7 tested the crosses on 2024 and 2025 (24 Dec 2026): they do not carry on, with or without heavy volume. RUSH stays only to keep the messages few.
 The rule, once per stock, line and day (one reading a minute, 9:31 to 15:00 IST):
 - The names are today's ten o'clock list, and the newest swing and futures lists of an earlier session. Buy side: a cross upwards. Sell side: downwards.
 - The price was seen on the other side of the line before, is past it now, and still was at the next reading.
 - The shares traded in the last five minutes, per minute, are at least RUSH times the day's rate before them. It counts within HOLD of the cross; later the price has to cross again.
 Failure model (written before the code):
-- A run that starts late or restarts knows nothing of earlier crosses: a stock already past its line is not reported, it has to come back first. The same after GAP without a reading.
+- A run that takes over in the day first goes through the stocks' one-minute bars so far, so it knows on which side of a line each one stood; crosses of the last CATCH that nobody told are told late, with their own time. Older ones are not.
+- After GAP without a reading a stock already past its line has to come back first.
+- The bars leave out the opening auction's shares, the quotes hold them: the totals are joined at the first reading as if nothing had traded in between, so the join can never look like a rush.
 - Two runs, or a restart: the row in `exchange_daily_facts` (kind 'alert', insert-only) comes first and only a new row is sent, so nothing is sent twice. A failed insert is sent all the same: a repeat is cheaper than a silence.
 - Telegram fails: one more try (which can repeat a message), then the row stays on the page and the run ends red.
-- Upstox fails: the round is skipped; MAX_FAILED in a row, or a rejected token, ends the run red. Supabase starts the workflow every hour and the workflow runs once at a time, so the next one takes over.
+- Upstox fails: the round is skipped; MAX_FAILED in a row, or a rejected token, ends the run red. Supabase starts the workflow again every 15 minutes and it runs once at a time, so the waiting one takes over at once.
 - No list at all, or an unreviewed calendar year: red. A holiday or a start after 15:00: quiet.
 - The first 15 minutes of a stock cannot be read: three tries, then that stock is watched for its average price only.
 The log holds counts only: it is public.
@@ -44,15 +47,18 @@ FROM, UNTIL = iv.OPENING_READY, dt.time(15, 0)
 LAST_OF_RANGE = dt.time(9, 29)
 TEN_BY = dt.time(10, 20)                 # the ten o'clock list is stored by then or not at all
 EVERY, PAUSE = 60.0, 0.25
-RUSH = 2.0
+RUSH = 2.0                               # keeps the messages few; it does not make a cross better (PREREG7)
 RECENT, RECENT_MOST = dt.timedelta(minutes=5), dt.timedelta(minutes=8)          # "the last five minutes" when readings were missed in between
 HOLD, GAP = dt.timedelta(minutes=5), dt.timedelta(minutes=3)
+CATCH = dt.timedelta(minutes=15)
 MAX_FAILED, TRIES, LIST_DAYS, A_MESSAGE = 10, 3, 5, 15
 LANES = {ten.LANE: "ten o'clock list", "swing": "swing list", "futures": "futures list"}
 RULE = (f"A message goes to Telegram, once per stock and line a day, when a stock on the ten o'clock, swing or futures list crosses its average price of the day (VWAP) or leaves its first 15 minutes in the list's direction, "
         f"stays there for a minute, and trades at least {RUSH:g} times the day's volume per minute.")
 TEN_LATER = "The ten o'clock list joins when it is stored. "
-NOTE = "Unproven lists, not advice. Look at the chart before any trade."
+NOTE = "Unproven lists, not advice. Tested on 2024 and 2025, such crosses did not carry on. Look at the chart before any trade."
+TESTED = ("Tested once, with rules fixed beforehand (PREREG7), on every such cross between 9:31 and 14:30 of 217 stocks in 2024 and 2025, 306,915 in all: until 15:00 the price moved 0.04% AGAINST the cross on average, a loss of about 0.24% after costs. "
+          "Heavy volume (1.5, 2 or 3 times) made no difference: the condition stays only to keep the messages few. The test took every stock both ways, not only the listed ones in the list's direction.")
 
 LISTS_SQL = """SELECT DISTINCT ON (lane) lane, list_date, members FROM quant_app.ranked_lists
 WHERE (lane = %s AND version = %s AND list_date = %s) OR (lane IN ('swing', 'futures') AND version = %s AND list_date >= %s AND list_date < %s) ORDER BY lane, list_date DESC"""
@@ -80,6 +86,8 @@ class Stock:
     edge: float | None = None            # the high (up) or the low (down) of the first 15 minutes
     tries: int = 0
     seen: deque[tuple[dt.datetime, float]] = field(default_factory=deque)          # (moment, shares traded so far), the last RECENT_MOST
+    owed: bool = False                   # listed when this run took over from an earlier one: crosses it missed are still to be told
+    replayed: bool = False               # `seen` holds totals from bars, not yet joined to the quotes' totals
     lines: dict[str, Line] = field(default_factory=lambda: {"vwap": Line(), "range": Line()})
 
 
@@ -99,9 +107,12 @@ def pace(seen: Sequence[tuple[dt.datetime, float]]) -> float | None:
 def step(stock: Stock, figures: Mapping[str, float], at: dt.datetime) -> list[dict[str, Any]]:
     """Take one reading (`intraday_view._figures`) at `at` (IST) and return what has to be told."""
     if stock.seen and at - stock.seen[-1][0] > GAP:
-        stock.seen.clear()
         for line in stock.lines.values():
             line.ready, line.since = False, None
+    if stock.replayed and stock.seen:
+        shift = figures["volume"] - stock.seen[-1][1]
+        stock.seen = deque((t, v + shift) for t, v in stock.seen)
+    stock.replayed = False
     stock.seen.append((at, figures["volume"]))
     while at - stock.seen[0][0] > RECENT_MOST:
         stock.seen.popleft()
@@ -119,6 +130,20 @@ def step(stock: Stock, figures: Mapping[str, float], at: dt.datetime) -> list[di
         elif line.ready and times is not None and times >= RUSH:
             line.done = True
             out.append({"symbol": stock.symbol, "side": stock.side, "line": name, "price": figures["last"], "level": level, "times": times, "lists": list(stock.lists), "at": at})
+    return out
+
+
+def replay(stock: Stock, bars: pd.DataFrame) -> list[dict[str, Any]]:
+    """Take the day's finished one-minute bars (naive IST times) as if they had been read one by one; the crosses from FROM on. The lines stay open for a new cross: whether one was told is the database's to say."""
+    totals = bars["Volume"].cumsum()
+    average = ((bars["High"] + bars["Low"] + bars["Close"]) / 3.0 * bars["Volume"]).cumsum() / totals
+    out = []
+    for begun, last, vwap, total in zip(bars.index, bars["Close"], average, totals):
+        at = (begun + dt.timedelta(minutes=1)).to_pydatetime().replace(tzinfo=iv.IST)
+        out += [e for e in step(stock, {"last": float(last), "vwap": float(vwap), "volume": float(total)}, at) if at.time() >= FROM]
+        for line in stock.lines.values():
+            line.ready, line.done = line.ready and not (line.done and at.time() >= FROM), False          # the same cross is found once; a new one needs the price back first. One of before FROM can still be told at FROM
+    stock.replayed = True
     return out
 
 
@@ -165,6 +190,8 @@ class Watch:
         self.stocks: dict[tuple[str, int], Stock] = {}
         self.count: Counter[str] = Counter()
         self.lanes: set[str] = set()
+        self.settled = False             # no more list can come
+        self.late: list[dict[str, Any]] = []
         self.day = clock().date()
 
     def look_for_lists(self) -> None:
@@ -177,6 +204,7 @@ class Watch:
             log.warning("the lists were not read again (%s)", type(exc).__name__)          # asked again in a minute
             return
         self.lanes = set(lists)
+        self.settled = ten.LANE in lists or self.clock().time() > TEN_BY
         for key, where in names(lists, self.day).items():
             if key[0] not in self.keys:
                 continue
@@ -205,6 +233,9 @@ class Watch:
                 self.sleep(PAUSE)
             for s in mine:
                 s.edge = found["high"] if s.side > 0 else found["low"]
+                missed = replay(s, bars)
+                since = ten.START if s.lists == (LANES[ten.LANE],) else FROM          # not on any list before
+                self.late += [e for e in missed if s.owed and self.clock() - e["at"] <= CATCH and e["at"].time() >= since]
 
     def store(self, rows: Sequence[Mapping[str, Any]]) -> list[bool]:
         """For each row whether it is new; a row that could not be stored counts as new."""
@@ -233,7 +264,7 @@ class Watch:
             raise NoWatch("Upstox rejected the token")
         if "error" in answer:
             return False
-        at, events = dt.datetime.fromtimestamp(answer["read_at"], iv.IST), []
+        at, events, self.late = dt.datetime.fromtimestamp(answer["read_at"], iv.IST), self.late, []
         for stock in self.stocks.values():
             figures = iv._figures(answer["quotes"].get(stock.symbol, {}), self.day)
             if not isinstance(figures, str):
@@ -250,18 +281,22 @@ class Watch:
             self.sleep(5.0)
         failed, begun = 0, False
         while (now := self.clock()).time() < UNTIL:
-            if not begun or (ten.LANE not in self.lanes and now.time() <= TEN_BY):
+            if not self.settled:
                 self.look_for_lists()
             if self.stocks:
+                first = not begun and self.store([ed.row(KIND, self.day, "*", key="start", qty=len(self.stocks), source=SOURCE, observed_at=now)])[0]
+                if not begun and (not first or self.count["not_stored"] > 0):          # not known: a late message is cheaper than none
+                    for stock in self.stocks.values():
+                        stock.owed = True
                 self.read_edges()
-                if not begun and self.store([ed.row(KIND, self.day, "*", key="start", qty=len(self.stocks), source=SOURCE, observed_at=now)])[0]:
+                if first:
                     self.tell(f"Watching {len({s.symbol for s in self.stocks.values()})} listed stocks from {now:%H:%M} until {UNTIL:%H:%M}. {'' if ten.LANE in self.lanes else TEN_LATER}{NOTE}")
                 begun = True
                 failed = 0 if self.round() else failed + 1
                 self.count["rounds"] += 1
                 if failed >= MAX_FAILED:
                     raise NoWatch(f"{failed} readings failed one after the other")
-            elif now.time() > TEN_BY:
+            elif self.settled:
                 raise NoWatch("no list is stored")
             self.sleep(max(1.0, EVERY - (self.clock() - now).total_seconds()))
         return {"stocks": len(self.stocks), **self.count}

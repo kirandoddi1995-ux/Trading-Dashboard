@@ -215,7 +215,7 @@ def run_page(monkeypatch, auth=True, token="TOK", loader=None, in_window=False):
         monkeypatch.setenv("UPSTOX_TOKEN", token)
     monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: in_window)
     calls, built = [], []
-    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda t, today, days, attempts=2: (built.append(attempts), lambda key: (calls.append(key), loader(key))[1])[1])
+    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda t, today, days, attempts=2, client=None: (built.append(attempts), lambda key: (calls.append(key), loader(key))[1])[1])
     app = AppTest.from_file(str(PAGE), default_timeout=90)
     if auth:
         monkeypatch.setenv("QUANT_ALLOW_INSECURE_LOCAL", "1")
@@ -247,12 +247,12 @@ def test_signed_out_no_token_and_a_running_scan_each_stop_before_any_price_is_re
     assert any("shares the Upstox quota" in i.value for i in out.info) and out.calls == []
 
 
-def test_a_stock_shows_eight_tabs_the_chart_and_the_readings(monkeypatch):
-    """The first NIFTY 500 stock: eight tabs, one chart, the readings table with RSI 14, the benchmark was read too."""
+def test_a_stock_shows_nine_tabs_the_chart_and_the_readings(monkeypatch):
+    """The first NIFTY 500 stock: nine tabs, one chart, the readings table with RSI 14, the benchmark was read too."""
     first = sorted(nse_industry.members())[0]
     out = run_page(monkeypatch, loader=lambda k: fresh_bars())
     out.selectbox[0].select(first).run()
-    assert not out.exception and not out.error and len(out.tabs) == 8 and len(out.get("plotly_chart")) == 1
+    assert not out.exception and not out.error and len(out.tabs) == 9 and len(out.get("plotly_chart")) == 1
     assert any("RSI 14" in set(d.value.get("indicator", [])) for d in out.dataframe) and out.metric[0].label == "Last close"
     assert any(k.startswith("NSE_EQ|") for k in out.calls) and "NSE_INDEX|Nifty 50" in out.calls
 
@@ -296,7 +296,7 @@ def test_a_rejected_token_a_read_failure_and_a_short_history_each_end_the_page_p
 def test_stale_bars_raise_a_warning_but_still_show(monkeypatch):
     """Bars that end a month ago: a stale warning naming the date, and the tabs still render."""
     out = run_page(monkeypatch, loader=lambda k: bars(400, end=(pd.Timestamp.now().normalize() - pd.Timedelta(days=30)).date()))
-    assert not out.exception and any("may be suspended" in w.value for w in out.warning) and len(out.tabs) == 8
+    assert not out.exception and any("may be suspended" in w.value for w in out.warning) and len(out.tabs) == 9
 
 
 def test_a_scan_window_that_opens_before_the_benchmark_read_skips_only_the_benchmark(monkeypatch):
@@ -379,6 +379,15 @@ def test_the_swing_setup_is_shown_for_a_stock_and_never_for_the_index(monkeypatc
     stock_run = run_page(monkeypatch, loader=lambda k: fresh_bars())
     stock_run.selectbox[0].select(first).run()
     assert any("state" in d.value.columns and list(d.value["state"]) == ["FORMING"] for d in stock_run.dataframe)
+
+
+def test_the_reason_names_the_http_status_and_never_another_errors_message():
+    """Our own fixed text is shown, 429 is explained, and any other error gives only its name."""
+    import scan_guard as sg
+    from daily_candles import HistoryUnavailable
+    assert sg.reason(HistoryUnavailable("Historical candle API returned HTTP 503")) == "Historical candle API returned HTTP 503"
+    assert sg.reason(HistoryUnavailable("minute candles returned HTTP 429")) == "minute candles returned HTTP 429: too many requests, try again in half an hour"
+    assert sg.reason(ConnectionError("https://host/secret")) == "ConnectionError"
 
 
 def test_scan_guard_blocks_inside_the_lead_and_the_window_and_checks_before_every_attempt(monkeypatch):
@@ -482,8 +491,8 @@ def test_the_regime_reading_names_the_state_counts_recent_stress_days_and_says_w
     assert short["status"] == "INSUFFICIENT_HISTORY" and short["regime"] is None and short["stress_days_60"] is None
 
 
-def stock_page(monkeypatch, rows, loader):
-    """The page for the first stock with stored corporate actions `rows` (a list, or an exception to raise)."""
+def stock_page(monkeypatch, rows, loader, listed=()):
+    """The page for the first stock with stored corporate actions `rows` (a list, or an exception to raise) and NSE's own rows `listed` (the stock's, unless they name another symbol)."""
     import fundamentals_view
     import production_repository
     first = sorted(nse_industry.members())[0]
@@ -493,6 +502,7 @@ def stock_page(monkeypatch, rows, loader):
             raise rows
         return [{**r, "isin": nse_industry.members()[first]["isin"] if r.get("isin") is None else r["isin"]} for r in rows]
     monkeypatch.setattr(fundamentals_view, "read_actions", read)
+    monkeypatch.setattr(fundamentals_view, "read_ex_dates", lambda repo: [{"symbol": first, "observed_at": 1, **r} for r in listed])
     monkeypatch.setattr(production_repository, "ProductionRepository", lambda *a, **k: object())
     out = run_page(monkeypatch, loader=loader)
     monkeypatch.setenv("DATABASE_URL", "postgresql://hidden-host/db")
@@ -513,6 +523,18 @@ def test_a_bonus_the_price_history_missed_is_corrected_on_the_page_and_said(monk
     assert len(table) == 1 and table["check"].iloc[0].startswith("MISSED")
     high = next(d.value for d in out.dataframe if "level" in d.value.columns).set_index("level").loc["52-week high", "price"]
     assert high < 110
+
+
+def test_a_split_known_only_from_the_exchange_list_is_corrected_once(monkeypatch):
+    """The per-stock table never reached this stock: NSE's own row corrects the prices, once, even when the provider's row turns up a day off. Another stock's row changes nothing."""
+    b = fresh_bars(400, step=0.0, start=100.0)
+    b.iloc[:-50, :4] *= 2
+    day = b.index[-50].date()
+    late = {"action_type": "Bonus", "ratio": "1:1", "amount": 0, "ex_date": b.index[-49].date(), "details": []}
+    out = stock_page(monkeypatch, [late], lambda k: b, [{"ex_date": day, "purpose": "Bonus 1:1"}, {"ex_date": day, "purpose": "Bonus 5:1", "symbol": "OTHER"}])
+    table = next(d.value for d in out.dataframe if "price_factor" in d.value.columns)
+    assert not out.exception and len(table) == 1 and table["check"].iloc[0].startswith("MISSED")
+    assert next(d.value for d in out.dataframe if "level" in d.value.columns).set_index("level").loc["52-week high", "price"] < 110
 
 
 def test_a_failed_corporate_action_read_leaves_the_page_up_and_shows_no_secret(monkeypatch):
@@ -551,3 +573,21 @@ def test_the_regime_tab_reads_the_trendiness_or_says_why_not(monkeypatch):
     """500 bars: a Hurst figure with its words. 100 bars: the reason."""
     assert any("Hurst exponent" in m.value for m in run_page(monkeypatch, loader=lambda k: fresh_bars(500)).markdown)
     assert any("at least 400" in m.value for m in run_page(monkeypatch, loader=lambda k: fresh_bars(100)).markdown)
+
+
+def test_volume_by_price_is_drawn_with_the_highest_price_on_top(monkeypatch):
+    """The chart keeps the order it is given, the first price is the highest, and each label sits on its own axis."""
+    import json
+
+    import streamlit as st
+    import volume_profile as vp
+    minute = pd.DataFrame({"Open": 100.0, "High": [102.0, 110], "Low": [100.0, 108], "Close": [102.0, 110], "Volume": [10.0, 90]}, index=pd.date_range("2026-12-23 09:15", periods=2, freq="min"))
+    monkeypatch.setattr(vp, "read", lambda *a, **k: minute)
+    drawn, chart = [], st.bar_chart
+    monkeypatch.setattr(st, "bar_chart", lambda data, **kw: (drawn.append(data), chart(data, **kw))[1])
+    out = run_page(monkeypatch, loader=lambda k: fresh_bars())
+    out.selectbox[0].select_index(1).run()
+    out.button(key="vp_run").click().run()
+    prices = list(drawn[-1].index)
+    spec = next(json.loads(e.proto.spec) for tab in out.tabs for e in tab.children.values() if getattr(e, "type", "").endswith("vega_lite_chart"))["encoding"]
+    assert not out.exception and prices == sorted(prices, reverse=True) and spec["y"]["sort"] is None and spec["y"]["title"] == "price" and spec["x"]["title"] == "% of shares"

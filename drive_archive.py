@@ -61,8 +61,8 @@ SPECS = {
         'stop': 'double precision', 'target': 'double precision', 'feature_json': 'jsonb',
     },
 }
-# Append-only evidence (no-delete/no-update triggers): exported to Drive, NEVER deleted by this job
-# (ROLLING_WINDOW_2026-11-07.md). Declared apart from the SPECS literal above, which
+# Append-only evidence: exported to Drive one closed UTC day at a time. Since 24 Dec 2026 the archive job
+# may delete old one-event records behind a database guard (STORAGE_RETENTION_2026-12-24.md). Declared apart from the SPECS literal above, which
 # archive_recovery_review.SPECS mirrors for the deletable tables (tested).
 SPECS['evidence_ledger_events'] = {
     'event_id': 'uuid', 'aggregate_id': 'text', 'sequence_no': 'integer', 'event_type': 'text',

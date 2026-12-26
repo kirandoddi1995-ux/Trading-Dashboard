@@ -59,7 +59,7 @@ every eligible row and skips batches already in the catalog.
 - **`market_daily_volumes`: not pruned yet.** It grows ~0.35 MB per trading day, is the compact volume
   history that replaced raw quotes (the 20-day volume reader and the quote-deletion coverage check
   depend on it), and pruning it needs a DELETE grant and its own predicate. Revisit with the next step below.
-- **Ledger never deleted** (owner rule). It is exported only.
+- **Ledger never deleted** (owner rule). It is exported only. (Superseded on 24 Dec 2026: STORAGE_RETENTION_2026-12-24.md.)
 
 ## Limit found, and the step that closes it
 DELETE frees space for reuse inside the same table only (PostgreSQL VACUUM docs). After a prune the four

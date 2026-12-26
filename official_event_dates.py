@@ -5,7 +5,7 @@ RBI_POLICY rows: the Monetary Policy Committee meeting schedule for 2026-27 that
 decision time of 10:00 IST is a convention of this file (the RBI announces in the morning), so only day-level distances mean anything.
 
 Not here on purpose (nothing official is published yet; do not invent dates): the Union Budget 2027-28 (only reported as expected on
-1 Feb 2027), the 2027-28 MPC schedule, MACRO_RELEASE dates, and the NSE 2027 holiday list. Add each only with an official source and
+1 Feb 2027), the 2027-28 MPC schedule and MACRO_RELEASE dates. Add each only with an official source and
 its publication date, in a reviewed change. Rows are plain dicts so the pipeline's lineage checks (published before available, source
 present) still decide whether a row is usable at a given time.
 """

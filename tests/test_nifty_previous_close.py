@@ -47,7 +47,7 @@ def test_prior_close_skips_holiday_weekend_but_includes_special_session():
     assert close.previous_session(date(2024, 3, 4)) == date(2024, 3, 2)
 
 
-@pytest.mark.parametrize('day', [date(2026, 10, 2), date(2026, 10, 4), date(2027, 1, 4)])
+@pytest.mark.parametrize('day', [date(2026, 10, 2), date(2026, 10, 4), date(2027, 1, 26), date(2028, 1, 4)])
 def test_closed_or_unreviewed_calendar_does_not_fetch(day):
     with pytest.raises((IntegrityError, ValueError)):
         close.previous_session(day)

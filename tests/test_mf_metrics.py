@@ -173,7 +173,7 @@ def test_page_stops_at_the_gate_when_not_signed_in_and_asks_for_files_when_signe
     out = _run(monkeypatch, auth=False)
     assert not out.exception and any("Authentication is not configured" in e.value for e in out.error) and not out.title
     inn = _run(monkeypatch, auth=True)
-    assert not inn.exception and inn.title[0].value == "Mutual fund analytics" and any("Upload one or more" in i.value for i in inn.info)
+    assert not inn.exception and inn.title[0].value == "Mutual fund analytics" and any("Find a fund by its name" in i.value for i in inn.info)
 
 
 def test_mixed_date_formats_in_one_file_and_hostile_inputs():
@@ -209,8 +209,17 @@ def test_sortino_counts_only_the_shortfall_and_information_ratio_the_steady_lead
 
 
 # ---- the page ----
-def fund_page(monkeypatch):
-    """The page, signed in, no files yet."""
+def fund_page(monkeypatch, search=None, history=None):
+    """The page, signed in, no files yet; the fund service is down unless answers are given."""
+    import fund_nav
+    import streamlit as st
+
+    def down(text):
+        """No answer."""
+        raise fund_nav.FundError("the fund service did not answer (URLError)")
+    st.cache_data.clear()
+    monkeypatch.setattr(fund_nav, "search", search or down)
+    monkeypatch.setattr(fund_nav, "history", history or down)
     from streamlit.testing.v1 import AppTest
     monkeypatch.setenv("QUANT_ALLOW_INSECURE_LOCAL", "1")
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "pages" / "Mutual_Fund_Analytics.py"), default_timeout=60)
@@ -247,8 +256,40 @@ def test_two_files_of_one_name_stay_two_funds_and_old_histories_carry_a_warning(
     out = fund_page(monkeypatch)
     out.file_uploader[0].set_value([("nav.csv", nav("2018-01-31", 1.0004), "text/csv"), ("nav.csv", nav("2018-02-01", 1.0008), "text/csv")]).run()
     box = out.selectbox(key="sip_fund")
-    assert not out.exception and box.options == ["nav.csv", "nav.csv (2)"] and list(out.dataframe[0].value["Fund file"]) == box.options
+    assert not out.exception and box.options == ["nav.csv", "nav.csv (2)"] and list(out.dataframe[0].value["Fund"]) == box.options
     first = {x.label: x.value for x in out.metric}["Worth at the last NAV"]
     assert any("February 2018" in w.value for w in out.warning)
     box.set_value("nav.csv (2)").run()
     assert {x.label: x.value for x in out.metric}["Worth at the last NAV"] != first and not any("February 2018" in w.value for w in out.warning)
+
+
+def test_a_fund_is_found_by_name_and_compared_with_an_index_fund(monkeypatch):
+    """Two searches keep the first pick; the index fund is the benchmark; a fund without a history is named and the other stays; a search that fails says so."""
+    import fund_nav
+    days = pd.date_range("2023-01-02", "2026-01-01", freq="D")
+
+    def history(code):
+        """Rising NAVs for 1 and the index fund, nothing for 2."""
+        if code == "2":
+            raise fund_nav.FundError("the fund service has no history for this fund")
+        step = 1.0006 if code == "1" else 1.0004
+        return ("Date,NAV\n" + "".join(f"{d:%d-%m-%Y},{100 * step ** i + (i % 2):.4f}\n" for i, d in enumerate(days))).encode()
+
+    def search(text):
+        """Alpha for 'alpha', Beta for 'beta'."""
+        if text == "down":
+            raise fund_nav.FundError("the fund service answered 502")
+        return ({"1": "Alpha Direct Growth"} if text == "alpha" else {"2": "Beta Direct Growth"}), text == "beta"
+    out = fund_page(monkeypatch, search, history)
+    out.text_input(key="fund_text").set_value("alpha").run()
+    out.multiselect(key="fund_picks").set_value(["1"]).run()
+    table = out.dataframe[0].value
+    assert not out.exception and list(table["Fund"]) == ["Alpha Direct Growth"] and table["Beta"].notna().all() and not out.warning
+    out.checkbox(key="fund_against").uncheck().run()
+    assert out.dataframe[0].value["Beta"].isna().all()
+    out.text_input(key="fund_text").set_value("beta").run()
+    out.multiselect(key="fund_picks").set_value(["1", "2"]).run()
+    assert not out.exception and list(out.dataframe[0].value["Fund"]) == ["Alpha Direct Growth"] and any("Beta Direct Growth: the fund service has no history" in w.value for w in out.warning) and any("there may be more" in c.value for c in out.caption)
+    assert out.multiselect(key="fund_picks").options == ["Alpha Direct Growth", "Beta Direct Growth"]
+    out.text_input(key="fund_text").set_value("down").run()
+    assert not out.exception and any("answered 502" in w.value for w in out.warning) and list(out.dataframe[0].value["Fund"]) == ["Alpha Direct Growth"]

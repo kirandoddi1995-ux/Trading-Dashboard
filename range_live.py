@@ -1,0 +1,100 @@
+"""PREREG17 live: every morning before the open the ranges of the NIFTY 500 for 1, 5 and 20 sessions from the last close (`stock_ranges.py`) -> one row in quant_app.ranked_lists, insert-only, with how many of the ranges that ended that day were right.
+
+No order, no list, no score. The public log gets counts, never a price or a stock.
+Failure model (written before the code):
+- A late run would know the session: refused from 09:00 of the next day the exchange opens (a holiday between does not cost a day); a stored day is never changed.
+- A split between the forecast and its end would look like a miss: both closes are taken from today's adjusted bars, never from the stored price.
+- A half-read market gives another market figure: under MIN_SHARE of the stocks nothing is stored and the run fails.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import os
+import sys
+from collections.abc import Callable, Mapping
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+import month_live as ml
+import ranked_lists as rl
+import reason_guesses as rg
+import stock_ranges as sr
+
+log = logging.getLogger("range_live")
+MIN_SHARE, HISTORY_DAYS = 0.95, 420
+DAY_SQL = "SELECT members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s AND list_date = %s"
+
+
+def in_time(day: dt.date, now: dt.datetime) -> bool:
+    """Whether the session after `day` has not begun: before 09:00 IST of the next day the exchange opens."""
+    return now.astimezone(rl.ed.IST) < dt.datetime.combine(ml.next_session(day), dt.time(9, 0), tzinfo=rl.ed.IST)
+
+
+def counts(conn: Any, close: pd.DataFrame) -> list[tuple[int, int]]:
+    """For each horizon: (right, judged) of the ranges that ended with the last session; (0, 0) where none was stored."""
+    out = []
+    for sessions in sr.LEARNT:
+        then = close.index[-1 - sessions]
+        row = conn.execute(DAY_SQL, (sr.LANE, sr.VERSION, then.date())).fetchone()
+        said = pd.Series({m["s"]: m["e"][list(sr.LEARNT).index(sessions)] for m in row[0]} if row else {}, dtype=float)
+        out.append(sr.inside(np.log(close.iloc[-1] / close.loc[then]).reindex(said.index), said, sessions))
+    return out
+
+
+def run(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, clock: Callable[[], dt.datetime]) -> str:
+    """Store the last closed session's ranges. STORED, ALREADY STORED or TOO LATE; RuntimeError when too few stocks were read."""
+    f = rg.frames(bars)
+    close, when = f["C"], f["C"].index[-1]
+    fresh = close.columns[close.iloc[-1].notna()]
+    if len(fresh) < MIN_SHARE * wanted:
+        raise RuntimeError(f"only {len(fresh)} of {wanted} stocks have the last session")
+    held = close[fresh].ffill()          # a session without a trade is no move and the next one the whole move, as in the look
+    ratio = held / held.shift()
+    sizes = sr.sizes(np.log(ratio.where((ratio >= rl.JUMP[0]) & (ratio <= rl.JUMP[1]))))
+    members = [{"s": s, "p": round(float(close[s].iloc[-1]), 2), "e": [round(float(x), 5) for x in row]} for s, row in zip(sizes.index, sizes.to_numpy())]
+    if len(members) < MIN_SHARE * len(fresh) * 0.9:          # new listings have no year of prices; a tenth missing means something else is wrong
+        raise RuntimeError(f"only {len(members)} of {len(fresh)} stocks have a year of prices")
+    with repo.connect() as conn:
+        done = counts(conn, close)
+        now = clock()
+        if not in_time(when.date(), now):
+            return "TOO LATE"
+        with conn.cursor() as cur:
+            cur.execute(rl.INSERT_SQL, (sr.LANE, sr.VERSION, when.date(), json.dumps(members), json.dumps([len(members), *done]), now))
+            new = cur.rowcount
+        conn.commit()
+    log.info("%s ranges; right of those that ended: %s", len(members), dict(zip(sr.LEARNT, done)))
+    return "STORED" if new else "ALREADY STORED"
+
+
+def main() -> int:
+    """Needs DATABASE_URL and UPSTOX_ANALYTICS_TOKEN."""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    url, token = os.environ.get("DATABASE_URL", ""), os.environ.get("UPSTOX_ANALYTICS_TOKEN", "").strip()
+    if not (url and token):
+        log.error("DATABASE_URL and UPSTOX_ANALYTICS_TOKEN are required")
+        return 2
+    import fundamental_load as fl
+    import nse_industry
+    import share_codes
+    from momentum_paper import upstox_loader
+    try:
+        repo, clock = fl.Db(url), lambda: dt.datetime.now(rl.ed.IST)
+        now = clock()
+        if not in_time(now.date() - dt.timedelta(days=1), now):
+            log.info("TOO LATE")          # the provider's daily bars end before today
+            return 0
+        keys = {s: "NSE_EQ|" + m["isin"] for s, m in share_codes.current(nse_industry.members(), share_codes.read(repo, now.date())).items()}
+        log.info("%s", run(repo, rg.read_all(keys, upstox_loader(token, today=now.date(), days=HISTORY_DAYS)), len(keys), clock))
+    except Exception as exc:          # noqa: BLE001 - a driver's text could carry the address
+        log.error("broke off: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

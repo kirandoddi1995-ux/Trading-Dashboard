@@ -31,7 +31,6 @@ WHERE strategy_version = %s AND as_of_date = %s AND feature_json->>'scan_run_id'
 ORDER BY score DESC NULLS LAST, trading_symbol"""
 STRIP_GAP_IN_SESSION = 4.0       # seconds between Upstox reads while the NSE session is open
 STRIP_GAP_OFF_SESSION = 300.0    # and outside it
-# shortcut: the session test knows weekdays and hours but not NSE holidays, so an open page on a weekday holiday still reads every 4 s (4 index keys, one request); upgrade when a verified holiday list is stored.
 
 
 def _finite(value: Any) -> float | None:

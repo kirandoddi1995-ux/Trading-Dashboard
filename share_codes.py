@@ -38,3 +38,9 @@ def read(repo: Any, today: dt.date) -> dict[str, str]:
 def current(members: Mapping[str, Mapping[str, str]], codes: Mapping[str, str]) -> dict[str, dict[str, str]]:
     """The members with today's code where the same company has a new one; everything else, and the order, unchanged."""
     return {s: {**row, "isin": codes[s]} if codes.get(s, "")[:ISSUER] == row["isin"][:ISSUER] else dict(row) for s, row in members.items()}
+
+
+def key_now(key: str, symbol: str, codes: Mapping[str, str]) -> str:
+    """The provider's key of a stock on an older frozen list: today's code when the same company got a new one, else `key` as it is. Its history is restated for the split, so amounts in rupees stay what they were."""
+    code = codes.get(symbol, "")
+    return PREFIX + code if code[:ISSUER] == key.removeprefix(PREFIX)[:ISSUER] and code else key

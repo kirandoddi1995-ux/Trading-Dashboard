@@ -18,8 +18,12 @@ import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
+import equity_positions as journal  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
+import holding_notes as hn  # noqa: E402
+import intraday_view as iv  # noqa: E402
 import nse_industry  # noqa: E402
+import page_stocks  # noqa: E402
 import swing_setups as setups  # noqa: E402
 from production_repository import ProductionRepository, RepositoryUnavailable  # noqa: E402
 
@@ -59,6 +63,85 @@ def _pledges(_repo: ProductionRepository, identity: str) -> list:
     return fv.read_pledges(_repo)
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _ex_dates(_repo: ProductionRepository, identity: str) -> list:
+    """NSE's ex-dates, cached like `_filings`."""
+    return fv.read_ex_dates(_repo)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _quarters(_repo: ProductionRepository, identity: str) -> tuple:
+    """(the screen of newest quarters, all stored rows): worked out once for every viewer."""
+    rows = fv.read_quarters(_repo)
+    return fv.quarter_screen(rows, dt.datetime.now(dt.timezone.utc), _financial()), rows
+
+
+def _financial() -> set:
+    """Banks, lenders and insurers: their interest is business, so an operating margin says nothing."""
+    return {s for s, m in nse_industry.members().items() if m["industry"] == "Financial Services"}
+
+
+def _named(symbol: str) -> str:
+    """A company as the choice boxes show it."""
+    return f"{symbol}: {nse_industry.members().get(symbol, {}).get('name', '')}".rstrip(": ")
+
+
+def _show_quarters() -> None:
+    """Every company's newest quarter, then one company's stored quarters. A failed read is said here and takes nothing else down."""
+    try:
+        table, stored = _quarters(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
+    except Exception as exc:
+        LOGGER.exception("quarterly read failed")
+        st.error(f"The quarterly results could not be read ({type(exc).__name__}). See the server log.")
+        return
+    if table.empty:
+        st.info("No quarterly results are stored yet.")
+        return
+    st.caption(f"The newest quarter on file of {len(table)} companies, by name, in INR crore: a description, not a ranking. From NSE's filings, consolidated where the company files it. 'revenue' is a bank's total income and an insurer's net premium. "
+               "A change on a loss has no %: 'turned' says what happened. Profit can hold one-off items. 'growth faster by' is this quarter's growth on the year less the growth a quarter earlier, in points: it says nothing about what the market expected.")
+    st.dataframe(table.round(2), width="stretch")
+    pick = st.selectbox("Company (quarters)", list(table.index), format_func=_named)
+    history = fv.quarter_history(stored, pick, dt.datetime.now(dt.timezone.utc), pick in _financial())
+    st.bar_chart(history[["revenue", "net profit"]].iloc[::-1], stack=False)
+    st.dataframe(history.drop(columns="basis").T, width="stretch")
+    st.caption(f"{history['basis'].iloc[0].capitalize()} figures. The filings read here begin with the quarter to March 2025, so changes on a year ago begin with March 2026.")
+
+
+def _show_banks(filed: list) -> None:
+    """Banks, lenders and other finance companies on their own ratios; prices in one request on a click."""
+    names = sorted({str(r["symbol"]) for r in filed})
+    if not names:
+        st.info("No bank or lender has a yearly statement stored yet.")
+        return
+    members, today = page_stocks.members(_secret("DATABASE_URL")), dt.datetime.now(IST).date().isoformat()
+    key = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
+    if key and st.button(f"Read last prices of these {len(names)} from Upstox (one request)", key="bank_prices"):
+        answer = iv.fetch(key, {s: "NSE_EQ|" + members[s]["isin"] for s in names if s in members})
+        if "error" in answer:
+            st.session_state.pop("bank_closes", None)
+            st.error(f"The prices could not be read ({answer['error']}).")
+        else:
+            st.session_state["bank_closes"] = (today, {s: q.get("last_price") for s, q in answer["quotes"].items()})
+    kept = st.session_state.get("bank_closes")
+    table = fv.bank_table(filed, kept[1] if kept and kept[0] == today and ex_dates is not None else None, dt.datetime.now(dt.timezone.utc), ex_dates or (), dt.date.fromisoformat(today))
+    st.caption(f"The latest year of {len(table)} finance companies from NSE's filings, in INR crore, by kind and name: a description, not a ranking. Debt and margins mean something else here than for a factory, so these companies have their own table. "
+               "Where a bank's group figures leave out bad loans or core capital they come from the bank's own file of the same year, when there is one (named under 'from the bank alone'). 'other finance' are brokers, fund houses and exchanges: interest figures are left blank. Insurers are not covered.")
+    st.dataframe(table.round(2), width="stretch")
+
+
+def _show_owners(history: dict) -> None:
+    """Who owns each company now and what changed, then one company by quarter."""
+    if not history:
+        st.info("No ownership figures are stored yet.")
+        return
+    st.caption(f"% of all shares at the newest quarter end on file for {len(history)} companies, by name, with the change in percentage points. From the filed shareholding patterns, about three weeks after the quarter ends. "
+               "The groups do not add up to 100: companies, trusts, larger private holders and governments are not shown. 'small shareholders' hold up to 2 lakh rupees of face value each.")
+    st.dataframe(fv.owner_screen(history).round(2), width="stretch")
+    pick = st.selectbox("Company (ownership)", sorted(history), format_func=_named)
+    st.line_chart(history[pick].iloc[::-1])
+    st.dataframe(history[pick].T.round(2), width="stretch")
+
+
 def _show_pledges(history: pd.DataFrame, note: str) -> None:
     """The pledge table with its caption, or `note` when there is nothing to show."""
     if history.empty:
@@ -68,6 +151,102 @@ def _show_pledges(history: pd.DataFrame, note: str) -> None:
     st.caption(f"Promoter shares pledged as % of the promoters' own holding, by quarter end, from the filed shareholding patterns: {len(changes)} of {len(history)} companies had a pledge in "
                "at least one stored quarter. Changes are in percentage points. Blank = no figure for that quarter. A description, not a signal.")
     st.dataframe(changes.round(2), width="stretch")
+
+
+def _journal() -> tuple:
+    """(the owner's position journal, his id), or a PositionError that says what is missing."""
+    try:
+        key = st.secrets.get("positions", {}).get("owner_key")
+    except (FileNotFoundError, AttributeError, TypeError):
+        key = None
+    return journal.PositionRepository(_repository(url)), journal.owner_of(key)
+
+
+def _show_checklist(pick: str, latest: dict) -> None:
+    """The checklist lines the filings can answer."""
+    st.subheader("1. What the filings say")
+    if not latest:
+        st.info("No yearly figures of this kind are stored for this company. Banks and lenders have their own tab.")
+        return
+    promoters = owned[pick]["promoters"].tolist() if pick in owned else []
+    pledged = pledges.loc[pick].tolist()[::-1] if pick in pledges.index else []
+    st.dataframe(hn.checklist(latest, fv.history(rows, pick, basis), promoters, pledged), hide_index=True, width="stretch")
+    st.caption(f"Fiscal year ended {latest['fy_end']}. The limits are rules of thumb, not proof: some good businesses miss one of them. 'not known' means that no filing here answers it.")
+
+
+def _show_return(pick: str, latest: dict, paid: float | None) -> None:
+    """The return calculator; `paid` is the owner's own price when no close was read."""
+    st.subheader("2. What could I earn from this price?")
+    price, eps = (float(v) if v is not None and pd.notna(v) and v > 0 else None for v in (latest.get("price"), latest.get("eps")))
+    a, b, c, d, e = st.columns(5)
+    price = a.number_input("Price", min_value=0.0, value=price or paid or 0.0, key=f"r_price_{pick}")
+    eps = b.number_input("Profit per share, last year", value=eps or 0.0, key=f"r_eps_{pick}")
+    growth = c.number_input("Profit growth, % a year", min_value=-50.0, max_value=100.0, value=10.0, key=f"r_growth_{pick}")
+    later = d.number_input("P/E when you sell", min_value=0.0, value=round(price / eps, 1) if price > 0 and eps > 0 else 15.0, key=f"r_pe_{pick}")
+    years = int(e.number_input("Years", min_value=1, max_value=20, value=5, key=f"r_years_{pick}"))
+    answer = hn.yearly_return(price, eps, growth, later, years)
+    if answer is None:
+        st.info("Needs a price and a profit per share above zero. A company that makes a loss has no P/E.")
+        return
+    st.write(f"P/E today {price / eps:.1f}. Your guess gives **{answer:+.1f}% a year**. A worse and a better guess, in % a year:")
+    st.dataframe(hn.return_table(price, eps, growth, later, years).round(1), width="stretch")
+    st.caption("Without dividends, costs and tax. Growth and the later P/E are your own guesses; the answer is only as good as they are.")
+
+
+def _show_reason(pick: str, before: list, book, owner: str, day: dt.date) -> None:
+    """The form with the newest note filled in, and every stored note below it."""
+    st.subheader("3. My reason")
+    last = before[0] if before else {"reason": "", "must_hold": "", "answers": {}}
+    with st.form(f"note_{pick}"):
+        reason = st.text_area("Why do I buy or hold it?", value=last["reason"], max_chars=2000)
+        must = st.text_area("What must stay true? If it is no longer true, I sell.", value=last["must_hold"], max_chars=2000)
+        again = st.date_input("Look at it again on", value=day + dt.timedelta(days=90), min_value=day)
+        st.write("Questions only you can answer (you may leave any of them empty):")
+        answers = {k: st.text_input(q, value=last["answers"].get(k, ""), max_chars=1000) for k, q in hn.QUESTIONS.items()}
+        sent = st.form_submit_button("Save my note", disabled=book is None)
+    if sent:
+        try:
+            book.add_note(owner, pick, reason=reason, must_hold=must, look_again=again, answers=answers)
+        except journal.PositionError as exc:
+            st.error(str(exc))
+        except Exception as exc:
+            LOGGER.exception("note not saved")
+            st.error(f"The note was not saved ({type(exc).__name__}). See the server log.")
+        else:
+            st.success("Saved. Your earlier notes stay below, unchanged.")
+            try:
+                before = book.notes(owner).get(pick, [])
+            except Exception:          # stored all the same: 'not saved' would make him write it twice
+                LOGGER.exception("notes not read again")
+                st.info("The list below is from before: open the page again to see the new note.")
+    for n in before:
+        with st.expander(f"Note of {n['saved_at'].astimezone(IST):%d %b %Y, %H:%M}"):
+            st.text(f"Why: {n['reason']}\n\nMust stay true: {n['must_hold']}\n\nLook again: {n['look_again']:%d %b %Y}")
+            st.text("\n".join(f"{q} {n['answers'][k]}" for k, q in hn.QUESTIONS.items() if n["answers"].get(k)))
+
+
+def _show_notes() -> None:
+    """One company: what the filings answer, what a price could earn, and the owner's own reasons. A failed read is said here and takes nothing else down."""
+    st.caption("For stocks you hold for months or years. A help to think, not a signal: nothing here is scored or a forecast.")
+    try:
+        book, owner = _journal()
+        notes, held = book.notes(owner), {str(p["ticker"]): p for p in book.list_open(owner)}
+    except Exception as exc:
+        book, owner, notes, held = None, "", {}, {}
+        if not isinstance(exc, journal.PositionError):
+            LOGGER.exception("notes read failed")
+        st.warning(str(exc) if isinstance(exc, journal.PositionError) else f"Your notes could not be read ({type(exc).__name__}). See the server log.")
+    day = dt.datetime.now(IST).date()
+    if missing := sorted(set(held) - set(notes)):
+        st.warning("You hold these without a written reason: " + ", ".join(missing) + ".")
+    if due := sorted(s for s, n in notes.items() if n[0]["look_again"] <= day):
+        st.info("Time to look again: " + ", ".join(due) + ". Is what you wrote still true?")
+    names = [*sorted(set(held) | set(notes)), *(s for s in [*table.index, *sorted({str(r["symbol"]) for r in bank_rows})] if s not in held and s not in notes)]
+    pick = st.selectbox("Company (your stocks first)", names, format_func=_named, key="note_company")
+    latest = table.loc[pick].to_dict() if pick in table.index else {}
+    _show_checklist(pick, latest)
+    _show_return(pick, latest, float(held[pick]["entry_price"]) if pick in held else None)
+    _show_reason(pick, notes.get(pick, []), book, owner, day)
 
 
 class ScanWindowOpen(Exception):
@@ -113,7 +292,7 @@ def _close(isin: str, today_iso: str, _token_value: str) -> dict:
 
 def _closes(symbols: tuple, today_iso: str, token_value: str) -> dict:
     """Last closes for `symbols` (NIFTY 500 members only): {"prices", "missing", "failed"}. Each success is cached per stock; failures are not."""
-    members = nse_industry.members()
+    members = page_stocks.members(_secret("DATABASE_URL"))
     prices, missing, failed = {}, [], []
     for symbol in symbols:
         if symbol not in members:
@@ -147,16 +326,40 @@ except Exception as exc:
     LOGGER.exception("fundamentals read failed")
     st.error(f"The stored filings could not be read ({type(exc).__name__}). See the server log.")
     st.stop()
-if not rows:
-    st.info("No annual filings are stored yet.")
-    st.stop()
-
-pledges, pledge_note = pd.DataFrame(), "No pledge figures are stored yet."
+pledges, pledge_note, owned = pd.DataFrame(), "No pledge figures are stored yet.", {}
 try:
-    pledges = fv.pledge_history(_pledges(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]), dt.datetime.now(dt.timezone.utc))
+    holdings = _pledges(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
+    pledges, owned = fv.pledge_history(holdings, dt.datetime.now(dt.timezone.utc)), fv.owner_history(holdings, dt.datetime.now(dt.timezone.utc))
 except Exception as exc:     # an extra table: its failure must not take the statements down with it
     LOGGER.exception("pledge read failed")
     pledge_note = f"The pledge figures could not be read ({type(exc).__name__}). See the server log."
+
+ex_dates = None
+try:
+    ex_dates = _ex_dates(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
+except Exception as exc:     # without it a P/E after a bonus would be wrong, so prices are not used at all
+    LOGGER.exception("bonus and split read failed")
+    st.warning(f"Bonuses and splits could not be read ({type(exc).__name__}): valuation columns stay blank.")
+
+
+def _without_annual() -> None:
+    """The tables that need no company's annual statement: banks, pledges, quarters and ownership."""
+    st.subheader("Banks and lenders")
+    _show_banks(bank_rows)
+    st.subheader("Promoter pledge")
+    _show_pledges(pledges, pledge_note)
+    st.subheader("Quarterly results")
+    _show_quarters()
+    st.subheader("Ownership")
+    _show_owners(owned)
+
+
+bank_rows = [r for r in rows if r["statement"] == "bank"]
+rows = [r for r in rows if r["statement"] != "bank"]
+if not rows:
+    st.info("No annual filings are stored yet.")
+    _without_annual()
+    st.stop()
 
 basis = st.radio("Statements", ["consolidated", "standalone"], horizontal=True)
 members = nse_industry.members()
@@ -185,11 +388,12 @@ for label, names in (("No NIFTY 500 instrument key for", closes["missing"]), ("N
     if names:
         st.warning(f"{label} {len(names)} stocks: " + ", ".join(names[:20]))
 
-table, skipped = fv.ratio_table(rows, basis, {s: v["price"] for s, v in closes["prices"].items()})
+table, skipped = fv.ratio_table(rows, basis, {s: v["price"] for s, v in closes["prices"].items()} if ex_dates is not None else {}, ex_dates=ex_dates or (), until=dt.date.fromisoformat(today))
+if ex_dates is None and not table.empty:
+    table["eps"] = float("nan")          # a filed EPS may be from before a bonus: blank like the rest
 if table.empty:
     st.info(f"No {basis} annual statements are stored.")
-    st.subheader("Promoter pledge")   # the pledge figures do not depend on the statement basis
-    _show_pledges(pledges, pledge_note)
+    _without_annual()
     st.stop()
 table = fv.altman_manufacturers_only(table, members)
 peer = fv.peers(table, members)
@@ -197,7 +401,7 @@ st.caption(f"{len(table)} companies with {basis} statements" + (f"; none stored 
            + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
            + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}." if closes["prices"] else ""))
 
-screen, company, pledge = st.tabs(["Screen", "One company", "Promoter pledge"])
+screen, company, mine, banks, quarterly, owners, pledge = st.tabs(["Screen", "One company", "My stocks and reasons", "Banks and lenders", "Quarterly results", "Ownership", "Promoter pledge"])
 with screen:
     group = st.selectbox("Ratios", list(fv.GROUPS))
     cols = [c for c in fv.GROUPS[group] if c in table.columns]
@@ -209,14 +413,14 @@ with screen:
     st.dataframe(ranked, width="stretch")
     if group.startswith("Valuation"):
         st.caption("Valuation pairs the last close with the last FILED annual year, so it is trailing and can be months stale after a quarter's results. "
-                   "Blank where no price was read or the ratio is undefined (for example P/E on a loss).")
+                   "Blank where no price was read or the ratio is undefined (for example P/E on a loss). Per-share figures count the new shares of any bonus or split since the results.")
     if "altman_z" in cols:
         st.caption("Altman Z is the original manufacturing formula: it needs a price, is blank for non-manufacturing industries, and uses all reserves (securities premium included) "
                    "because retained earnings are not filed separately, so it can look safer than it is.")
     st.subheader("Percentile inside the same NSE industry")
     st.caption(f"0-100, 100 = best of its industry (lower-is-better ratios are flipped). Needs at least {fv.fr.MIN_PEERS} companies of the industry in the stored set, "
                "and the same latest fiscal year (a company on another year is left blank), so most cells are blank until more companies are loaded. Financial Services are never ranked (banks, NBFCs and insurers are not comparable). "
-               "The composite is the plain average of the seven quality ratios: a description, not a score to act on.")
+               "The composite is the plain average of the six quality ratios: a description, not a score to act on.")
     st.dataframe(peer.round(1).sort_values(["industry", "quality_composite"], ascending=[True, False], na_position="last", kind="stable"), width="stretch")
 with company:
     symbol = st.selectbox("Company", list(table.index), format_func=lambda s: f"{s}: {members.get(s, {}).get('name', '')}".rstrip(": "))
@@ -228,8 +432,7 @@ with company:
     else:
         st.success("No context rule flagged on the latest year (a missing ratio raises no flag).")
     cols = st.columns(4)
-    for slot, (name, label, unit) in zip(cols, (("roce", "ROCE", "%"), ("net_margin", "Net margin", "%"), ("debt_to_equity", "Debt / equity", "x"),
-                                                ("piotroski_f", "Piotroski F (0-9)", ""))):
+    for slot, (name, label, unit) in zip(cols, (("roce", "ROCE", "%"), ("roe", "ROE", "%"), ("net_margin", "Net margin", "%"), ("debt_to_equity", "Debt / equity", "x"))):
         value = latest.get(name)
         slot.metric(label, "n/a" if pd.isna(value) else f"{value:.2f}{unit}")
     if symbol in pledges.index:
@@ -243,7 +446,14 @@ with company:
     st.dataframe(hist.drop(columns=trend).T.round(2), width="stretch")
     st.caption("Yearly ratios use that year and the two before it and carry no price, so price-based rows (P/E, P/B, EV/EBITDA, yields) stay blank here. A ratio that cannot be defined "
                "(missing line, zero or negative denominator) is blank, never guessed. Share count is implied (net profit / EPS), not filed.")
+with mine:
+    _show_notes()
+with banks:
+    _show_banks(bank_rows)
+with quarterly:
+    _show_quarters()
+with owners:
+    _show_owners(owned)
 with pledge:
     _show_pledges(pledges, pledge_note)
-st.caption("Source: the provider's published annual statements and shareholding patterns, stored insert-only (a restatement is a new row, never an overwrite). Not loaded yet: quarterly "
-           "results and the promoter, FII and DII holding split.")
+st.caption("Source: the provider's published annual statements and shareholding patterns, stored insert-only (a restatement is a new row, never an overwrite), and NSE's own quarterly and yearly filings.")

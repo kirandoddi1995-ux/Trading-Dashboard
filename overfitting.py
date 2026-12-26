@@ -206,7 +206,7 @@ def combinatorial_purged_splits(n_samples: int, n_groups: int = 6, n_test_groups
 
     Purge: a training sample is dropped when its label window [i, label_end[i]] overlaps any test sample's
     window. `label_end[i]` is the last index the label of sample i looks at (default i, no look-ahead).
-    Embargo: `embargo` more samples after each test block are dropped from training, so serial correlation
+    Embargo: `embargo` more samples after the last outcome of each test block are dropped from training, so serial correlation
     cannot leak across the boundary. Every split has non-empty train and test sets or ValueError is raised.
     The number of backtest paths this scheme assembles is `n_paths(n_groups, n_test_groups)`."""
     if not (isinstance(n_samples, (int, np.integer)) and n_samples >= n_groups >= 2):
@@ -226,10 +226,11 @@ def combinatorial_purged_splits(n_samples: int, n_groups: int = 6, n_test_groups
         for g in chosen:
             lo, hi = edges[g], edges[g + 1]
             test_mask[lo:hi] = True
-            # purge: any training sample whose label window reaches into [lo, hi - 1], or whose own window
-            # contains a test sample (it starts before the block and ends inside or after it)
-            keep &= ~((starts <= hi - 1) & (ends >= lo))
-            keep[hi:min(n_samples, hi + int(embargo))] = False      # embargo after the block
+            # The block's own labels look as far as `reach`, past its last sample: a training sample that
+            # starts before then shares outcomes with the test, as does one whose label reaches into the block.
+            reach = max(int(ends[lo:hi].max()), int(hi) - 1)
+            keep &= ~((starts <= reach) & (ends >= lo))
+            keep[reach + 1:reach + 1 + int(embargo)] = False      # embargo after the last outcome of the block
         train, test = np.flatnonzero(keep), np.flatnonzero(test_mask)
         if train.size == 0 or test.size == 0:
             raise ValueError("purge and embargo left no training samples; use fewer test groups or a smaller embargo")

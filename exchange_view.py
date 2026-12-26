@@ -21,7 +21,8 @@ import fo_positioning as fop
 CRORE = 1e7
 DAYS_BACK, MACRO_DAYS, MONTH = 45, 200, 28
 STOCK_LISTS = {"short_sale": "shares sold short", "lending": "shares on loan", "pre_open": "opening auction gap %"}
-MACRO = {"DEXINUS": "Rupees per US dollar", "DCOILBRENTEU": "Brent crude (US dollars)", "INDIRLTLT01STM": "India 10-year government yield (%)"}
+MACRO = {"DEXINUS": "Rupees per US dollar", "DCOILBRENTEU": "Brent crude (US dollars)", "INDIRLTLT01STM": "India 10-year government yield (%)",
+         "DGS10": "US 10-year government yield (%)", "SP500": "S&P 500", "DTWEXBGS": "US dollar index (broad, not DXY)"}
 
 ROWS_SQL = """SELECT kind, symbol, trade_date, value, qty, detail FROM quant_app.exchange_daily_facts
 WHERE trade_date >= %s AND (kind = 'holder_filing' OR (kind IN ('index_add', 'index_drop') AND key <> 'base')) ORDER BY trade_date DESC, symbol"""

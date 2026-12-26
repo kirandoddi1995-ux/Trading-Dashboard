@@ -1,0 +1,69 @@
+name: Paper models (PREREG8, unproven)
+
+# paper_models.py: thirteen simple intraday models and a coin, paper-traded on the day's one-minute prices of the F&O stocks -> one row a session in quant_app.ranked_lists (lane 'models', insert-only). No order, no advice; the log gets no price.
+# Starts when the exchange files' job ends (that one is started on time by Supabase Cron at 19:13 and 21:17 IST; the 07:17 run finds no finished session). A second start finds the stored row and stops. No GitHub `schedule`: it starts runs here 1-8 h late.
+# The same run stores PREREG9's guesses (reason_guesses.py): the 07:17 start has yesterday's daily bars and is before the open; the evening starts stop at once, too late for it.
+# Last, PREREG17 live (range_live.py): the ranges of the NIFTY 500 for 1, 5 and 20 sessions, also only at the 07:17 start.
+# `study` = the first look on 2024 and 2025, ONCE (about two hours, one request a second; not while a live scan runs). `confirm` = 2026, only after a CANDIDATE.
+# `quiet-study` = PREREG10 (quiet_gap.py), the last intraday test: NSE's announcements and two years of minutes, ONCE, about two hours.
+# The look is one JSON line in the log (counts and averages, no price). It is committed by hand, unchanged and whatever it says, as paper_models_look.json, which the Paper trading page reads.
+on:
+  workflow_run:
+    workflows: ["Exchange daily facts (research data)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: day, or a registered look (once). reasons-study = PREREG9's first look, reasons-confirm = its years kept aside; quiet-study = PREREG10's first look (2022 and 2023), quiet-confirm = 2026
+        required: true
+        default: day
+        type: choice
+        options: [day, study, confirm, reasons-study, reasons-confirm, quiet-study, quiet-confirm]
+      reasons:
+        description: reasons-confirm only - the reasons that were RIGHT, comma-separated
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-models-${{ inputs.mode || 'day' }}
+  cancel-in-progress: false
+
+jobs:
+  paper:
+    if: ${{ github.ref == 'refs/heads/main' && github.event.workflow_run.event != 'pull_request' }}          # not after a pull request's dry run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode || 'day' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read-only storage admission before any write
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python collector_storage_preflight.py --check
+      - name: Trade on paper, or take the registered look
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          REASONS: ${{ inputs.reasons }}
+        run: |
+          case "$MODE" in
+            day) a=0; python paper_models.py || a=$?; python reason_guesses.py || a=$?; python range_live.py || a=$?; exit $a ;;
+            reasons-study) python reason_guesses.py --study ;;
+            reasons-confirm) python reason_guesses.py --confirm "${REASONS:?name the reasons}" ;;
+            quiet-study) python quiet_gap.py ;;
+            quiet-confirm) python quiet_gap.py --confirm ;;
+            *) python paper_models.py "--$MODE" ;;
+          esac

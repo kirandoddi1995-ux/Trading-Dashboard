@@ -41,13 +41,16 @@ BULK_URL = ARCHIVE + "content/equities/bulk.csv"
 BLOCK_URL = ARCHIVE + "content/equities/block.csv"
 KINDS = ("delivery", "fo_ban", "fo_ban_file", "bulk_deal", "block_deal", "index_add", "index_drop", "participant_oi",
          "surveillance", "price_band", "short_sale", "lending", "mwpl", "fo_chain", "cash_flow", "holder_filing", "results_date", "pre_open", "margin", "ex_date", "index_close",   # exchange_extras.py
+         "etf", "ipo", "currency",   # other_segments.py
+         "notice",   # company_notices.py
          "alert")   # shortlist_alerts.py
 MIN_COVERAGE = 0.8             # a delivery file naming under 80% of the universe is partial or the wrong file
 MAX_DAYS_BACK = 40             # per run: about 20,000 rows, inside the storage admission allowance
 SYMBOL = re.compile(r"[A-Z0-9&_.-]{1,20}")
 ISIN = re.compile(r"IN[A-Z0-9]{10}")
 SERIES = re.compile(r"[A-Z0-9]{1,3}")        # EQ for shares, other short codes for REITs and InvITs in the list
-MEMBERS_RANGE = (500, 500)     # the NIFTY 500 list holds exactly 500 stocks; a list that lost rows would be stored as removals, so any other count is refused
+MEMBERS_RANGE = (500, 510)     # 500 stocks, and for some days after a demerger the new companies too; a list that lost rows would be stored as removals, so a shorter one is refused
+STAND_IN = "DUMMY"             # NSE lists a demerged company under DUMMY... until its shares trade: no stock yet
 # One statement for a whole day: a round trip per row made a 19-day load run past the job's time limit.
 INSERT_SQL = """INSERT INTO quant_app.exchange_daily_facts (kind, trade_date, symbol, key, value, qty, detail, source, observed_at)
 SELECT kind, trade_date, symbol, key, value, qty, detail, source, observed_at FROM jsonb_to_recordset(%s::jsonb)
@@ -57,6 +60,15 @@ ON CONFLICT (kind, trade_date, symbol, key) DO NOTHING"""
 
 class FactError(ValueError):
     """A file that is not what it should be (header changed, impossible figure, wrong day). Never retried, never stored."""
+
+
+def closed(day: date) -> bool:
+    """Whether the reviewed calendar says the exchange was shut that day; a year without a calendar counts as open, so its bad files are still reported."""
+    from nifty_session_calendar import cash_session
+    try:
+        return bool(cash_session(day)["kind"] == "CLOSED")
+    except ValueError:
+        return False
 
 
 def delivery_url(day: date) -> str:
@@ -285,10 +297,12 @@ def parse_deals(raw: bytes, kind: str, *, observed_at: datetime) -> list[dict[st
 
 def parse_members(text: str) -> set[str]:
     """The NIFTY 500 constituents, strictly: needs Symbol, Series and ISIN Code columns; every record must be whole, series EQ, a valid symbol, a short series code (REITs are not EQ) and a valid ISIN,
-    no symbol twice, and the count within MEMBERS_RANGE. Any doubt is a FactError, because a missing row would be stored as a removal from the index."""
+    no symbol twice, and the count (without the stand-ins of a demerger) within MEMBERS_RANGE. Any doubt is a FactError, because a missing row would be stored as a removal from the index."""
     members: set[str] = set()
     for cells in _table(text.encode("utf-8"), ("SYMBOL", "SERIES", "ISINCODE"), "NIFTY 500 list"):
         symbol = cells["SYMBOL"]
+        if symbol.startswith(STAND_IN):
+            continue
         if not SYMBOL.fullmatch(symbol) or not SERIES.fullmatch(cells["SERIES"]) or not ISIN.fullmatch(cells["ISINCODE"]):
             raise FactError(f"NIFTY 500 list: bad row for {symbol!r} (series {cells['SERIES']!r}, ISIN {cells['ISINCODE']!r})")
         if symbol in members:
@@ -344,7 +358,7 @@ Get = Callable[[str], "tuple[int | None, bytes]"]
 
 
 def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: datetime, deals: bool = True, errors: list[FactError] | None = None) -> tuple[list[dict[str, Any]], dict[str, str]]:
-    """All rows for one trading day and a status per file ('ok', 'missing' for a 404 such as a holiday, or 'unavailable'); FactError on a bad file.
+    """All rows for one trading day and a status per file ('ok', 'missing' for a 404 or for whatever is posted on a holiday, or 'unavailable'); FactError on a bad file.
     Bulk and block files only ever hold the latest trading day, so the caller asks for them (`deals`) once per run. With `errors` given, a bad file is appended there (status 'bad') and the other files are still read and kept, so one bad file never costs the day's other rows; without it the first bad file raises."""
     rows: list[dict[str, Any]] = []
     status: dict[str, str] = {}
@@ -364,6 +378,9 @@ def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: dateti
                 rows += parse(body)                             # an empty 200 is a broken download: the parser refuses it
                 status[name] = "ok"
             except FactError as exc:
+                if name not in ("bulk", "block") and closed(day):          # those two carry their own day. NSE posts the file of the session before once more on some holidays (25 Dec 2026): no data, no fault
+                    status[name] = "missing"
+                    continue
                 if errors is None:
                     raise
                 errors.append(FactError(f"{day} {name}: {exc}"))
