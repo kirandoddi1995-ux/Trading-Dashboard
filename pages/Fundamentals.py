@@ -342,9 +342,39 @@ def _show_range(symbol: str, last: dt.date | None) -> None:
                + " A stop inside the next-session range can be hit by an ordinary day.")
 
 
+def _show_assumed(symbol: str, pe: float | None, usual: float | None, group_name: str) -> None:
+    """The price read backwards: how fast the profit must grow for a wanted return, beside what this company and the others managed."""
+    st.subheader("What the price already assumes", anchor="assumes")
+    if pe is None:
+        st.info("Needs a price and a yearly profit. A company that made a loss has no P/E: its price rests on profits that are still to come.")
+        return
+    a, b, _ = st.columns([1, 1, 2])
+    wanted = a.number_input("I want to earn, % a year", min_value=0.0, max_value=50.0, value=12.0, step=1.0, key="assumed_return")
+    years = int(b.number_input("Over how many years", min_value=1, max_value=20, value=5, key="assumed_years"))
+    grown = fv.profit_growth(rows, basis, hn.YEARS_BACK)
+    cards = [(f"If buyers still pay {pe:,.1f} times the profit then", hn.needed_growth(pe, pe, wanted, years))]
+    if usual is not None:
+        cards.append((f"If they pay {usual:,.1f} times, the middle of its kind today", hn.needed_growth(pe, usual, wanted, years)))
+    slots = st.columns(3)
+    for slot, (title, needed) in zip(slots, cards):
+        did, known = hn.managed(grown, needed)          # of the same three years for all: how rare such growth is
+        with slot.container(border=True, height="stretch"):
+            st.markdown(f"**{title}**")
+            st.markdown(f"#### Profit must grow {needed:.0f}% a year" if needed >= 0 else f"#### Profit may fall {-needed:.0f}% a year")
+            st.caption(f"{did} of {known} companies on file did at least that in their last {hn.YEARS_BACK} years." if known >= oc.MIN_PEERS else "Too few companies on file to compare.")
+    own = hn._number(grown.get(symbol))
+    with slots[len(cards)].container(border=True, height="stretch"):
+        st.markdown(f"**What it really did, last {hn.YEARS_BACK} years on file**")
+        st.markdown("#### Not known" if own is None else "#### From profit to loss" if own <= -100 else f"#### Profit {own:+.0f}% a year")
+        if own is None:
+            st.caption(f"Needs {hn.YEARS_BACK + 1} yearly figures, the first one a profit.")
+    st.caption(f"The price read backwards, not a forecast: the growth of the profit per share that would give you {wanted:g}% a year for {years} years, without dividends, costs and tax. 'Its kind': {group_name}. "
+               "One unusual year of profit bends all of this. The companies on file are today's larger ones, not those that shrank and fell out, so such growth is rarer than the counts say; they count the whole profit, and new shares leave less of it for each share.")
+
+
 def _show_company(symbol: str) -> None:
     """Everything stored about one stock on one page. Each part that cannot be read says so and stops no other."""
-    st.markdown("  ·  ".join(f"[{words}](#{anchor})" for words, anchor in (("How far it moves", "range"), ("Good and bad", "good-and-bad"), ("Figures", "figures"), ("Price", "price"), ("Similar companies", "similar"), ("Quarters", "quarters"),
+    st.markdown("  ·  ".join(f"[{words}](#{anchor})" for words, anchor in (("How far it moves", "range"), ("Good and bad", "good-and-bad"), ("Figures", "figures"), ("What the price assumes", "assumes"), ("Price", "price"), ("Similar companies", "similar"), ("Quarters", "quarters"),
                                                                      ("Owners", "owners"), ("Deals", "deals"), ("News", "news"), ("Years", "years"))))
     day, key = dt.datetime.now(IST).date(), "NSE_EQ|" + page_stocks.members(url).get(symbol, {}).get("isin", "")
     bars, bench, no_price = _company_bars(symbol)
@@ -412,6 +442,9 @@ def _show_company(symbol: str) -> None:
         st.caption(f"Year ended {row.get('fy_end') or row.get('year')}. 'middle' is the middle figure of its kind ({group_name}, {len(group)} on file), blank when fewer than {oc.MIN_PEERS} have it.")
     else:
         st.info("No yearly figures of this kind are stored for this company.")
+
+    pe = "P/E" if lender else "pe"
+    _show_assumed(symbol, hn._number(row.get(pe)), oc.middles(group, [pe])[pe], group_name)
 
     st.subheader("Price", anchor="price")
     if place:

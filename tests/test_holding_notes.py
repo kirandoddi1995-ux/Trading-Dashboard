@@ -128,3 +128,17 @@ def test_every_question_can_be_stored():
 def test_the_tax_is_taken_from_the_gain_at_the_end():
     """100% in one year: 13% (12.5% and its 4% cess) of the gain goes, 87% stays. 10% a year for two years: a gain of 21 leaves 18.27. A loss is not taxed."""
     assert hn.after_tax(100, 1) == pytest.approx(87) and hn.after_tax(10, 2) == pytest.approx((1.1827 ** 0.5 - 1) * 100) and hn.after_tax(-10, 3) == pytest.approx(-10)
+
+
+def test_a_price_read_backwards_gives_back_the_wanted_return():
+    """The growth it asks for, put into the forward calculator, earns exactly the wanted return, up and down in P/E; an unchanged P/E asks for the return itself."""
+    for pe, later, wanted, years in ((60.0, 25.0, 12.0, 5), (8.0, 20.0, 12.0, 5), (30.0, 30.0, 15.0, 1)):
+        growth = hn.needed_growth(pe, later, wanted, years)
+        assert hn.yearly_return(pe * 10.0, 10.0, growth, later, years) == pytest.approx(wanted)
+    assert hn.needed_growth(30, 30, 15, 7) == pytest.approx(15) and hn.needed_growth(8, 20, 12, 5) < 0 < hn.needed_growth(60, 25, 12, 5)
+    assert all(hn.needed_growth(*bad, 12, 5) is None for bad in ((None, 20), (20, None), (-5, 20), (20, 0), (float("nan"), 20)))
+
+
+def test_a_company_that_fell_into_a_loss_did_not_manage():
+    """Counted, never as one that grew."""
+    assert hn.managed(pd.Series({"A": 20.0, "B": 5.0, "C": -100.0}), 5.0) == (2, 3) and hn.managed(pd.Series(dtype=float), 5.0) == (0, 0)

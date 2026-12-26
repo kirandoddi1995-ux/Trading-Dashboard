@@ -5,6 +5,7 @@ Failure model (written before the code):
 - A missing figure must not read as good or bad: it says "not known".
 - A rise from a loss is no growth: `fundamental_ratios.growth` leaves it blank, and so does this.
 - A loss-making company has no P/E: the calculator refuses instead of showing a number.
+- A price read backwards (`needed_growth`) must not read as a forecast: it says what has to happen for a wanted return, and `managed` how many companies did as much, those that fell into a loss counted as not.
 - The limits are rules of thumb. They are shown beside the figure, so nobody has to believe them.
 """
 from __future__ import annotations
@@ -70,6 +71,19 @@ def yearly_return(price: float, eps: float, growth_pct: float, exit_pe: float, y
     if min(price, eps, exit_pe, years) <= 0 or growth_pct <= -100:
         return None
     return ((eps * (1 + growth_pct / 100) ** years * exit_pe / price) ** (1 / years) - 1) * 100
+
+
+def needed_growth(pe: Any, later_pe: Any, wanted_pct: float, years: int) -> float | None:
+    """% a year the profit per share must grow so that today's price earns `wanted_pct` a year over `years` years, when it is then paid at `later_pe`: `yearly_return` read backwards. None without both P/E (a loss, no price)."""
+    pe, later_pe = _number(pe), _number(later_pe)
+    if pe is None or later_pe is None or min(pe, later_pe, years) <= 0 or wanted_pct <= -100:
+        return None
+    return ((1 + wanted_pct / 100) * (pe / later_pe) ** (1 / years) - 1) * 100
+
+
+def managed(grown: pd.Series, needed_pct: float) -> tuple[int, int]:
+    """(companies whose profit grew at least that fast, companies counted). `grown`: `fundamentals_view.profit_growth`."""
+    return int((grown >= needed_pct).sum()), len(grown)
 
 
 def after_tax(yearly_pct: float, years: int) -> float:
