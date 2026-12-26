@@ -591,3 +591,14 @@ def test_volume_by_price_is_drawn_with_the_highest_price_on_top(monkeypatch):
     prices = list(drawn[-1].index)
     spec = next(json.loads(e.proto.spec) for tab in out.tabs for e in tab.children.values() if getattr(e, "type", "").endswith("vega_lite_chart"))["encoding"]
     assert not out.exception and prices == sorted(prices, reverse=True) and spec["y"]["sort"] is None and spec["y"]["title"] == "price" and spec["x"]["title"] == "% of shares"
+
+
+def test_an_index_without_shares_has_no_volume_reading():
+    """No volume at all: money flow is not 100 ("overbought"), it is not there; a price that never moved has none either."""
+    days = pd.bdate_range("2025-01-01", periods=120)
+    close = pd.Series([100.0 + i % 7 for i in range(120)], index=days)
+    bars = pd.DataFrame({"Open": close, "High": close + 1, "Low": close - 1, "Close": close, "Volume": 0.0})
+    read = tv.readings(tv.indicators(bars)).set_index("indicator")["reading"]
+    assert set(read[["MFI 14", "Relative volume 20", "Chaikin money flow 20", "OBV vs its 20-bar average"]]) == {"n/a"} and read["RSI 14"] != "n/a"
+    still = bars.assign(Open=100.0, High=100.0, Low=100.0, Close=100.0, Volume=5.0)
+    assert tv.readings(tv.indicators(still)).set_index("indicator")["reading"]["MFI 14"] == "n/a"

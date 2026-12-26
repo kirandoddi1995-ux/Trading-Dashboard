@@ -1094,3 +1094,22 @@ def test_the_page_comparison_line_running_and_unavailable(monkeypatch):
     down = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=reports, token="test-only")
     assert not down.exception and down.metric[0].value == value
     assert any(c.value.startswith("Comparison line unavailable: it could not be computed now") for c in down.caption)
+
+
+def test_a_stock_that_split_is_priced_under_its_new_code(monkeypatch):
+    """The provider refuses the old code. With today's code the portfolio runs; without it (no database) the page names the stock."""
+    import page_stocks
+    old, new = "NSE_EQ|INE323A01026", "NSE_EQ|INE323A01034"
+    frozen = report("2026-11-30", ["BOSCH", "B", "C"], members={"BOSCH": old, "B": "NSE_EQ|B", "C": "NSE_EQ|C"})
+
+    def loader(key):
+        """No history under the old code."""
+        if key == old:
+            raise RuntimeError("no candles")
+        return bars({})(key)
+    monkeypatch.setattr(page_stocks, "codes", lambda url: {"BOSCH": new.removeprefix("NSE_EQ|")})
+    app = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=[frozen], token="test-only", loader=loader)
+    assert not app.exception and not app.error and app.metric[0].label == "Value"
+    monkeypatch.setattr(page_stocks, "codes", lambda url: {})
+    app = _page(monkeypatch, today=dt.date(2027, 2, 10), reports=[frozen], token="test-only", loader=loader)
+    assert any("could not be loaded for BOSCH" in e.value for e in app.error)
