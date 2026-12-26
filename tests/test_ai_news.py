@@ -86,6 +86,8 @@ def test_which_filings_are_read():
     records = [filed("CO01", "Updates"), filed("CO01"), filed("CO01"), filed("OTHER"), filed("CO02", "Copy of Newspaper Publication"), filed("CO03", at="24-Dec-2026 15:30:00"), filed("CO04", at="28-Dec-2026 07:31:00"),
                filed("CO05", "General Updates", file="https://example.com/x.pdf"), filed("CO06", at="no date")]
     out = an.cases(records, NAMES, since, until)
+    unnumbered = [{**filed(s), "seq_id": None} for s in ("CO07", "CO08", "CO08")]
+    assert [(c["symbol"], len(c["filings"])) for c in an.cases(unnumbered, NAMES, since, until)] == [("CO07", 1), ("CO08", 1)]
     assert [c["symbol"] for c in out] == ["CO01", "CO05"] and [f["kind"] for f in out[0]["filings"]] == ["Outcome of Board Meeting", "Updates"] and out[1]["filings"][0]["file"] is None
 
 
@@ -96,6 +98,9 @@ def test_what_is_sent():
     assert [type(p) for p in sent] == [str, str, bytes] * 2 and "Company 1 (Steel)" in sent[0] and "profit doubled" in sent[1]
     for answer in ((200, b"<html>"), (404, b""), (200, b"%PDF" + b"x" * an.PDF_BYTES)):
         assert not [p for p in an.parts(case, lambda u, a=answer: a) if isinstance(p, bytes)]
+    ten = an.cases([filed(f"CO{i:02d}") for i in range(10)], NAMES, dt.datetime(2026, 12, 24, 15, 30), MONDAY.replace(tzinfo=None))
+    files = [p for p in an.parts(ten, lambda u: (200, b"%PDF" + b"x" * 2_500_000)) if isinstance(p, bytes)]
+    assert len(files) == 5 and sum(map(len, files)) * 4 / 3 <= an.REQUEST_BYTES
 
 
 def test_only_clean_answers_count():

@@ -34,7 +34,7 @@ VERSION, LANE, MODEL = "prereg18-v1", "models", "gemini-3.8-flash"
 HOURS, CLOSED = (6, 9), dt.time(15, 30)
 MOST, AT_ONCE, FILINGS, WORDS, WHY = 160, 10, 3, 600, 140
 MAX_REQUESTS, PAUSE, ANSWERED = 19, 30, 0.8
-PDF_BYTES, REQUEST_BYTES = 3_000_000, 14_000_000
+PDF_BYTES, REQUEST_BYTES = 3_000_000, 19_000_000          # the second as sent: a file grows by a third
 CALLS = ("up", "down", "none")
 ROUTINE = re.compile(r"newspaper|trading window|certificate|loss of|duplicate|esop|esos|esps|allotment|analyst|institutional investor|con\.? call|shareholders? meeting|general meeting|notice of|postal ballot|scrutini[sz]er|voting"
                      r"|record date|book closure|depositor|compliance|related party|annual report|business responsibility|change in (?:address|registrar)|address|investor complaint|memorandum|dividend payment", re.IGNORECASE)
@@ -66,7 +66,8 @@ def cases(records: Sequence[Mapping[str, Any]], names: Mapping[str, Mapping[str,
     """One case a stock of `names`: its filings told after `since` and by `until`, routine ones left out, the newest FILINGS of them, loud ones first. At most MOST stocks, those with a loud filing first."""
     found, seen = defaultdict(list), set()
     for r in records:
-        symbol, kind, at, number = str(r.get("symbol") or ""), " ".join(str(r.get("desc") or "").split()), rh._stamp(r.get("an_dt")), str(r.get("seq_id") or "")
+        symbol, kind, at = str(r.get("symbol") or ""), " ".join(str(r.get("desc") or "").split()), rh._stamp(r.get("an_dt"))
+        number = str(r.get("seq_id") or (symbol, kind, at))
         if symbol not in names or not kind or at is None or not since < at <= until or ROUTINE.search(kind) or number in seen:
             continue
         seen.add(number)
@@ -84,8 +85,8 @@ def parts(batch: Sequence[Mapping[str, Any]], get: rh.Get) -> list[Part]:
         for f in case["filings"]:
             out.append(f"Filing, {f['at']:%d %b %Y %H:%M}, kind: {f['kind']}. The company's words: {f['said'] or '(none)'}")
             code, body = get(f["file"]) if f["file"] and f["file"].lower().endswith(".pdf") else (None, b"")
-            if code == 200 and body.startswith(b"%PDF") and len(body) <= min(PDF_BYTES, room):
-                room -= len(body)
+            if code == 200 and body.startswith(b"%PDF") and len(body) <= PDF_BYTES and len(body) * 4 / 3 <= room:
+                room -= len(body) * 4 / 3
                 out.append(body)
     return out
 
