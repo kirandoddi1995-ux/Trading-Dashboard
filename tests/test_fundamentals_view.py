@@ -1247,6 +1247,14 @@ def test_how_far_a_stock_moves(monkeypatch):
     assert f"{low:,.0f} to {high:,.0f}" in words and "how far, not which way" in words and "begins with the second morning" in words
     assert "right 395 of 500 (79%)" in shown([([500, [395, 500], [0, 0], [0, 0]],)])
     assert "outside what the test promised" in shown([([500, [300, 500], [0, 0], [0, 0]],)] * 60) and "outside what the test promised" not in shown([([500, [400, 500], [0, 0], [0, 0]],)] * 60)
+    from test_technical_view import fresh_bars
+    old = run_page(monkeypatch, rows=rows_for(pick), company=pick, token="TOK", prices=lambda key: fresh_bars())
+    newest = pd.Timestamp(fresh_bars().index[-1]).date()
+    assert any("before the last session" in i.value for i in old.info) == (newest > day)
+    monkeypatch.setattr(FakeRepo, "ranges", [(date(2020, 1, 1), {"s": pick, "p": 200.0, "e": [0.01, 0.02, 0.05]})])
+    import streamlit as st
+    st.cache_data.clear()
+    assert any("before the last session" in i.value for i in run_page(monkeypatch, rows=rows_for(pick), company=pick, token="TOK", prices=lambda key: fresh_bars()).info)
     monkeypatch.setattr(FakeRepo, "ranges", [])
     assert "No range for this stock yet" in shown()
     monkeypatch.setattr(FakeRepo, "ranges_fail", RuntimeError("secret detail"))

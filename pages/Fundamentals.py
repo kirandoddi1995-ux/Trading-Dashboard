@@ -316,8 +316,8 @@ def _range(_repo, marker: str, symbol: str) -> tuple[dict | None, dict]:
         return stock_ranges.one(conn, symbol), stock_ranges.so_far(conn)
 
 
-def _show_range(symbol: str) -> None:
-    """How far the stock usually moves: the one forecast of this app that passed its test."""
+def _show_range(symbol: str, last: dt.date | None) -> None:
+    """How far the stock usually moves: the one forecast of this app that passed its test. `last`: the day of the newest close on the page."""
     st.subheader("How far it usually moves", anchor="range")
     try:
         now, seen = _range(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], symbol)
@@ -329,14 +329,16 @@ def _show_range(symbol: str) -> None:
         st.info("No range for this stock yet. They are made every trading morning before the open, for NIFTY 500 stocks with a year of prices.")
         return
     for slot, (sessions, (low, high)) in zip(st.columns(3), now["ends"].items()):
-        with slot.container(border=True):
+        with slot.container(border=True, height="stretch"):
             st.markdown(f"**After {stock_ranges.WHEN[sessions]}**")
             st.markdown(f"#### {low:,.0f} to {high:,.0f}" if low >= 100 else f"#### {low:,.2f} to {high:,.2f}")
             st.caption(f"{(low / now['price'] - 1) * 100:+.1f}% to {(high / now['price'] - 1) * 100:+.1f}%")
-    good, known = seen[1]
+    good, known, days = seen[1]
+    if last and last > now["day"]:
+        st.info(f"These were made from the close of {now['day']:%d %b}, before the last session. New ones come every trading morning before the open.")
     st.caption(f"From the close of {now['day']:%d %b} ({now['price']:,.2f}). In 8 of 10 cases the price ends inside; 1 in 10 ends below, 1 in 10 above. It says how far, not which way. Tested on 2016 to 2025: right 80% of the time, but in the crash of March 2020 only 44 to 64%. "
                + (f"Live so far, next session: right {good:,} of {known:,} ({good / known * 100:.0f}%)." if known else "Live count: begins with the second morning.")
-               + (" That is outside what the test promised: take the ranges with care." if known >= 60 * 400 and not 0.74 <= good / known <= 0.86 else "")
+               + (" That is outside what the test promised: take the ranges with care." if days >= 60 and not 0.74 <= good / known <= 0.86 else "")
                + " A stop inside the next-session range can be hit by an ordinary day.")
 
 
@@ -376,7 +378,7 @@ def _show_company(symbol: str) -> None:
     else:
         st.info(no_price or "No usable daily prices for this stock.")
 
-    _show_range(symbol)
+    _show_range(symbol, place and pd.Timestamp(place["day"]).date())
 
     st.subheader("Good and bad", anchor="good-and-bad")
     promoters = owned[symbol]["promoters"].tolist() if symbol in owned else []
