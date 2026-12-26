@@ -21,6 +21,7 @@ import pandas as pd  # noqa: E402
 
 import momentum_list as ml  # noqa: E402
 import momentum_paper as paper  # noqa: E402
+import page_charts  # noqa: E402
 import page_stocks  # noqa: E402
 import share_codes  # noqa: E402
 
@@ -212,9 +213,9 @@ else:
     st.caption(f"Comparison (pre-registered 6 Dec 2026, not the PREREG4 measure): the same lists held only while "
                f"NIFTY 50 closes above its 200-day average, checked at each switch and each month's first close: "
                f"₹{nav['gated'].iloc[-1]:,.0f} ({nav['gated'].iloc[-1] / capital - 1:+.2%}).")
-st.line_chart(nav.rename(columns={"portfolio": "Paper portfolio", "nifty200": "Nifty 200",
+page_charts.line(st, nav.rename(columns={"portfolio": "Paper portfolio", "nifty200": "Nifty 200",
                                   "official_index": "NSE momentum index",
-                                  "gated": "Same lists, only while NIFTY > 200-day average"}))
+                                  "gated": "Same lists, only while NIFTY > 200-day average"}), "rupees")
 last_trade = max((t["date"] for t in result["trades"]), default="")
 for item in result["notes"]:
     if item["date"] >= last_trade:       # the latest trade day's notes; older ones are in the expander below

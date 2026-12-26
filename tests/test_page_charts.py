@@ -1,0 +1,26 @@
+"""page_charts: the scale begins near the figures (invented numbers)."""
+import json
+
+import pandas as pd
+
+import page_charts
+
+
+def test_two_lines_on_a_scale_that_does_not_begin_at_zero():
+    """Two columns of three days, one figure missing: five points, both names in the legend, no zero on the scale. One line needs no legend."""
+    drawn = []
+
+    class St:
+        """Keep what is drawn."""
+        @staticmethod
+        def altair_chart(chart, width):
+            """One chart."""
+            drawn.append((json.loads(chart.to_json()), width))
+    frame = pd.DataFrame({"a": [83.0, 84.0, 85.0], "b": [90.0, None, 91.0]}, index=[pd.Timestamp("2026-12-21").date(), pd.Timestamp("2026-12-22").date(), pd.Timestamp("2026-12-23").date()])
+    page_charts.line(St, frame, "rupees")
+    page_charts.line(St, frame[["a"]], "rupees")
+    (both, width), (one, _) = drawn
+    points = [r for rows in both["datasets"].values() for r in rows]
+    assert width == "stretch" and len(points) == 5 and {r["line"] for r in points} == {"a", "b"} and {r["figure"] for r in points} == {83.0, 84.0, 85.0, 90.0, 91.0}
+    assert both["encoding"]["y"]["scale"] == {"zero": False} and both["encoding"]["y"]["title"] == "rupees"
+    assert both["encoding"]["color"]["legend"] == {"orient": "bottom"} and one["encoding"]["color"]["legend"] is None

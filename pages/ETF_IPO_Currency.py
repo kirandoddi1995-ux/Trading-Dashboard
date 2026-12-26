@@ -15,6 +15,7 @@ import hashlib  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
 
+import page_charts  # noqa: E402
 import segments_view as sv  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
 
@@ -103,6 +104,7 @@ with currency_tab:
         st.write(f"At the close of {day:%d %b %Y}.")
         st.dataframe(table.round(4), hide_index=True, width="stretch")
         if pairs := [p for p in sv.PAIR_NAMES if p in rate.columns]:
-            st.line_chart(rate[st.selectbox("Rate by day", pairs, format_func=sv.PAIR_NAMES.get)].dropna())
+            pair = st.selectbox("Rate by day", pairs, format_func=sv.PAIR_NAMES.get)
+            page_charts.line(st, rate[[pair]].dropna(), sv.PAIR_NAMES[pair])
         st.caption("'rate' is the reference rate in the exchange's own file. A higher dollar rate means a weaker rupee: it helps companies that sell abroad (IT, medicines) and hurts those that buy abroad (oil, airlines). "
                    "In India currency futures are meant for covering a real need in foreign money.")
