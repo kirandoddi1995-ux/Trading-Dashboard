@@ -79,6 +79,12 @@ def test_collect_goes_on_where_it_stopped(tmp_path, monkeypatch):
     monkeypatch.setattr(mm, "PRICES", (dt.date(2012, 6, 28), dt.date(2012, 7, 3)))
     companies, t = mm.tables(tmp_path)
     assert t["close"].shape == (4, 1000) and t["close"].notna().all().all() and t["share"].eq(0.5).all().all() and companies.find({"symbol": "AAA0003"}) in t["close"].columns and not companies.reused
+    kept = tmp_path / "2012Q2.parquet"
+    pd.read_parquet(kept).drop(columns="shares").to_parquet(kept)          # a file from before the column
+    mixed = mm.tables(tmp_path)[1]["shares"]
+    later = tmp_path / "2012Q3.parquet"
+    pd.read_parquet(later).drop(columns="shares").to_parquet(later)
+    assert t["shares"].eq(4e5).all().all() and mixed.isna().iloc[0].all() and mixed.iloc[-1].eq(4e5).all() and mm.tables(tmp_path)[1]["shares"].isna().all().all()
     monkeypatch.setattr(mm, "PRICES", (dt.date(2011, 6, 28), dt.date(2013, 7, 3)))
     with pytest.raises(RuntimeError, match="only 4 sessions in 2012"):
         mm.tables(tmp_path)

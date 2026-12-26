@@ -150,12 +150,13 @@ class Companies:
 
 
 def tables(folder: Path, period: tuple[dt.date, dt.date] | None = None) -> tuple[Companies, dict[str, Frame]]:
-    """(companies, {open, close, value, share, shares where the files have them: one row a session, one column a company}). Every whole year inside `period` (PRICES) must have its sessions."""
+    """(companies, {open, close, value, share, shares: one row a session, one column a company}). Every whole year inside `period` (PRICES) must have its sessions."""
     period = period or PRICES
     rows = pd.concat([pd.read_parquet(p) for p in sorted(folder.glob("*.parquet"))], ignore_index=True).sort_values("day", kind="stable")
+    rows["shares"] = rows.get("shares", np.nan)          # files kept from before 26 Dec 2026 do not have them
     companies = Companies()
     rows["company"] = [name for day, part in rows.groupby("day") for name in companies.day(str(day.date()), list(zip(part["symbol"], part["isin"])))]
-    out = {k: rows.pivot(index="day", columns="company", values=k).sort_index() for k in ("open", "close", "value", "share", "shares") if k in rows}          # files kept from before 26 Dec 2026 have no `shares`
+    out = {k: rows.pivot(index="day", columns="company", values=k).sort_index() for k in ("open", "close", "value", "share", "shares")}
     years = out["close"].index.year
     for year in range(period[0].year + 1, period[1].year):
         if (n := int((years == year).sum())) < rh.MIN_SESSIONS:
