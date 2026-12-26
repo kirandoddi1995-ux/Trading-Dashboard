@@ -216,3 +216,6 @@ def test_equity_is_that_of_the_parents_own_shareholders():
     silent = {**sheet(2026, 1.0, nse), "lines": {"total_assets": 300.0}}          # a file of the exchange without the equity line
     kept = get(silent, sheet(2026, 120.0, other, public=later))[0]
     assert kept["equity"] == 120.0 and kept["total_debt"] == 40.0
+    fuller = sheet(2026, 120.0, other, public=later)
+    filled = get(sheet(2026, 100.0, nse), {**fuller, "lines": {**fuller["lines"], "cash": 7.0}})[0]          # a line only the other file has is not lost with its equity
+    assert filled["equity"] == 100.0 and filled["cash"] == 7.0
