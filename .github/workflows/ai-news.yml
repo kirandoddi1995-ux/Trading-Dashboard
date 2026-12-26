@@ -1,0 +1,52 @@
+name: An AI reads the filings (PREREG18 unproven)
+
+# ai_news.py: each morning before the open, Google's Gemini (free use, secret GEMINI_API_KEY) reads what NIFTY 500 companies filed since the last close and says up, down or none -> one row in quant_app.ranked_lists (lane "models"), insert-only.
+# Starts when the exchange files' job ends (started on time by Supabase Cron at 07:17 IST); at its two evening starts it stops at once. Without the key it stops at once too. No order; the log gets counts, never a stock.
+# By hand: a dry run on the filings since the last close, nothing stored.
+on:
+  workflow_run:
+    workflows: ["Exchange daily facts (research data)"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-news-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: ${{ github.ref == 'refs/heads/main' && github.event.workflow_run.event != 'pull_request' }}          # not after a pull request's dry run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read-only storage admission before any write
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python collector_storage_preflight.py --check
+      - name: Read the filings
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          HOW: ${{ (github.event_name == 'workflow_dispatch' && '--dry-run') || '' }}
+        run: python ai_news.py $HOW
+      - name: Phone alert when this run fails (no-op until the Telegram secrets exist)
+        if: failure() || cancelled()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+        run: python3 run_failure_alert.py --label ai-news
