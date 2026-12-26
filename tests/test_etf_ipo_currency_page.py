@@ -77,7 +77,7 @@ def test_nothing_stored_an_old_day_and_a_failed_read(monkeypatch):
     out = run(monkeypatch, {"funds": [], "issues": [], "bids": [], "currency": []})
     assert not out.exception and sum("stored yet" in i.value for i in out.info) == 4
     out = run(monkeypatch, rows() | {"currency": [{"trade_date": TODAY, "detail": {}}]})
-    assert not out.exception and not out.selectbox
+    assert not out.exception and not out.main.selectbox          # the search box of the menu is always there
     out = run(monkeypatch, rows(TODAY - dt.timedelta(days=5)))
     assert not out.exception and sum("figures are old" in w.value for w in out.warning) == 4
     out = run(monkeypatch, RuntimeError("marker-db-host"))

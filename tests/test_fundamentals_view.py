@@ -1223,6 +1223,17 @@ def test_lists_that_cannot_be_read_never_look_clean(monkeypatch):
     assert not out.exception and "No quarterly results are stored for this company" not in captions and "No ownership figures are stored" not in captions and "Not shown: the quarterly results could not be read." in captions and "no bulk deal" in captions
 
 
+def test_a_stock_searched_on_the_open_page_draws_the_tabs_anew(monkeypatch):
+    """Asked for once more: a new turn, so the browser goes to the company tab; a plain click keeps the turn."""
+    names = one_industry(5)[1]
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)])
+    out.session_state["fundamentals_tab"], out.session_state["company_stock"] = "One company", names[1]
+    out.run()
+    assert out.session_state["fundamentals_turn"] == 1 and "fundamentals_tab" not in out.session_state and next(b for b in out.selectbox if b.label == "Company").value == names[1]
+    out.run()
+    assert out.session_state["fundamentals_turn"] == 1 and not out.exception
+
+
 def test_the_company_page_opens_without_any_yearly_statement(monkeypatch):
     """Only a bank has filed: its page opens with its figures, the screen says what it needs."""
     bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
