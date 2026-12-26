@@ -165,10 +165,11 @@ def run(repo: Any, get: rh.Get, read: Reader | None, names: Mapping[str, Mapping
     if dry:
         return out
     written = clock()
-    if not rl.in_time(since.date(), written):
+    if written.date() != today or written.hour >= HOURS[1]:
         raise RuntimeError("too late: the next session begins")
     with repo.connect() as conn, conn.cursor() as cur:
         cur.execute(rl.INSERT_SQL, (LANE, VERSION, since.date(), json.dumps(rows), json.dumps([len(todo), MODEL]), written))
+        conn.commit()
     return out | {"status": "STORED"}
 
 
