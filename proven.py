@@ -6,8 +6,9 @@ from __future__ import annotations
 import pandas as pd
 
 UPDATED = "26 December 2026"
-ANSWER = "No idea in this app has passed its test yet. Use it to study and to protect your money; do not put real money behind a list or signal."
+ANSWER = "One forecast has passed its test: how FAR a stock moves. No idea that says WHICH WAY has passed. Use the app to study and to protect your money; do not put real money behind a list or signal."
 TESTED = (
+    ("How far a stock moves in a day, a week and a month: a range that should hold 8 times in 10", "500 stocks a day, 2016 to February 2025, 1.1 million cases each", "Yes. It held 80% of the time, for calm and for wild stocks. It does not say up or down, and in a crash it is wrong half of the time. On each company's page."),
     ("Thirteen day-trading models: breakouts, VWAP, gaps, candles", "every F&O stock, 2024 and 2025", "No. Every one lost after costs, like the coin toss."),
     ("A cross of VWAP or of the first 15 minutes, also on heavy volume", "306,915 crosses, 2024 and 2025", "No. About 0.24% lost a trade after costs; heavy volume did not help."),
     ("A gap without news comes back the same day", "2022 and 2023", "No. A day's average was -0.14% after costs. The search for day-trading signals ended here."),
@@ -25,6 +26,7 @@ COUNTING = (
     ("The day-trading models and the reasons, on new days", "from 28 December 2026, 125 sessions"),
     ("Two monthly lists of 50 stocks", "first list on 31 December 2026; the verdict after 48 months"),
     ("The momentum list, beside the Nifty 200", "monthly from January 2027, 36 months"),
+    ("The ranges on new days", "every trading morning from 28 December 2026; the share that was right stands on each company's page"),
     ("Profits that surprise", "old results are being read; then one test on past years"),
 )
 

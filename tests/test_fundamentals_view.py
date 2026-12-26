@@ -8,6 +8,7 @@ import pytest
 
 import exchange_view as xv
 import safety_filter as sf
+import stock_ranges
 import fundamentals_view as fv
 
 UTC = timezone.utc
@@ -513,6 +514,9 @@ class FakeRepo:
     ex_dates: list = []
     news: list = []
     news_fail: Exception | None = None
+    ranges: list = []
+    ranges_right: list = []
+    ranges_fail: Exception | None = None
     facts: list = []
     lists: list = []
     facts_fail: Exception | None = None
@@ -551,6 +555,12 @@ class FakeRepo:
                     if FakeRepo.news_fail:
                         raise FakeRepo.news_fail
                     return FakeCursor([r for r in FakeRepo.news if r[0] == params[0]], ("symbol", "trade_date", "detail"))
+                if sql == stock_ranges.ONE_SQL:
+                    if FakeRepo.ranges_fail:
+                        raise FakeRepo.ranges_fail
+                    return FakeCursor([r for r in FakeRepo.ranges if r[1]["s"] == params[2]], ("list_date", "m"))
+                if sql == stock_ranges.RIGHT_SQL:
+                    return FakeCursor(FakeRepo.ranges_right, ("universe",))
                 if sql == sf.FACTS_SQL and FakeRepo.facts_fail:
                     raise FakeRepo.facts_fail
                 exchange = {sf.FACTS_SQL: (("kind", "symbol", "trade_date", "key", "value", "qty", "detail"), FakeRepo.facts), sf.ONE_LIST_SQL: (("kind", "key", "detail"), FakeRepo.lists), sf.NEWS_DAY_SQL: (("day",), []),
@@ -894,7 +904,7 @@ def test_a_schema_or_role_refusal_stops_the_page_before_any_filing_is_read(monke
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], schema_fail=RepositoryUnavailable("runtime role is privileged"))
     assert any("runtime role is privileged" in e.value for e in out.error) and FakeRepo.events == ["ensure_schema"] and not out.dataframe
     ok = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
-    assert FakeRepo.events == ["ensure_schema", "connect"] * 7 and not ok.error   # filings, pledges, ex-dates, share codes, quarters, the chosen company's exchange facts and news
+    assert FakeRepo.events == ["ensure_schema", "connect"] * 8 and not ok.error   # filings, pledges, ex-dates, share codes, quarters, the chosen company's exchange facts, ranges and news
 
 
 def test_the_company_shows_its_news_and_says_when_there_is_none_or_it_failed(monkeypatch):
@@ -1216,6 +1226,32 @@ def test_one_stock_has_everything_on_one_page(monkeypatch):
     tables = [d.value for d in out.dataframe]
     assert next(t for t in tables if "client" in t.columns)["client"].tolist() == ["A FUND", "B FUND"] and any("middle" in t.index for t in tables) and any("NIFTY 50 %" in t.columns for t in tables)
     assert out.metric[0].label.startswith("Close of") and not any("strong buy" in t.lower() for t in said)
+
+
+def test_how_far_a_stock_moves(monkeypatch):
+    """Three ranges from the stored close, the live count beside them, a plain word when the count leaves the promise; no range and a failed read say so and break nothing."""
+    names = one_industry(5)[1]
+    pick, day = names[0], date(2026, 12, 28)
+    monkeypatch.setattr(FakeRepo, "ranges", [(day, {"s": pick, "p": 200.0, "e": [0.01, 0.02, 0.05]})])
+
+    def shown(right=()):
+        """The page's words with this live count."""
+        import streamlit as st
+        monkeypatch.setattr(FakeRepo, "ranges_right", list(right))
+        st.cache_data.clear()
+        out = run_page(monkeypatch, rows=rows_for(pick), company=pick)
+        assert not out.exception and not out.error
+        return " ".join(t.value for t in [*out.markdown, *out.caption, *out.info, *out.warning])
+    words = shown()
+    low, high = stock_ranges.ends(200.0, {1: 0.01, 5: 0.02, 20: 0.05})[1]
+    assert f"{low:,.0f} to {high:,.0f}" in words and "how far, not which way" in words and "begins with the second morning" in words
+    assert "right 395 of 500 (79%)" in shown([([500, [395, 500], [0, 0], [0, 0]],)])
+    assert "outside what the test promised" in shown([([500, [300, 500], [0, 0], [0, 0]],)] * 60) and "outside what the test promised" not in shown([([500, [400, 500], [0, 0], [0, 0]],)] * 60)
+    monkeypatch.setattr(FakeRepo, "ranges", [])
+    assert "No range for this stock yet" in shown()
+    monkeypatch.setattr(FakeRepo, "ranges_fail", RuntimeError("secret detail"))
+    words = shown()
+    assert "ranges could not be read (RuntimeError)" in words and "secret detail" not in words
 
 
 def test_a_bank_and_a_stock_without_filings_open_too(monkeypatch):
