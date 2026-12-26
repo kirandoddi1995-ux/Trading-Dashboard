@@ -21,7 +21,7 @@ LEARNT = {1: ((0.2563, 0.1825, 0.1881, 0.2693, 0.2878, -0.1893), -1.4873, 1.6127
 WHEN = {1: "the next session", 5: "one week (5 sessions)", 20: "one month (20 sessions)"}
 ONE_SQL = """SELECT list_date, m FROM (SELECT list_date, members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s ORDER BY list_date DESC LIMIT 1) newest,
 LATERAL jsonb_array_elements(members) m WHERE m ->> 's' = %s"""
-RIGHT_SQL = "SELECT universe FROM quant_app.ranked_lists WHERE lane = %s AND version = %s ORDER BY list_date DESC LIMIT 60"
+RIGHT_SQL = "SELECT universe FROM quant_app.ranked_lists WHERE lane = %s AND version = %s ORDER BY list_date DESC LIMIT 90"          # room for 60 judged days
 
 
 def sizes(move: pd.DataFrame) -> pd.DataFrame:
@@ -54,16 +54,17 @@ def one(conn: Any, symbol: str) -> dict[str, Any] | None:
     return None
 
 
-def right(rows: Iterable[Sequence[Any]]) -> dict[int, tuple[int, int]]:
-    """{sessions: (right, judged)} over the stored days' own counts."""
-    total = {h: [0, 0] for h in LEARNT}
+def right(rows: Iterable[Sequence[Any]]) -> dict[int, tuple[int, int, int]]:
+    """{sessions: (right, judged, days with any judged)} over the stored days' own counts."""
+    total = {h: [0, 0, 0] for h in LEARNT}
     for _, *counts in rows:
         for h, (good, known) in zip(LEARNT, counts):
             total[h][0] += good
             total[h][1] += known
-    return {h: (a, b) for h, (a, b) in total.items()}
+            total[h][2] += known > 0
+    return {h: (a, b, c) for h, (a, b, c) in total.items()}
 
 
-def so_far(conn: Any) -> dict[int, tuple[int, int]]:
-    """`right` of the last 60 stored days."""
+def so_far(conn: Any) -> dict[int, tuple[int, int, int]]:
+    """`right` of the newest stored days."""
     return right(r[0] for r in conn.execute(RIGHT_SQL, (LANE, VERSION)).fetchall())

@@ -87,7 +87,7 @@ def test_ends_and_counts():
     low, high = sr.ends(100.0, dict.fromkeys(sr.LEARNT, 0.01))[1]
     assert (round(low, 2), round(high, 2)) == (98.52, 101.63)
     move = pd.Series([0.0, sr.LEARNT[1][1] * 0.01, 0.05, np.nan])
-    assert sr.inside(move, pd.Series([0.01] * 4), 1) == (2, 3) and sr.right([[500, [4, 5], [0, 0], [1, 2]], [500, [3, 5], [1, 1], [0, 0]]]) == {1: (7, 10), 5: (1, 1), 20: (1, 2)}
+    assert sr.inside(move, pd.Series([0.01] * 4), 1) == (2, 3) and sr.right([[500, [4, 5], [0, 0], [1, 2]], [500, [3, 5], [1, 1], [0, 0]]]) == {1: (7, 10, 2), 5: (1, 1, 1), 20: (1, 2, 1)}
 
 
 def test_a_morning_is_stored_once_and_judges_the_ones_before():
@@ -102,7 +102,7 @@ def test_a_morning_is_stored_once_and_judges_the_ones_before():
     members, universe = repo.rows[dt.date(2026, 12, 24)]
     assert len(members) == 30 and universe[0] == 30 and [k for _, k in universe[1:]] == [30, 30, 30]
     found = sr.so_far(repo)
-    assert found[1][1] == 25 * 30 and 0.7 < found[1][0] / found[1][1] < 0.9 and found[20][1] == 6 * 30
+    assert found[1][1] == 25 * 30 and 0.7 < found[1][0] / found[1][1] < 0.9 and found[20][1:] == (6 * 30, 6)
     shown = sr.one(repo, "S05")
     assert shown["day"] == dt.date(2026, 12, 24) and shown["ends"][1][0] < shown["price"] < shown["ends"][1][1] and sr.one(repo, "NONE") is None and sr.one(Repo(), "S05") is None
 
