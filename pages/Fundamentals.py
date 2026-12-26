@@ -30,6 +30,7 @@ import page_charts  # noqa: E402
 import page_stocks  # noqa: E402
 import safety_filter as safety  # noqa: E402
 import scan_guard as guard  # noqa: E402
+import stock_ranges  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
 from production_repository import ProductionRepository, RepositoryUnavailable  # noqa: E402
 
@@ -306,9 +307,44 @@ def _show_screen() -> None:
     st.dataframe(peer.round(1).sort_values(["industry", "quality_composite"], ascending=[True, False], na_position="last", kind="stable"), width="stretch")
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _range(_repo, marker: str, symbol: str) -> tuple[dict | None, dict]:
+    """(the stock's newest stored ranges, how many of the stored ones were right). `marker` keeps two databases apart."""
+    _repo.ensure_schema()
+    with _repo.connect() as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        return stock_ranges.one(conn, symbol), stock_ranges.so_far(conn)
+
+
+def _show_range(symbol: str, last: dt.date | None) -> None:
+    """How far the stock usually moves: the one forecast of this app that passed its test. `last`: the day of the newest close on the page."""
+    st.subheader("How far it usually moves", anchor="range")
+    try:
+        now, seen = _range(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], symbol)
+    except Exception as exc:
+        LOGGER.exception("ranges not read")
+        st.warning(f"The ranges could not be read ({type(exc).__name__}).")
+        return
+    if now is None:
+        st.info("No range for this stock yet. They are made every trading morning before the open, for NIFTY 500 stocks with a year of prices.")
+        return
+    for slot, (sessions, (low, high)) in zip(st.columns(3), now["ends"].items()):
+        with slot.container(border=True, height="stretch"):
+            st.markdown(f"**After {stock_ranges.WHEN[sessions]}**")
+            st.markdown(f"#### {low:,.0f} to {high:,.0f}" if low >= 100 else f"#### {low:,.2f} to {high:,.2f}")
+            st.caption(f"{(low / now['price'] - 1) * 100:+.1f}% to {(high / now['price'] - 1) * 100:+.1f}%")
+    good, known, days = seen[1]
+    if last and last > now["day"]:
+        st.info(f"These were made from the close of {now['day']:%d %b}, before the last session. New ones come every trading morning before the open.")
+    st.caption(f"From the close of {now['day']:%d %b} ({now['price']:,.2f}). In 8 of 10 cases the price ends inside; 1 in 10 ends below, 1 in 10 above. It says how far, not which way. Tested on 2016 to 2025: right 80% of the time, but in the crash of March 2020 only 44 to 64%. "
+               + (f"Live so far, next session: right {good:,} of {known:,} ({good / known * 100:.0f}%)." if known else "Live count: begins with the second morning.")
+               + (" That is outside what the test promised: take the ranges with care." if days >= 60 and not 0.74 <= good / known <= 0.86 else "")
+               + " A stop inside the next-session range can be hit by an ordinary day.")
+
+
 def _show_company(symbol: str) -> None:
     """Everything stored about one stock on one page. Each part that cannot be read says so and stops no other."""
-    st.markdown("  ·  ".join(f"[{words}](#{anchor})" for words, anchor in (("Good and bad", "good-and-bad"), ("Figures", "figures"), ("Price", "price"), ("Similar companies", "similar"), ("Quarters", "quarters"),
+    st.markdown("  ·  ".join(f"[{words}](#{anchor})" for words, anchor in (("How far it moves", "range"), ("Good and bad", "good-and-bad"), ("Figures", "figures"), ("Price", "price"), ("Similar companies", "similar"), ("Quarters", "quarters"),
                                                                      ("Owners", "owners"), ("Deals", "deals"), ("News", "news"), ("Years", "years"))))
     day, key = dt.datetime.now(IST).date(), "NSE_EQ|" + page_stocks.members(url).get(symbol, {}).get("isin", "")
     bars, bench, no_price = _company_bars(symbol)
@@ -341,6 +377,8 @@ def _show_company(symbol: str) -> None:
             app_menu.go(st, "pages/Technical_Analysis.py", chart_stock=symbol)
     else:
         st.info(no_price or "No usable daily prices for this stock.")
+
+    _show_range(symbol, place and pd.Timestamp(place["day"]).date())
 
     st.subheader("Good and bad", anchor="good-and-bad")
     promoters = owned[symbol]["promoters"].tolist() if symbol in owned else []
