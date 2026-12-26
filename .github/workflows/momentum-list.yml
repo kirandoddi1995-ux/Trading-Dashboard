@@ -1,7 +1,8 @@
 name: Momentum factor list (research)
 
 # PREREG4 (claude/PREREG4_2026-12-04_momentum_list.md), momentum_list.py. Reads only NSE's public lists and
-# Upstox daily candles: no database, no orders. Runs at 08:00 / 08:15 IST, outside the 10:07 / 14:37 scans.
+# Upstox daily candles, and f2 the stored list of share codes (a stock that was split trades under a new one):
+# no write to the database, no orders. Runs at 08:00 / 08:15 IST, outside the 10:07 / 14:37 scans.
 #   rank (1 Jun / 1 Dec 08:00 IST, or manual): ranks the eligible Nifty 200 stocks at the cut-off (default: the
 #        last day of the previous month) and prints the report to FREEZE (saved to the project and committed as
 #        momentum_lists/<cut-off>.json by a reviewed change).
@@ -77,6 +78,7 @@ jobs:
       - name: Run (the result is printed to the log and kept as an artifact)
         env:
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}          # f2 only: the new share code of a stock that split
           SCHEDULE: ${{ github.event.schedule }}
           MODE: ${{ inputs.mode || 'rank' }}
           CUTOFF: ${{ inputs.cutoff }}

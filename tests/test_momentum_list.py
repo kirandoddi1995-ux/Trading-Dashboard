@@ -889,6 +889,28 @@ def test_f2_cli_records_last_month_from_the_folder_and_refuses_an_unfinished_mon
     assert m.main(["--mode", "f2"]) == 2
 
 
+def test_a_stock_that_split_is_recorded_under_its_new_code(monkeypatch, tmp_path):
+    """Bosch, 23 Dec 2026: the provider refuses the old code. With today's code the month is complete and the record names the change; without a database the run stops, as before."""
+    old, new = "NSE_EQ|INE323A01026", "NSE_EQ|INE323A01034"
+    members = [("BOSCHLTD", old), *((f"S{i:02d}", f"K{i:02d}") for i in range(1, 30))]
+    frames, days = _month_frames(members, dt.date(2026, 11, 30))
+    frames[replay.NIFTY_KEY], frames[new] = _frame(pd.Series(1.0, index=days)), frames.pop(old)
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(m, "_client", lambda: object())
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2027, 1, 1))
+    monkeypatch.setattr(replay, "load_bars", lambda _c, _t, key, *, today, days: frames[key])
+    path, out, top = tmp_path / "r.json", tmp_path / "rec.json", [s for s, _ in members]
+    path.write_text(json.dumps(_report_for(members, top) | {"cutoff": "2026-05-31", "variant_A": {"top": top, "f1": {"pass": True}}}))
+    with pytest.raises(KeyError):
+        m.main(["--mode", "f2", "--report", str(path), "--month", "2026-12"])
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@h/d")
+    monkeypatch.setattr(m.share_codes, "read", lambda repo, today: {"BOSCHLTD": "INE323A01034", "S01": "INE000000000"} if repo.url and today == dt.date(2027, 1, 1) else {})
+    assert m.main(["--mode", "f2", "--report", str(path), "--month", "2026-12", "--out", str(out)]) == 0
+    record = json.loads(out.read_text())
+    assert record["status"] == "COMPLETE" and record["new_codes"] == {"BOSCHLTD": new} and record["list"] == top
+
+
 def test_f2_cli_with_a_report_and_an_incomplete_month_exits_1(monkeypatch, tmp_path):
     """A list stock without a start close: the record is INCOMPLETE and the run fails."""
     members = [(f"S{i:02d}", f"K{i:02d}") for i in range(30)]
@@ -916,10 +938,10 @@ def test_helpers_today_and_client():
 # ---------- the workflow ----------
 
 def test_workflow_runs_rank_and_f2_on_schedule_and_is_read_only():
-    """Schedules: rank 1 Jun / 1 Dec, f2 monthly; one secret; read-only; inputs only through env; no masking."""
+    """Schedules: rank 1 Jun / 1 Dec, f2 monthly; two secrets; read-only; inputs only through env; no masking."""
     assert "- cron: '30 2 1 6,12 *'" in WORKFLOW and "- cron: '45 2 2 * *'" in WORKFLOW   # never the same day
     assert """if [ "$SCHEDULE" = '45 2 2 * *' ]; then MODE=f2; elif [ -n "$SCHEDULE" ]; then MODE=rank; fi""" in WORKFLOW
-    assert re.findall(r"secrets\.(\w+)", WORKFLOW) == ["UPSTOX_ANALYTICS_TOKEN"]
+    assert re.findall(r"secrets\.(\w+)", WORKFLOW) == ["UPSTOX_ANALYTICS_TOKEN", "DATABASE_URL"]
     assert "permissions:\n  contents: read" in WORKFLOW and "persist-credentials: false" in WORKFLOW
     run = WORKFLOW.split("        run: |\n")[1].split("      - uses:")[0]
     assert "${{" not in run and "set -euo pipefail" in run and 'python momentum_list.py "${args[@]}"' in run
