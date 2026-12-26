@@ -28,7 +28,7 @@ RETRY_WAIT = 20                                                     # seconds
 READY = dt_time(11, 0)                                              # IST
 WEEKLY_AGE = timedelta(days=8)
 # kind in exchange_daily_facts: the fewest rows a session has. Seen on 37 sessions to 24 Dec 2026: delivery 495, fo_chain 222, participant_oi 48, surveillance 6, the others 1 or 2. "notice" (company news): about 60 a day in December 2026.
-FACTS = {"delivery": 400, "fo_chain": 150, "participant_oi": 48, "surveillance": 6, "price_band": 1, "mwpl": 1, "lending": 1, "fo_ban_file": 1, "index_close": 1, "cash_flow": 2, "margin": 2, "pre_open": 1, "notice": 10}
+FACTS = {"delivery": 400, "fo_chain": 150, "participant_oi": 48, "surveillance": 6, "price_band": 1, "mwpl": 1, "lending": 1, "fo_ban_file": 1, "index_close": 1, "cash_flow": 2, "margin": 2, "pre_open": 1, "notice": 1}
 EVENING = {("swing", "prereg5-v1"): "evening swing list", ("sectors", "prereg5-v1"): "evening sector list", ("models", "prereg8-v2"): "paper models", ("models", "prereg9-v1"): "reason guesses"}
 MORNING = {("intraday", "prereg6-v1"): "ten o'clock list"}
 SNAPSHOTS = 12                                                      # price snapshots by 11:30: one every five minutes from 9:15, half of them must be there

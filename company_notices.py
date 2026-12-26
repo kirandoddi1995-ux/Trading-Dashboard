@@ -53,7 +53,7 @@ SOURCE = "nse-api/corporate-announcements"
 
 
 def parse(raw: bytes, first: date, last: date, *, observed_at: datetime) -> list[dict[str, Any]]:
-    """The kept announcements of `first`..`last`: value = weight, detail = what, the company's own words where they add something, and the filing's address. A short answer, or one without any known kind, is refused."""
+    """The kept announcements of `first`..`last`: value = weight, detail = what, the exchange's name of the kind, the company's own words where they add something, and the filing's address. A short answer, or one without any known kind, is refused."""
     from exchange_extras import _records
     records = _records(raw, "announcements answer")
     rows = {}
@@ -70,7 +70,7 @@ def parse(raw: bytes, first: date, last: date, *, observed_at: datetime) -> list
         except ValueError:
             continue
         said = SAID.sub("", words)
-        detail = {"what": what, "at": f"{at:%H:%M}"}
+        detail = {"what": what, "kind": " ".join(str(r["desc"]).split()), "at": f"{at:%H:%M}"}
         if (weight == SHOWN or "rating" in kind) and said and " ".join(said.casefold().split()) != kind and "regulation 30" not in said.casefold():          # the loud kinds can name persons
             detail["said"] = said[:TEXT]
         if ep.nse_url(r.get("attchmntFile")):

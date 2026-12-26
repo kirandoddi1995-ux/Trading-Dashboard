@@ -29,7 +29,7 @@ def test_an_auditor_who_leaves_is_loud_and_the_filing_can_be_opened():
     """Weight 2, the day of the filing, its number as key, its address; no text."""
     row, = parse(filing("Resignation of  Statutory Auditor", "A Limited has informed the Exchange about Resignation of Statutory Auditor"))
     assert (row["kind"], row["symbol"], row["key"], row["value"], row["trade_date"]) == ("notice", "AAA", "1", 2, dt.date(2026, 12, 21))
-    assert json.loads(row["detail"]) == {"what": "the auditor resigned", "at": "18:59", "file": URL}
+    assert json.loads(row["detail"]) == {"what": "the auditor resigned", "kind": "Resignation of Statutory Auditor", "at": "18:59", "file": URL}
 
 
 @pytest.mark.parametrize(("kind", "text", "kept"), [
