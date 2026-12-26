@@ -7,11 +7,22 @@ import pytest
 import security_profile_successors as s
 
 
+# One-time upload checks of October 2026, removed on 26 December 2026; the pinned record still names them.
+RETIRED = {f"tests/test_{name}_upload_check.py" for name in (
+    "archive_preservation", "archive_verify", "commissioning_next", "legacy_rehearsal", "outcomes_footer",
+    "outcomes_large", "outcomes_private", "outcomes_readonly", "preservation_integer", "recovery_contract",
+    "recovery_incident")}
+
+
 def test_enrolled_originals_and_current_bytes_are_both_pinned():
+    """Every enrolled file is the pinned one; only the named retired tests may be missing."""
     root = Path(__file__).resolve().parents[1]
     value = json.loads((root / s.RECORD).read_bytes())
     assert len(value["files"]) == 12
+    assert {name for name in value["files"] if not (root / name).exists()} == RETIRED
     for name, entry in value["files"].items():
+        if name in RETIRED:
+            continue
         assert s.regression_hash(root, name, entry["predecessor_raw_sha256"]) == s._legacy_sha((root / name).read_bytes())
     assert s.regression_hash(root, "not-enrolled.py", "original") == "original"
 
