@@ -19,7 +19,8 @@ TESTED = (
 )
 COUNTING = (
     ("The scanner's stocks, held 15 sessions", "first look on 2 January 2027; the verdict comes later"),
-    ("The swing and futures lists of every evening, and the ten o'clock list", "a first look after 125 sessions, the verdict after 250"),
+    ("The swing and futures lists of every evening", "after 125 list days, and once more after 250"),
+    ("The ten o'clock list", "a first look after 125 list days that judges nothing; the verdict after 250"),
     ("The day-trading models and the reasons, on new days", "from 28 December 2026, 125 sessions"),
     ("Two monthly lists of 50 stocks", "first list on 31 December 2026; the verdict after 48 months"),
     ("The momentum list, beside the Nifty 200", "monthly from January 2027, 36 months"),
@@ -35,4 +36,4 @@ def show(st) -> None:
     st.dataframe(pd.DataFrame(TESTED, columns=["idea", "tested on", "did it work?"]), hide_index=True, width="stretch")
     st.write("**Being counted on new days**")
     st.dataframe(pd.DataFrame(COUNTING, columns=["idea", "when it is judged"]), hide_index=True, width="stretch")
-    st.caption(f"As of {UPDATED}. An idea is judged once, after costs, and is not changed and tried again on the same years: that would only find luck.")
+    st.caption(f"As of {UPDATED}. An idea is judged only on the days fixed beforehand, after costs, and is not changed and tried again on the same years: that would only find luck.")

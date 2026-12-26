@@ -346,3 +346,13 @@ def test_the_watchlist_table_lets_an_owner_touch_only_its_own_rows():
     sql = (Path(__file__).resolve().parents[1] / 'sql' / 'watchlist.sql').read_text(encoding='utf-8')
     assert 'ENABLE ROW LEVEL SECURITY' in sql and 'FORCE ROW LEVEL SECURITY' in sql and 'GRANT SELECT,INSERT,DELETE ON' in sql
     assert sql.count('CREATE POLICY') == sql.count("owner_id = current_setting('app.position_owner',true)") == 3
+
+
+def test_the_owners_settings_are_read_and_replaced_in_his_own_transaction():
+    """None stored gives {}; storing twice changes the one row."""
+    journal, conn, backend = repo(None)
+    assert journal.choices(OWNER) == {} and backend.closed
+    journal, conn, backend = repo()
+    journal.keep_choices(OWNER, {'sb_max_risk_pct': 1.0})
+    sql, params = conn.calls[-1]
+    assert 'ON CONFLICT (owner_id) DO UPDATE' in sql and params == (OWNER, '{"sb_max_risk_pct": 1.0}') and conn.commits == 1 and backend.closed

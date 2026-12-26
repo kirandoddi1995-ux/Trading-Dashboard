@@ -24,6 +24,8 @@ import risk_lab as lab  # noqa: E402
 import risk_view as rv  # noqa: E402
 import candle_relay  # noqa: E402
 import scan_guard as guard  # noqa: E402
+import equity_positions  # noqa: E402
+import my_settings  # noqa: E402
 import span_margin as margin  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
@@ -86,6 +88,12 @@ def _gap_days(gaps: list, key: str, short: bool) -> None:
 @st.cache_resource(show_spinner=False)
 def _repository(url: str) -> ProductionRepository:
     return ProductionRepository(url, schema_mode="validate", enforce_restricted_role=True)
+
+
+def _stored_choices() -> dict:
+    """The owner's stored money and limits; an error when there is no database or no owner."""
+    key = st.secrets.get("positions", {}).get("owner_key")
+    return equity_positions.PositionRepository(_repository(_secret("DATABASE_URL"))).choices(equity_positions.owner_of(key))
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -220,11 +228,14 @@ st.title("Risk management (calculators)")
 st.caption("Arithmetic on the numbers you enter and on the closes you choose to read. No orders, no account access, no signal. Limits such as 1% risk or 6% heat are common conventions, not validated rules.")
 sizing, openrisk, portfolio, exits, options, luck = st.tabs(["Position size", "Open risk (heat)", "Portfolio risk", "Exit rules", "Option strategy", "Backtest check"])
 
+mine = my_settings.current(st.session_state, _stored_choices)
+
 with sizing:
+    st.caption("The first three figures come from Settings (page Options, futures, screener). A change here is for this sum only.")
     c1, c2, c3 = st.columns(3)
-    capital = c1.number_input("Capital (INR)", min_value=1.0, value=1_000_000.0, step=50_000.0, key="size_capital")
-    risk_pct = c2.number_input("Risk per trade (% of capital)", min_value=0.01, max_value=100.0, value=1.0, step=0.25, key="size_risk")
-    cap_pct = c3.number_input("Largest position (% of capital)", min_value=0.1, max_value=100.0, value=20.0, step=1.0, key="size_cap")
+    capital = c1.number_input("Capital (INR)", min_value=1.0, value=max(1.0, mine["sb_investment_capital"]), step=50_000.0, key="size_capital")
+    risk_pct = c2.number_input("Risk per trade (% of capital)", min_value=0.01, max_value=100.0, value=mine["sb_max_risk_pct"], step=0.25, key="size_risk")
+    cap_pct = c3.number_input("Largest position (% of capital)", min_value=0.1, max_value=100.0, value=mine["sb_max_position_pct"], step=1.0, key="size_cap")
     d1, d2, d3, d4 = st.columns(4)
     direction = d1.radio("Direction", ["long", "short"], horizontal=True, key="size_dir")
     entry = d2.number_input("Entry price", min_value=0.01, value=100.0, step=1.0, key="size_entry")
@@ -268,11 +279,11 @@ with sizing:
             st.error(str(exc))
         else:
             if r["ok"]:
-                st.success(f"Size the trade at {r['qty']:,} lot(s): inside the risk budget and the position limit.")
+                st.success(f"Size the trade at {r['qty']:,} {'lots' if lot > 1 else 'shares'}: inside the risk budget and the position limit.")
             else:
                 st.warning(r["message"])
             m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Quantity (lots)", f"{r['qty']:,}", f"limited by the {r['binding']}", delta_color="off")
+            m1.metric("Lots" if lot > 1 else "Shares", f"{r['qty']:,}", f"limited by the {r['binding']}", delta_color="off")
             m2.metric("Rupees at risk", f"{r['rupees_at_risk']:,.0f}", f"{r['risk_pct_of_capital']:.2f}% of capital", delta_color="off")
             m3.metric("Position value", f"{r['position_value']:,.0f}", f"{r['position_pct_of_capital']:.1f}% of capital", delta_color="off")
             m4.metric("Target", f"{r['target']:,.2f}", f"reward : risk {r['risk_reward']:.2f}", delta_color="off")
@@ -280,7 +291,7 @@ with sizing:
 
 with openrisk:
     st.write("List the open trades: the rupees each puts at risk are the distance to its stop times the quantity.")
-    heat_capital = st.number_input("Capital (INR)", min_value=1.0, value=1_000_000.0, step=50_000.0, key="heat_capital")
+    heat_capital = st.number_input("Capital (INR)", min_value=1.0, value=max(1.0, mine["sb_investment_capital"]), step=50_000.0, key="heat_capital")
     blank = pd.DataFrame({"symbol": pd.Series(dtype="object"), "entry": pd.Series(dtype="float64"), "stop": pd.Series(dtype="float64"), "qty": pd.Series(dtype="float64")})
     book = st.data_editor(blank, num_rows="dynamic", width="stretch", key="heat_book")
     if book.empty:

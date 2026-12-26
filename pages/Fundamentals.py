@@ -330,6 +330,14 @@ def _without_annual() -> None:
 token, today = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"), dt.datetime.now(IST).date().isoformat()
 closes = _prices(tuple(sorted({str(r["symbol"]) for r in rows})), today, token, url) if token and rows else {"prices": {}, "missing": [], "failed": [], "error": None}
 usable = {s: v["price"] for s, v in closes["prices"].items()} if ex_dates is not None else {}
+if not token:
+    st.caption("No Upstox token on this server: valuation columns (P/E, P/B, EV/EBITDA, yields) stay blank.")
+elif closes["error"]:
+    st.warning("Upstox rejected the server's token: prices are unavailable until it is renewed." if closes["error"] == "AUTH_REQUIRED"
+               else f"Some or all prices could not be read ({closes['error']}): those valuation columns stay blank. The page asks again after five minutes.")
+unpriced = closes["missing"] + closes["failed"]
+if unpriced and not closes["error"]:
+    st.caption(f"No price for {_some(unpriced)}: blank where a price is needed.")
 bank_rows = [r for r in rows if r["statement"] == "bank"]
 rows = [r for r in rows if r["statement"] != "bank"]
 if not rows:
@@ -339,12 +347,6 @@ if not rows:
 
 basis = st.radio("Statements", ["consolidated", "standalone"], horizontal=True)
 members = nse_industry.members()
-if not token:
-    st.caption("No Upstox token on this server: valuation columns (P/E, P/B, EV/EBITDA, yields) stay blank.")
-elif closes["error"]:
-    st.warning("Upstox rejected the server's token: prices are unavailable until it is renewed." if closes["error"] == "AUTH_REQUIRED"
-               else f"Some or all prices could not be read ({closes['error']}): those valuation columns stay blank. The page asks again after five minutes.")
-unpriced = closes["missing"] + closes["failed"]
 
 table, skipped = fv.ratio_table(rows, basis, usable, ex_dates=ex_dates or (), until=dt.date.fromisoformat(today))
 if ex_dates is None and not table.empty:
@@ -356,7 +358,7 @@ if table.empty:
 table = fv.altman_manufacturers_only(table, members)
 peer = fv.peers(table, members)
 st.caption(f"{len(table)} companies with {basis} statements" + (f"; {_some(skipped)} filed none of this kind" if skipped else "") + f". Latest filing read: {max(str(r['period_end']) for r in rows)}."
-           + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}" + (f"; none for {_some(unpriced)}." if unpriced else ".") if closes["prices"] else ""))
+           + (f" Prices as of {max(v['date'] for v in closes['prices'].values())}." if closes["prices"] else ""))
 
 screen, company, mine, banks, quarterly, owners, pledge = st.tabs(["Screen", "One company", "My stocks and reasons", "Banks and lenders", "Quarterly results", "Ownership", "Promoter pledge"], default=st.session_state.pop("fundamentals_tab", "One company"), key="fundamentals_tabs")          # handed over by Home once; the menu opens the first tab again
 with screen:

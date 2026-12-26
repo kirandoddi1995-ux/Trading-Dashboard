@@ -205,7 +205,8 @@ st.caption(f"Bought at the close of {result['start_session']}; last price {resul
            "until the next one. Price returns (no dividends), like "
            "both benchmarks; before income tax on gains. The official monthly record (PREREG4 F2) re-weights "
            "every month, so its numbers differ. A share split that changes the ISIN is booked as a sale and a "
-           "purchase at the next review (small extra cost).")
+           "purchase at the next review (small extra cost). Prices from before a split are shown in today's "
+           "shares, so the number of shares bought then is counted in today's shares too.")
 if gated is None:
     st.caption("Comparison line unavailable: it could not be computed now (the paper portfolio above is not "
                "affected).")

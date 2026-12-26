@@ -285,7 +285,7 @@ def test_the_default_trade_is_sized_at_two_thousand_shares(monkeypatch):
     out = run_page(monkeypatch, loader=lambda k: stock_bars())
     assert not out.exception and not out.error and len(out.tabs) == 6 and out.calls == []
     values = {m.label: m.value for m in out.metric}
-    assert values["Quantity (lots)"] == "2,000" and values["Rupees at risk"] == "10,000" and values["Position value"] == "200,000" and values["Target"] == "110.00"
+    assert values["Shares"] == "2,000" and values["Rupees at risk"] == "10,000" and values["Position value"] == "200,000" and values["Target"] == "110.00"
     assert any("Size the trade at 2,000" in s.value for s in out.success)
 
 
@@ -293,7 +293,7 @@ def test_a_stop_on_the_wrong_side_is_an_error_not_a_trade(monkeypatch):
     """A long with its stop above the entry shows the refusal and no quantity metric."""
     out = run_page(monkeypatch, loader=lambda k: stock_bars())
     out.number_input(key="size_stop").set_value(105.0).run()
-    assert any("long stop must be below" in e.value for e in out.error) and not any(m.label == "Quantity (lots)" for m in out.metric)
+    assert any("long stop must be below" in e.value for e in out.error) and not any(m.label == "Shares" for m in out.metric)
 
 
 def test_a_budget_too_small_for_one_share_warns(monkeypatch):
@@ -313,9 +313,9 @@ def test_the_atr_stop_comes_from_the_bars_and_resets_when_the_entry_changes(monk
     out.button[0].click().run()
     assert not out.exception and not out.error and out.calls == ["NSE_EQ|" + nse_industry.members()[first]["isin"]]
     assert any("ATR 14 = 2.00 from bars to" in c.value and "so the stop is 97.00" in c.value for c in out.caption)
-    assert {m.label: m.value for m in out.metric}["Quantity (lots)"] == "2,000"
+    assert {m.label: m.value for m in out.metric}["Shares"] == "2,000"
     out.number_input(key="size_entry").set_value(120.0).run()
-    assert any("Read the bars to set the stop" in i.value for i in out.info) and not any(m.label == "Quantity (lots)" for m in out.metric)
+    assert any("Read the bars to set the stop" in i.value for i in out.info) and not any(m.label == "Shares" for m in out.metric)
 
 
 def test_the_atr_stop_needs_a_token_and_survives_a_rejected_one_and_a_broken_read(monkeypatch):
@@ -496,7 +496,7 @@ def test_changing_the_atr_multiple_invalidates_the_held_stop_and_stale_bars_warn
     out.button[0].click().run()
     assert any("so the stop is 97.00" in c.value for c in out.caption)
     out.number_input(key="atr_multiple").set_value(3.0).run()
-    assert any("ATR multiple changes" in i.value for i in out.info) and not any(m.label == "Quantity (lots)" for m in out.metric)
+    assert any("ATR multiple changes" in i.value for i in out.info) and not any(m.label == "Shares" for m in out.metric)
     out.button[0].click().run()
     assert any("so the stop is 94.00" in c.value for c in out.caption)
     month_ago = (pd.Timestamp.now().normalize() - pd.Timedelta(days=30)).date()
@@ -624,3 +624,17 @@ def test_the_replay_is_told_when_results_were_published(monkeypatch, known, word
     next(b for b in out.button if b.label == "Replay the trade").click().run()
     assert not out.exception and any(words in c.value for c in out.caption) and seen == [[when] if known == "this stock" else []] and not any("secret" in c.value for c in out.caption)
     assert any("Results came after the close of 15 Oct 2026" in m.value for m in out.markdown) is (known == "this stock") is any("already a bet" in w.value for w in out.warning)
+
+
+def test_the_calculators_begin_with_the_owners_own_money_and_limits(monkeypatch):
+    """Stored: 2 lakh, 2% and 10%. A database that is away gives the usual figures."""
+    import equity_positions
+    import my_settings
+    key = {"positions": {"owner_key": "SYNTHETIC"}}
+    monkeypatch.setattr(equity_positions, "owner_of", lambda key: "me")
+    for stored, wanted in (({"sb_investment_capital": 200_000.0, "sb_max_risk_pct": 2.0, "sb_max_position_pct": 10.0}, (200_000.0, 2.0, 10.0)), (None, (1_000_000.0, 1.0, 20.0))):
+        monkeypatch.setattr(equity_positions.PositionRepository, "choices", lambda self, owner, stored=stored: stored if stored else 1 / 0)
+        monkeypatch.setattr("streamlit.secrets", key, raising=False)
+        out = run_page(monkeypatch, loader=lambda k: stock_bars())
+        assert not out.exception and tuple(out.number_input(key=k).value for k in ("size_capital", "size_risk", "size_cap")) == wanted
+        assert out.number_input(key="heat_capital").value == wanted[0] and my_settings.CHOICES["sb_max_risk_pct"][0] == 1.0

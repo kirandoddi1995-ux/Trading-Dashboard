@@ -1,6 +1,7 @@
 import streamlit as st
 import app_menu
 import index_strip
+import my_settings
 import technical_indicators as ta
 import mf_research as mfr
 import app_runtime as runtime
@@ -2644,35 +2645,40 @@ else:
 
 refresh_secs = int(st.session_state.get("sb_refresh_secs", 15))
 live_refresh = bool(st.session_state.get("sb_refresh_v2", False))
-investment_capital = float(st.session_state.get("sb_investment_capital", 1000000.0))
-max_risk_pct = float(st.session_state.get("sb_max_risk_pct", 2.0))
-max_position_pct = float(st.session_state.get("sb_max_position_pct", 20.0))
-max_sector_exposure_pct = float(st.session_state.get("sb_max_sector_pct", 30.0))
-options_no_trade_threshold = int(st.session_state.get("sb_options_notrade_threshold", 15))
-require_mtf_confirmation = bool(st.session_state.get("sb_require_mtf", False))
+my_settings.first(st.session_state, lambda: PositionRepository(DURABLE_REPOSITORY).choices(persistent_position_owner()))
+investment_capital = float(st.session_state["sb_investment_capital"])
+max_risk_pct = float(st.session_state["sb_max_risk_pct"])
+max_position_pct = float(st.session_state["sb_max_position_pct"])
+max_sector_exposure_pct = float(st.session_state["sb_max_sector_pct"])
+options_no_trade_threshold = int(st.session_state["sb_options_notrade_threshold"])
+require_mtf_confirmation = bool(st.session_state["sb_require_mtf"])
 
 if primary_section == "Settings":
     st.subheader("Settings")
-    st.caption("They hold until you sign out or close the page. The trade ideas, the screener and the option page work out their sizes with them.")
+    st.caption("Every page that works out a size uses these: the trade ideas, the screener, the option page and the risk calculators.")
     _money, _ideas = st.columns(2)
     _money.markdown("**My money**")
     investment_capital = _money.number_input(
-        "Money for trading (₹)", min_value=0.0, value=investment_capital, step=10000.0, key="sb_investment_capital",
+        "Money for trading (₹)", min_value=0.0, step=10000.0, key="sb_investment_capital",
     )
-    max_risk_pct = _money.slider("Most I lose on one trade (%)", 0.5, 10.0, max_risk_pct, 0.5, key="sb_max_risk_pct")
-    max_position_pct = _money.slider("Most money in one trade (%)", 1.0, 100.0, max_position_pct, 1.0, key="sb_max_position_pct")
-    max_sector_exposure_pct = _money.slider("Most money in one sector (%)", 5.0, 100.0, max_sector_exposure_pct, 5.0, key="sb_max_sector_pct")
+    max_risk_pct = _money.slider("Most I lose on one trade (%)", 0.5, 10.0, step=0.5, key="sb_max_risk_pct")
+    max_position_pct = _money.slider("Most money in one trade (%)", 1.0, 100.0, step=1.0, key="sb_max_position_pct")
+    max_sector_exposure_pct = _money.slider("Most money in one sector (%)", 5.0, 100.0, step=5.0, key="sb_max_sector_pct")
     _ideas.markdown("**Ideas and refresh**")
     options_no_trade_threshold = _ideas.slider(
-        "Options: how far apart up and down must be", 5, 50, options_no_trade_threshold, 5, key="sb_options_notrade_threshold",
+        "Options: how far apart up and down must be", 5, 50, step=5, key="sb_options_notrade_threshold",
         help="Points between the score for up and the score for down. Below it the option page shows no idea.",
     )
-    require_mtf_confirmation = _ideas.toggle("Options: the 15-minute, hourly and daily trend must agree", value=require_mtf_confirmation, key="sb_require_mtf")
+    require_mtf_confirmation = _ideas.toggle("Options: the 15-minute, hourly and daily trend must agree", key="sb_require_mtf")
     live_refresh = _ideas.toggle(
         "Load the page again by itself", value=live_refresh, key="sb_refresh_v2",
         help="Off is better during a long scan. The prices at the top refresh in any case.",
     )
     refresh_secs = _ideas.select_slider("Seconds between two loads", options=[5, 10, 15, 30, 60], value=refresh_secs, key="sb_refresh_secs")
+    if my_settings.keep(st.session_state, lambda now: PositionRepository(DURABLE_REPOSITORY).keep_choices(persistent_position_owner(), now)):
+        st.caption("Stored: they are here again next time.")
+    else:
+        st.warning("The stored settings cannot be reached now: a change holds for this session only.")
     with st.expander("My positions"):
         render_persistent_positions_sidebar()
 

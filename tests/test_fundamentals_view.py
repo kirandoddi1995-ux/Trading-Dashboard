@@ -1146,3 +1146,13 @@ def test_a_note_whose_day_has_come_is_named_and_faults_are_said(monkeypatch):
     for kw, words in (({"key": None}, "owner_key"), ({"fail": RuntimeError("marker-db-host")}, "could not be read (RuntimeError)")):
         out, _ = notes_page(monkeypatch, **kw)
         assert not out.exception and any(words in w.value for w in out.warning) and "marker-db-host" not in str([w.value for w in out.warning]) and next(b for b in out.button if b.label == "Save my note").disabled
+
+
+def test_a_price_fault_is_said_when_only_banks_are_stored(monkeypatch):
+    """A refused token is named; quotes without a usable price name the stock instead."""
+    import intraday_view
+    bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
+    for answer, words in (({"error": "AUTH_REQUIRED"}, "until it is renewed"), ({"quotes": {}}, f"No price for {bank}")):
+        monkeypatch.setattr(intraday_view, "fetch", lambda token, keys, answer=answer, **kw: answer)
+        out = run_page(monkeypatch, rows=[bank_row(bank, 2026)], token="t")
+        assert not out.exception and any(words in t.value for t in [*out.warning, *out.caption])
