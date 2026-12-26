@@ -2,7 +2,7 @@
 
 No order, no list, no score. The public log gets counts, never a price or a stock.
 Failure model (written before the code):
-- A late run would know the session: refused from 09:00 of the weekday after; a stored day is never changed.
+- A late run would know the session: refused from 09:00 of the next day the exchange opens (a holiday between does not cost a day); a stored day is never changed.
 - A split between the forecast and its end would look like a miss: both closes are taken from today's adjusted bars, never from the stored price.
 - A half-read market gives another market figure: under MIN_SHARE of the stocks nothing is stored and the run fails.
 """
@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+import month_live as ml
 import ranked_lists as rl
 import reason_guesses as rg
 import stock_ranges as sr
@@ -26,6 +27,11 @@ import stock_ranges as sr
 log = logging.getLogger("range_live")
 MIN_SHARE, HISTORY_DAYS = 0.95, 420
 DAY_SQL = "SELECT members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s AND list_date = %s"
+
+
+def in_time(day: dt.date, now: dt.datetime) -> bool:
+    """Whether the session after `day` has not begun: before 09:00 IST of the next day the exchange opens."""
+    return now.astimezone(rl.ed.IST) < dt.datetime.combine(ml.next_session(day), dt.time(9, 0), tzinfo=rl.ed.IST)
 
 
 def counts(conn: Any, close: pd.DataFrame) -> list[tuple[int, int]]:
@@ -55,7 +61,7 @@ def run(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, clock: Callabl
     with repo.connect() as conn:
         done = counts(conn, close)
         now = clock()
-        if not rl.in_time(when.date(), now):
+        if not in_time(when.date(), now):
             return "TOO LATE"
         with conn.cursor() as cur:
             cur.execute(rl.INSERT_SQL, (sr.LANE, sr.VERSION, when.date(), json.dumps(members), json.dumps([len(members), *done]), now))
@@ -79,7 +85,7 @@ def main() -> int:
     try:
         repo, clock = fl.Db(url), lambda: dt.datetime.now(rl.ed.IST)
         now = clock()
-        if not rl.in_time(now.date() - dt.timedelta(days=1), now):
+        if not in_time(now.date() - dt.timedelta(days=1), now):
             log.info("TOO LATE")          # the provider's daily bars end before today
             return 0
         keys = {s: "NSE_EQ|" + m["isin"] for s, m in share_codes.current(nse_industry.members(), share_codes.read(repo, now.date())).items()}
