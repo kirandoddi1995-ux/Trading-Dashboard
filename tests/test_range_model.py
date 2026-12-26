@@ -95,7 +95,7 @@ def test_the_command(monkeypatch, capsys):
     monkeypatch.setattr(rm.mm, "ready", lambda get, folder: (None, {}, step, inside, {}))
     assert rm.main(["--check"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["months"] == rm.MONTHS and out["stocks_a_day"] == 5.0 and out["blank_moves"] == 0 and not {"inside", "PASSED"} & set(out)
+    assert out["months"] == rm.MONTHS and out["stocks_a_day"] == 5.0 and out["blank_moves"] == 0 and out["long_gaps"] == {} and out["sessions_by_year"]["2016"] == 261 and not {"inside", "PASSED"} & set(out)
 
     def refused(get, folder):
         """The exchange says no."""

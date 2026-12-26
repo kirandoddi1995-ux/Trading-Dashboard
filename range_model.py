@@ -136,7 +136,8 @@ def check(step: Frame, inside: Frame) -> dict[str, Any]:
     """What the data is like; no result."""
     now = inside.reindex(step.index).shift().ffill().eq(True)
     judged = (step.index >= FIRST) & (step.index <= LAST)
-    return {"sessions": int(judged.sum()), "months": len(set(step.index[judged].to_period("M"))), "stocks_a_day": float(now[judged].sum(axis=1).mean()), "blank_moves": int((step.isna() & now)[judged].sum().sum()), "last_day": str(step.index[-1].date()),
+    gaps = pd.Series(step.index[1:] - step.index[:-1], index=step.index[1:]).dt.days
+    return {"sessions": int(judged.sum()), "sessions_by_year": {str(y): int((step.index.year == y).sum()) for y in range(2012, 2025)}, "long_gaps": {str(d.date()): int(n) for d, n in gaps[gaps > 4].items()}, "months": len(set(step.index[judged].to_period("M"))), "stocks_a_day": float(now[judged].sum(axis=1).mean()), "blank_moves": int((step.isna() & now)[judged].sum().sum()), "last_day": str(step.index[-1].date()),
             "over_a_third": int((step.abs().where(now)[judged] > rh.BIG).sum().sum())}
 
 

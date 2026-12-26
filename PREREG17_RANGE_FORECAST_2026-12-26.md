@@ -20,7 +20,7 @@ Three horizons, from tonight's close: 1, 5 and 20 sessions. The move is the sum 
 ## Judged, for each horizon alone
 PASSED needs all three:
 1. **Right as often as it says**: the price ends inside the range in 77% to 83% of all cases, and in 74% to 86% of the cases of at least 7 of the 9 full years 2016 to 2024.
-2. **Right for calm and for wild stocks**: each day's stocks cut into five by the width of the range; inside in 74% to 86% of the cases in each fifth.
+2. **Right for calm and for wild stocks**: each day's judged stocks (those whose move is known) cut into five by the width of the range; inside in 74% to 86% of the cases in each fifth.
 3. **Sharper than both**: the usual penalty for a range (pinball loss of its two ends, in % of price) is lower than that of `own_year` and of `textbook`. By month (110), penalty of the other less penalty of the forecast: `ranked_lists.interval`, blocks 3, 6 and 12 months, 10,000 draws, seed 20270601, points 0.4% and 99.6% (three horizons), above 0, and above 0 in both halves (to July 2020, from August 2020).
 
 Described: width, how often the wildest and the calmest fifth moved more than 5%, the share that ended higher, March 2020, cases left out because a day was missing.
@@ -35,3 +35,6 @@ These years were read for returns many times, never for ranges. That calm and wi
 
 ## Limits
 Results days, budgets and other known dates are not used: on such days the range is too narrow. A range says nothing about the worst case beyond it: 1 in 10 ends below it. End of the horizon only, not the path to it. A session without a trade counts as no move, and so does the time after a stock stops trading; a move over an ex-date that cannot be read is left out (counted), and so are the closes of February 2025 whose 20 sessions go beyond 7 March 2025.
+
+## Before the look
+`--check` gives the sessions of each full year and the longest gap between two sessions. A trading day missing from the files would make a move of two sessions look like one. The look is taken only if every full year has as many sessions as the exchange held (between 244 and 252 in these years) and no gap is longer than 5 days that a weekend and holidays do not explain.
