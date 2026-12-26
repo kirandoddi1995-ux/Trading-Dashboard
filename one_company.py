@@ -4,7 +4,7 @@ Pure (tables in, tables out); the page reads the data. A description from filing
 Failure model (written before the code):
 - A missing figure must not read as good or bad: it is named under "not known".
 - A bank has no operating margin or debt ratio that means anything: it is held against banks, a lender against lenders, never against a factory.
-- An industry with fewer than MIN_PEERS companies on file has no middle: blank, never the figure of two or three.
+- A middle of fewer than MIN_PEERS known figures is blank, never the figure of two or three companies: counted for every figure on its own.
 - A price history shorter than the span (a new share, a new share code after a split) leaves that return blank and says since when it runs.
 - NIFTY may be read on another day than the stock: both are taken at the stock's own days, so the two columns cover the same span.
 - A bad bar (a jump of 2x, a price of zero) would make every return across it wrong: the first day after the newest such bar is where the history begins, and that is said.
@@ -12,7 +12,7 @@ Failure model (written before the code):
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -49,7 +49,7 @@ def group_of(symbol: str, table: pd.DataFrame, banks: pd.DataFrame, members: Map
     return table[[members.get(s, {}).get("industry") == industry for s in table.index]], FIGURES, industry
 
 
-def middles(group: pd.DataFrame, figures: Mapping[str, str]) -> dict[str, float | None]:
+def middles(group: pd.DataFrame, figures: Iterable[str]) -> dict[str, float | None]:
     """{column: the middle figure of the group}, None where fewer than MIN_PEERS companies have one."""
     out: dict[str, float | None] = {}
     for column in figures:
@@ -59,7 +59,7 @@ def middles(group: pd.DataFrame, figures: Mapping[str, str]) -> dict[str, float 
 
 
 def similar(symbol: str, group: pd.DataFrame, figures: Mapping[str, str], quarters: pd.DataFrame) -> pd.DataFrame:
-    """The stock and the LIKE companies of its group nearest in sales, largest first, then the middle of the whole group. Sales: the newest quarter on file, so a company without one is left out."""
+    """The stock and the LIKE companies of its group nearest in sales, largest first, then the middle of the whole group, blank for a figure too few of them have. Sales: the newest quarter on file, so a company without one is left out."""
     columns = {"revenue": "sales, last quarter", "revenue vs year ago %": "sales on a year ago %", "profit vs year ago %": "profit on a year ago %"}
     if quarters.empty or symbol not in quarters.index or symbol not in group.index:
         return pd.DataFrame()
@@ -70,8 +70,9 @@ def similar(symbol: str, group: pd.DataFrame, figures: Mapping[str, str], quarte
     distance = np.log(sales[sales > 0] / sales[symbol]).abs().sort_values(kind="stable")
     near = everyone.loc[[symbol, *[s for s in distance.index if s != symbol][:LIKE]]].sort_values("sales, last quarter", ascending=False)
     near = near[[*columns.values(), *(c for c in near.columns if c not in columns.values())]]
-    if len(everyone) >= MIN_PEERS:
-        near.loc[f"middle of all {len(everyone)}"] = everyone[near.columns].median()
+    middle = middles(everyone, near.columns)
+    if any(v is not None for v in middle.values()):
+        near.loc["middle"] = pd.Series(middle, dtype=float)
     return near
 
 
@@ -118,7 +119,7 @@ def for_and_against(checks: Sequence[pd.DataFrame], reasons: Sequence[str]) -> t
 
 
 def usable_bars(bars: pd.DataFrame) -> tuple[pd.DataFrame, dt.date | None]:
-    """(the bars since the newest one that cannot be real, the day it was on or None). After a jump the earlier prices are on another scale."""
+    """(the bars since the newest one that cannot be real, the first day kept or None when all are). After a jump the earlier prices are on another scale."""
     if bars.empty:
         return bars, None
     flags = price_guard.bar_flags(bars)
@@ -127,7 +128,8 @@ def usable_bars(bars: pd.DataFrame) -> tuple[pd.DataFrame, dt.date | None]:
         return bars, None
     last = bars.index[bad][-1]
     scale = flags.loc[last, ["JUMP", "RATIO"]].any() and not flags.loc[last, ["INVALID", "RANGE"]].any()          # a jump's own day is already on the new scale; a broken bar is not
-    return bars[bars.index >= last] if scale else bars[bars.index > last], pd.Timestamp(last).date()
+    kept = bars[bars.index >= last] if scale else bars[bars.index > last]
+    return kept, pd.Timestamp(kept.index[0] if len(kept) else last).date()
 
 
 def year_range(bars: pd.DataFrame) -> dict[str, Any] | None:
@@ -159,11 +161,11 @@ def returns(close: pd.Series, bench: pd.Series | None) -> pd.DataFrame:
 
 
 def against_nifty(close: pd.Series, bench: pd.Series | None, symbol: str) -> pd.DataFrame:
-    """The last year of both on one scale: 100 on its first day."""
+    """The last year of both on one scale: 100 on its first day. The stock alone when NIFTY shares fewer than two of its days."""
     year = close[close.index > close.index[-1] - pd.DateOffset(years=1)].rename(symbol).to_frame()
-    if bench is not None:
-        year = year.join(bench.rename("NIFTY 50"), how="inner")
-    return year / year.iloc[0] * 100 if len(year) else year
+    if bench is not None and len(both := year.join(bench.rename("NIFTY 50"), how="inner")) > 1:
+        year = both
+    return year / year.iloc[0] * 100
 
 
 def exchange_facts(symbol: str, lists: Sequence[Mapping[str, Any]], today: dt.date) -> list[str]:

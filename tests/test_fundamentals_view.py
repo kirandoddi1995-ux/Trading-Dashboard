@@ -701,7 +701,7 @@ def test_the_company_tab_flags_the_indebted_company_and_charts_its_years(monkeyp
     out = run_page(monkeypatch, rows=rows)
     out.selectbox[1].select(names[-1]).run()
     assert any(t.value.startswith("• Debt / equity: ") for t in out.text) and out.metric[0].label == "ROCE %" and any(c.value.startswith("middle: ") and c.value != "middle: n/a" for c in out.caption)
-    assert {"Good and bad", "Figures", "Price", "Similar companies", "Quarters", "Owners", "Deals", "Years"} <= {s.value for s in out.subheader} and any("'middle' is the middle figure of the 5 on file" in c.value for c in out.caption)
+    assert {"Good and bad", "Figures", "Price", "Similar companies", "Quarters", "Owners", "Deals", "Years"} <= {s.value for s in out.subheader} and any("5 on file), blank when fewer than 5 have it" in c.value for c in out.caption)
 
 
 def test_standalone_with_no_standalone_rows_says_so(monkeypatch):
@@ -1191,7 +1191,7 @@ def test_one_stock_has_everything_on_one_page(monkeypatch):
     captions = " ".join(c.value for c in out.caption)
     assert f"next results {today + timedelta(days=20):%d %b %Y}" in captions and "at most 5% a day" in captions
     tables = [d.value for d in out.dataframe]
-    assert next(t for t in tables if "client" in t.columns)["client"].tolist() == ["A FUND"] and any("middle of all 5" in t.index for t in tables) and any("NIFTY 50 %" in t.columns for t in tables)
+    assert next(t for t in tables if "client" in t.columns)["client"].tolist() == ["A FUND"] and any("middle" in t.index for t in tables) and any("NIFTY 50 %" in t.columns for t in tables)
     assert out.metric[0].label.startswith("Close of") and not any("strong buy" in t.lower() for t in said)
 
 
@@ -1209,8 +1209,13 @@ def test_a_bank_and_a_stock_without_filings_open_too(monkeypatch):
 
 
 def test_lists_that_cannot_be_read_never_look_clean(monkeypatch):
-    """The exchange's lists failed: a warning, and they are named under "Not known"."""
+    """The exchange's lists, the quarters or the owners failed: no part of the page says that there is none."""
     monkeypatch.setattr(FakeRepo, "facts_fail", RuntimeError("secret detail"))
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
     assert not out.exception and any("NSE's lists could not be read (RuntimeError)" in w.value for w in out.warning) and any("Not known" in c.value and "NSE's lists" in c.value for c in out.caption)
-    assert "secret" not in " ".join(w.value for w in out.warning)
+    captions = " ".join(c.value for c in out.caption)
+    assert "secret" not in " ".join(w.value for w in out.warning) and "no bulk deal" not in captions and "Could not be read just now." in captions
+    monkeypatch.setattr(FakeRepo, "facts_fail", None)
+    out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], quarters_fail=RuntimeError("x"), pledge_fail=RuntimeError("x"))
+    captions = " ".join(c.value for c in out.caption)
+    assert not out.exception and "No quarterly results are stored for this company" not in captions and "No ownership figures are stored" not in captions and "Not shown: the quarterly results could not be read." in captions and "no bulk deal" in captions
