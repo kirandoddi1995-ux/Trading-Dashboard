@@ -246,10 +246,28 @@ def test_the_first_look_goes_on_or_closes(monkeypatch):
         plan = sum(sign * marks[n] for n, sign in mm.SIGNS.items())
         monkeypatch.setattr(mm, "month_returns", lambda *a, p=plan, e=edge: (p * e * 10).iloc[:-1])
         found[edge] = ml.first_look(step, t, inside)
-    assert found[0.004]["status"] == "GOES ON" and found[-0.004]["status"] == "CLOSED" and found[0.004]["months"] == 22 and found[0.004]["ranked"] == "2025-02-28 to 2026-11-30" and len(found[0.004]["described"]["worst_months"]) == 3
+    assert found[0.004]["status"] == "GOES ON" and found[-0.004]["status"] == "CLOSED" and found[0.004]["months"] == 22 and found[0.004]["ranked"] == "2025-02-28 to 2026-11-30" and len(found[0.004]["described"]["worst_months"]) == 3 and found[0.004]["described"]["after_the_open"]["bought_others"]["trades"] > 50
     monkeypatch.setattr(ml, "RANKED", ("2025-03-01", "2026-11-30"))
     with pytest.raises(RuntimeError, match="21 months to judge, not 22"):
         ml.first_look(step, t, inside)
+
+
+def test_the_open_is_held_against_the_days_average_price():
+    """A is bought at 100 and trades at 98 on average; B, held before, is sold at 50 against 51; C stays and D is large. Shares not known: not counted."""
+    days = pd.bdate_range("2026-01-01", periods=5)
+    names = list("ABCD")
+    opens = pd.DataFrame([[100.0, 50.0, 10.0, 200.0]] * 5, index=days, columns=names)
+    shares = pd.DataFrame(1000.0, index=days, columns=names)
+    value = opens * shares
+    value.loc[days[3], ["A", "B", "C", "D"]] = [98_000.0, 51_000.0, 99_000.0, 202_000.0]
+    hold = pd.DataFrame([[False, True, True, False], [True, False, True, True]], index=[days[0], days[2]], columns=names)
+    large = pd.DataFrame([[False, False, False, True]] * 2, index=hold.index, columns=names)
+    t = {"open": opens, "value": value, "shares": shares}
+    out = ml.after_the_open(hold, t, large)
+    assert out["bought_others"] == {"trades": 3, "mean": pytest.approx(-2.0 / 3), "middle": 0.0} and out["sold_others"] == {"trades": 1, "mean": pytest.approx(2.0), "middle": pytest.approx(2.0)}
+    assert out["bought_large"]["mean"] == pytest.approx(1.0) and out["sold_large"] == {"trades": 0}
+    shares.loc[days[3], "A"] = 0.0
+    assert ml.after_the_open(hold, t, large)["bought_others"]["trades"] == 2
 
 
 def test_the_first_look_waits_for_january(monkeypatch, capsys):

@@ -63,7 +63,7 @@ def delivered(get: rh.Get, day: dt.date) -> dict[str, float]:
 
 
 def day_rows(get: rh.Get, day: dt.date) -> Frame | None:
-    """Every EQ share of the day: symbol, isin, open, close, value (rupees traded), share (delivered). None when the exchange was closed."""
+    """Every EQ share of the day: symbol, isin, open, close, value (rupees traded), shares (traded), share (delivered). None when the exchange was closed."""
     rows = rh._file(get, "EQUITIES/{year}/{month}/cm{day}bhav.csv.zip", "cm/BhavCopy_NSE_CM_0_0_0_", day)
     if rows is None:
         if day.weekday() < 5 and rh._file(get, *rh.FUTURES, day) is not None:
@@ -71,13 +71,15 @@ def day_rows(get: rh.Get, day: dt.date) -> Frame | None:
         return None
     new = day >= rh.NEW_FILES
     columns, series = (rh.NEW_COLUMNS | {"TtlTrfVal": "value"}, "SctySrs") if new else (rh.OLD_COLUMNS | {"TOTTRDVAL": "value"}, "SERIES")
-    out = pd.DataFrame([{name: r[c].strip() for c, name in columns.items()} for r in rows if r.get(series, "").strip() == "EQ"])
+    traded = "TtlTradgVol" if new else "TOTTRDQTY"
+    out = pd.DataFrame([{name: r[c].strip() for c, name in columns.items()} | {"shares": r.get(traded, "")} for r in rows if r.get(series, "").strip() == "EQ"])
     if len(out) < rh.MIN_ROWS:
         if day.weekday() > 4:                                 # Sunday 11 November 2012: a file with 14 stocks, no session
             log.warning("%s: %s stocks on a weekend, not counted as a session", day, len(out))
             return None
         raise RuntimeError(f"the file of {day} holds only {len(out)} stocks")
     out = out[out["isin"].str.startswith("INE")].astype({"open": float, "close": float, "value": float})
+    out["shares"] = pd.to_numeric(out["shares"], errors="coerce")          # only described by PREREG15's looks: never a reason to refuse a file
     out.insert(0, "day", pd.Timestamp(day))
     return out.assign(share=out["symbol"].map(delivered(get, day)).astype(float))
 
@@ -148,12 +150,12 @@ class Companies:
 
 
 def tables(folder: Path, period: tuple[dt.date, dt.date] | None = None) -> tuple[Companies, dict[str, Frame]]:
-    """(companies, {open, close, value, share: one row a session, one column a company}). Every whole year inside `period` (PRICES) must have its sessions."""
+    """(companies, {open, close, value, share, shares where the files have them: one row a session, one column a company}). Every whole year inside `period` (PRICES) must have its sessions."""
     period = period or PRICES
     rows = pd.concat([pd.read_parquet(p) for p in sorted(folder.glob("*.parquet"))], ignore_index=True).sort_values("day", kind="stable")
     companies = Companies()
     rows["company"] = [name for day, part in rows.groupby("day") for name in companies.day(str(day.date()), list(zip(part["symbol"], part["isin"])))]
-    out = {k: rows.pivot(index="day", columns="company", values=k).sort_index() for k in ("open", "close", "value", "share")}
+    out = {k: rows.pivot(index="day", columns="company", values=k).sort_index() for k in ("open", "close", "value", "share", "shares") if k in rows}          # files kept from before 26 Dec 2026 have no `shares`
     years = out["close"].index.year
     for year in range(period[0].year + 1, period[1].year):
         if (n := int((years == year).sum())) < rh.MIN_SESSIONS:

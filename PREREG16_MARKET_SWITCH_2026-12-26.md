@@ -35,3 +35,19 @@ Month-ends hide falls inside a month. The step from the reading to the first ope
 
 ## v1.1, 26 December 2026, before any result
 The first run broke off without a figure: October 1993, the first month of the library, has no market return. The months begin in November 1993. All others are complete for the three rows used. Nothing else changes.
+
+## Result, 26 December 2026, 14:29 IST (one look, rules saved before it in commits c8eb37c and 8cdeb45)
+385 months held, September 1994 to September 2026; second half from September 2010. In stocks 66% of the months, 50 changes.
+
+| | whole market | small past winners |
+|---|---|---|
+| PROTECTS | **no** | **no** |
+| PAYS | **no** | **no** |
+| Deepest fall, first half: always / switch / always 66% | 62% / 31% / 44% | 80% / 51% / 60% |
+| Deepest fall, second half | 27% / 21% / 16% | 51% / 42% / 33% |
+| Growth a year, first half: always / switch / always 66% | 10.4% / 18.8% / 10.4% | 11.2% / 24.8% / 11.8% |
+| Growth a year, second half | 12.0% / 10.4% / 10.5% | 22.8% / 20.7% / 17.9% |
+| Gain a month (log), interval | +0.25%, -0.24% to +0.82% | +0.41%, -0.34% to +1.28% |
+
+Reading: it worked very well around 2000 to 2003 and 2008, as everywhere. Since September 2010 it cost growth and made the falls only a fifth smaller, less than simply holding two thirds all the time. Of the five worst months of the whole market it was out in three (October 2008, March 2001, March 2020) and in for two (April 2000, January 2008).
+What follows, as fixed: no switch is built, and none is tried again on these years with another length, breadth or volatility index. The plain means against deep falls is to put less money into stocks.

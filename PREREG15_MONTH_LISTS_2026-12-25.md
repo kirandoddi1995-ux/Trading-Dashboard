@@ -39,3 +39,7 @@ A dry run of 24 December knew the yearly accounts of 316 of the 500 stocks: the 
 
 ## v1.2, 26 December 2026, before the first list and before any result
 One description added for the 48 months (three known tilts taken out). It cannot shorten the count: the 13 signals and "cheap" are themselves such tilts, so the lead may go with the swings. Verdict, lists, cost and number of months unchanged.
+
+## v1.3, 26 December 2026, before the first list and before any result
+One description added for each look: on the first day of every month held, the day's average price (rupees by shares traded, from the exchange's daily file) against the open, for the stocks bought and those sold, large and other stocks apart. It answers whether the first open is a bad moment to trade. A general jump at the open would hurt what is bought and help what is sold, so both are given. Entry stays at the open; if waiting looks better, that is for a later version that starts at zero.
+Not added: leaving stocks for cash in a weak market. PREREG16 tried it on 32 years: not shown.
