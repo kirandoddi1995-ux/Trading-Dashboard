@@ -47,19 +47,6 @@ def test_implied_shares_needs_real_same_sign_profit_and_eps():
         assert fv.implied_shares(bad) is None
 
 
-def test_last_close_takes_the_newest_real_close_and_refuses_stale_or_broken_bars():
-    """A fresh close is returned with its date; NaN, zero and negative closes are skipped; a close older than ten days, an empty frame or a missing column give None."""
-    idx = pd.to_datetime(["2026-12-14", "2026-12-15", "2026-12-16"])
-    assert fv.last_close(pd.DataFrame({"Close": [1.0, 2.0, 3.5]}, index=idx), date(2026, 12, 17)) == (3.5, date(2026, 12, 16))
-    assert fv.last_close(pd.DataFrame({"Close": [1.0, 2.0, float("nan")]}, index=idx), date(2026, 12, 17)) == (2.0, date(2026, 12, 15))
-    assert fv.last_close(pd.DataFrame({"Close": [1.0, 0.0, -4.0]}, index=idx), date(2026, 12, 17)) == (1.0, date(2026, 12, 14))
-    assert fv.last_close(pd.DataFrame({"Close": [1.0]}, index=idx[:1]), date(2026, 12, 24)) == (1.0, date(2026, 12, 14))   # exactly 10 days: kept
-    assert fv.last_close(pd.DataFrame({"Close": [1.0]}, index=idx[:1]), date(2026, 12, 25)) is None                       # 11 days: stale
-    assert fv.last_close(pd.DataFrame({"Close": [0.0]}, index=idx[:1]), date(2026, 12, 15)) is None
-    assert fv.last_close(pd.DataFrame({"Open": [1.0]}, index=idx[:1]), date(2026, 12, 15)) is None and fv.last_close(None, date(2026, 12, 15)) is None
-    assert fv.last_close(pd.DataFrame({"Close": [1.0]}, index=idx[:1]), date(2026, 12, 13)) is None   # a bar dated after today is not a past close
-
-
 def test_ratio_table_computes_the_latest_year_from_stored_lines():
     """ROE uses the average of this and last year's equity; P/E is price over the implied EPS; the fiscal year end and the unbroken-year count are reported."""
     table, skipped = fv.ratio_table(rows_for("AAA"), prices={"AAA": 200.0})
@@ -565,12 +552,23 @@ class FakeRepo:
         return cm()
 
 
-def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, window=lambda now: False, session=lambda now: False, pledges=(), pledge_fail=None, quarters=(), quarters_fail=None, ex_dates=(), ex_dates_fail=None):
-    """Run the page with a fake repository and a patched live-scan window (default: closed); returns the AppTest after the first run."""
+def fake_quotes(price=200.0, days_ago=1, asked=None, error=None):
+    """Upstox's quote answer for whatever is asked: one price, last traded `days_ago` days ago."""
+    def fetch(token, keys):
+        """One request."""
+        if asked is not None:
+            asked.append(list(keys))
+        traded = (datetime.now(UTC) - timedelta(days=days_ago)).timestamp() * 1000
+        return {"read_at": 1.0, "error": error} if error else {"read_at": 1.0, "quotes": {s: {"last_price": price, "last_trade_time": str(int(traded))} for s in keys}}
+    return fetch
+
+
+
+def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="", schema_fail=None, pledges=(), pledge_fail=None, quarters=(), quarters_fail=None, ex_dates=(), ex_dates_fail=None):
+    """Run the page with a fake repository ; returns the AppTest after the first run."""
     import streamlit as st
     from streamlit.testing.v1 import AppTest
     import production_repository
-    import swing_setups
     st.cache_data.clear()
     st.cache_resource.clear()
     FakeRepo.rows, FakeRepo.fail, FakeRepo.schema_fail, FakeRepo.made_with, FakeRepo.events = list(rows), fail, schema_fail, [], []
@@ -578,8 +576,6 @@ def run_page(monkeypatch, auth=True, url=FAKE_URL, rows=(), fail=None, token="",
     FakeRepo.quarters, FakeRepo.quarters_fail = list(quarters), quarters_fail
     FakeRepo.ex_dates, FakeRepo.ex_dates_fail = list(ex_dates), ex_dates_fail
     monkeypatch.setattr(production_repository, "ProductionRepository", FakeRepo)
-    monkeypatch.setattr(swing_setups, "in_scan_window", window)
-    monkeypatch.setattr("fundamentals_view.in_nse_session", session)     # the real clock must not decide a test
     for name in ("DATABASE_URL", "UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     if url:
@@ -614,7 +610,7 @@ def test_signed_out_stops_at_the_gate_before_any_repository_is_built(monkeypatch
 def test_signed_in_without_a_database_says_so(monkeypatch):
     """Signed in with no DATABASE_URL: the title and a not-configured note, and no repository."""
     inn = run_page(monkeypatch, url="")
-    assert not inn.exception and inn.title[0].value == "Fundamentals (research)" and any("not configured" in i.value for i in inn.info) and FakeRepo.made_with == []
+    assert not inn.exception and inn.title[0].value == "Companies and my notes" and any("not configured" in i.value for i in inn.info) and FakeRepo.made_with == []
 
 
 def test_a_database_failure_is_shown_without_the_connection_string(monkeypatch):
@@ -699,41 +695,43 @@ def test_standalone_with_no_standalone_rows_says_so(monkeypatch):
     assert [list(d.value.index) for d in out.dataframe] == [[names[0]]] and out.dataframe[0].value.iloc[0]["change_qoq"] == 2.5
 
 
-def test_a_token_and_a_price_click_fill_the_valuation_columns(monkeypatch):
-    """With a token and a click, P/E appears in the valuation group (prices come from the patched loader, never the network)."""
-    import momentum_paper
-    industry, names = one_industry(5)
-    rows = [r for s in names for r in rows_for(s)]
-
-    def loader(token, today, days, attempts=2):
-        """A loader that checks the token and serves a rising two-day series."""
-        assert token == "TOK"
-        return lambda key: pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today]))
-    monkeypatch.setattr(momentum_paper, "upstox_loader", loader)
-    out = run_page(monkeypatch, rows=rows, token="TOK")
-    out.button[0].click().run()
-    assert not out.exception and not out.error
+def test_every_company_is_priced_in_as_few_requests_as_fit_and_without_a_click(monkeypatch):
+    """Five companies and one bank, two a request: three requests, P/E 20 for all, the price and P/E on the company tab, P/B for the bank. A second look asks nothing; without the token everything is blank again."""
+    import intraday_view as iv
+    asked, names = [], one_industry(5)[1]
+    bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
+    monkeypatch.setattr(iv, "fetch", fake_quotes(asked=asked))
+    monkeypatch.setattr("fundamentals_view.PRICES_A_REQUEST", 2)
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)] + [bank_row(bank, 2026)], token="TOK")
+    assert not out.exception and not out.error and not out.warning[1:] and sorted(sum(asked, [])) == sorted([*names, bank]) and len(asked) == 3
+    assert {m.label: m.value for m in out.metric if m.label in ("Last price", "P/E")} == {"Last price": "200.00", "P/E": "20.00"} and any("Prices as of" in c.value for c in out.caption)
+    assert next(d.value for d in out.dataframe if "P/B" in d.value.columns).at[bank, "P/B"] == 2.0
     out.selectbox[0].select("Valuation (needs a price)").run()
-    val = next(d.value for d in out.dataframe if "pe" in d.value.columns)
-    assert val["pe"].notna().all() and (val["pe"] == 20.0).all()
+    assert (next(d.value for d in out.dataframe if "pe" in d.value.columns)["pe"] == 20.0).all() and len(asked) == 3
+    monkeypatch.delenv("UPSTOX_TOKEN")
+    out.run()
+    assert next(d.value for d in out.dataframe if "pe" in d.value.columns)["pe"].isna().all() and any("No Upstox token" in c.value for c in out.caption)
 
 
-def test_a_rejected_token_clears_prices_and_says_so(monkeypatch):
-    """Upstox rejecting the token shows an error and keeps the valuation columns blank."""
-    import momentum_paper
-    industry, names = one_industry(5)
-    rows = [r for s in names for r in rows_for(s)]
+@pytest.mark.parametrize("error, said", [("AUTH_REQUIRED", "rejected the server's token"), ("HTTP_500", "could not be read (HTTP_500)")])
+def test_a_price_read_that_fails_is_said_and_the_rest_of_the_page_stays(monkeypatch, error, said):
+    """The page is up, the valuation is blank, and the next click within five minutes does not ask again."""
+    import intraday_view as iv
+    asked = []
+    monkeypatch.setattr(iv, "fetch", fake_quotes(asked=asked, error=error))
+    out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], token="TOK")
+    out.run()
+    assert not out.exception and any(said in w.value for w in out.warning) and len(asked) == 1 and not any("Prices as of" in c.value for c in out.caption)
+    assert next(m.value for m in out.metric if m.label == "P/E") == "n/a"
 
-    def loader(token, today, days, attempts=2):
-        """A loader whose every request is refused."""
-        def load(key):
-            """Refuse."""
-            raise PermissionError("rejected")
-        return load
-    monkeypatch.setattr(momentum_paper, "upstox_loader", loader)
-    out = run_page(monkeypatch, rows=rows, token="BAD")
-    out.button[0].click().run()
-    assert not out.exception and any("rejected the server's token" in e.value for e in out.error)
+
+def test_only_a_recent_price_above_zero_is_used():
+    """Traded ten days ago: yes. Eleven days ago, tomorrow, no time, a price of zero or none: no."""
+    at = lambda day: str(int(datetime(2026, 12, day, 10, 0, tzinfo=UTC).timestamp() * 1000))
+    quotes = {"A": {"last_price": 5, "last_trade_time": at(14)}, "OLD": {"last_price": 5, "last_trade_time": at(13)}, "LATER": {"last_price": 5, "last_trade_time": at(25)},
+              "NONE": {"last_price": 5}, "BAD": {"last_price": 5, "last_trade_time": "x"}, "ZERO": {"last_price": 0, "last_trade_time": at(24)}, "NAN": {"last_price": None, "last_trade_time": at(24)}}
+    assert fv.last_prices(quotes, date(2026, 12, 24)) == {"A": {"price": 5.0, "date": "2026-12-14"}}
+
 
 
 def test_the_peer_table_keeps_the_industry_column(monkeypatch):
@@ -886,81 +884,6 @@ def test_a_different_database_is_never_served_the_previous_ones_rows(monkeypatch
     assert any("6 companies with consolidated statements" in c.value for c in out.caption)
 
 
-def test_stored_closes_are_ignored_once_the_token_is_gone(monkeypatch):
-    """Prices read with a token fill P/E; after the token is removed the same session shows blank valuation and the no-token caption."""
-    import momentum_paper
-    industry, names = one_industry(5)
-    rows = [r for s in names for r in rows_for(s)]
-    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today]))))
-    out = run_page(monkeypatch, rows=rows, token="TOK")
-    out.button[0].click().run()
-    out.selectbox[0].select("Valuation (needs a price)").run()
-    assert next(d.value for d in out.dataframe if "pe" in d.value.columns)["pe"].notna().all()
-    monkeypatch.delenv("UPSTOX_TOKEN")
-    out.run()
-    assert next(d.value for d in out.dataframe if "pe" in d.value.columns)["pe"].isna().all() and any("No Upstox token" in c.value for c in out.caption)
-
-
-def test_prices_are_not_read_during_the_live_scan_window_and_a_window_that_opens_mid_read_stops_it(monkeypatch):
-    """Window open from the start: an info note and no button. Window opening after the first check: the read stops, nothing is kept, the note says so and the valuation stays blank."""
-    import itertools
-    import momentum_paper
-    industry, names = one_industry(5)
-    rows = [r for s in names for r in rows_for(s)]
-    served = []
-    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: (served.append(key), pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today])))[1]))
-    out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: True)
-    assert any("shares the Upstox quota" in i.value for i in out.info) and [b.label for b in out.button] == ["Save my note"] and served == []
-    answers = itertools.chain([False, False], itertools.repeat(True))
-    out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: next(answers))
-    out.button[0].click().run()
-    assert not out.exception and any("scan started while prices were being read" in i.value for i in out.info) and served == []
-    assert "closes" not in out.session_state and not any("Prices as of" in c.value for c in out.caption)
-
-
-def test_a_failed_request_is_retried_only_while_the_scan_window_stays_closed_and_the_loader_never_retries_itself(monkeypatch):
-    """The loader is built with one attempt; the page retries once, and the window is checked before the retry: it closes at the retry, so the read stops and keeps nothing."""
-    import momentum_paper
-    industry, names = one_industry(5)
-    rows = [r for s in names for r in rows_for(s)]
-    built, calls = [], []
-
-    def loader(token, today, days, attempts=2):
-        """Record the attempts the page asked for; every request fails."""
-        built.append(attempts)
-        return lambda key: (calls.append(key), (_ for _ in ()).throw(RuntimeError("boom")))[1]
-    monkeypatch.setattr(momentum_paper, "upstox_loader", loader)
-    import time
-    pauses, real_sleep = [], time.sleep
-    monkeypatch.setattr("time.sleep", lambda secs: pauses.append(secs) if secs == 1.0 else real_sleep(secs))   # only the page's one-second retry pause is skipped
-    out = run_page(monkeypatch, rows=rows, token="TOK")
-    out.button[0].click().run()
-    assert built and set(built) == {1} and len(calls) == 2 * len(names)     # one retry each, none inside the loader
-    assert pauses == [1.0] * len(names)                             # a pause between the two tries only, not after the last
-    import itertools
-    calls.clear()
-    answers = itertools.chain([False] * 3, itertools.repeat(True))   # first run, button rerun, first attempt; then the retry's check is True
-    out = run_page(monkeypatch, rows=rows, token="TOK", window=lambda now: next(answers))
-    out.button[0].click().run()
-    assert len(calls) == 1 and any("scan started while prices were being read" in i.value for i in out.info)
-
-
-def test_prices_are_read_only_outside_the_nse_session_and_one_click_reads_at_most_the_cap(monkeypatch):
-    """A session that is open (the collector's broader window, manual or delayed scans included) hides the button and says why; closed, a click reads at most PRICE_READ_MAX stocks and a caption says so."""
-    import momentum_paper
-    industry, names = one_industry(5)
-    rows = [r for s in names for r in rows_for(s)]
-    served = []
-    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: (served.append(key), pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today])))[1]))
-    out = run_page(monkeypatch, rows=rows, token="TOK", session=lambda now: True)
-    assert [b.label for b in out.button] == ["Save my note"] and any("outside the NSE session" in i.value for i in out.info) and served == []
-    monkeypatch.setattr("fundamentals_view.PRICE_READ_MAX", 3)
-    out = run_page(monkeypatch, rows=rows, token="TOK")
-    assert any("first 3 of 5 stored stocks" in c.value for c in out.caption) and "for 3 stocks" in out.button[0].label
-    out.button[0].click().run()
-    assert len(served) == 3
-
-
 def test_nse_session_is_0915_to_1530_ist_on_open_days_and_refuses_a_naive_clock():
     """Edges: 09:14 closed, 09:15 open, 15:29 open, 15:30 closed, Saturday closed, and the same instant given in UTC gives the same answer."""
     import datetime as dt
@@ -973,44 +896,6 @@ def test_nse_session_is_0915_to_1530_ist_on_open_days_and_refuses_a_naive_clock(
     assert fv.in_nse_session(mon(11, 0).astimezone(dt.timezone.utc))
     with pytest.raises(ValueError):
         fv.in_nse_session(dt.datetime(2026, 12, 21, 11, 0))
-
-
-def test_a_failed_price_read_is_not_cached_so_the_next_click_tries_again_and_a_success_is_cached(monkeypatch):
-    """First click: every request fails (shown as failed). The provider recovers: the next click requests again and prices appear. A third click on the same batch makes no new request (successes are cached per stock)."""
-    import momentum_paper
-    industry, names = one_industry(5)
-    rows = [r for s in names for r in rows_for(s)]
-    state = {"up": False, "calls": 0}
-
-    def loader(token, today, days, attempts=2):
-        """Fail until `up`, then serve a rising two-day series."""
-        def load(key):
-            """One request."""
-            state["calls"] += 1
-            if not state["up"]:
-                raise RuntimeError("boom")
-            return pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1), today]))
-        return load
-    monkeypatch.setattr(momentum_paper, "upstox_loader", loader)
-    out = run_page(monkeypatch, rows=rows, token="TOK")
-    out.button[0].click().run()
-    assert any("RuntimeError" in w.value for w in out.warning) and state["calls"] == 2 * len(names)
-    state["up"], before = True, state["calls"]
-    out.button[0].click().run()
-    assert state["calls"] == before + len(names) and not any("RuntimeError" in w.value for w in out.warning)
-    out.button[0].click().run()
-    assert state["calls"] == before + len(names)
-
-
-def test_a_stock_with_only_old_bars_is_listed_as_having_no_recent_close_and_is_not_priced(monkeypatch):
-    """Bars that end a month ago give no recent close: each stock is named under 'No usable price' with 'no recent close', and no price is shown for it."""
-    import momentum_paper
-    industry, names = one_industry(5)
-    rows = [r for s in names for r in rows_for(s)]
-    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: pd.DataFrame({"Close": [100.0, 200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=40), today - pd.Timedelta(days=30)]))))
-    out = run_page(monkeypatch, rows=rows, token="TOK")
-    out.button[0].click().run()
-    assert not out.exception and any("no recent close" in w.value for w in out.warning) and not any("Prices as of" in c.value for c in out.caption)
 
 
 # ---------------------------------------------------------------- banks and the checked profit
@@ -1071,33 +956,19 @@ def test_a_profit_the_eps_contradicts_is_replaced_by_the_checked_one():
     assert told(check(140.0, public=datetime(2026, 8, 1, tzinfo=UTC)), as_of=datetime(2026, 7, 1, tzinfo=UTC)) == 100
 
 
-def test_the_banks_tab_shows_banks_and_reads_prices_in_one_request(monkeypatch):
-    """Banks stay out of the company table and its captions. Without a token there is no price button; with one a click asks once for all of them; a failed read is named."""
+def test_the_banks_tab_shows_banks_and_their_price_ratios(monkeypatch):
+    """Banks stay out of the company table and its captions. A price of 150 on a book of 100: 1.5, twice that after a 1:1 bonus, and blank when the list of bonuses cannot be read."""
     import intraday_view as iv
     industry, names = one_industry(5)
     bank = next(s for s, m in sorted(nse_industry.members().items()) if m["industry"] == "Financial Services")
     rows = [r for s in names for r in rows_for(s)] + [bank_row(bank, 2026)]
     out = run_page(monkeypatch, rows=rows)
     shown = next(d.value for d in out.dataframe if "interest margin %" in d.value.columns)
-    assert not out.exception and list(shown.index) == [bank] and any("5 companies with consolidated" in c.value and bank not in c.value for c in out.caption) and not [b for b in out.button if b.key == "bank_prices"]
-    asked = []
-
-    def fetch(token, keys):
-        """Prices of 150."""
-        asked.append(keys)
-        return {"read_at": 1.0, "quotes": {s: {"last_price": 150.0} for s in keys}}
-    monkeypatch.setattr(iv, "fetch", fetch)
-    out = run_page(monkeypatch, rows=rows, token="T")
-    out.button(key="bank_prices").click().run()
-    assert next(d.value for d in out.dataframe if "P/B" in d.value.columns).at[bank, "P/B"] == 1.5 and len(asked) == 1 and list(asked[0]) == [bank]
-    monkeypatch.setattr(iv, "fetch", lambda token, keys: {"read_at": 1.0, "error": "HTTP_500"})
-    out.button(key="bank_prices").click().run()
-    assert any("HTTP_500" in e.value for e in out.error) and pd.isna(next(d.value for d in out.dataframe if "P/B" in d.value.columns).at[bank, "P/B"])
-    monkeypatch.setattr(iv, "fetch", fetch)
+    assert not out.exception and list(shown.index) == [bank] and any("5 companies with consolidated" in c.value and bank not in c.value for c in out.caption)
+    monkeypatch.setattr(iv, "fetch", fake_quotes(150.0))
     ex_day = (datetime.now(UTC).date() - timedelta(days=5)).isoformat()
-    for kw, wanted in (({"ex_dates": [ex_row(bank, ex_day, "Bonus 1:1")]}, 3.0), ({"ex_dates_fail": RuntimeError("down")}, None)):          # twice the shares at the same price; no list, no price
+    for kw, wanted in (({}, 1.5), ({"ex_dates": [ex_row(bank, ex_day, "Bonus 1:1")]}, 3.0), ({"ex_dates_fail": RuntimeError("down")}, None)):          # twice the shares at the same price; no list, no price
         out = run_page(monkeypatch, rows=rows, token="T", **kw)
-        out.button(key="bank_prices").click().run()
         shown = next(d.value for d in out.dataframe if "P/B" in d.value.columns).at[bank, "P/B"]
         assert pd.isna(shown) if wanted is None else shown == wanted
 
@@ -1172,16 +1043,15 @@ def test_a_banks_price_ratios_follow_a_bonus():
 
 def test_the_page_corrects_a_bonus_and_uses_no_price_when_the_list_cannot_be_read(monkeypatch):
     """Closes of 200 on an EPS of 10: P/E 20, and 40 for the company whose 1:1 bonus came after its results. A failed read names its class only and leaves P/E blank."""
-    import momentum_paper
+    import intraday_view as iv
     _, names = one_industry(5)
     rows = [r for s in names for r in rows_for(s)]
-    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda token, today, days, attempts=2: (lambda key: pd.DataFrame({"Close": [200.0]}, index=pd.to_datetime([today - pd.Timedelta(days=1)]))))
+    monkeypatch.setattr(iv, "fetch", fake_quotes())
     ex_day = (datetime.now(UTC).date() - timedelta(days=5)).isoformat()
 
     def pe(**kw):
         """The P/E column after the prices were read."""
         out = run_page(monkeypatch, rows=rows, token="TOK", **kw)
-        out.button[0].click().run()
         out.selectbox[0].select("Valuation (needs a price)").run()
         assert not out.exception
         table = next(d.value for d in out.dataframe if "pe" in d.value.columns)

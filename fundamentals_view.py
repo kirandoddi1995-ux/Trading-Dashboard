@@ -44,7 +44,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
 }
 QUALITY = ("roce", "roe", "net_margin", "interest_coverage", "cash_conversion_cfo_to_profit", "debt_to_equity")          # no Piotroski score: the filings hold neither a share count nor, for most companies, a gross profit
 TREND_LINES = ("revenue", "ebitda", "net_profit", "cfo", "total_debt", "equity")
-PRICE_READ_MAX = 60       # stocks priced per click: with one retry that is at most 120 requests, so a read cannot drain the collector's shared Upstox quota
+PRICES_A_REQUEST, PRICE_DAYS = 400, 10       # one quote request takes up to 500 shares; a price older than ten days is a suspended share's
 SESSION_OPEN, SESSION_CLOSE = clock(9, 15), clock(15, 30)   # IST; the collector also admits manual or delayed scans anywhere in its own 09:30-15:15 window
 # Textbook rules of thumb, shown as context only; a flag is never a signal.
 FLAG_RULES: tuple[tuple[str, str, float, str], ...] = (
@@ -260,16 +260,18 @@ def in_nse_session(now: datetime) -> bool:
     return not closed_day(local.date()) and SESSION_OPEN <= local.time() < SESSION_CLOSE
 
 
-def last_close(frame: pd.DataFrame, today: date, max_age_days: int = 10) -> tuple[float, date] | None:
-    """(last close, its date) from a daily-bar frame indexed by date; None when there is no usable close or the newest one is older than `max_age_days` (suspended / stale)."""
-    if frame is None or "Close" not in frame.columns:
-        return None
-    closes = pd.to_numeric(frame["Close"], errors="coerce").dropna()
-    closes = closes[closes.map(lambda v: math.isfinite(v) and v > 0)]
-    if closes.empty:
-        return None
-    day = pd.Timestamp(closes.index[-1]).date()
-    return (float(closes.iloc[-1]), day) if 0 <= (today - day).days <= max_age_days else None
+def last_prices(quotes: Mapping[str, Mapping[str, Any]], today: date) -> dict[str, dict[str, Any]]:
+    """{stock: {"price", "date"}} from Upstox's quotes; left out: no price above zero, no readable time, or no trade in the last PRICE_DAYS days (suspended)."""
+    out = {}
+    for name, quote in quotes.items():
+        price = _finite(quote.get("last_price"))
+        try:
+            day = datetime.fromtimestamp(int(quote["last_trade_time"]) / 1000.0, IST).date()
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
+        if price and price > 0 and 0 <= (today - day).days <= PRICE_DAYS:
+            out[name] = {"price": price, "date": day.isoformat()}
+    return out
 
 
 def _by_symbol(rows: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:
