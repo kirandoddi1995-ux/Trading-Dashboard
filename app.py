@@ -1,7 +1,9 @@
 import streamlit as st
 import app_menu
+import commodity_view
 import index_strip
 import my_settings
+import plain_words
 import technical_indicators as ta
 import mf_research as mfr
 import app_runtime as runtime
@@ -2789,7 +2791,7 @@ def volatility_rank(underlying):
         LOGGER.warning("Stored volatility unavailable: %s", type(exc).__name__)
         return "N/A", "Volatility rank (exchange close)"
     iv, rank = row["volatility %"], row["volatility rank"]
-    return "N/A" if pd.isna(iv) else f"{iv:.1f}%" + ("" if pd.isna(rank) else f", above {rank:.0f}% of days"), f"Volatility at the close of {day:%d %b}"
+    return "N/A" if pd.isna(iv) else f"{iv:.1f}%" + ("" if pd.isna(rank) else ", the lowest of the stored days" if rank == 0 else f", above {rank:.0f}% of days"), f"Volatility at the close of {day:%d %b}"
 
 
 # ==========================================
@@ -7538,7 +7540,7 @@ elif selected_tab == "Options & Derivatives Chain":
                 and option_score is not None
                 and abs(float(option_score)) >= float(option_threshold)
             )
-            st.info(runtime.no_trade_message(
+            st.info(plain_words.no_idea(runtime.no_trade_message(
                 "options contract",
                 bias=market_bias,
                 bias_passed=option_bias_passed,
@@ -7546,7 +7548,7 @@ elif selected_tab == "Options & Derivatives Chain":
                 threshold=option_threshold,
                 blocking_reasons=option_reasons,
                 context=option_context,
-            ))
+            )))
 
         with st.expander("📜 Signal History", expanded=False):
             history = get_signal_history(selected_opt_asset, selected_expiry, CURRENT_USER_ID) if using_live_chain else []
@@ -7570,7 +7572,7 @@ elif selected_tab == "Options & Derivatives Chain":
             and option_score is not None
             and abs(float(option_score)) >= float(option_threshold)
         )
-        st.info(runtime.no_trade_message(
+        st.info(plain_words.no_idea(runtime.no_trade_message(
             "options contract",
             bias=market_bias,
             bias_passed=option_bias_passed,
@@ -7578,44 +7580,43 @@ elif selected_tab == "Options & Derivatives Chain":
             threshold=option_threshold,
             blocking_reasons=option_reasons,
             context=option_context,
-        ))
+        )))
 
     # Display-only research: no output is handed to candidate selection or preflight.
     render_volatility_research(st)
 
-    with st.expander("📊 Detailed Options Analytics (Advanced / Optional)"):
+    with st.expander("All strikes, volatility and put-call figures"):
         col_m1, col_m2, col_m3, col_m4, col_m5 = st.columns(5)
-        col_m1.metric("Underlying Spot", f"₹{underlying_ltp:,.2f}")
-        col_m2.metric("Put-Call Ratio (PCR)", f"{pcr_val}" if pcr_val is not None else "N/A")
-        col_m3.metric("Estimated Max Pain", f"₹{max_pain_strike}" if max_pain_strike is not None else "N/A")
-        col_m4.metric("Live ATM IV", f"{atm_iv_live:.1f}%" if atm_iv_live is not None else "N/A")
+        col_m1.metric("Price now", f"₹{underlying_ltp:,.2f}")
+        col_m2.metric("Puts per call (PCR)", f"{pcr_val}" if pcr_val is not None else "N/A")
+        col_m3.metric("Max pain", f"₹{max_pain_strike:,.0f}" if max_pain_strike is not None else "N/A")
+        col_m4.metric("Volatility now", f"{atm_iv_live:.1f}%" if atm_iv_live is not None else "N/A")
         if not iv_surface_frame.empty:
             valid_greeks_pct = float(iv_surface_frame["greeks_valid"].mean() * 100.0)
             surface_outliers = int(iv_surface_frame["surface_outlier"].sum())
             st.caption(
-                f"Legacy research-only IV surface: {len(iv_surface_frame)} contracts across moneyness/DTE · "
-                f"Greek validity {valid_greeks_pct:.1f}% · robust surface outliers {surface_outliers}."
+                f"{len(iv_surface_frame)} contracts read. For {valid_greeks_pct:.0f}% of them the figures (delta, theta and so on) could be worked out"
+                + (f"; {surface_outliers} have an odd volatility beside their neighbours." if surface_outliers else ".")
+                + (" With the market closed or few trades many prices are old: take these figures as rough." if valid_greeks_pct < 90 else "")
             )
-            if valid_greeks_pct < 90 or surface_outliers:
-                st.warning("Legacy assumptions produced diagnostic differences; these are not verified trade rejections or approvals.")
         st.info("New option trades stay blocked in this app: its own option figures (the Greeks) have not been checked against a second source yet. They are shown for study.")
-        col_m5.metric("Lot Size", f"{lot_size}" if lot_size else "N/A")
+        col_m5.metric("Shares in a lot", f"{lot_size}" if lot_size else "N/A")
 
         col_iv1, col_iv2 = st.columns(2)
-        col_iv1.metric("Realized-Vol Percentile*", f"{iv_percentile_proxy}%" if iv_percentile_proxy is not None else "N/A")
+        col_iv1.metric("How much it moves now", f"more than on {iv_percentile_proxy:.0f}% of days" if iv_percentile_proxy is not None else "N/A", help="The daily moves of the last 20 sessions against every 20 sessions of the past year.")
         iv_value, iv_label = volatility_rank(selected_opt_asset)
         col_iv2.metric(iv_label, iv_value, help="At-the-money volatility of the nearest expiry in NSE's end-of-day file, against the days stored since 28 October 2026.")
 
         if using_live_chain:
-            st.markdown("#### Live Option Chain & Greeks")
+            st.markdown("#### Every strike")
             chain_df = pd.DataFrame(chain_rows)
             st.dataframe(chain_df, width='stretch', hide_index=True)
-            st.download_button("⬇️ Download Option Chain (CSV)", runtime.csv_bytes(chain_df),
+            st.download_button("Download as CSV", runtime.csv_bytes(chain_df),
                                file_name=f"{selected_opt_asset}_option_chain.csv", mime="text/csv", key="dl_option_chain")
         else:
             st.info(
-                "The live option chain is unavailable. Theoretical fallback values are hidden "
-                "to prevent them from being mistaken for executable market prices."
+                "There are no live option prices now. Computed prices are not shown in their place: "
+                "nobody could trade at them."
             )
 
     st.session_state["last_option_chain_summary"] = {
@@ -7779,12 +7780,12 @@ elif selected_tab == "Futures & Derivatives":
                     futures_reasons.append("Exchange lot size is unavailable")
                 if not MARKET_OPEN:
                     futures_reasons.append("The verified futures session is closed")
-                st.info(runtime.no_trade_message(
+                st.info(plain_words.no_idea(runtime.no_trade_message(
                     "futures contract",
                     bias=fut_bias,
                     bias_passed=fut_bias != "Neutral",
                     blocking_reasons=futures_reasons,
-                ))
+                )))
             else:
                 atr_val = atr_series.iloc[-1]
                 direction = "LONG (Buy)" if fut_bias == "Bullish" else "SHORT (Sell)"
@@ -7856,7 +7857,7 @@ elif selected_tab == "Futures & Derivatives":
                         futures_reasons.append("Net reward/risk is below the 1:2 production minimum")
                     if not timing["entry_window_open"]:
                         futures_reasons.append("The verified intraday entry window is closed")
-                    st.info(runtime.no_trade_message(
+                    st.info(plain_words.no_idea(runtime.no_trade_message(
                         "futures contract",
                         bias=fut_bias,
                         bias_passed=True,
@@ -7865,7 +7866,7 @@ elif selected_tab == "Futures & Derivatives":
                             f"Candidate net reward/risk was 1:{futures_math['net_ratio']:.2f}; "
                             "at least 1:2 is required"
                         ),
-                    ))
+                    )))
                 else:
                     factors = fut_evidence.get("bull_factors" if fut_bias == "Bullish" else "bear_factors", [])
                     confidence = trade_contracts.rule_confidence(fut_evidence.get("score", 0))
@@ -9846,14 +9847,14 @@ elif selected_tab == "Equities Screener & Risk":
                 ]
             if not equity_reasons:
                 equity_reasons = ["No equity candidate passed the recorded technical criteria"]
-            st.warning(runtime.no_trade_message(
+            st.warning(plain_words.no_idea(runtime.no_trade_message(
                 "equity candidate",
                 blocking_reasons=equity_reasons,
                 context=(
                     f"{_scan_label} scan completed successfully. Universe: {_universe}; "
                     f"quotes: {_quoted}; Stage-1 shortlist: {_shortlisted}; analyzed: {_completed}"
                 ),
-            ))
+            )))
         st.session_state["last_screener_results"] = []
 
 
@@ -9984,21 +9985,18 @@ elif selected_tab == "Evidence Readiness":
 # TAB: COMMODITIES (MCX)
 # ==========================================
 elif selected_tab == "Commodities (MCX)":
-    st.subheader("MCX Commodity Derivatives Terminal")
-    st.markdown("Research MCX contract prices and technical levels. No executable position size or margin estimate is implied.")
+    st.subheader("Commodities")
+    st.caption("Futures on the MCX exchange: price, usual daily move and the trend of the last weeks. No order size and no margin is worked out.")
 
     mcx_fut_df = get_mcx_futures_instruments()
     mcx_dict = get_mcx_instrument_dictionary()
     if not mcx_fut_df.empty:
-        mcx_fut_df = mcx_fut_df.copy()
-        mcx_fut_df['expiry'] = pd.to_datetime(mcx_fut_df['expiry'], errors='coerce')
-        mcx_fut_df = mcx_fut_df[mcx_fut_df['expiry'].dt.date >= datetime.datetime.now(IST).date()]
-        mcx_fut_df = mcx_fut_df.sort_values(['expiry', 'tradingsymbol'])
+        mcx_fut_df = commodity_view.ordered(mcx_fut_df, datetime.datetime.now(IST).date())
     all_mcx_tickers = [t for t in mcx_fut_df.get('tradingsymbol', []) if t in mcx_dict]
     if not all_mcx_tickers or mcx_fut_df.empty:
-        st.warning("Couldn't load current MCX futures contracts. Check the connection and instrument master.")
+        st.warning("The list of commodity futures could not be read now. Try again in a few minutes.")
     else:
-        selected_commodity = st.selectbox("Select Commodity Symbol:", all_mcx_tickers, key="mcx_ticker_select")
+        selected_commodity = st.selectbox("Commodity", all_mcx_tickers, key="mcx_ticker_select")
         mcx_key = mcx_dict.get(selected_commodity)
 
         if mcx_key:
@@ -10012,7 +10010,7 @@ elif selected_tab == "Commodities (MCX)":
             hist_df = fetch_upstox_history(mcx_key, access_token, days=120)
             
             mcx_col1, mcx_col2, mcx_col3 = st.columns(3)
-            mcx_col1.metric("Commodity Price (snapshot)", f"₹{mcx_ltp:,.2f}" if mcx_ltp else "N/A")
+            mcx_col1.metric("Price", f"₹{mcx_ltp:,.2f}" if mcx_ltp else "N/A")
             
             if not hist_df.empty:
                 atr_series = ta.atr(hist_df['High'], hist_df['Low'], hist_df['Close'], length=14).dropna()
@@ -10022,10 +10020,10 @@ elif selected_tab == "Commodities (MCX)":
                 ema_20 = ta.ema(hist_df['Close'], length=20)
                 ema_50 = ta.ema(hist_df['Close'], length=50)
 
-                mcx_col2.metric("ATR (14)", f"₹{curr_atr:,.2f}" if not atr_series.empty else "N/A")
-                mcx_col3.metric("RSI (14)", f"{curr_rsi:.1f}" if not rsi_series.empty else "N/A")
+                mcx_col2.metric("Usual daily move (ATR)", f"₹{curr_atr:,.2f}" if not atr_series.empty else "N/A")
+                mcx_col3.metric("RSI, 0 to 100", f"{curr_rsi:.1f}" if not rsi_series.empty else "N/A")
 
-                st.markdown("### 🎯 Commodity Setup")
+                st.markdown("**What the rules find now (unproven)**")
                 indicators_ready = not ema_20.dropna().empty and not ema_50.dropna().empty
                 bullish_setup = bool(
                     indicators_ready and mcx_ltp > float(ema_20.dropna().iloc[-1]) > float(ema_50.dropna().iloc[-1])
@@ -10055,7 +10053,7 @@ elif selected_tab == "Commodities (MCX)":
                         direction="long" if bullish_setup else "short",
                         round_trip_cost_bps=mcx_cost.round_trip_bps,
                     )
-                    mcx_timing = trade_contracts.build_trade_timing(datetime.datetime.now(IST), intraday=True)
+                    mcx_timing = trade_contracts.build_trade_timing(datetime.datetime.now(IST), intraday=True, time_exit=commodity_view.last_exit(selected_commodity))
                     mcx_adv = (float(pd.to_numeric(hist_df.get("Volume"), errors="coerce").tail(20).mean()) * mcx_ltp
                                if "Volume" in hist_df else 0.0)
                     mcx_feature_values = {
@@ -10109,7 +10107,7 @@ elif selected_tab == "Commodities (MCX)":
                             mcx_reasons.append("The verified intraday entry window is closed")
                         if not mcx_reasons:
                             mcx_reasons.append("Production governance did not approve the MCX candidate")
-                        st.info(runtime.no_trade_message(
+                        st.info(plain_words.no_idea(runtime.no_trade_message(
                             "MCX contract",
                             bias=("Bullish" if bullish_setup else "Bearish"),
                             bias_passed=True,
@@ -10118,7 +10116,7 @@ elif selected_tab == "Commodities (MCX)":
                                 f"Candidate net reward/risk was 1:{mcx_math['net_ratio']:.2f}; "
                                 "at least 1:2 is required"
                             ),
-                        ))
+                        )))
                     else:
                         st.success(
                             f"**Rule-based setup for {selected_commodity}** → {direction} @ ~₹{mcx_ltp:,.2f} "
@@ -10172,22 +10170,21 @@ elif selected_tab == "Commodities (MCX)":
                         mcx_reasons.append("The verified MCX session is closed")
                     if not mcx_quotes.get(mcx_key):
                         mcx_reasons.append("A current MCX quote is unavailable")
-                    st.info(runtime.no_trade_message(
+                    st.info(plain_words.no_idea(runtime.no_trade_message(
                         "MCX contract", blocking_reasons=mcx_reasons,
-                        context="Research snapshot only",
-                    ))
+                    )))
                 elif mcx_ltp > 0 and curr_atr > 0:
-                    st.info(runtime.no_trade_message(
+                    st.info(plain_words.no_idea(runtime.no_trade_message(
                         "MCX contract",
                         bias="Neutral",
                         bias_passed=False,
-                        blocking_reasons=["Price, EMA20/EMA50 alignment, and RSI do not agree"],
-                    ))
+                        blocking_reasons=["Price, the two averages and RSI do not point the same way"],
+                    )))
                 else:
-                    st.info(runtime.no_trade_message(
+                    st.info(plain_words.no_idea(runtime.no_trade_message(
                         "MCX contract",
-                        blocking_reasons=["Insufficient price-action data to derive a setup"],
-                    ))
+                        blocking_reasons=["Too few past prices"],
+                    )))
 
                 fig = go.Figure(data=[go.Candlestick(
                     x=hist_df.index, open=hist_df['Open'], high=hist_df['High'],
@@ -10198,7 +10195,7 @@ elif selected_tab == "Commodities (MCX)":
                 fig.update_layout(xaxis_rangeslider_visible=False, height=450, template="plotly_dark", paper_bgcolor="#050505", plot_bgcolor="#0a0a0a")
                 render_chart(fig, st, "commodity")
             else:
-                st.warning("Could not fetch historical data for this commodity contract.")
+                st.warning("The past prices of this contract could not be read, or it has none yet.")
         else:
             st.warning("Select a valid MCX commodity from the list above.")
 
@@ -10409,14 +10406,14 @@ elif selected_tab == "Mutual Funds":
 # TAB 3: SMC & TECHNICAL ANALYSIS
 # ==========================================
 elif selected_tab == "SMC & Technical Analysis":
-    st.subheader("Technical Structure & Price Chart")
-    st.markdown("FVG, swing-based Order Blocks, BOS vs CHoCH, Liquidity Sweeps, and Volume Profile.")
+    st.subheader("Chart patterns")
+    st.caption("Gaps left open, zones where big orders stood, breaks of the last high or low, and prices with most trading. Many traders draw these; none has been shown to earn money here.")
 
     col_l1, col_l2 = st.columns([2, 2])
     with col_l1:
-        search_ticker = st.selectbox("Select NSE Stock:", options=["-- Select Stock --"] + all_nse_tickers, key="stock_lookup_select")
+        search_ticker = st.selectbox("Stock", options=["-- Select Stock --"] + all_nse_tickers, key="stock_lookup_select")
     with col_l2:
-        lookup_days = st.number_input("Target Horizon (Days)", min_value=1, max_value=365, value=15, step=1, key="lookup_days_input")
+        lookup_days = st.number_input("How long you would hold it (days)", min_value=1, max_value=365, value=15, step=1, key="lookup_days_input")
 
     if search_ticker != "-- Select Stock --":
         s_key = instrument_dict.get(search_ticker)
@@ -10567,14 +10564,14 @@ elif selected_tab == "SMC & Technical Analysis":
                         )
                         st.markdown(f"### Technical Setup for {search_ticker} — {bias_label}")
                         if smc_bias == "Neutral":
-                            st.info(runtime.no_trade_message(
+                            st.info(plain_words.no_idea(runtime.no_trade_message(
                                 "SMC setup",
                                 bias="Neutral",
                                 bias_passed=False,
                                 blocking_reasons=[
                                     "Market structure is neutral or conflicting; target and stop are withheld"
                                 ],
-                            ))
+                            )))
                         elif not smc_actionable:
                             smc_reasons = []
                             if not MARKET_OPEN:
@@ -10595,13 +10592,13 @@ elif selected_tab == "SMC & Technical Analysis":
                                 f"Research levels only; net reward/risk is 1:{smc_math['net_ratio']:.2f}"
                                 if smc_math else "Research levels only"
                             )
-                            st.info(runtime.no_trade_message(
+                            st.info(plain_words.no_idea(runtime.no_trade_message(
                                 "SMC setup",
                                 bias=smc_bias,
                                 bias_passed=True,
                                 blocking_reasons=smc_reasons,
                                 context=ratio_context,
-                            ))
+                            )))
                         else:
                             smc_factors = ["Market structure", "BOS/CHoCH", "Weekly trend", "Relative strength", "Volume profile"]
                             st.dataframe(pd.DataFrame([{

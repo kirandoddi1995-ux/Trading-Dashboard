@@ -71,7 +71,7 @@ class SourceRegressionTests(unittest.TestCase):
         self.assertNotIn("else 55.0", SOURCE)
         self.assertNotIn("else 24500.0", SOURCE)
         self.assertIn("A verified live or recent market price is unavailable", SOURCE)
-        self.assertIn("Theoretical fallback values are hidden", SOURCE)
+        self.assertIn("Computed prices are not shown in their place", SOURCE)
 
     def test_supported_provider_integrations(self):
         self.assertNotIn("google.generativeai", SOURCE)
