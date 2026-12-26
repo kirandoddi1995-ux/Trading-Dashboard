@@ -284,3 +284,15 @@ def test_the_rules_say_what_the_code_does():
     words = RULES.read_text(encoding="utf-8")
     assert all(f"`{name}`" in words for name in ml.VERSIONS) and f"Under {ml.MIN_KNOWN:.0%} of the stocks" in words and "before 09:00 of the next weekday" in words and "31 December 2026" in words
     assert "the 22 rankings from 28 February 2025 to 30 November 2026" in words and "0.25% a side for the 100 most traded stocks of the month, 0.50% a side for all others" in words and (ml.MONTHS, ml.COST, mm.LARGE) == (22, {"large": 0.0025, "others": 0.005}, 100)
+
+
+def test_the_monthly_lists_do_not_hang_on_the_balance_sheet():
+    """The equity repair of 26 Dec 2026 swaps balance sheets; the earnings yield these lists use must stay the same with any of them."""
+    from tests.test_fundamentals_view import rows_for
+    now = dt.datetime(2026, 12, 26, tzinfo=dt.timezone.utc)
+    rows = rows_for("AAA")
+    prices = {"AAA": 100.0}
+    whole = fv.ratio_table(rows, "consolidated", prices, as_of=now)[0]["earnings_yield"]
+    other = [{**r, "source": "nse-xbrl/x", "lines": {**r["lines"], "equity": 1.0}} if r["statement"] == "balance-sheet" else r for r in rows]
+    assert whole.notna().all() and any(r["statement"] == "balance-sheet" for r in rows)
+    assert fv.ratio_table(other, "consolidated", prices, as_of=now)[0]["earnings_yield"].equals(whole)
