@@ -24,6 +24,12 @@ def test_no_label_leaves_the_old_words(label):
     assert plain_words.no_idea(app_runtime.no_trade_message(label, bias="Neutral", bias_passed=False)) == "**Direction: not clear.**\n\n**No idea now.**\n\n**Why:** The reason was not noted."
 
 
+def test_a_direction_with_enough_signs_and_one_without_are_told_apart():
+    """The frozen text says passed or did not pass; without a score that is all there is."""
+    first = [plain_words.no_idea(app_runtime.no_trade_message("futures contract", bias="Bullish", bias_passed=p)).split("\n\n")[0] for p in (True, False)]
+    assert first == ["**Direction: up.**", "**Direction: up, but with too few signs.**"]
+
+
 def test_every_message_of_the_app_goes_through_it():
     """No page shows the frozen text as it is."""
     tree = ast.parse((ROOT / "app.py").read_text(encoding="utf-8"))

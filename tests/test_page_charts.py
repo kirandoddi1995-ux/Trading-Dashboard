@@ -24,7 +24,7 @@ def test_two_lines_on_a_scale_that_does_not_begin_at_zero():
     points = [r for rows in both["datasets"].values() for r in rows]
     assert width == "stretch" and len(points) == 5 and {r["line"] for r in points} == {"a", "b"} and {r["figure"] for r in points} == {83.0, 84.0, 85.0, 90.0, 91.0}
     assert both["encoding"]["y"]["scale"] == {"zero": False} and both["encoding"]["y"]["title"] == "rupees"
-    assert both["encoding"]["color"]["legend"] == {"orient": "bottom"} and one["encoding"]["color"]["legend"] is None
+    assert both["encoding"]["color"]["legend"] == {"orient": "bottom", "labelLimit": 0} and one["encoding"]["color"]["legend"] is None
 
 
 def test_a_currency_rate_keeps_its_four_decimals_under_the_mouse():
@@ -35,3 +35,13 @@ def test_a_currency_rate_keeps_its_four_decimals_under_the_mouse():
     page_charts.line(page, frame, "dollars", decimals=4)
     page_charts.line(page, frame, "dollars")
     assert shown == [",.4f", ",.2f"]
+
+
+def test_the_days_under_the_chart_are_days_of_the_table():
+    """Ten sessions: at most eight labels, each a day that is in the table; two years: month and year."""
+    shown = []
+    page = SimpleNamespace(altair_chart=lambda chart, **_: shown.append(chart.to_dict()["encoding"]["x"]["axis"]))
+    for days in (pd.bdate_range("2026-12-14", periods=10), pd.bdate_range("2025-01-01", periods=500)):
+        page_charts.line(page, pd.DataFrame({"a": range(len(days))}, index=days.date), "x")
+        assert len(shown[-1]["values"]) <= 8 and {(v["year"], v["month"], v["date"]) for v in shown[-1]["values"]} <= {(d.year, d.month, d.day) for d in days}
+    assert [a["format"] for a in shown] == ["%d %b", "%b %Y"]

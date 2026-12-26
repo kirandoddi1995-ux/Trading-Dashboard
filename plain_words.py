@@ -26,12 +26,14 @@ WORDS = (
 def _direction(match: re.Match[str]) -> str:
     """One line on the direction, with the score when there is one."""
     name = BIAS.get(match["bias"].casefold(), match["bias"])
+    if match["few"] and name != "not clear":
+        name += ", but with too few signs"
     return f"**Direction: {name}.**" + (f" {abs(float(match['net'])):g} points, needed {abs(float(match['need'])):g}." if match["net"] else "")          # the frozen text has the wrong sign for "mildly bearish"
 
 
 def no_idea(message: str) -> str:
     """The same message, said plainly. A reason that is not in the list stays as it is: nothing is left out."""
-    text = re.sub(r"\*\*(?P<bias>[A-Za-z ]+?) directional (?:bias passed:\*\* net (?P<net>\S+) versus required (?P<need>[-+0-9.]+)\.|evidence (?:passed|did not pass)\.\*\*)", _direction, message)
+    text = re.sub(r"\*\*(?P<bias>[A-Za-z ]+?) directional (?:bias passed:\*\* net (?P<net>\S+) versus required (?P<need>[-+0-9.]+)\.|evidence (?:passed|(?P<few>did not pass))\.\*\*)", _direction, message)
     text = re.sub(r"\*\*NO TRADE:\*\* no .+? passed all execution and production-evidence gates\.", "**No idea now.**", text)
     text = text.replace("**Blocking reasons:**", "**Why:**").replace("**Decision context:**", "**What was looked at:**")
     for theirs, plain in WORDS:
