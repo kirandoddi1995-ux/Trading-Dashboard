@@ -49,8 +49,9 @@ def inside(move: pd.Series, expected: pd.Series, sessions: int) -> tuple[int, in
 
 def one(conn: Any, symbol: str) -> dict[str, Any] | None:
     """The newest stored ranges of one stock: day, price, ends. None when it has none."""
-    row = conn.execute(ONE_SQL, (LANE, VERSION, symbol)).fetchone()
-    return row and {"day": row[0], "price": float(row[1]["p"]), "ends": ends(float(row[1]["p"]), dict(zip(LEARNT, row[1]["e"])))}
+    for day, m in conn.execute(ONE_SQL, (LANE, VERSION, symbol)).fetchall():
+        return {"day": day, "price": float(m["p"]), "ends": ends(float(m["p"]), dict(zip(LEARNT, m["e"])))}
+    return None
 
 
 def right(rows: Iterable[Sequence[Any]]) -> dict[int, tuple[int, int]]:

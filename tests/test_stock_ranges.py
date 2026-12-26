@@ -55,7 +55,7 @@ class Repo:
         if sql == sr.RIGHT_SQL:
             return SimpleNamespace(fetchall=lambda: [(u,) for _, u in self.rows.values()])
         if sql == sr.ONE_SQL:
-            return SimpleNamespace(fetchone=lambda: next(((newest, m) for m in (self.rows[newest][0] if newest else []) if m["s"] == params[2]), None))
+            return SimpleNamespace(fetchall=lambda: [(newest, m) for m in (self.rows[newest][0] if newest else []) if m["s"] == params[2]])
         return SimpleNamespace(fetchone=lambda: (self.rows[params[2]][0],) if params[2] in self.rows else None)
 
 
