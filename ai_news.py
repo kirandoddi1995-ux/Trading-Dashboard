@@ -5,8 +5,8 @@ Failure model (written before the code):
 - A late run would know the session: refused from 09:00, checked again when storing. A stored day is never changed.
 - A filing could tell the reader what to answer: it may only answer up, down or none for stocks it was asked about; everything else is thrown away. The app shows its words as plain text.
 - Silence could pass for "none": more than a fifth unanswered and nothing is stored, the run fails.
-- The free service is often busy (503, or no answer for minutes) and refuses a model after about 20 requests a day: the next model of READERS takes over, one that stays busy is left alone for the round, no model is asked more than MAX_REQUESTS times, tries included.
-- Waiting could eat the morning: no request starts after LAST_START.
+- The free service is often busy (503, or no answer for minutes) and refuses a model after about 20 requests a day: the next model of READERS takes over, one that stays busy is left alone for the round, no model is asked more than MAX_REQUESTS times in a run, tries included (over the day the service counts itself).
+- Waiting could eat the morning: no request and no rest starts that would go beyond LAST_START, so that what was read can still be stored.
 - A key in an error text would end in the public log: only the kind of an error is written.
 """
 from __future__ import annotations
@@ -58,10 +58,10 @@ Reader = Callable[[str, Sequence[Part]], str]            # (model, what is sent)
 class Refused(RuntimeError):
     """The service said no. `final`: asking this model again today cannot help."""
 
-    def __init__(self, status: int):
-        """Only the number goes into the words."""
+    def __init__(self, status: int, body: str = ""):
+        """Only the number goes into the words. Too many requests a minute (429) passes; too many a day does not: Google names the quota in the body."""
         super().__init__(f"answered {status}")
-        self.final = status < 500
+        self.final = "PerDay" in body if status == 429 else status < 500
 
 
 def last_close(now: dt.datetime) -> dt.datetime:
@@ -89,14 +89,20 @@ def cases(records: Sequence[Mapping[str, Any]], names: Mapping[str, Mapping[str,
 
 
 def parts(batch: Sequence[Mapping[str, Any]], get: rh.Get) -> list[Part]:
-    """What the reader is sent for these stocks: words, and the filed PDFs that are small enough."""
+    """What the reader is sent for these stocks: words, and the filed PDFs that are small enough. When the exchange stops giving files, the words go alone."""
     out: list[Part] = []
-    room = REQUEST_BYTES
+    room, giving = REQUEST_BYTES, True
     for case in batch:
         out.append(f"STOCK {case['symbol']}: {case['name']} ({case['industry']})")
         for f in case["filings"]:
             out.append(f"Filing, {f['at']:%d %b %Y %H:%M}, kind: {f['kind']}. The company's words: {f['said'] or '(none)'}")
-            code, body = get(f["file"]) if f["file"] and f["file"].lower().endswith(".pdf") else (None, b"")
+            code, body = None, b""
+            if giving and f["file"] and f["file"].lower().endswith(".pdf"):
+                try:
+                    code, body = get(f["file"])
+                except Exception as exc:          # noqa: BLE001 - what was read before must not be lost with a file
+                    log.warning("no files for this request: %s", type(exc).__name__)
+                    giving = False
             if code == 200 and body.startswith(b"%PDF") and len(body) <= PDF_BYTES and len(body) * 4 / 3 <= room:
                 room -= len(body) * 4 / 3
                 out.append(body)
@@ -126,7 +132,7 @@ def gemini(key: str) -> Reader:
         body = {"system_instruction": {"parts": [{"text": ASK}]}, "contents": [{"role": "user", "parts": made}], "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "responseSchema": SCHEMA}}
         got = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", headers={"x-goog-api-key": key}, json=body, timeout=TIMEOUT)
         if got.status_code != 200:
-            raise Refused(got.status_code)
+            raise Refused(got.status_code, got.text)
         return "".join(p.get("text", "") for p in got.json()["candidates"][0]["content"]["parts"] if not p.get("thought"))
     return read
 
@@ -137,7 +143,7 @@ def ask_all(todo: Sequence[Mapping[str, Any]], get: rh.Get, read: Reader, clock:
     asked, gone = Counter(), set()
     for turn in range(ROUNDS):
         open_ = [c for c in todo if c["symbol"] not in out]
-        if not open_ or len(gone) == len(READERS):
+        if not open_ or len(gone) == len(READERS) or clock() + dt.timedelta(seconds=REST if turn else 0) >= until:
             break
         if turn:
             sleep(REST)
@@ -150,6 +156,8 @@ def ask_all(todo: Sequence[Mapping[str, Any]], get: rh.Get, read: Reader, clock:
                     continue
                 if asked[model]:
                     sleep(PAUSE)
+                    if clock() >= until:
+                        break
                 asked[model] += 1
                 try:
                     found = answers(read(model, sent), batch)

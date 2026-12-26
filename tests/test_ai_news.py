@@ -154,7 +154,7 @@ def test_the_next_reader_takes_over():
         if model == an.READERS[0]:
             raise an.Refused(503)
         if model == an.READERS[1]:
-            raise an.Refused(429)
+            raise an.Refused(429, '"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"')
         return says()(model, sent)
     out = an.ask_all(many(30), door, read, lambda: MONDAY, MONDAY.replace(hour=8), waits.append)
     a, b, c, _ = an.READERS
@@ -173,6 +173,38 @@ def test_a_busy_evening_is_asked_again_after_a_rest():
         return says()(model, sent)
     out = an.ask_all(many(30), door, read, lambda: MONDAY, MONDAY.replace(hour=8), waits.append)
     assert len(out) == 30 and calls[:8] == [*an.READERS, *an.READERS] and waits.count(an.REST) == 1
+
+
+def test_waiting_never_costs_what_was_read():
+    """At 08:49 half is read and the rest stays open: no rest begins that would pass 08:50, and a pause that passes it ends the asking."""
+    at, waits, calls = [MONDAY.replace(hour=8, minute=46)], [], []
+    until = MONDAY.replace(hour=8, minute=50)
+
+    def sleep(seconds):
+        """The clock goes on."""
+        waits.append(seconds)
+        at[0] += dt.timedelta(seconds=seconds)
+
+    def half(model, sent):
+        """Answers the first stock only."""
+        calls.append(model)
+        return says()(model, sent[:1])
+    out = an.ask_all(many(10), door, half, lambda: at[0], until, sleep)
+    assert len(out) == 1 and waits == [] and len(calls) == 1
+    at[0] = until - dt.timedelta(seconds=10)
+    assert len(an.ask_all(many(30), door, half, lambda: at[0], until, sleep)) == 1 and waits == [an.PAUSE]
+
+
+def test_files_that_stop_coming_cost_no_answers():
+    """The exchange refuses: the words go alone, and it is not asked for the other files of this request."""
+    asked = []
+
+    def shut(url):
+        """No cookies."""
+        asked.append(url)
+        raise RuntimeError("NSE home page refuses cookies")
+    case = an.cases([filed("CO01"), filed("CO02")], NAMES, dt.datetime(2026, 12, 24, 15, 30), MONDAY.replace(tzinfo=None))
+    assert [type(p) for p in an.parts(case, shut)] == [str] * 4 and len(asked) == 1
 
 
 def test_silence_is_not_none(exchange):
@@ -222,10 +254,10 @@ def test_the_request(monkeypatch):
     assert an.gemini("secret")("a-model", ["words", b"%PDF"]) == "[]"
     assert "secret" not in seen["url"] and seen["headers"] == {"x-goog-api-key": "secret"} and "/a-model:" in seen["url"]
     assert seen["json"]["contents"][0]["parts"][1]["inline_data"] == {"mime_type": "application/pdf", "data": "JVBERg=="} and seen["json"]["system_instruction"]["parts"][0]["text"] == an.ASK
-    monkeypatch.setattr(requests, "post", lambda *a, **k: SimpleNamespace(status_code=429, text="secret"))
+    monkeypatch.setattr(requests, "post", lambda *a, **k: SimpleNamespace(status_code=429, text="secret PerDay"))
     with pytest.raises(an.Refused, match="^answered 429$") as told:
         an.gemini("secret")("a-model", ["words"])
-    assert told.value.final and not an.Refused(503).final
+    assert told.value.final and an.Refused(404).final and not an.Refused(503).final and not an.Refused(429, "GenerateRequestsPerMinute").final
 
 
 def test_the_registered_rules_match_the_code():
