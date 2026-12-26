@@ -1,0 +1,49 @@
+name: How far a stock moves (PREREG17, unproven)
+
+# range_model.py: a range for every stock's move over 1, 5 and 20 sessions, on the exchange's old files that month-model.yml has read and kept. Nothing is downloaded but the list of ex-dates.
+# MANUAL ONLY. No secret, no database, no order, no schedule; the log gets counts, shares and intervals, never a price.
+# `check` = what the data is like, no result: as often as needed. `study` = the registered look, ONCE.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check (no result) or study (the registered look, once)
+        required: true
+        default: check
+        type: choice
+        options: [check, study]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: range-model
+  cancel-in-progress: false
+
+jobs:
+  range:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Price files read by the month model
+        uses: actions/cache/restore@v5
+        with:
+          path: old_days
+          key: old-days-only-restored
+          restore-keys: old-days-
+          fail-on-cache-miss: true
+      - name: Check or look
+        run: python range_model.py "--$MODE"
