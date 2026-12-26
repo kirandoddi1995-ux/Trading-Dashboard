@@ -33,6 +33,11 @@ on:
         required: false
         default: '3'
         type: string
+      notice_days:
+        description: Days of company news to read back, 7 to 60
+        required: false
+        default: '7'
+        type: string
       dry_run:
         description: Fetch and parse only, write nothing
         required: false
@@ -43,6 +48,7 @@ on:
       - exchange_daily.py
       - exchange_extras.py
       - other_segments.py
+      - company_notices.py
       - index_analytics.py
       - fo_chain.py
       - span_margin.py
@@ -91,7 +97,8 @@ jobs:
           DAYS_BACK: ${{ inputs.days_back || '3' }}
           ACTION_YEARS: ${{ inputs.action_years || '2' }}
           INDEX_DAYS: ${{ inputs.index_days || '3' }}
-        run: python exchange_extras.py --dry-run --days-back "$DAYS_BACK" --action-years "$ACTION_YEARS" --index-days "$INDEX_DAYS"
+          NOTICE_DAYS: ${{ inputs.notice_days || '7' }}
+        run: python exchange_extras.py --dry-run --days-back "$DAYS_BACK" --action-years "$ACTION_YEARS" --index-days "$INDEX_DAYS" --notice-days "$NOTICE_DAYS"
       - name: Ranked lists dry run (the 13 sector indices are still in NSE's index file)
         if: ${{ !cancelled() && env.REAL_RUN != 'true' }}
         run: python ranked_lists.py --dry-run
@@ -115,7 +122,8 @@ jobs:
           DAYS_BACK: ${{ inputs.days_back || '3' }}
           ACTION_YEARS: ${{ inputs.action_years || '1' }}
           INDEX_DAYS: ${{ inputs.index_days || '3' }}
-        run: python exchange_extras.py --days-back "$DAYS_BACK" --action-years "$ACTION_YEARS" --index-days "$INDEX_DAYS"
+          NOTICE_DAYS: ${{ inputs.notice_days || '7' }}
+        run: python exchange_extras.py --days-back "$DAYS_BACK" --action-years "$ACTION_YEARS" --index-days "$INDEX_DAYS" --notice-days "$NOTICE_DAYS"
       - name: Ranked lists (PREREG5; after the F&O figures, insert-only, refused once the next session may have begun)
         if: ${{ !cancelled() && env.REAL_RUN == 'true' && steps.admission.outcome == 'success' }}
         env:

@@ -202,11 +202,17 @@ def index_file(day=DAY, n=80, first="Nifty 50"):
     return ("Index Name,Index Date,Open Index Value,High Index Value,Low Index Value,Closing Index Value,Points Change,Change(%),Volume,Turnover (Rs. Cr.),P/E,P/B,Div Yield\n" + "\n".join(lines) + "\n").encode()
 
 
+def announcements(count=400, **over):
+    """A week of announcements nobody needs, and one auditor who resigned."""
+    dull = [{"symbol": "AAA", "desc": "Trading Window", "an_dt": "21-Dec-2026 10:00:00", "seq_id": str(i), "attchmntText": "x"} for i in range(count)]
+    return json.dumps([*dull, {"symbol": "AAA", "desc": "Resignation of Statutory Auditor", "an_dt": "22-Dec-2026 18:59:35", "seq_id": "9001", "attchmntText": "A Limited has informed the Exchange about Resignation of Statutory Auditor", **over}]).encode()
+
+
 def answers(day=DAY, **over):
     """Every address answered well, unless overridden by plan name."""
     good = {"surveillance": surveillance(), "bands": bands(), "short_sales": b'"Security Name","Symbol Name","Trade Date","Quantity"\n"A","AAA","21-Dec-2026","1"\n',
             "lending": b"Sr no,Security,Series,Exp Dt,Outstanding Quantity at the end of the day\n1,AAA,X1,05-JAN-2027,100\n", "limits": limits("22-DEC-2026,INE1,A,AAA,1000,1,500,x\n"),
-            "fo_chain": pack([future()]), "margin_scan": span_zip(day), "margin_elm": elm_csv(day), "cash_flows": flows(), "holder_filings": json.dumps({"data": [filing()]}).encode(), "results_dates": FUND_RAISING, "pre_open": auction(), "indices": index_file(day), "corporate_actions": corporate()}
+            "fo_chain": pack([future()]), "margin_scan": span_zip(day), "margin_elm": elm_csv(day), "cash_flows": flows(), "holder_filings": json.dumps({"data": [filing()]}).encode(), "results_dates": FUND_RAISING, "pre_open": auction(), "indices": index_file(day), "corporate_actions": corporate(), "notices": announcements()}
     table = {url: over.get(name, (200, good[name])) if name in good | over else (404, b"") for name, url, _ in ex.day_plan(day, observed_at=NOW) + ex.latest_plan(DAY, observed_at=NOW)}
     return lambda url: table.get(url, (404, b""))
 
@@ -272,7 +278,7 @@ def test_a_run_stores_each_day_and_then_the_present():
     """Monday is a holiday here (all 404): nothing stored for it. Tuesday's nine files make 14 rows, the present answers 606 more (600 ex-dates and their calendar): two inserts, dates as text, details as objects."""
     repo = Repo()
     out = ex.run([dt.date(2026, 12, 21), DAY], get=answers(), repo=repo, now=NOW, today=DAY)
-    assert out["errors"] == [] and out["unavailable"] == 0 and out["rows_new"] == out["rows_offered"] == 620 and [len(s) for s in repo.stored] == [14, 606] and repo.commits == 2
+    assert out["errors"] == [] and out["unavailable"] == 0 and out["rows_new"] == out["rows_offered"] == 621 and [len(s) for s in repo.stored] == [14, 607] and repo.commits == 2
     assert out["files"]["bands"] == {"missing": 1, "ok": 1} and out["per_kind"]["surveillance"] == 6
     first = next(r for r in repo.stored[0] if r["kind"] == "mwpl")
     assert first["detail"] == {"AAA": 50.0} and first["trade_date"] == "2026-12-22" and first["observed_at"] == NOW.isoformat()
@@ -283,9 +289,9 @@ def test_one_bad_and_one_silent_file_cost_only_themselves():
     repo = Repo()
     out = ex.run([DAY], get=answers(fo_chain=(200, b"x"), bands=(503, b""), cash_flows=(200, b"x")), repo=repo, now=NOW, today=DAY)
     assert len(out["errors"]) == 2 and "2026-12-22 fo_chain" in out["errors"][0] and "latest cash_flows" in out["errors"][1] and out["unavailable"] == 1 and out["files"]["fo_chain"] == {"bad": 1} and out["files"]["bands"] == {"unavailable": 1}
-    assert {r["kind"] for s in repo.stored for r in s} == {"surveillance", "short_sale", "lending", "mwpl", "margin", "holder_filing", "pre_open", "results_date", "ex_date", "index_close"}
+    assert {r["kind"] for s in repo.stored for r in s} == {"surveillance", "short_sale", "lending", "mwpl", "margin", "holder_filing", "pre_open", "results_date", "ex_date", "index_close", "notice"}
     dry = ex.run([DAY], get=answers(), repo=None, now=NOW, today=DAY)
-    assert dry["dry_run"] and dry["rows_new"] == 0 and dry["rows_offered"] == 620
+    assert dry["dry_run"] and dry["rows_new"] == 0 and dry["rows_offered"] == 621
 
 
 def test_an_answer_of_another_shape_is_refused_and_costs_only_itself(monkeypatch):
@@ -299,7 +305,7 @@ def test_an_answer_of_another_shape_is_refused_and_costs_only_itself(monkeypatch
     monkeypatch.setattr(ex, "parse_bands", lambda *a, **k: 1 / 0)
     repo = Repo()
     out = ex.run([DAY], get=answers(), repo=repo, now=NOW, today=DAY)
-    assert out["errors"] == ["2026-12-22 bands: ZeroDivisionError"] and out["rows_new"] == 619
+    assert out["errors"] == ["2026-12-22 bands: ZeroDivisionError"] and out["rows_new"] == 620
 
 
 def test_nothing_to_store_makes_no_request():
@@ -334,7 +340,7 @@ def test_the_command_checks_its_input_and_its_exit_code(monkeypatch, capsys):
 def test_the_database_list_and_the_code_allow_the_same_kinds():
     """The applied SQL names exactly the kinds the code may write."""
     import re
-    sql = (Path(__file__).resolve().parents[1] / "sql" / "exchange_daily_facts_segment_kinds_applied_2026-12-25.sql").read_text(encoding="utf-8")
+    sql = (Path(__file__).resolve().parents[1] / "sql" / "exchange_daily_facts_notice_kind_applied_2026-12-26.sql").read_text(encoding="utf-8")
     assert set(re.findall(r"'([a-z_]+)'", sql)) == set(ed.KINDS)
 
 

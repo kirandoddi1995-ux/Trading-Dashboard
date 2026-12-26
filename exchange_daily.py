@@ -42,6 +42,7 @@ BLOCK_URL = ARCHIVE + "content/equities/block.csv"
 KINDS = ("delivery", "fo_ban", "fo_ban_file", "bulk_deal", "block_deal", "index_add", "index_drop", "participant_oi",
          "surveillance", "price_band", "short_sale", "lending", "mwpl", "fo_chain", "cash_flow", "holder_filing", "results_date", "pre_open", "margin", "ex_date", "index_close",   # exchange_extras.py
          "etf", "ipo", "currency",   # other_segments.py
+         "notice",   # company_notices.py
          "alert")   # shortlist_alerts.py
 MIN_COVERAGE = 0.8             # a delivery file naming under 80% of the universe is partial or the wrong file
 MAX_DAYS_BACK = 40             # per run: about 20,000 rows, inside the storage admission allowance

@@ -1,5 +1,5 @@
 """More free NSE daily files for `exchange_daily`: surveillance lists and series, circuit bands, short selling, stock lending, position limits, F&O figures per underlying, margin parameters,
-index closes, FII / DII cash flows, large-holder filings, results dates, corporate actions (ex-dates), the pre-open auction, and with `other_segments` ETFs, IPOs and currency futures.
+index closes, FII / DII cash flows, large-holder filings, results dates, corporate actions (ex-dates), the pre-open auction, with `company_notices` the news that matters, and with `other_segments` ETFs, IPOs and currency futures.
 
 Stored, not traded on. Parsers are pure and strict like `exchange_daily`'s: a changed header, a wrong day or an impossible figure raises FactError and nothing of that file is stored.
 Lists that cover many stocks are stored as ONE row (symbol '*') whose detail maps symbol -> value, so a day costs a few kilobytes. A list that is empty is stored with value 0: a recorded 'nobody', not a gap.
@@ -20,6 +20,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+import company_notices as notices
 import exchange_daily as ed
 import fo_chain
 import index_analytics as ia
@@ -299,22 +300,22 @@ def day_plan(day: date, *, observed_at: datetime) -> Plan:
             *index_plan(day, observed_at=observed_at)]
 
 
-def latest_plan(today: date, *, observed_at: datetime, action_years: int = 1) -> Plan:
-    """The same for answers that are read once a run: those that only hold the present, and the corporate actions of the last `action_years` years."""
+def latest_plan(today: date, *, observed_at: datetime, action_years: int = 1, notice_days: int = notices.PERIOD) -> Plan:
+    """The same for answers that are read once a run: those that only hold the present, the corporate actions of the last `action_years` years and the company news of the last `notice_days` days."""
     since, ahead = today - timedelta(days=5), today + timedelta(days=RESULT_DAYS_AHEAD)
     return [("cash_flows", API + "fiidiiTradeReact", lambda raw: parse_cash_flows(raw, observed_at=observed_at)),
             ("holder_filings", f"{API}corporate-sast-reg29?index=equities&from_date={since:%d-%m-%Y}&to_date={today:%d-%m-%Y}", lambda raw: parse_holder_filings(raw, observed_at=observed_at)),
             ("results_dates", f"{API}event-calendar?index=equities&from_date={today:%d-%m-%Y}&to_date={ahead:%d-%m-%Y}", lambda raw: parse_results_dates(raw, today, observed_at=observed_at)),
             ("pre_open", API + "market-data-pre-open?key=FO", lambda raw: parse_pre_open(raw, observed_at=observed_at)),
-            *actions_plan(today, action_years, observed_at=observed_at)]
+            *notices.plan(today, notice_days, observed_at=observed_at), *actions_plan(today, action_years, observed_at=observed_at)]
 
 
-def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, today: date, action_years: int = 1, index_days: Sequence[date] = ()) -> dict[str, Any]:
+def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, today: date, action_years: int = 1, index_days: Sequence[date] = (), notice_days: int = notices.PERIOD) -> dict[str, Any]:
     """Read every file of every day, then the present-only answers, storing each day as it is done (`repo` None: a dry run, nothing written). One bad or missing file never costs another:
     bad ones are listed in `errors` and unanswered ones counted in `unavailable`, after everything else was stored. A 404 is a holiday or a file not posted yet. `index_days`: days of which only the index file is read."""
     out: dict[str, Any] = {"days": len(days), "rows_offered": 0, "rows_new": 0, "unavailable": 0, "dry_run": repo is None, "per_kind": {}, "files": {}, "errors": []}
     segment_plan = segments.latest_plan(today, observed_at=now)          # grows while it is read: see there
-    for label, plan in [*((str(d), day_plan(d, observed_at=now)) for d in days), *((str(d), index_plan(d, observed_at=now)) for d in index_days if d not in days), ("latest", latest_plan(today, observed_at=now, action_years=action_years)), ("segments", segment_plan)]:
+    for label, plan in [*((str(d), day_plan(d, observed_at=now)) for d in days), *((str(d), index_plan(d, observed_at=now)) for d in index_days if d not in days), ("latest", latest_plan(today, observed_at=now, action_years=action_years, notice_days=notice_days)), ("segments", segment_plan)]:
         rows: list[dict[str, Any]] = []
         for name, url, parse in plan:
             code, body = get(url)
@@ -341,7 +342,7 @@ def run(days: Sequence[date], *, get: ed.Get, repo: Any | None, now: datetime, t
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI: `--days-back N` (weekdays ending today IST), `--action-years N` (corporate-action history), `--index-days N` (weekdays of index closes), `--dry-run`. A real run needs DATABASE_URL. Exit 1 when any file was bad or did not answer."""
+    """CLI: `--days-back N` (weekdays ending today IST), `--action-years N` (corporate-action history), `--index-days N` (weekdays of index closes), `--notice-days N` (company news), `--dry-run`. A real run needs DATABASE_URL. Exit 1 when any file was bad or did not answer."""
     import exchange_probe as ep
     import fundamental_load as fl
     import nse_fundamental_load as nfl
@@ -349,12 +350,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--days-back", type=int, default=1)
     parser.add_argument("--action-years", type=int, default=1)
     parser.add_argument("--index-days", type=int, default=1)
+    parser.add_argument("--notice-days", type=int, default=notices.PERIOD)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     url = os.environ.get("DATABASE_URL", "")
-    if not 1 <= args.days_back <= MAX_DAYS_BACK or not 1 <= args.action_years <= MAX_ACTION_YEARS or not 1 <= args.index_days <= MAX_INDEX_DAYS or not (args.dry_run or url):
-        log.error("--days-back must be 1..%d, --action-years 1..%d, --index-days 1..%d, and a real run needs DATABASE_URL", MAX_DAYS_BACK, MAX_ACTION_YEARS, MAX_INDEX_DAYS)
+    if not 1 <= args.days_back <= MAX_DAYS_BACK or not 1 <= args.action_years <= MAX_ACTION_YEARS or not 1 <= args.index_days <= MAX_INDEX_DAYS or not notices.PERIOD <= args.notice_days <= notices.MAX_DAYS or not (args.dry_run or url):
+        log.error("--days-back must be 1..%d, --action-years 1..%d, --index-days 1..%d, --notice-days %d..%d, and a real run needs DATABASE_URL", MAX_DAYS_BACK, MAX_ACTION_YEARS, MAX_INDEX_DAYS, notices.PERIOD, notices.MAX_DAYS)
         return 2
     try:
         get = nfl.make_get(ep.make_opener())
@@ -364,7 +366,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     now = datetime.now(timezone.utc)
     today = now.astimezone(ed.IST).date()
     out = run(ed.weekdays_back(today, args.days_back), get=get, repo=None if args.dry_run else fl.Db(url), now=now, today=today, action_years=args.action_years,
-              index_days=ed.weekdays_back(today, args.index_days))
+              index_days=ed.weekdays_back(today, args.index_days), notice_days=args.notice_days)
     print(json.dumps(out, sort_keys=True))
     return 1 if out["errors"] or out["unavailable"] else 0
 
