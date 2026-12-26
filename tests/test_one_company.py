@@ -55,10 +55,13 @@ def sales(**crore):
 
 
 def test_similar_companies_are_the_nearest_in_sales_with_the_middle_of_all():
-    """A sells 100; 8 others. The six nearest by ratio leave out 1 and 10,000. Largest first; the last row is the middle of all nine: sales 100, ROE 5."""
+    """A sells 100; 8 others. The six nearest by ratio leave out 1 and 10,000. Largest first; the last row is the middle of all nine: sales 100, ROE 5. Only four of nine with an ROE: no middle of it."""
     yearly = table(**{s: i for i, s in enumerate("ABCDEFGHI", 1)})
     near = oc.similar("A", yearly, oc.FIGURES, sales(A=100, B=1, C=50, D=60, E=80, F=120, G=150, H=200, I=10_000))
-    assert list(near.index) == ["H", "G", "F", "A", "E", "D", "C", "middle of all 9"] and near.iloc[-1]["sales, last quarter"] == 100.0 and near.iloc[-1]["ROE %"] == 5.0
+    assert list(near.index) == ["H", "G", "F", "A", "E", "D", "C", "middle"] and near.iloc[-1]["sales, last quarter"] == 100.0 and near.iloc[-1]["ROE %"] == 5.0
+    few = yearly.assign(roe=[1.0, 2.0, 3.0, 4.0] + [np.nan] * 5)
+    row = oc.similar("A", few, oc.FIGURES, sales(**dict.fromkeys("ABCDEFGHI", 100.0))).loc["middle"]
+    assert row["sales, last quarter"] == 100.0 and pd.isna(row["ROE %"])
     assert list(near.columns[:3]) == ["sales, last quarter", "sales on a year ago %", "profit on a year ago %"]
     assert list(oc.similar("A", yearly, oc.FIGURES, sales(A=100, B=1)).index) == ["A", "B"]          # two companies have no middle
     for quarters in (pd.DataFrame(), sales(B=1.0), sales(A=0.0, B=1.0), sales(A=np.nan, B=1.0)):
@@ -123,7 +126,7 @@ def test_returns_use_the_same_two_days_for_both():
 
 
 def test_a_bar_on_another_scale_starts_the_history_again():
-    """A price that halves overnight: the history begins that day. A zero low is a broken bar: it begins the day after. Clean bars stay whole."""
+    """A price that halves overnight: the history begins that day. A zero low is a broken bar: it begins the day after, and nothing is left when it is the last. Clean bars stay whole."""
     whole = bars([100.0] * 5)
     assert oc.usable_bars(whole)[0] is whole and oc.usable_bars(whole)[1] is None and oc.usable_bars(pd.DataFrame())[1] is None
     split = bars([100.0] * 5 + [50.0] * 5)
@@ -132,7 +135,7 @@ def test_a_bar_on_another_scale_starts_the_history_again():
     broken = bars([100.0] * 10)
     broken.iloc[3, broken.columns.get_loc("Low")] = 0.0
     kept, day = oc.usable_bars(broken)
-    assert len(kept) == 6 and day == broken.index[3].date()
+    assert len(kept) == 6 and day == broken.index[4].date() and oc.usable_bars(broken.iloc[:4])[0].empty
 
 
 def test_both_lines_begin_at_100():
@@ -141,7 +144,7 @@ def test_both_lines_begin_at_100():
     nifty = bars([200.0] * 310 + [210.0])["Close"]
     both = oc.against_nifty(stock, nifty, "A")
     assert both.iloc[0].tolist() == [100.0, 100.0] and both.iloc[-1].tolist() == pytest.approx([150.0, 105.0]) and list(both.columns) == ["A", "NIFTY 50"]
-    assert list(oc.against_nifty(stock, None, "A").columns) == ["A"]
+    assert all(list(oc.against_nifty(stock, other, "A").columns) == ["A"] and len(oc.against_nifty(stock, other, "A")) > 200 for other in (None, nifty.iloc[:0], nifty.iloc[-1:], nifty.shift(freq="2000D")))
 
 
 def test_neutral_facts_of_the_exchange():
