@@ -799,3 +799,25 @@ def test_ci_runs_the_gate_on_pull_requests_without_secrets_or_injected_refs():
             '        run: python tooling/pre_pr_review.py --base "origin/$BASE_REF"\n') in job
     runs = [line for line in job.splitlines() if line.strip().startswith("run:")]
     assert not any("${{" in line for line in runs) and "secrets." not in job
+
+
+def test_a_deleted_file_brought_back_unchanged_is_not_new_code(tmp_path, monkeypatch):
+    """Byte for byte as deleted: no docstrings asked for, every other check stays; one changed byte, or a file never seen before, and it is new."""
+    old = "def f(a):\n    if a:\n        return 1\n"
+    _repo(tmp_path, monkeypatch, {"old.py": old, "bad.py": "import os\n" + old, "keep.py": "X = 1\n"}, {})
+    _git(tmp_path, "rm", "-q", "old.py", "bad.py")
+    _git(tmp_path, "commit", "-q", "-m", "remove")
+    _git(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (tmp_path / "old.py").write_text(old)
+    fails, warns, _ = gate.review("origin/main")
+    assert fails == [] and warns == ["BROUGHT BACK unchanged, docstrings not asked for: old.py"]
+    (tmp_path / "bad.py").write_text("import os\n" + old)
+    assert [f for f in gate.review("origin/main")[0] if "PYFLAKES" in f and "bad.py" in f]
+    (tmp_path / "bad.py").unlink()
+    (tmp_path / "old.py").write_text(old + "\n")
+    assert any("DOCSTRING" in f and "old.py" in f for f in gate.review("origin/main")[0])
+    (tmp_path / "old.py").unlink()
+    (tmp_path / "new.py").write_text(old)
+    assert any("DOCSTRING" in f and "new.py" in f for f in gate.review("origin/main")[0])
+    (tmp_path / "keep.py").write_text(old)
+    assert any("DOCSTRING" in f and "keep.py" in f for f in gate.review("origin/main")[0])
