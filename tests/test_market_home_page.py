@@ -649,3 +649,13 @@ def test_every_list_can_be_chosen(monkeypatch):
     for kind in choices:
         out = run_page(monkeypatch, choose=kind)
         assert not out.exception and any(note in i.value for i in out.info for note in ("No list is stored yet", "No filings are stored"))
+
+
+def test_the_quality_list_of_the_ended_count_is_named_as_such(monkeypatch):
+    """Until the new count has a list the old one is shown, without its days, which count toward nothing; a list of the new count shows them."""
+    import ranked_lists as rl
+    (sql, (cols, rows)), = ranked_rows(("ZZZ", 100.0)).items()
+    new = run_page(monkeypatch, extra={sql: (cols, rows)}, choose="Half a year")
+    old = run_page(monkeypatch, extra={sql: (cols, [(r[0], rl.VERSION, *r[2:]) for r in rows])}, choose="Half a year")
+    said = [" ".join(m.value for m in out.markdown) for out in (new, old)]
+    assert not new.exception and not old.exception and "List days stored: 3." in said[0] and "old count" not in said[0] and "old count, which has ended" in said[1] and "List days stored" not in said[1]

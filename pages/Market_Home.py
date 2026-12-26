@@ -394,7 +394,10 @@ def _show_daily(lane: str) -> None:
     today = dt.datetime.now(IST).date()
     if lane != "quality" and newest["list_date"] < today - dt.timedelta(days=4):
         st.warning(f"The newest list is from {newest['list_date']}: it is old.")
-    st.write(f"List of {newest['list_date']}, from {newest['ranked']} ranked. List days stored: {newest['days']}.")
+    if newest["version"] == ranked.version_of(lane):
+        st.write(f"List of {newest['list_date']}, from {newest['ranked']} ranked. List days stored: {newest['days']}.")
+    else:
+        st.write(f"List of {newest['list_date']}, from {newest['ranked']} ranked. It is from the old count, which has ended; the new count has no list yet.")
     notes = _list_notes(stored_lists, today) if lane != "sectors" else {}
     st.dataframe(ranked.table(newest["members"], notes), hide_index=True, use_container_width=True)
     if notes:

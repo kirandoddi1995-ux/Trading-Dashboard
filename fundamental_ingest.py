@@ -185,7 +185,7 @@ def _owners_equity(rows: Sequence[Mapping[str, Any]], best: dict[tuple[date, str
         if statement != "balance-sheet":
             continue
         if end in own:
-            best[end, statement] = own[end]
+            best[end, statement] = {**own[end], "lines": {**_lines(best[end, statement]), **_lines(own[end])}}          # a line that only the other file has stays
         elif apart:
             best[end, statement] = {**best[end, statement], "lines": {k: v for k, v in _lines(best[end, statement]).items() if k not in ("equity", "total_liabilities")}}
 
