@@ -42,6 +42,7 @@ BLOCK_URL = ARCHIVE + "content/equities/block.csv"
 KINDS = ("delivery", "fo_ban", "fo_ban_file", "bulk_deal", "block_deal", "index_add", "index_drop", "participant_oi",
          "surveillance", "price_band", "short_sale", "lending", "mwpl", "fo_chain", "cash_flow", "holder_filing", "results_date", "pre_open", "margin", "ex_date", "index_close",   # exchange_extras.py
          "etf", "ipo", "currency",   # other_segments.py
+         "notice",   # company_notices.py
          "alert")   # shortlist_alerts.py
 MIN_COVERAGE = 0.8             # a delivery file naming under 80% of the universe is partial or the wrong file
 MAX_DAYS_BACK = 40             # per run: about 20,000 rows, inside the storage admission allowance
@@ -59,6 +60,15 @@ ON CONFLICT (kind, trade_date, symbol, key) DO NOTHING"""
 
 class FactError(ValueError):
     """A file that is not what it should be (header changed, impossible figure, wrong day). Never retried, never stored."""
+
+
+def closed(day: date) -> bool:
+    """Whether the reviewed calendar says the exchange was shut that day; a year without a calendar counts as open, so its bad files are still reported."""
+    from nifty_session_calendar import cash_session
+    try:
+        return bool(cash_session(day)["kind"] == "CLOSED")
+    except ValueError:
+        return False
 
 
 def delivery_url(day: date) -> str:
@@ -348,7 +358,7 @@ Get = Callable[[str], "tuple[int | None, bytes]"]
 
 
 def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: datetime, deals: bool = True, errors: list[FactError] | None = None) -> tuple[list[dict[str, Any]], dict[str, str]]:
-    """All rows for one trading day and a status per file ('ok', 'missing' for a 404 such as a holiday, or 'unavailable'); FactError on a bad file.
+    """All rows for one trading day and a status per file ('ok', 'missing' for a 404 or for whatever is posted on a holiday, or 'unavailable'); FactError on a bad file.
     Bulk and block files only ever hold the latest trading day, so the caller asks for them (`deals`) once per run. With `errors` given, a bad file is appended there (status 'bad') and the other files are still read and kept, so one bad file never costs the day's other rows; without it the first bad file raises."""
     rows: list[dict[str, Any]] = []
     status: dict[str, str] = {}
@@ -368,6 +378,9 @@ def collect(day: date, *, get: Get, universe: Iterable[str], observed_at: dateti
                 rows += parse(body)                             # an empty 200 is a broken download: the parser refuses it
                 status[name] = "ok"
             except FactError as exc:
+                if name not in ("bulk", "block") and closed(day):          # those two carry their own day. NSE posts the file of the session before once more on some holidays (25 Dec 2026): no data, no fault
+                    status[name] = "missing"
+                    continue
                 if errors is None:
                     raise
                 errors.append(FactError(f"{day} {name}: {exc}"))

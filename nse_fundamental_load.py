@@ -111,10 +111,11 @@ def make_get(opener: ep.Opener, *, sleep: Callable[[float], None] = time.sleep, 
     def prime() -> None:
         """Visit the home page for cookies; refuse to go on when it answers anything but 200 three times."""
         for attempt in range(3):
-            if ep.fetch(opener, ep.NSE_HOME).get("status") == 200:
+            seen = ep.fetch(opener, ep.NSE_HOME)
+            if seen.get("status") == 200:
                 return
             sleep(5 * (attempt + 1))
-        raise NseBlocked("NSE home page refuses cookies")
+        raise NseBlocked(f"NSE home page refuses cookies (last answer: {seen.get('status') or seen.get('error')})")
 
     prime()
 
