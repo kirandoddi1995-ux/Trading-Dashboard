@@ -190,10 +190,10 @@ def _show_news(pick: str) -> None:
         LOGGER.exception("company news read failed")
         st.warning(f"Company news could not be read ({type(exc).__name__}). See the server log.")
         return
+    st.subheader(f"Company news, last {xv.STOCK_NEWS_BACK} days")
     if news.empty:
-        st.caption(f"Company news: nothing of the kinds that matter in the last {xv.STOCK_NEWS_BACK} days (rating, auditor, top managers, orders, courts, missed payments).")
+        st.caption(f"Nothing of the kinds that matter in the last {xv.STOCK_NEWS_BACK} days (rating, auditor, top managers, orders, courts, missed payments).")
         return
-    st.markdown(f"**Company news, last {xv.STOCK_NEWS_BACK} days**")
     st.dataframe(news.drop(columns="stock"), hide_index=True, width="stretch", column_config={"filing": st.column_config.LinkColumn(display_text="open")})
     st.caption("As filed with the exchange. Not a score: read the filing before you judge.")
 
@@ -214,7 +214,7 @@ def _show_return(pick: str, latest: dict, paid: float | None) -> None:
         return
     st.write(f"P/E today {price / eps:.1f}. Your guess gives **{answer:+.1f}% a year**, about {hn.after_tax(answer, years):+.1f}% after tax. A worse and a better guess, in % a year before tax:")
     st.dataframe(hn.return_table(price, eps, growth, later, years).round(1), width="stretch")
-    st.caption("Without dividends and costs. Tax: 12.5% plus 4% cess on the gain when you sell after more than a year; Rs 1.25 lakh of such gains a year is free. Growth and the later P/E are your own guesses; the answer is only as good as they are.")
+    st.caption("Without dividends and costs. The after-tax figure takes 12.5% plus 4% cess of the whole gain, the rate for shares held more than a year; it leaves out that Rs 1.25 lakh of such gains a year is free. Growth and the later P/E are your own guesses; the answer is only as good as they are.")
 
 
 def _show_reason(pick: str, before: list, book, owner: str, day: dt.date) -> None:

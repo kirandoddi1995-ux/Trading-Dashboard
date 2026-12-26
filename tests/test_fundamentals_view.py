@@ -868,7 +868,7 @@ def test_the_company_shows_its_news_and_says_when_there_is_none_or_it_failed(mon
     news, again = (d.value for d in out.dataframe if "what" in d.value.columns)
     assert news.values.tolist() == [[day, "18:59", "the auditor resigned", "", address]] and list(news.columns) == ["day", "time", "what", "in its own words", "filing"] and again.equals(news)
     monkeypatch.setattr(FakeRepo, "news", [])
-    assert any("Company news: nothing of the kinds that matter" in c.value for c in run_page(monkeypatch, rows=rows).caption)
+    assert any("Nothing of the kinds that matter" in c.value for c in run_page(monkeypatch, rows=rows).caption)
     monkeypatch.setattr(FakeRepo, "news_fail", RuntimeError("secret detail"))
     out = run_page(monkeypatch, rows=rows)
     said = [w.value for w in out.warning if "Company news could not be read" in w.value]
