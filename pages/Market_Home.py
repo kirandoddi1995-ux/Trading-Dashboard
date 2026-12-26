@@ -203,9 +203,9 @@ st.title("Market today")
 st.caption("For study: nothing here places an order or is advice.")
 index_strip.show(token)
 
-expiry = safety.expiry_note(dt.datetime.now(IST).date())
-if expiry:
-    st.info(expiry)
+for note in (safety.expiry_note(dt.datetime.now(IST).date()), safety.index_note(dt.datetime.now(IST).date())):
+    if note:
+        st.info(note)
 
 today_tab, intraday_tab, lists_tab, fo_tab, filings_tab = st.tabs(["Today's stocks", "Intraday", "Lists", "F&O", "Filings and deals"])
 
@@ -522,11 +522,13 @@ with filings_tab:
             published = _exchange(_repository(url), identity, dt.datetime.now(IST).date().isoformat())
             holders, changes, deals = xv.holder_table(published["rows"]), xv.index_table(published["rows"]), xv.deals_table(published["deals"])
             (per_stock, list_days), macro = xv.stock_table(published["lists"]), xv.macro_table(published["macro"])
+            news = xv.news_table(published["news"])
         except Exception as exc:
             LOGGER.exception("filings and deals read failed")
             st.error(f"Stored filings and deals could not be read ({type(exc).__name__}). See the server log.")
         else:
             for title, part, about in (
+                    ("Company news to look at twice", news, f"The last {xv.NEWS_BACK} days, every NSE stock: auditor or top manager leaves, a missed payment, fraud, insolvency, a changed rating, work stopped. The kind is the exchange's own; read the filing before you judge."),
                     ("Large holders", holders, f"Filings by holders of 5% or more in the last {xv.DAYS_BACK} days, in % of the company's shares; a sale is negative. Off-market transfers count too: see 'how'."),
                     ("Bulk and block deals", deals, "As printed by the exchange: the newest day with bulk deals and the newest with block deals, which can differ (see 'day')."),
                     ("NIFTY 500 changes", changes, f"Seen in the last {xv.DAYS_BACK} days. Index funds must buy what joins and sell what leaves."),
@@ -537,4 +539,4 @@ with filings_tab:
                     st.info("Nothing is stored yet.")
                 else:
                     st.caption(about)
-                    st.dataframe(part, hide_index=True, use_container_width=True)
+                    st.dataframe(part, hide_index=True, use_container_width=True, column_config={"filing": st.column_config.LinkColumn(display_text="open")})

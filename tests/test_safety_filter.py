@@ -233,6 +233,38 @@ def test_the_expiry_line_knows_its_own_limit():
     assert "not known" in sf.expiry_note(dt.date(2028, 1, 1)) and "not known" not in sf.expiry_note(dt.date(2027, 12, 31))
 
 
+@pytest.mark.parametrize(("day", "words"), [
+    (dt.date(2027, 3, 31), "swap stocks on 31 Mar"), (dt.date(2027, 3, 29), "swap stocks on 31 Mar"), (dt.date(2027, 3, 1), ""), (dt.date(2027, 3, 28), ""),
+    (dt.date(2027, 2, 26), "MSCI"), (dt.date(2027, 2, 22), "MSCI"), (dt.date(2027, 2, 19), ""), (dt.date(2026, 12, 31), ""), (dt.date(2028, 3, 31), "")])
+def test_the_days_around_an_index_change_carry_a_note(day, words):
+    """The last three sessions of March, the last five of February; not a Sunday, another month, or a year without a holiday list."""
+    note = sf.index_note(day)
+    assert words in note and bool(note) == bool(words)
+
+
+def notice(weight, what, day=TODAY, symbol="AAA"):
+    """One stored piece of company news."""
+    return {"kind": "notice", "symbol": symbol, "trade_date": day, "key": what, "value": Decimal(weight), "qty": None, "detail": {"what": what, "at": "18:00"}}
+
+
+def test_company_news_is_repeated_as_long_as_its_weight_says():
+    """Loud news 30 days, quieter news 7, weight 0 never, another stock's never; twice the same thing is said once with its newest day; a row without words is skipped."""
+    def ago(days):
+        """That many days before today."""
+        return TODAY - dt.timedelta(days=days)
+    facts = [notice(2, "late", ago(30)), notice(2, "old", ago(31)), notice(1, "asked", ago(7)), notice(1, "forgotten", ago(8)), notice(0, "won an order"), notice(2, "other", symbol="BBB"),
+             notice(2, "auditor", ago(3)), notice(2, "auditor", ago(1)), {**notice(2, "x"), "detail": None}]
+    assert sf.company_news(facts, "AAA", TODAY) == ["auditor (21 Dec)", "asked (15 Dec)", "late (22 Nov)"]
+    assert run(delivery(**BIG) + ban_file() + [notice(2, "the auditor resigned")]) == ("the auditor resigned (22 Dec)", "")
+
+
+@pytest.mark.parametrize(("days", "gap"), [([{"day": TODAY - dt.timedelta(days=5)}], ""), ([{"day": TODAY - dt.timedelta(days=6)}], "company news"), ([{"day": None}], "company news"), ([], "company news")])
+def test_no_news_of_any_stock_means_not_checked(days, gap):
+    """The load stopped: silence would look clean."""
+    out = sf.check({"symbol": "AAA", "key": "NSE_EQ|INE1", "entry": 100.0}, {"facts": delivery(**BIG) + ban_file(), "volumes": [], "actions": [], "lists": lists(), "news_day": days}, TODAY)
+    assert out["not checked"] == gap
+
+
 class Repo:
     """Records what is asked and serves one row per query."""
 
@@ -261,15 +293,15 @@ class Repo:
 
 
 def test_the_reader_checks_the_role_then_reads_only_with_bound_values():
-    """Role check first, READ ONLY next, then six SELECTs whose stock names travel as parameters; 45 days back; ex-dates from yesterday to 4 days ahead."""
+    """Role check first, READ ONLY next, then seven SELECTs whose stock names travel as parameters; 45 days back; ex-dates from yesterday to 4 days ahead."""
     repo = Repo()
     out = sf.read_facts(repo, ["AAA"], ["NSE_EQ|INE1", "bad"], TODAY)
-    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and out == {k: [{"a": 1, "b": 2}] for k in ("facts", "volumes", "actions", "lists", "quarters", "holders")}
+    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and out == {k: [{"a": 1, "b": 2}] for k in ("facts", "volumes", "actions", "lists", "quarters", "holders", "news_day")}
     since = dt.date(2026, 11, 7)
     assert repo.log[2:] == [(sf.FACTS_SQL, (since, ["AAA"])), (sf.VOLUME_SQL, (["NSE_EQ|INE1", "bad"], since)),
                             (sf.ACTIONS_SQL, (["INE1"], dt.date(2026, 12, 21), dt.date(2026, 12, 26))),
-                            (sf.LISTS_SQL, (dt.date(2026, 12, 17),)), (sf.QUARTERS_SQL, (["AAA"], TODAY - dt.timedelta(days=580))), (sf.HOLDERS_SQL, (["AAA"], TODAY - dt.timedelta(days=300)))]
-    assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL, sf.LISTS_SQL, sf.QUARTERS_SQL, sf.HOLDERS_SQL)) and "'results_date'" in sf.LISTS_SQL
+                            (sf.LISTS_SQL, (dt.date(2026, 12, 17),)), (sf.QUARTERS_SQL, (["AAA"], TODAY - dt.timedelta(days=580))), (sf.HOLDERS_SQL, (["AAA"], TODAY - dt.timedelta(days=300))), (sf.NEWS_DAY_SQL, ())]
+    assert all(q.startswith("SELECT") for q in (sf.FACTS_SQL, sf.VOLUME_SQL, sf.ACTIONS_SQL, sf.LISTS_SQL, sf.QUARTERS_SQL, sf.HOLDERS_SQL, sf.NEWS_DAY_SQL)) and "'results_date'" in sf.LISTS_SQL
 
 
 def chain(day=TODAY, symbol="AAA", **detail):
@@ -336,7 +368,7 @@ def test_owners_who_left_are_named(facts, said):
 
 def test_the_reader_asks_for_the_owner_rows_too():
     """Filings and index changes come with the delivery rows, for the asked stocks only."""
-    assert "symbol = ANY(%s) AND (kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop')" in sf.FACTS_SQL and sf.FACTS_SQL.count("%s") == 2 and sf.FACTS_SQL.endswith("ORDER BY trade_date, observed_at")
+    assert "symbol = ANY(%s) AND (kind IN ('delivery', 'bulk_deal', 'holder_filing', 'index_add', 'index_drop', 'notice')" in sf.FACTS_SQL and sf.FACTS_SQL.count("%s") == 2 and sf.FACTS_SQL.endswith("ORDER BY trade_date, observed_at")
 
 
 def test_a_ranked_name_without_a_price_is_still_checked():

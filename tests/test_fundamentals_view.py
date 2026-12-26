@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+import exchange_view as xv
 import fundamentals_view as fv
 
 UTC = timezone.utc
@@ -511,6 +512,8 @@ class FakeRepo:
     quarters: list = []
     quarters_fail: Exception | None = None
     ex_dates: list = []
+    news: list = []
+    news_fail: Exception | None = None
     ex_dates_fail: Exception | None = None
     pledge_fail: Exception | None = None
     fail: Exception | None = None
@@ -536,12 +539,16 @@ class FakeRepo:
             raise FakeRepo.fail
 
         class Conn:
-            def execute(self, sql):
+            def execute(self, sql, params=None):
                 """Serve the pledge snapshots for their SELECT, the filings for any other."""
                 if sql == fv.PLEDGE_SQL:
                     if FakeRepo.pledge_fail:
                         raise FakeRepo.pledge_fail
                     return FakeCursor([tuple(r[c] for c in PLEDGE_COLS) for r in FakeRepo.pledges], PLEDGE_COLS)
+                if sql == xv.STOCK_NEWS_SQL:
+                    if FakeRepo.news_fail:
+                        raise FakeRepo.news_fail
+                    return FakeCursor([r for r in FakeRepo.news if r[0] == params[0]], ("symbol", "trade_date", "detail"))
                 if sql == fv.QUARTERLY_SQL:
                     if FakeRepo.quarters_fail:
                         raise FakeRepo.quarters_fail
@@ -848,7 +855,24 @@ def test_a_schema_or_role_refusal_stops_the_page_before_any_filing_is_read(monke
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], schema_fail=RepositoryUnavailable("runtime role is privileged"))
     assert any("runtime role is privileged" in e.value for e in out.error) and FakeRepo.events == ["ensure_schema"] and not out.dataframe
     ok = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
-    assert FakeRepo.events == ["ensure_schema", "connect"] * 4 and not ok.error   # filings, pledges, ex-dates, quarters
+    assert FakeRepo.events == ["ensure_schema", "connect"] * 5 and not ok.error   # filings, pledges, ex-dates, quarters, the chosen company's news
+
+
+def test_the_company_shows_its_news_and_says_when_there_is_none_or_it_failed(monkeypatch):
+    """On both company tabs: the first company's filing with its link, never another company's. None: a line that names the kinds. A failed read: the class name only, and the return calculator is still there."""
+    names = one_industry(5)[1]
+    rows = [r for s in names for r in rows_for(s)]
+    day, address = date(2026, 12, 21), "https://nsearchives.nseindia.com/x.pdf"
+    monkeypatch.setattr(FakeRepo, "news", [(sorted(names)[0], day, {"what": "the auditor resigned", "at": "18:59", "file": address}), (sorted(names)[1], day, {"what": "forensic audit", "at": "10:00"})])
+    out = run_page(monkeypatch, rows=rows)
+    news, again = (d.value for d in out.dataframe if "what" in d.value.columns)
+    assert news.values.tolist() == [[day, "18:59", "the auditor resigned", "", address]] and list(news.columns) == ["day", "time", "what", "in its own words", "filing"] and again.equals(news)
+    monkeypatch.setattr(FakeRepo, "news", [])
+    assert any("Company news: nothing of the kinds that matter" in c.value for c in run_page(monkeypatch, rows=rows).caption)
+    monkeypatch.setattr(FakeRepo, "news_fail", RuntimeError("secret detail"))
+    out = run_page(monkeypatch, rows=rows)
+    said = [w.value for w in out.warning if "Company news could not be read" in w.value]
+    assert not out.exception and len(said) == 2 and "RuntimeError" in said[0] and "secret" not in said[0] and any("What could I earn" in s.value for s in out.subheader)
 
 
 def test_a_different_database_is_never_served_the_previous_ones_rows(monkeypatch):

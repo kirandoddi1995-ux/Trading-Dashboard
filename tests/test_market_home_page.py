@@ -238,7 +238,7 @@ def test_the_notes_label_the_candidates_and_never_drop_or_reorder_one(monkeypatc
     facts = [tuple(r[c] for c in FACT_COLS) for r in ban_file(today, "AAA")]
     t = top_table(run_page(monkeypatch, rows=TWO, extra={sf.FACTS_SQL: (FACT_COLS, facts)}))
     assert list(t.index) == ["AAA", "BBB"] and t.loc["AAA", "look twice"].startswith("F&O ban") and t.loc["BBB", "look twice"] == "price under 50"
-    assert t.loc["AAA", "not checked"] == "surveillance, circuit band, F&O limit, results date, ex-dates, turnover, delivery, last results, ownership" and list(t.columns)[:2] == ["look twice", "not checked"] and "key" not in t.columns and 0 < t.loc["AAA", "after_costs"] < t.loc["AAA", "reward_risk"]
+    assert t.loc["AAA", "not checked"] == "surveillance, circuit band, F&O limit, results date, ex-dates, turnover, delivery, company news, last results, ownership" and list(t.columns)[:2] == ["look twice", "not checked"] and "key" not in t.columns and 0 < t.loc["AAA", "after_costs"] < t.loc["AAA", "reward_risk"]
 
 
 def test_failed_notes_leave_the_candidates_and_say_nothing_was_checked(monkeypatch):
@@ -280,7 +280,9 @@ def test_the_expiry_line_is_shown_when_there_is_one(monkeypatch):
     monkeypatch.setattr(sf, "expiry_note", lambda today: "NIFTY expiry is tomorrow.")
     assert any("expiry is tomorrow" in i.value for i in run_page(monkeypatch).info)
     monkeypatch.setattr(sf, "expiry_note", lambda today: "")
-    assert not any("expiry" in i.value for i in run_page(monkeypatch).info)
+    monkeypatch.setattr(sf, "index_note", lambda today: "MSCI swaps stocks")
+    texts = [i.value for i in run_page(monkeypatch).info]
+    assert "MSCI swaps stocks" in texts and not any("expiry" in t for t in texts)
 
 
 def test_the_figures_tab_shows_the_newest_day_with_cash_flows_and_survives_a_failure(monkeypatch):
@@ -366,7 +368,7 @@ def test_failed_list_notes_leave_the_lists_and_are_said(monkeypatch):
 
 
 def test_the_filings_tab_shows_each_part_and_names_an_empty_one(monkeypatch):
-    """A filing and a lending list are stored, the three other parts are not. A failed read: the class name only."""
+    """A filing and a lending list are stored, the four other parts are not. A failed read: the class name only."""
     import exchange_view as xv
     day = dt.date(2026, 12, 22)
     extra = {xv.ROWS_SQL: (("kind", "symbol", "trade_date", "value", "qty", "detail"), [("holder_filing", "AAA", day, -2.7, None, {"promoter": True, "after": 33.0, "mode": "Open Market"})]),
@@ -374,7 +376,7 @@ def test_the_filings_tab_shows_each_part_and_names_an_empty_one(monkeypatch):
     out = run_page(monkeypatch, extra=extra)
     frames = [d.value for d in out.dataframe]
     assert not out.exception and any("held after %" in f.columns for f in frames) and any("shares on loan" in f.columns for f in frames) and any("shares on loan: 2026-12-22" in c.value for c in out.caption)
-    assert sum(i.value == "Nothing is stored yet." for i in out.info) == 3
+    assert sum(i.value == "Nothing is stored yet." for i in out.info) == 4
     out = run_page(monkeypatch, rows=TWO, extra={xv.ROWS_SQL: RuntimeError("secret detail")})
     assert not out.exception and any("filings and deals could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2
 

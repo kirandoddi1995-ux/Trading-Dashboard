@@ -140,6 +140,7 @@ def test_home_signs_in_first_and_writes_nothing(monkeypatch):
 def test_home_shows_prices_and_that_nothing_waits(monkeypatch):
     """Index values in full, a missing one as n/a, and a calm line when there is nothing to do."""
     monkeypatch.setattr("safety_filter.expiry_note", lambda day: "")
+    monkeypatch.setattr("safety_filter.index_note", lambda day: "")
     out = home(monkeypatch)
     assert not out.exception and out.title[0].value.startswith("Good ") and {m.label: m.value for m in out.metric} == {"NIFTY 50": "25,000.00", "SENSEX": "n/a"}
     assert "Nothing waits for you" in words(out) and any("has passed its test" in c.value for c in out.caption)
@@ -155,6 +156,7 @@ def test_home_lists_what_waits(monkeypatch):
 def test_a_failed_read_is_said_and_never_looks_like_nothing(monkeypatch):
     """Not 'nothing waits' when it could not be read; no detail of the fault is shown."""
     monkeypatch.setattr("safety_filter.expiry_note", lambda day: "")
+    monkeypatch.setattr("safety_filter.index_note", lambda day: "")
     out = home(monkeypatch, fail=True)
     assert not out.exception and "Could not be read just now: your notes and today's alerts." in words(out) and "Nothing waits" not in words(out) and "secret detail" not in words(out)
     assert any("not configured" in i.value for i in home(monkeypatch, url="").info)
