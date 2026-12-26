@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 import fundamental_ratios as fr
+from fund_costs import CESS, LONG_RATE
 
 GOOD, LOOK, UNKNOWN = "good", "look closer", "not known"
 # (figure, name, unit, limit, True when higher is better)
@@ -68,6 +69,12 @@ def yearly_return(price: float, eps: float, growth_pct: float, exit_pe: float, y
     if min(price, eps, exit_pe, years) <= 0 or growth_pct <= -100:
         return None
     return ((eps * (1 + growth_pct / 100) ** years * exit_pe / price) ** (1 / years) - 1) * 100
+
+
+def after_tax(yearly_pct: float, years: int) -> float:
+    """The same % a year once the tax on a long-term gain is paid at the end (12.5% plus 4% cess; the tax-free part of each year is ignored, so this is the cautious side). A loss is taxed nothing."""
+    grown = (1 + yearly_pct / 100) ** years
+    return ((grown - max(grown - 1, 0) * LONG_RATE * (1 + CESS)) ** (1 / years) - 1) * 100
 
 
 def return_table(price: float, eps: float, growth_pct: float, exit_pe: float, years: int) -> pd.DataFrame:

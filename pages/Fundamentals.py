@@ -20,6 +20,7 @@ import pandas as pd  # noqa: E402
 
 import app_menu  # noqa: E402
 import equity_positions as journal  # noqa: E402
+import exchange_view as xv  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
 import holding_notes as hn  # noqa: E402
 import intraday_view as iv  # noqa: E402
@@ -75,6 +76,12 @@ def _quarters(_repo: ProductionRepository, identity: str) -> tuple:
     """(the screen of newest quarters, all stored rows): worked out once for every viewer."""
     rows = fv.read_quarters(_repo)
     return fv.quarter_screen(rows, dt.datetime.now(dt.timezone.utc), _financial()), rows
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _stock_news(_repo: ProductionRepository, identity: str, symbol: str, today_iso: str) -> list:
+    """One stock's kept announcements, cached like `_filings`."""
+    return xv.read_stock_news(_repo, symbol, dt.date.fromisoformat(today_iso))
 
 
 def _financial() -> set:
@@ -175,6 +182,22 @@ def _show_checklist(pick: str, latest: dict) -> None:
     st.caption(f"Fiscal year ended {latest['fy_end']}. The limits are rules of thumb, not proof: some good businesses miss one of them. 'not known' means that no filing here answers it.")
 
 
+def _show_news(pick: str) -> None:
+    """What the company filed lately of the kinds that matter. A failed read is said and stops nothing else."""
+    try:
+        news = xv.news_table(_stock_news(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], pick, dt.datetime.now(IST).date().isoformat()))
+    except Exception as exc:
+        LOGGER.exception("company news read failed")
+        st.warning(f"Company news could not be read ({type(exc).__name__}). See the server log.")
+        return
+    st.subheader(f"Company news, last {xv.STOCK_NEWS_BACK} days")
+    if news.empty:
+        st.caption(f"Nothing of the kinds that matter in the last {xv.STOCK_NEWS_BACK} days (rating, auditor, top managers, orders, courts, missed payments).")
+        return
+    st.dataframe(news.drop(columns="stock"), hide_index=True, width="stretch", column_config={"filing": st.column_config.LinkColumn(display_text="open")})
+    st.caption("As filed with the exchange. Not a score: read the filing before you judge.")
+
+
 def _show_return(pick: str, latest: dict, paid: float | None) -> None:
     """The return calculator; `paid` is the owner's own price when no close was read."""
     st.subheader("2. What could I earn from this price?")
@@ -189,9 +212,9 @@ def _show_return(pick: str, latest: dict, paid: float | None) -> None:
     if answer is None:
         st.info("Needs a price and a profit per share above zero. A company that makes a loss has no P/E.")
         return
-    st.write(f"P/E today {price / eps:.1f}. Your guess gives **{answer:+.1f}% a year**. A worse and a better guess, in % a year:")
+    st.write(f"P/E today {price / eps:.1f}. Your guess gives **{answer:+.1f}% a year**, about {hn.after_tax(answer, years):+.1f}% after tax. A worse and a better guess, in % a year before tax:")
     st.dataframe(hn.return_table(price, eps, growth, later, years).round(1), width="stretch")
-    st.caption("Without dividends, costs and tax. Growth and the later P/E are your own guesses; the answer is only as good as they are.")
+    st.caption("Without dividends and costs. The after-tax figure takes 12.5% plus 4% cess of the whole gain, the rate for shares held more than a year; it leaves out that Rs 1.25 lakh of such gains a year is free. Growth and the later P/E are your own guesses; the answer is only as good as they are.")
 
 
 def _show_reason(pick: str, before: list, book, owner: str, day: dt.date) -> None:
@@ -247,6 +270,7 @@ def _show_notes() -> None:
     pick = st.selectbox("Company (your stocks first)", names, format_func=_named, key="note_company")
     latest = table.loc[pick].to_dict() if pick in table.index else {}
     _show_checklist(pick, latest)
+    _show_news(pick)
     _show_return(pick, latest, float(held[pick]["entry_price"]) if pick in held else None)
     _show_reason(pick, notes.get(pick, []), book, owner, day)
 
@@ -440,6 +464,7 @@ with company:
         slot.metric(label, "n/a" if pd.isna(value) else f"{value:.2f}{unit}")
     if symbol in pledges.index:
         st.caption("Promoter shares pledged (% of promoter holding): " + ", ".join(f"{q}: {v:.2f}" for q, v in pledges.loc[symbol].dropna().items()) + ".")
+    _show_news(symbol)
     hist = fv.history(rows, symbol, basis)
     st.subheader("Key lines by year (INR crore)")
     trend = [c for c in fv.TREND_LINES if c in hist.columns]

@@ -14,11 +14,11 @@ def fact(kind, symbol="AAA", day=D2, value=None, qty=None, detail=None):
 
 
 def test_the_reader_is_read_only_with_bound_dates():
-    """Role check, READ ONLY, four SELECTs: 45 days of filings, 200 days of macro series."""
+    """Role check, READ ONLY, five SELECTs: 45 days of filings, 200 days of macro series, 14 of loud company news."""
     repo = Repo()
     out = xv.read(repo, D2)
-    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and list(out) == ["rows", "deals", "lists", "macro"]
-    assert [p for _, p in repo.log[2:]] == [(dt.date(2026, 11, 7),), (), (), (dt.date(2026, 6, 5),)] and all(sql.startswith("SELECT") for sql, _ in repo.log[2:])
+    assert repo.log[:2] == ["checked", ("SET TRANSACTION READ ONLY", None)] and list(out) == ["rows", "deals", "lists", "macro", "news"]
+    assert [p for _, p in repo.log[2:]] == [(dt.date(2026, 11, 7),), (), (), (dt.date(2026, 6, 5),), (dt.date(2026, 12, 8),)] and all(sql.startswith("SELECT") for sql, _ in repo.log[2:])
 
 
 def test_holder_filings_keep_sign_and_kind():
@@ -59,3 +59,12 @@ def test_macro_shows_the_newest_value_and_the_newest_one_at_least_four_weeks_old
     t = xv.macro_table([row("DEXINUS", 40, 80), row("DEXINUS", 28, 81), row("DEXINUS", 27, 99), row("DEXINUS", 0, 84.126), row("INDIRLTLT01STM", 50, 6.5), row("OTHER", 0, 1)])
     assert t["figure"].tolist() == ["Rupees per US dollar", "India 10-year government yield (%)"] and t["latest"].tolist() == [84.13, 6.5] and t["of"].tolist() == [D2, D2 - dt.timedelta(days=50)]
     assert t.loc[0, "a month before"] == 81.0 and t["a month before"].isna().tolist() == [False, True] and xv.macro_table([]).empty
+
+
+def test_company_news_shows_the_words_and_the_filing():
+    """The company's own words and the filing's address where stored, blanks where not; a row without a kind is left out. One stock is read with its name as a parameter."""
+    t = xv.news_table([fact("notice", detail={"what": "won an order", "at": "20:31", "said": "Rs 5 crore", "file": "https://nsearchives.nseindia.com/x.pdf"}), fact("notice", "BBB", D1, detail={"what": "forensic audit"}), fact("notice")])
+    assert t.values.tolist() == [[D2, "20:31", "AAA", "won an order", "Rs 5 crore", "https://nsearchives.nseindia.com/x.pdf"], [D1, "", "BBB", "forensic audit", "", None]]
+    assert xv.news_table([]).empty
+    repo = Repo()
+    assert xv.read_stock_news(repo, "AAA", D2) == [{"a": 1, "b": 2}] and repo.log[2:] == [(xv.STOCK_NEWS_SQL, ("AAA", dt.date(2026, 10, 23)))]

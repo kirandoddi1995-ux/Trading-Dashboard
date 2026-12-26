@@ -123,3 +123,8 @@ def test_every_question_can_be_stored():
     """All answers at the longest the journal takes, in a script of four bytes a character, fit the table's limit."""
     limit = int(re.search(r"pg_column_size\(answers\) <= (\d+)", (ROOT / "sql" / "holding_notes.sql").read_text(encoding="utf-8"))[1])
     assert len(json.dumps({k: "\U0001F4C8" * 2000 for k in hn.QUESTIONS}, ensure_ascii=False).encode()) < limit
+
+
+def test_the_tax_is_taken_from_the_gain_at_the_end():
+    """100% in one year: 13% (12.5% and its 4% cess) of the gain goes, 87% stays. 10% a year for two years: a gain of 21 leaves 18.27. A loss is not taxed."""
+    assert hn.after_tax(100, 1) == pytest.approx(87) and hn.after_tax(10, 2) == pytest.approx((1.1827 ** 0.5 - 1) * 100) and hn.after_tax(-10, 3) == pytest.approx(-10)

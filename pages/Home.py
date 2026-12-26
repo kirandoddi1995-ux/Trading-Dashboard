@@ -81,8 +81,7 @@ def _show_waiting(url: str, day: dt.date) -> None:
         lines.append(f":material/edit_note: **No reason written yet:** {', '.join(found['missing'])}")
     if found["alerts"]:
         lines.append(f":material/notifications: **Phone alerts today:** {found['alerts']} (unproven lists; see Market today)")
-    if note := safety.expiry_note(day):
-        lines.append(f":material/calendar_month: {note}")
+    lines += [f":material/calendar_month: {note}" for note in (safety.expiry_note(day), safety.index_note(day)) if note]
     unread = [name for name, key in (("your notes", "due"), ("today's alerts", "alerts")) if found[key] is None]
     if unread:
         lines.append(f":material/error: Could not be read just now: {' and '.join(unread)}.")

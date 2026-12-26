@@ -19,7 +19,7 @@ import pandas as pd
 import fo_positioning as fop
 
 CRORE = 1e7
-DAYS_BACK, MACRO_DAYS, MONTH = 45, 200, 28
+DAYS_BACK, MACRO_DAYS, MONTH, NEWS_BACK, STOCK_NEWS_BACK = 45, 200, 28, 14, 60
 STOCK_LISTS = {"short_sale": "shares sold short", "lending": "shares on loan", "pre_open": "opening auction gap %"}
 MACRO = {"DEXINUS": "Rupees per US dollar", "DCOILBRENTEU": "Brent crude (US dollars)", "INDIRLTLT01STM": "India 10-year government yield (%)",
          "DGS10": "US 10-year government yield (%)", "SP500": "S&P 500", "DTWEXBGS": "US dollar index (broad, not DXY)"}
@@ -30,13 +30,28 @@ DEALS_SQL = """SELECT kind, symbol, trade_date, value, qty, detail FROM quant_ap
 AND (kind, trade_date) IN (SELECT kind, max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind IN ('bulk_deal', 'block_deal') GROUP BY kind) ORDER BY symbol, kind"""
 LISTS_SQL = """SELECT DISTINCT ON (kind) kind, trade_date, detail FROM quant_app.exchange_daily_facts
 WHERE kind IN ('short_sale', 'lending', 'pre_open') AND symbol = '*' ORDER BY kind, trade_date DESC"""
+NEWS_SQL = """SELECT symbol, trade_date, detail FROM quant_app.exchange_daily_facts WHERE kind = 'notice' AND value >= 2 AND trade_date >= %s
+ORDER BY trade_date DESC, detail->>'at' DESC, symbol"""
+STOCK_NEWS_SQL = """SELECT symbol, trade_date, detail FROM quant_app.exchange_daily_facts WHERE kind = 'notice' AND symbol = %s AND trade_date >= %s
+ORDER BY trade_date DESC, detail->>'at' DESC"""
 MACRO_SQL = "SELECT series_id, obs_date, value FROM quant_app.macro_series WHERE obs_date >= %s ORDER BY obs_date"
 
 
 def read(repo: Any, today: dt.date) -> dict[str, list[dict[str, Any]]]:
-    """{"rows", "deals", "lists", "macro"}: the stored rows behind the tables."""
+    """{"rows", "deals", "lists", "macro", "news"}: the stored rows behind the tables."""
     return fop._read(repo, {"rows": (ROWS_SQL, (today - dt.timedelta(days=DAYS_BACK),)), "deals": (DEALS_SQL, ()), "lists": (LISTS_SQL, ()),
-                            "macro": (MACRO_SQL, (today - dt.timedelta(days=MACRO_DAYS),))})
+                            "macro": (MACRO_SQL, (today - dt.timedelta(days=MACRO_DAYS),)), "news": (NEWS_SQL, (today - dt.timedelta(days=NEWS_BACK),))})
+
+
+def read_stock_news(repo: Any, symbol: str, today: dt.date) -> list[dict[str, Any]]:
+    """The kept announcements of one stock, loud or not, newest first."""
+    return fop._read(repo, {"news": (STOCK_NEWS_SQL, (symbol, today - dt.timedelta(days=STOCK_NEWS_BACK)))})["news"]
+
+
+def news_table(rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
+    """Company news as filed: day, time, stock, what kind it is, the company's own words where they add something, and the filing."""
+    return pd.DataFrame([{"day": r["trade_date"], "time": d.get("at", ""), "stock": r["symbol"], "what": d["what"], "in its own words": d.get("said", ""), "filing": d.get("file")}
+                         for r in rows if (d := r["detail"] or {}).get("what")])
 
 
 def holder_table(rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
