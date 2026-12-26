@@ -9887,8 +9887,10 @@ elif selected_tab == "Equities Screener & Risk":
 # TAB: EVIDENCE READINESS (READ-ONLY)
 # ==========================================
 elif selected_tab == "Evidence Readiness":
-    st.subheader("Model Evidence Readiness")
-    with st.expander("Equity study coverage (2022-2024 pilot)", expanded=True):
+    import proven
+    proven.show(st)
+    st.subheader("Technical: the scanner's own counts")
+    with st.expander("Coverage file of the 2022-2024 pilot (not needed for daily use)"):
         from equity_coverage_view import render_coverage
         render_coverage(st)
     st.caption(
@@ -9934,7 +9936,7 @@ elif selected_tab == "Evidence Readiness":
                 status_icon = "🟢" if asset["status"] == "READY_FOR_MODEL_EVALUATION" else "🟠"
                 with st.expander(
                     f"{status_icon} {asset['label']} — {asset['status']}",
-                    expanded=asset["key"] == "equity",
+                    expanded=False,
                 ):
                     c1, c2, c3, c4 = st.columns(4)
                     c1.metric("Eligible matured", f"{asset['eligible_observations']:,} / {policy['minimum_total_samples']:,}")
