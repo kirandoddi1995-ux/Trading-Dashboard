@@ -1241,3 +1241,13 @@ def test_the_company_page_opens_without_any_yearly_statement(monkeypatch):
     assert not out.exception and any("No annual filings" in i.value for i in out.info) and any("Return on assets" in t.value for t in out.text) and out.metric[0].label == "return on assets %"
     out = run_page(monkeypatch, company="INFY")
     assert not out.exception and any("No yearly figures" in i.value for i in out.info)
+
+
+def test_a_company_without_promoters_gets_no_point_for_them(monkeypatch):
+    """0% held and 0% pledged in every quarter is no merit; a promoter who sold down to 0 is still named."""
+    names = one_industry(5)[1]
+    rows = [r for s in names for r in rows_for(s)]
+    for before, lines in ((0.0, 0), (5.0, 2)):
+        held = [owner_row(names[0], "2026-06-30", promoter=before, public=95.0), owner_row(names[0], "2026-09-30", promoter=0.0, public=100.0), pledge_row(names[0], "2026-09-30", 0.0)]
+        out = run_page(monkeypatch, rows=rows, pledges=held, company=names[0])
+        assert not out.exception and sum("romoter" in t.value for t in out.text) == lines and any(c.value == "It has no promoters." for c in out.caption) is (lines == 0)

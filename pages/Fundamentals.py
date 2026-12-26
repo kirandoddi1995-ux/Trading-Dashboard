@@ -334,6 +334,9 @@ def _show_company(symbol: str) -> None:
     pledged = pledges.loc[symbol].tolist()[::-1] if symbol in pledges.index else []
     lender = symbol in finance.index
     filed = hn.checklist({} if lender else row, pd.DataFrame() if lender else fv.history(rows, symbol, basis), promoters, pledged)
+    if promoters and not any(hn._number(v) for v in promoters):          # nobody to hold or pledge shares: that speaks neither for nor against it
+        filed = filed[~filed["check"].isin(hn.OWNER_CHECKS)]
+        st.caption("It has no promoters.")
     checks = [oc.quarter_lines(quarters), oc.bank_lines(row) if lender else pd.DataFrame(), filed[filed["check"].isin(hn.OWNER_CHECKS)] if lender else filed]          # a factory's questions are not asked of a bank
     asked = {name for name, *_ in hn.RATIO_CHECKS}
     flagged = fv.flags({k: v for k, v in row.items() if k not in asked})          # the rules of thumb the checklist does not ask
