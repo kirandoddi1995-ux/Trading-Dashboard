@@ -25,7 +25,7 @@ GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
                      ("pages/Momentum_List.py", "Momentum list", "trending_up"))),
     ("Protect money", (("pages/Risk_Management.py", "Risk calculators", "shield"),)),
     ("Funds and indices", (("pages/ETF_IPO_Currency.py", "ETF, IPO, currency", "currency_exchange"), ("pages/Mutual_Fund_Analytics.py", "Mutual funds", "savings"), ("pages/Index_Analytics.py", "Indices", "leaderboard"))),
-    ("What is being tested", (("pages/Paper_Trading.py", "Practice trades", "science"), ("pages/Reasons.py", "Reasons and guesses", "psychology"))),
+    ("What is being tested", (("pages/Paper_Trading.py", "Practice trades", "science"), ("pages/Reasons.py", "Reasons and guesses", "psychology"), ("pages/AI_Reader.py", "AI reads the news", "smart_toy"))),
 )
 
 
