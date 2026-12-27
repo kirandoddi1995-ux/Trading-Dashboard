@@ -1,4 +1,4 @@
-# PREREG19: do option prices make our range better? (v1.1, 27 Dec 2026, before any result)
+# PREREG19: do option prices make our range better? (v1.1, 27 Dec 2026; result below)
 
 ## Why
 Kiran, 27 Dec 2026, 03:06: test "which range is right more often: ours, the options', or both together", like an AI expert. PREREG17's range uses only what a stock did. Option prices hold what buyers and sellers expect, results days and other news ahead included. In the markets studied, volatility implied by options forecasts later volatility about as well as or better than its past, and the two together often better than either (Poon and Granger, "Forecasting Volatility in Financial Markets: A Review", 2003; Busch, Christensen and Nielsen, 2011). Whether this holds for single stocks in India, where few strikes trade, is open.
@@ -48,3 +48,32 @@ Closing prices of options and stock need not be of the same minute. Few strikes 
 
 ## v1.1 (27 Dec 2026, 06:30, before any result; figures of September 2012 to September 2013 had been read, for learning only)
 v1 allowed no session without a file. The exchange itself has none for 9 October 2013 (it answers "not found"). A look at every session of these years (counts only) found one more, 30 March 2021, and no other fault that lasts. Such a session is named in the log and left out for all ranges alike; at most 1% of the judged sessions, or there is no look. Any other answer than the file or "not found" still stops the reading.
+
+## The check, 27 December 2026, 08:52 IST (run 52049937268), before the look
+3,052 sessions. Without a file at the exchange: 9 October 2013 and 30 March 2021, so one of the judged sessions. September 2012 has no figures because the range itself first needs a year of prices. 135 to 193 stocks on a usual day from 2016, fewest 41 (25 March 2020). One unknown symbol, TATAMTRDVR. `ready`: true.
+
+## Result, 27 December 2026, 09:00 IST (one look, run 52050243939)
+**NOT PASSED at any horizon.** 108 months, 163 stocks a day, about 364,000 cases each.
+
+| | next session | 5 sessions | 20 sessions |
+|---|---|---|---|
+| Inside, `both` (it says 80%) | 81.0% | 80.7% | 80.5% |
+| 1. Right as often as it says | yes | yes | yes |
+| 2. Narrowest to widest fifth | 80.7 to 81.3% | 80.1 to 81.3% | 79.8 to 81.3% |
+| 3. Loss below `ours`, both halves and interval above 0 | yes | yes | no: interval includes 0, later half below 0 |
+| 3. Loss below `ours, same cases`, the same | yes | yes | no |
+| 4. Loss at least 1% below `ours` | **no: 0.908%** | **no: 0.997%** | **no: 0.246%** |
+
+Described, not judged:
+
+| | next session | 5 sessions | 20 sessions |
+|---|---|---|---|
+| Inside: ours / options learnt / options as they come | 79.9 / 81.2 / 86.7% | 80.9 / 80.9 / 85.6% | 80.8 / 80.5 / 83.9% |
+| Usual width: ours / both / options as they come | 4.5 / 4.6 / 5.5% | 10.9 / 10.8 / 12.4% | 22.6 / 22.5 / 24.8% |
+| Ours inside, where options expected least / most beside ours (fifths) | 85.1 / 74.0% | 85.5 / 74.9% | 84.0 / 77.0% |
+| `both` inside, the same fifths | 81.4 / 80.5% | 80.2 / 80.8% | 80.1 / 81.3% |
+| March 2020: ours / both / options as they come | 58 / 65 / 71% | 41 / 48 / 56% | 47 / 54 / 65% |
+
+Reading: option prices do know something that past moves do not, for a day and a week, in both halves of the years. It is worth less than the 1% asked beforehand, at 5 sessions by three thousandths of a percent. The bar was fixed before the look and is not moved. The options' own range is too wide: it held 84 to 87% instead of 80%. The gap between the two means something: where options expected the most beside ours, ours held only 74 to 77%.
+
+What follows, as registered: the range stays as it is; the options' range stays a described line beside it, which now says the above; not tried again on these years.
