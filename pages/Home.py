@@ -36,7 +36,7 @@ DOORS = (
 )
 MORE = (
     ("Options", "Today's Picks", "Options & Derivatives Chain"), ("Futures", "Today's Picks", "Futures & Derivatives"), ("Equity screener", "Today's Picks", "Equities Screener & Risk"),
-    ("Commodities", "Research", "Commodities (MCX)"), ("Ask the AI", "Research", "AI Copilot"),
+    ("Commodities", "Research", "Commodities (MCX)"),
 )
 
 
@@ -129,6 +129,15 @@ head, state = st.columns([2, 1], vertical_alignment="bottom")
 head.title("Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 17 else "Good evening")
 state.markdown(f"{now:%a %d %b} · " + (":green-badge[Market open]" if fv.in_nse_session(now) else ":gray-badge[Market closed]"))
 index_strip.show(_secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"))
+
+with st.container(border=True):
+    st.subheader("Ask the app", anchor=False)
+    if question := st.chat_input("For example: how many shares of TCS with ₹10,000 at risk?", key="home_question", max_chars=1000):
+        app_menu.go(st, app_menu.HELPER, **{app_menu.ASKED: question})
+    starters = st.container(horizontal=True)
+    for words in ("What matters today?", "What has passed its test here?", "Which stocks may be weak tomorrow?"):
+        if starters.button(words, key=f"ask_{words}", type="tertiary", icon=":material/forum:"):
+            app_menu.go(st, app_menu.HELPER, **{app_menu.ASKED: words})
 
 left, right = st.columns(2, gap="medium")
 with left.container(border=True, height="stretch"):

@@ -338,6 +338,22 @@ def lab_name():
     return sorted(nse_industry.members())[0]
 
 
+def test_a_plan_handed_over_by_the_helper_stands_in_the_fields(monkeypatch):
+    """Entry, stop and direction set before the page is drawn, also after the ATR way of the stop was used: they are the page's own values, without a warning of Streamlit's."""
+    from streamlit.testing.v1 import AppTest
+    kept = AppTest.from_file
+    monkeypatch.setattr(AppTest, "from_file", staticmethod(lambda *a, **kw: _with(kept(*a, **kw), {"size_mode": "Type it", "size_entry": 1500.0, "size_stop": 1550.0, "size_dir": "short"})))
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    assert not out.exception and not out.warning and out.number_input(key="size_entry").value == 1500.0 and out.number_input(key="size_stop").value == 1550.0 and out.radio(key="size_dir").value == "short"
+
+
+def _with(app, state):
+    """The app with these choices made."""
+    for key, value in state.items():
+        app.session_state[key] = value
+    return app
+
+
 def test_a_stop_on_the_wrong_side_is_an_error_not_a_trade(monkeypatch):
     """A long with its stop above the entry shows the refusal and no quantity metric."""
     out = run_page(monkeypatch, loader=lambda k: stock_bars())

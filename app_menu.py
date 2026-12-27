@@ -15,11 +15,12 @@ from collections.abc import Sequence
 from typing import Any
 
 LOGGER = logging.getLogger("app_menu")
-HOME, TERMINAL, COMPANIES = "pages/Home.py", "app.py", "pages/Fundamentals.py"
+HOME, TERMINAL, COMPANIES, HELPER = "pages/Home.py", "app.py", "pages/Fundamentals.py", "pages/AI_Helper.py"
+ASKED, QUESTION, QUESTION_SENT = "helper_asked", "menu_question", "menu_question_sent"          # a question on its way to the helper; the box in the menu
 BOX, CHOSEN = "menu_stock", "menu_stock_chosen"
 SEEN = "menu_seen"                                    # set once any page was shown in this visit: the main file then no longer sends the visitor home
 GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
-    ("", ((HOME, "Home", "home"),)),
+    ("", ((HOME, "Home", "home"), (HELPER, "Ask the app (AI)", "forum"))),
     ("Today", (("pages/Market_Home.py", "Market today", "today"), (TERMINAL, "Options, futures, screener", "candlestick_chart"))),
     ("Find stocks", ((COMPANIES, "Companies and my notes", "domain"), ("pages/Technical_Analysis.py", "Charts", "show_chart"), ("pages/Swing_Radar.py", "Swing setups", "radar"),
                      ("pages/Momentum_List.py", "Momentum list", "trending_up"))),
@@ -59,10 +60,23 @@ def _search(st: Any) -> None:
         go(st, COMPANIES, company_stock=stock, fundamentals_tab="One company")
 
 
+def _send(state: Any) -> None:
+    """A question was typed into the menu: keep it for this one run and empty the box."""
+    state[QUESTION_SENT], state[QUESTION] = state[QUESTION], ""
+
+
+def _question(st: Any) -> None:
+    """A question to the helper from every page."""
+    st.sidebar.text_input("Ask the app", placeholder="Ask the app a question", label_visibility="collapsed", key=QUESTION, max_chars=1000, on_change=_send, args=(st.session_state,))
+    if asked := (st.session_state.pop(QUESTION_SENT, None) or "").strip():
+        go(st, HELPER, **{ASKED: asked})
+
+
 def show(st: Any) -> None:
-    """The search box and the grouped links."""
+    """The two boxes and the grouped links."""
     st.session_state[SEEN] = True
     _search(st)
+    _question(st)
     for title, links in GROUPS:
         if title:
             st.sidebar.caption(title)

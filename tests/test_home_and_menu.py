@@ -41,6 +41,10 @@ class Recorder:
     def divider(self):
         """Nothing."""
 
+    def text_input(self, label, **kw):
+        """Keep the question box."""
+        self.question = kw
+
     def selectbox(self, label, options, **kw):
         """Keep the search box."""
         self.found = (options, kw)
@@ -86,6 +90,23 @@ def test_the_search_box_opens_a_stock_once():
     app_menu.show(st)
     assert st.opened == app_menu.COMPANIES and st.session_state["company_stock"] == "INFY" and st.session_state["fundamentals_tab"] == "One company"
     st.opened = None
+    app_menu.show(st)
+    assert st.opened is None
+
+
+def test_the_question_box_opens_the_helper_once():
+    """From every page. Using it empties the box and hands the question over; the next run opens nothing; an empty one opens nothing."""
+    st = Recorder()
+    app_menu.show(st)
+    st.session_state[app_menu.QUESTION] = "what matters today?"
+    st.question["on_change"](*st.question["args"])
+    assert st.session_state[app_menu.QUESTION] == ""
+    app_menu.show(st)
+    assert st.opened == app_menu.HELPER and st.session_state[app_menu.ASKED] == "what matters today?"
+    st.opened = None
+    app_menu.show(st)
+    st.session_state[app_menu.QUESTION] = "  "
+    st.question["on_change"](*st.question["args"])
     app_menu.show(st)
     assert st.opened is None
 

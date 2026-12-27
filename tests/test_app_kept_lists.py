@@ -1,4 +1,4 @@
-"""The live app's watchlist and volatility rank come from the database, with and without it; the Copilot gets the end of the chat."""
+"""The live app's watchlist and volatility rank come from the database, with and without it."""
 import ast
 import datetime
 import logging
@@ -64,14 +64,3 @@ def test_the_volatility_tile_shows_the_exchange_close_and_its_rank(monkeypatch):
     assert app.volatility_rank("SENSEX")[0] == "N/A"
     monkeypatch.setattr(fop, "read_chain", lambda repo, day: 1 / 0)
     assert app.volatility_rank("NIFTY 50") == ("N/A", "Volatility rank (exchange close)")
-
-
-def test_the_copilot_gets_the_last_questions_and_answers():
-    """Never the greeting first, at most seven, the assistant as "model"; the newest question last."""
-    app = lifted(["copilot_turns"], {"COPILOT_TURNS": 7})
-    chat = [{"role": "assistant", "content": "Hello"}, {"role": "user", "content": "TCS?"}]
-    assert app.copilot_turns(chat) == [{"role": "user", "parts": [{"text": "TCS?"}]}] and app.copilot_turns(chat[:1]) == []
-    for i in range(5):
-        chat += [{"role": "assistant", "content": f"a{i}"}, {"role": "user", "content": f"q{i}"}]
-    turns = app.copilot_turns(chat)
-    assert [(t["role"], t["parts"][0]["text"]) for t in turns] == [("user", "q1"), ("model", "a2"), ("user", "q2"), ("model", "a3"), ("user", "q3"), ("model", "a4"), ("user", "q4")]

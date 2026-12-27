@@ -443,8 +443,11 @@ def _show_company(symbol: str) -> None:
         a, b = st.columns([1, 3], vertical_alignment="center")
         a.metric(f"Close of {place['day']:%d %b}", f"{place['last']:,.2f}", f"{place['change']:+.2f}%")
         b.progress(place["place"], f"Lowest {place['low']:,.2f} and highest {place['high']:,.2f} " + ("of the last year" if place["whole"] else f"since {place['since']:%d %b %Y}") + ": where the price stands between them")
-        if b.button("Open its chart", icon=":material/show_chart:"):
+        doors = b.container(horizontal=True)
+        if doors.button("Open its chart", icon=":material/show_chart:"):
             app_menu.go(st, "pages/Technical_Analysis.py", chart_stock=symbol)
+        if doors.button("Ask the app about it", icon=":material/forum:", key="company_ask"):
+            app_menu.go(st, app_menu.HELPER, **{app_menu.ASKED: f"What should I know about {symbol}?"})
     else:
         st.info(no_price or "No usable daily prices for this stock.")
 

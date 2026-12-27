@@ -330,8 +330,9 @@ with sizing:
     risk_pct = c2.number_input("Risk per trade (% of capital)", min_value=0.01, max_value=100.0, value=mine["sb_max_risk_pct"], step=0.25, key="size_risk")
     cap_pct = c3.number_input("Largest position (% of capital)", min_value=0.1, max_value=100.0, value=mine["sb_max_position_pct"], step=1.0, key="size_cap")
     d1, d2, d3, d4 = st.columns(4)
-    direction = d1.radio("Direction", ["long", "short"], horizontal=True, key="size_dir")
-    entry = d2.number_input("Entry price", min_value=0.01, value=100.0, step=1.0, key="size_entry")
+    direction = d1.radio("Direction", ["long", "short"], horizontal=True, key="size_dir", on_change=lambda: st.session_state.pop("size_stop", None))
+    st.session_state.setdefault("size_entry", 100.0)          # not `value=`: the helper hands over an entry and a stop
+    entry = d2.number_input("Entry price", min_value=0.01, step=1.0, key="size_entry")
     reward = d3.number_input("Target = this many times the risk", min_value=0.1, value=2.0, step=0.25, key="size_reward")
     lot = d4.number_input("Lot size (1 for cash equity)", min_value=1, value=1, step=1, key="size_lot")
     e1, e2, e3 = st.columns(3)
@@ -345,7 +346,8 @@ with sizing:
     mode = st.radio("Stop", ["Type it", "ATR from daily bars"], horizontal=True, key="size_mode")
     stop = None
     if mode == "Type it":
-        stop = st.number_input("Stop price", min_value=0.01, value=95.0 if direction == "long" else 105.0, step=1.0, key="size_stop")
+        st.session_state.setdefault("size_stop", 95.0 if direction == "long" else 105.0)
+        stop = st.number_input("Stop price", min_value=0.01, step=1.0, key="size_stop")
     else:
         symbol = st.selectbox("Stock for the ATR", list(names), format_func=names.get, key="atr_symbol")
         multiple = st.number_input("ATR multiple", min_value=0.1, value=1.5, step=0.25, key="atr_multiple")
