@@ -1,26 +1,12 @@
-name: Exchange probe (research data)
-
-# exchange_probe.py: read-only check whether GitHub's servers can fetch company financial results from NSE and BSE (status codes and field names only).
-# MANUAL ONLY. No secret, no database, no write, no orders, no schedule. Its output decides whether an exchange-based fundamentals loader is worth building.
+name: Exchange probe
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: exchange-probe
-  cancel-in-progress: false
-
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        part: [0, 1, 2]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
@@ -29,6 +15,13 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-      - run: python -m pip install -q -r requirements.txt
-      - name: Probe NSE and BSE (status codes and field names only)
-        run: python scan_options.py ${{ matrix.part }}
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Price files read by the month model
+        uses: actions/cache/restore@v5
+        with:
+          path: old_days
+          key: old-days-only-restored
+          restore-keys: old-days-
+          fail-on-cache-miss: true
+      - run: python base_rate.py
