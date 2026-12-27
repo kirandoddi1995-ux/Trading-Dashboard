@@ -15,6 +15,6 @@ Looked up on 27 December 2026. Not legal advice.
 4. Before a second user, a payment or any publication: written permission or a licence first (NSE Data & Analytics Ltd., or an authorised vendor), and for signals to others a look at SEBI's rules for research analysts.
 
 ## Known exceptions
-- Three run files of that job (23 and 24 November 2026, `replay-shards-of-...`) hold opening prices, stops and targets and can be downloaded until 21 to 22 February 2027. To be deleted when the owner has said yes.
+- Three run files of that job (23 and 24 November 2026, `replay-shards-of-...`) hold opening prices, stops and targets and can be downloaded until 21 to 22 February 2027. The owner said yes on 28 December 2026: `run-files-to-drive.yml` copies them to his private Drive, proves the copies and then deletes these.
 - `nse_industries.json` and `momentum_lists/` hold names of index members and industries of NSE's public lists, without prices. The registered tests PREREG3 and PREREG4 read them from here; to be moved out of the public repository after their looks (February 2027).
 - Caches of workflow runs hold exchange files. They cannot be downloaded from the site, but a run started by a pull request could read them. Repository setting to choose: Settings, Actions, General, "Require approval for all external contributors".
