@@ -29,3 +29,11 @@ Free use: about 20 requests a day; Google may use what is sent, which is public 
 ## v1.1, 26 December 2026, 21:00 IST, before any guess was stored or looked at
 The first trial (nothing stored, counts only) failed: `gemini-3.8-flash` was overloaded or silent in 14 of 16 requests, and only 20 of 80 stocks were answered. That is known of the free service. So the reader is now a fixed ladder: `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`. Each request goes to the first that answers. One that is busy twice running is left alone for that round; one that refuses for good (its daily limit, an unknown name) for that morning; too many requests in a minute only counts as busy. What stays open is asked again after five minutes, up to four rounds, and no request starts after 08:50.
 Who read which stock is stored with each guess (`by`) and described at the look. The verdict is on all guesses together, whoever read them: that is what the app shows every morning. Another ladder is a new version. If one of the four is withdrawn, the others go on; if all are, the count ends.
+
+## v1.2, 28 December 2026, before the first counted guess: how the look reads its figures
+The rules above stay. The program of the look is `ai_news_look.py`. What the rules left open is fixed here:
+- A guess's result is `reason_guesses.outcome` over five sessions: from the first open after the list day to the close of the fifth session, less the mean of all usable stocks read (the NIFTY 500 of the day of the look, and the guessed stocks that have left it). A stock without one of these prices, with a step outside `JUMP` on the way (an unhandled split), or with less than 60 sessions of history is left out; how many is said.
+- The days are the first 100, by date, that have a counted guess with a result, from the list day 31 December 2026 on. If there are fewer on 30 June 2027, those there are.
+- TELLS and PAYS each need 60 days; PAYS uses the days that have an `up` guess of strength 3 or more. PAYS is only said together with TELLS.
+- "Results" are filings whose kind holds the word result or outcome. "100 most traded": by the mean traded value of the 20 sessions up to the list day.
+- Started before its day, the program says how many days count and reads no price.

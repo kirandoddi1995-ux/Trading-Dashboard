@@ -2,12 +2,19 @@ name: An AI reads the filings (PREREG18 unproven)
 
 # ai_news.py: each morning before the open, Google's Gemini (free use, secret GEMINI_API_KEY) reads what NIFTY 500 companies filed since the last close and says up, down or none -> one row in quant_app.ranked_lists (lane "models"), insert-only.
 # Starts when the exchange files' job ends (started on time by Supabase Cron at 07:17 IST); at its two evening starts it stops at once. Without the key it stops at once too. No order; the log gets counts, never a stock.
-# By hand: a dry run on the filings since the last close, nothing stored.
+# By hand: a dry run on the filings since the last close, nothing stored; or the registered look (ai_news_look.py: before its day only a count).
 on:
   workflow_run:
     workflows: ["Exchange daily facts (research data)"]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      mode:
+        description: dry-run (nothing stored) or look (the registered look; before its day only how many days count)
+        required: true
+        default: dry-run
+        type: choice
+        options: [dry-run, look]
 
 permissions:
   contents: read
@@ -41,8 +48,10 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ inputs.mode == 'look' && secrets.UPSTOX_ANALYTICS_TOKEN || '' }}
+          MODE: ${{ inputs.mode || 'store' }}
           HOW: ${{ (github.event_name == 'workflow_dispatch' && '--dry-run') || '' }}
-        run: python ai_news.py $HOW
+        run: if [ "$MODE" = look ]; then python ai_news_look.py; else python ai_news.py $HOW; fi
       - name: Phone alert when this run fails (no-op until the Telegram secrets exist)
         if: failure() || cancelled()
         env:
