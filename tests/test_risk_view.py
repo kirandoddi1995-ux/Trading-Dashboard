@@ -638,3 +638,69 @@ def test_the_calculators_begin_with_the_owners_own_money_and_limits(monkeypatch)
         out = run_page(monkeypatch, loader=lambda k: stock_bars())
         assert not out.exception and tuple(out.number_input(key=k).value for k in ("size_capital", "size_risk", "size_cap")) == wanted
         assert out.number_input(key="heat_capital").value == wanted[0] and my_settings.CHOICES["sb_max_risk_pct"][0] == 1.0
+
+
+RANGES = {"day": dt.date(2026, 12, 24), "price": 200.0, "ends": {1: (196.0, 204.0), 5: (190.0, 212.0), 20: (180.0, 226.0)}}
+
+
+def test_the_stop_and_the_target_are_held_against_the_usual_moves_from_the_entry():
+    """Ranges made from 200 count from an entry of 100: 98 to 102, 95 to 106, 90 to 113. The edge itself is inside."""
+    seen = rv.beside_range(RANGES, 100.0, 95.0, 110.0)
+    assert seen["usually ends from"].tolist() == pytest.approx([98.0, 95.0, 90.0]) and seen["to"].tolist() == pytest.approx([102.0, 106.0, 113.0])
+    assert seen["your stop is"].tolist() == ["outside", "inside", "inside"] and seen["your target is"].tolist() == ["outside", "outside", "inside"]
+
+
+@pytest.mark.parametrize("found, entry, words, rows", [
+    ({**RANGES, "day": dt.datetime.now(dt.timezone.utc).date()}, 200.0, "inside one ordinary day", 3), ({**RANGES, "day": dt.date(2026, 9, 1)}, 200.0, "This range is old", 3), (RANGES, 300.0, "far from the entry", None), (None, 200.0, "No range is stored", None), (RuntimeError("secret"), 200.0, "could not be read (RuntimeError)", None)])
+def test_the_calculator_shows_the_range_of_the_chosen_stock(monkeypatch, found, entry, words, rows):
+    """Nothing is read before a stock is chosen; then the table and the warning, or why there is nothing to compare."""
+    import production_repository
+    import streamlit as st
+    import stock_ranges
+    st.cache_resource.clear()
+    asked = []
+
+    class Repo:
+        """A database that gives nothing by itself."""
+
+        def __init__(self, *a, **k):
+            """Any address."""
+
+        def ensure_schema(self):
+            """Nothing to do."""
+
+        def connect(self):
+            """Itself as the connection."""
+            return self
+
+        def __enter__(self):
+            """The connection."""
+            return self
+
+        def __exit__(self, *a):
+            """Closed."""
+            return False
+
+        def execute(self, sql, *a):
+            """Only the read-only line comes here."""
+            asked.append(sql)
+
+    def one(conn, symbol):
+        """The prepared range or failure."""
+        asked.append(symbol)
+        if isinstance(found, Exception):
+            raise found
+        return found
+    monkeypatch.setattr(production_repository, "ProductionRepository", Repo)
+    monkeypatch.setattr(stock_ranges, "one", one)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x/y")
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    stock = two_symbols()[0]
+    assert not out.exception and stock not in asked
+    out.number_input(key="size_entry").set_value(entry)
+    out.number_input(key="size_stop").set_value(entry - 3.0)
+    out.selectbox(key="size_symbol").set_value(stock).run()
+    said = [m.value for m in (*out.warning, *out.info)]
+    assert not out.exception and any(words in s for s in said) and not any("secret" in s for s in said) and asked[-2:] == ["SET TRANSACTION READ ONLY", stock]
+    assert any("This range is old" in s for s in said) is (words == "This range is old")
+    assert any("usually ends from" in d.value.columns and len(d.value) == rows for d in out.dataframe) is (rows is not None)

@@ -1,6 +1,6 @@
 """Risk management page: position size from a stop, open-risk heat, portfolio volatility / VaR / drawdown with market stress and alternative weights, an exit-rule replay, an option strategy calculator and a backtest luck check.
 Calculators only: nothing here places an order, reads an account or scores a stock. Every number comes from what is typed, from daily closes read from Upstox on request, or, for the margin estimate,
-from the exchange's stored daily parameters, read through the app's restricted role in a READ ONLY transaction.
+from the exchange's stored daily parameters or the stored ranges of the stock, read through the app's restricted role in a READ ONLY transaction.
 
 Security: Streamlit runs each page as its own script, so this page signs the user in itself, with the app's own gate, before reading anything (a page without it would be open to anyone with the link)."""
 import streamlit as st
@@ -27,6 +27,7 @@ import scan_guard as guard  # noqa: E402
 import equity_positions  # noqa: E402
 import my_settings  # noqa: E402
 import span_margin as margin  # noqa: E402
+import stock_ranges  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
 
@@ -100,6 +101,44 @@ def _stored_choices() -> dict:
 def _parameters(_url: str, identity: str, today_iso: str) -> dict:
     """The exchange's stored margin parameters, kept 15 minutes."""
     return margin.read(_repository(_url), dt.date.fromisoformat(today_iso))
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _range(_url: str, identity: str, symbol: str) -> dict | None:
+    """The stock's newest stored ranges, kept 15 minutes."""
+    repo = _repository(_url)
+    repo.ensure_schema()
+    with repo.connect() as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        return stock_ranges.one(conn, symbol)
+
+
+def _beside_range(symbol: str, entry: float, stop: float, target: float) -> None:
+    """The stop and the target of the trade above against the stock's usual moves, or why there is nothing to compare."""
+    url = _secret("DATABASE_URL")
+    if not url.startswith(("postgresql://", "postgres://")):
+        st.info("No comparison: the research database is not configured on the server.")
+        return
+    try:
+        found = _range(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], symbol)
+    except Exception as exc:
+        st.warning(f"The stock's range could not be read ({type(exc).__name__}).")
+        return
+    if not found:
+        st.info(f"No range is stored for {symbol}: they are made every trading morning, for NIFTY 500 stocks with a year of prices.")
+        return
+    if abs(entry / found["price"] - 1.0) > 0.2:
+        st.warning(f"{symbol} closed at {found['price']:,.2f} on {found['day']:%d %b %Y}, far from the entry of {entry:,.2f} typed above. No comparison: type the prices of {symbol}.")
+        return
+    table = rv.beside_range(found, entry, stop, target)
+    st.dataframe(table, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="%.2f") for c in ("usually ends from", "to")})
+    if (dt.date.fromisoformat(today) - found["day"]).days > STALE_DAYS:
+        st.warning(f"This range is old: it was made from the close of {found['day']:%d %b %Y}. The stock may move more or less by now.")
+    if table["your stop is"].iloc[0] == "inside":
+        st.warning("The stop is inside one ordinary day: it can be hit without anything having happened. A wider stop with a smaller size keeps the same rupees at risk.")
+    if table["your target is"].iloc[-1] == "outside":
+        st.info("The target is further than the stock usually gets in a month: fewer than 1 in 10 months end beyond it.")
+    st.caption(f"Our tested range, counted from your entry, made from the close of {found['day']:%d %b %Y}. 8 of 10 times the price ends inside it, 1 in 10 below, 1 in 10 above. On the way it can go further than where it ends, so a stop is hit more often than these figures say. It tells how far, never which way.")
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -288,6 +327,10 @@ with sizing:
             m3.metric("Position value", f"{r['position_value']:,.0f}", f"{r['position_pct_of_capital']:.1f}% of capital", delta_color="off")
             m4.metric("Target", f"{r['target']:,.2f}", f"reward : risk {r['risk_reward']:.2f}", delta_color="off")
             st.caption(f"With a {r['risk_reward']:.1f} reward-to-risk, a strategy breaks even at a {r['breakeven_win_rate_pct']:.0f}% win rate before costs. Quantity is the smaller of what the risk budget and the position limit allow.")
+            st.markdown("**Is the stop outside the stock's ordinary moves?**")
+            against = symbol if mode != "Type it" else st.selectbox("Stock", list(names), index=None, format_func=names.get, placeholder="Choose the stock of this trade", key="size_symbol")
+            if against:
+                _beside_range(against, float(entry), float(stop), r["target"])
 
 with openrisk:
     st.write("List the open trades: the rupees each puts at risk are the distance to its stop times the quantity.")
