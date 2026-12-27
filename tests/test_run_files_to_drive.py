@@ -51,19 +51,26 @@ class Site:
 class Drive:
     """The folder: what was stored, and what it gives back."""
 
-    folder_id = "F"
+    folder_id = "root"
 
-    def __init__(self, folder=None, spoil=None, late=None, **info):
+    def __init__(self, folder=None, folders=("F",), spoil=None, late=None, **info):
         """`spoil`: the how-manieth copy comes back one byte short. `info`: what Drive says of each file; `late`: what it says from the third question on."""
+        self.folders, self.made = list(folders), []
         self.folder, self.spoil, self.info, self.late, self.asked, self.stored = folder or {"shared": False, "ownedByMe": True}, spoil, info, late or {}, 0, {}
 
     def check_folder(self):
         """Always writable here."""
 
-    def request(self, _method, url, **__):
+    def request(self, method, url, **more):
         """The folder's sharing, or a file's state."""
         body = self.folder
-        if not url.endswith("/F"):
+        if url == rf.DRIVE_API and method == "GET":
+            body = {"files": [{"id": f} for f in self.folders]}
+        elif url == rf.DRIVE_API:
+            self.made.append(more["json"])
+            self.folders.append("N")
+            body = {"id": "N"}
+        elif not url.endswith(("/F", "/N")):
             self.asked += 1
             body = {"trashed": False, "shared": False, "ownedByMe": True, "sha256Checksum": url.rsplit("/", 1)[1]} | self.info | (self.late if self.asked > 2 else {})
 
@@ -86,6 +93,17 @@ class Drive:
     def download(self, kept):
         """The bytes, spoiled if asked."""
         return self.stored[kept] if self.spoil != len(self.stored) else self.stored[kept][:-1]
+
+
+def test_the_copies_get_a_folder_of_their_own():
+    """Made once, in no other folder and shared with nobody; found again by the next run; two of them are a doubt."""
+    site, drive = Site({1: packed()}), Drive(folders=())
+    rf.run(hub(site), drive, delete=False)
+    rf.run(hub(site), drive, delete=False)
+    assert drive.folder_id == "N" and len(drive.made) == 1 and set(drive.made[0]) == {"name", "mimeType", "appProperties"}
+    with pytest.raises(ArchiveError, match="TWO_DRIVE_FOLDERS"):
+        rf.run(hub(site), Drive(folders=("F", "G")), delete=True)
+    assert site.deleted == []
 
 
 def hub(site):
@@ -139,6 +157,6 @@ def test_the_job_is_by_hand_on_main_and_does_not_delete_by_itself():
 
 def test_without_settings_it_stops(monkeypatch):
     """No token: one line, code 1."""
-    for name in ("GH_TOKEN", "REPO", "DRIVE_OAUTH_TOKEN_JSON", "OPTION_CAPTURE_DRIVE_FOLDER_ID"):
+    for name in ("GH_TOKEN", "REPO", "DRIVE_OAUTH_TOKEN_JSON"):
         monkeypatch.delenv(name, raising=False)
     assert rf.main() == 1
