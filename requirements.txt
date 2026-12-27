@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-28 (#322): the helper that knows the app
+# deploy-restart 2026-12-28 (#325): the helper answers at once and adds Google's words later
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.
