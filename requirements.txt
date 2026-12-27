@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-27 (#296): the usual range beside stop and target in the risk calculator
+# deploy-restart 2026-12-27 (#297): what the test of option prices in the range found
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.
