@@ -132,7 +132,7 @@ def _charges(r: dict, kind: str, direction: str, entry: float, lot: int, slip: f
         rate = st.number_input("Income tax (% of the gain)", min_value=0.0, max_value=60.0, value=costs.tax_rate(kind), step=1.0, key=f"size_tax_{costs.tax_rate(kind):.0f}",
                                help="Shares sold within 12 months: 20% and 4% cess. Same day, futures and options count as business income: your own slab. The highest slab stands here until you change it.")
         tax = costs.tax_on(kind, gross, won, float(rate))
-        st.markdown(f"**At the target:** ₹{gross:,.0f} before costs, ₹{reward:,.0f} after costs, **₹{reward - tax:,.0f} after income tax**. To come out even over many trades it must win about {100 * r['rupees_at_risk'] / (r['rupees_at_risk'] + reward):.0f} times in 100.")
+        st.markdown(f"**At the target:** ₹{gross:,.0f} before costs, ₹{reward:,.0f} after costs, **₹{reward - tax:,.0f} after income tax**. To come out even over many trades (no gain, so no tax) it must win about {100 * r['rupees_at_risk'] / (r['rupees_at_risk'] + reward):.0f} times in 100.")
     with st.expander("The parts"):
         st.dataframe(pd.DataFrame([(k, round(v, 2)) for k, v in parts.items() if v], columns=["charge", "INR"]), hide_index=True)
         st.caption(f"Rates since {costs.SINCE}. Broker taken as ₹{costs.BROKER:.0f} an order; yours may take less. Slippage is what stands in the field above. Income tax is worked out on the whole year's gains and losses, without surcharge; one trade is only a part of it. Not tax advice; other rules hold for someone who is not resident in India.")
@@ -140,7 +140,7 @@ def _charges(r: dict, kind: str, direction: str, entry: float, lot: int, slip: f
 
 def _measure(symbol: str, key: str, entry: float, units: int) -> None:
     """Button: read the stock's order book now and put what this many shares would pay into the slippage field. The reason stands on the page when it cannot be read."""
-    say = lambda text: st.session_state.__setitem__("size_book", (symbol, text))
+    say = lambda text: st.session_state.__setitem__("size_book", (symbol, entry, units, text))
     at = dt.datetime.now(IST)
     if not token:
         return say("The Upstox token is not configured on the server.")
@@ -393,8 +393,10 @@ with sizing:
             if against:
                 if kind in costs.KINDS_OF_SHARES and r["qty"]:
                     st.button("Measure the slippage in the order book now", on_click=_measure, args=(against, "NSE_EQ|" + members[against]["isin"], float(entry), r["qty"] * int(lot)), key="size_measure")
-                    if st.session_state.get("size_book", ("", ""))[0] == against:
-                        st.caption(st.session_state["size_book"][1])
+                    measured = st.session_state.get("size_book")
+                    if measured and measured[0] == against:          # fewer shares than measured pay no more; more of them, or another price, need a new look
+                        fits = measured[1] == float(entry) and r["qty"] * int(lot) <= measured[2] * 1.1
+                        st.caption(measured[3] if fits else "The entry price or the number of shares has changed since the order book was measured: measure again.")
                 _beside_range(against, float(entry), float(stop), r["target"])
 
 with openrisk:

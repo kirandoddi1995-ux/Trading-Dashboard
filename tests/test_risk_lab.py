@@ -559,6 +559,15 @@ def test_a_year_before_and_after_tax_by_hand():
             lab.yearly(*bad)
 
 
+def test_a_loss_is_forgotten_after_eight_years():
+    """10% lost in year 1 and gained in year 9 is not taxed; in year 10 it is."""
+    def net(year):
+        days = np.zeros(year * lab.TRADING_DAYS)
+        days[0], days[-1] = -0.1, 1 / 0.9 - 1
+        return (lab.yearly(days, 20.0)["net"] / 100 + 1) ** year
+    assert net(9) == pytest.approx(1.0) and net(10) == pytest.approx(0.98)
+
+
 def test_too_little_data_is_named():
     """Two years with two trades: both reasons. Five years traded every day: none."""
     few = np.zeros(2 * lab.TRADING_DAYS)

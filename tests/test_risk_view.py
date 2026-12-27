@@ -322,6 +322,8 @@ def test_the_order_book_fills_the_slippage_field(monkeypatch):
         answer.update(change)
         out.button(key="size_measure").click().run()
         assert not out.exception and out.number_input(key="size_slip").value == kept and any(words in c.value for c in out.caption), words
+    out.number_input(key="size_entry").set_value(101.0).run()
+    assert any("measure again" in c.value for c in out.caption)
     answer.clear()
     out.button(key="size_measure").click().run()
     assert any("HTTP_500" in c.value for c in out.caption)

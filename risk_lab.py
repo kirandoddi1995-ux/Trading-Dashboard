@@ -33,6 +33,7 @@ AVERAGE_DAYS, LOW_DAYS, LOW_BUFFER = 20, 20, 0.2
 OFF = 1e6                       # a trigger this many R (or ATRs) away is never reached: switches that rule off
 MIN_ROWS, MAX_VARIANTS, MAX_BLOCKS = 60, 50, 10
 LUCK_LINE = 0.95
+LOSS_YEARS = 8          # so long the law lets a capital loss be carried
 ENOUGH_YEARS, ENOUGH_TRADED = 5, 100          # good and bad markets, and more than a handful of trades: the usual advice, no law
 MIN_PREMIUM = 0.05              # one tick
 VOLATILITY_SHOCK = 0.2          # the share by which volatility moves against an option in the second result column
@@ -302,19 +303,25 @@ def parse_variants(text: str) -> pd.DataFrame:
 
 
 def yearly(returns: np.ndarray, tax_pct: float) -> dict[str, float]:
-    """{"gross", "net": return a year in % before and after income tax, "worst": deepest fall from a top in %} of daily returns. A year is TRADING_DAYS sessions; a loss is carried into later years, as the law allows (for eight of them)."""
+    """{"gross", "net": return a year in % before and after income tax, "worst": deepest fall from a top in %} of daily returns. A year is TRADING_DAYS sessions; a loss is taken off the gains of the next LOSS_YEARS years, the oldest first."""
     if not 0 <= tax_pct <= 100:
         raise ValueError("the tax must be between 0 and 100%")
     if (returns <= -1).any():
         raise ValueError("a day loses everything: returns must be parts of 1 (0.01 for 1%)")
     wealth = np.concatenate([[1.0], np.cumprod(1.0 + returns)])
-    money, carried = 1.0, 0.0
-    for start in range(0, len(returns), TRADING_DAYS):
+    money, losses = 1.0, []          # losses: [year, what is left of it], oldest first
+    for year, start in enumerate(range(0, len(returns), TRADING_DAYS)):
         before = money
         money *= float(np.prod(1.0 + returns[start:start + TRADING_DAYS]))
-        carried += money - before
-        if carried > 0:
-            money, carried = money - carried * tax_pct / 100.0, 0.0
+        gain = money - before
+        if gain < 0:
+            losses.append([year, -gain])
+            continue
+        losses = [x for x in losses if year - x[0] <= LOSS_YEARS]
+        for loss in losses:
+            used = min(loss[1], gain)
+            loss[1], gain = loss[1] - used, gain - used
+        money -= gain * tax_pct / 100.0
     a_year = lambda end: (max(end, 0.0) ** (TRADING_DAYS / len(returns)) - 1.0) * 100.0
     return {"gross": a_year(float(wealth[-1])), "net": a_year(money), "worst": float((wealth / np.maximum.accumulate(wealth) - 1.0).min()) * 100.0}
 
