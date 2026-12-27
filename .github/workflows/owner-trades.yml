@@ -1,0 +1,49 @@
+name: Promoters' own trades (PREREG22, test lab batch 3)
+
+# owner_trades.py: do stocks do better after their promoters bought in the market, and worse after they sold? Reads the month model's kept price files, the exchange's list of ex-dates and its insiders' disclosures (about 490 weekly lists).
+# MANUAL ONLY. No database, no order, no schedule; prints counts, means and intervals, never a price.
+# `check` = what the disclosures are like: no result. `study` = the registered look, ONCE.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check (no result) or study (the registered look, once)
+        required: true
+        default: check
+        type: choice
+        options: [check, study]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: owner-trades
+  cancel-in-progress: false
+
+jobs:
+  owners:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Price files read by the month model
+        uses: actions/cache/restore@v5
+        with:
+          path: old_days
+          key: old-days-only-restored
+          restore-keys: old-days-
+          fail-on-cache-miss: true
+      - name: Check or look
+        run: python owner_trades.py "--$MODE"
