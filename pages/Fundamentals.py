@@ -360,7 +360,7 @@ def _show_range(symbol: str, last: dt.date | None) -> None:
     if beside:
         said = ["{:,.0f} to {:,.0f}".format(*beside[k]) if now["price"] >= 100 else "{:,.2f} to {:,.2f}".format(*beside[k]) for k in ("options", "ours")]
         st.markdown(f"**What option prices assume until their expiry on {beside['until']:%d %b}** ({beside['sessions']} session{'s' * (beside['sessions'] > 1)}): {said[0]}. Our range for as long: {said[1]}. The options assume **{beside['says']}**.")
-        st.caption("Also meant to hold 8 times in 10, and also only how far, not which way. Buyers of options may know of something ahead, such as a results day, that our range does not look at. Which of the two is right more often has not been tested.")
+        st.caption("Also meant to hold 8 times in 10, and also only how far, not which way. Tested on 2016 to 2024: the options' own range is usually too wide, it held 84 to 87 times in 100. Mixing options into ours made it better by less than 1%, too little to change it. But when options expected much more than ours, our range for a day or a week held only 74 to 75 times in 100: then plan with the wider one. Something may be ahead, such as a results day.")
 
 
 def _show_assumed(symbol: str, pe: float | None, usual: float | None, group: pd.DataFrame, group_name: str) -> None:

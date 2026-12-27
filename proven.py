@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import pandas as pd
 
-UPDATED = "26 December 2026"
+UPDATED = "27 December 2026"
 ANSWER = "One forecast has passed its test: how FAR a stock moves. No idea that says WHICH WAY has passed. Use the app to study and to protect your money; do not put real money behind a list or signal."
 TESTED = (
     ("How far a stock moves in a day, a week and a month: a range that should hold 8 times in 10", "500 stocks a day, 2016 to February 2025, 1.1 million cases each", "Yes. It held 80% of the time, for calm and for wild stocks. It does not say up or down, and in a crash it is wrong half of the time. On each company's page."),
+    ("Option prices mixed into that range, to make it better", "163 stocks with options a day, 2016 to 2024, 364,000 cases each", "No, not by enough. Better by 0.91% for a day, 0.997% for a week and 0.25% for a month; at least 1% was asked. The range stays as it is."),
     ("Thirteen day-trading models: breakouts, VWAP, gaps, candles", "every F&O stock, 2024 and 2025", "No. Every one lost after costs, like the coin toss."),
     ("A cross of VWAP or of the first 15 minutes, also on heavy volume", "306,915 crosses, 2024 and 2025", "No. About 0.24% lost a trade after costs; heavy volume did not help."),
     ("A gap without news comes back the same day", "2022 and 2023", "No. A day's average was -0.14% after costs. The search for day-trading signals ended here."),
