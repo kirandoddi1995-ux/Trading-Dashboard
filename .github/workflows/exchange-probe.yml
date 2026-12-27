@@ -31,4 +31,4 @@ jobs:
           key: old-options-only-restored
           restore-keys: old-options-
           fail-on-cache-miss: true
-      - run: python learn_and_compare.py
+      - run: python weak_live.py --dry-run

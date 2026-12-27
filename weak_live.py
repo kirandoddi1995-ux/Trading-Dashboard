@@ -196,7 +196,7 @@ def same(step: Frame, t: Mapping[str, Frame], inside: Frame, iv: Frame, evenings
     until = step.index.searchsorted(min(iv.dropna(how="all").index[-1], LEARN_UNTIL - pd.Timedelta(days=1)), side="right")
     for end in range(until - evenings, until):
         day = step.index[end]
-        cut = lambda x, first: x.loc[first:day]
+        cut = lambda x, first, day=day: x.loc[first:day]
         found = [set(choice(kept, cut(step, first), {k: cut(v, first) for k, v in t.items()}, cut(inside, first), cut(iv, day - pd.Timedelta(days=16) if first is not None else None))[0].index) for first in (None, pd.Timestamp(live.window(day.date())))]
         alike.append(len(found[0] & found[1]))
     return {"evenings": evenings, "of_ten_the_same": alike}
