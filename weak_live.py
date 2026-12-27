@@ -191,9 +191,10 @@ def lists(repo: Any) -> list[tuple[dt.date, list[dict[str, Any]], list[list[str]
 
 
 def same(step: Frame, t: Mapping[str, Frame], inside: Frame, iv: Frame, evenings: int = 5) -> dict[str, Any]:
-    """On the last evenings of the open years: are the ten from a year and a half of prices those from all prices? Counts only."""
+    """On the last evenings of the open years that have option figures: are the ten from a year and a half of prices those from all prices? Counts only."""
     kept, alike = trees(), []
-    for end in range(step.index.searchsorted(LEARN_UNTIL) - evenings, step.index.searchsorted(LEARN_UNTIL)):
+    until = step.index.searchsorted(min(iv.dropna(how="all").index[-1], LEARN_UNTIL - pd.Timedelta(days=1)), side="right")
+    for end in range(until - evenings, until):
         day = step.index[end]
         cut = lambda x, first: x.loc[first:day]
         found = [set(choice(kept, cut(step, first), {k: cut(v, first) for k, v in t.items()}, cut(inside, first), cut(iv, day - pd.Timedelta(days=16) if first is not None else None))[0].index) for first in (None, pd.Timestamp(live.window(day.date())))]
