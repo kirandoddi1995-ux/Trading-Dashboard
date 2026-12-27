@@ -38,7 +38,7 @@ Described, never judged: each year, the number of stocks, before cost, the share
 
 ## The first check and v1.1 (27 Dec 2026, before any return was computed)
 The first check (run 52099945050, 17:00 IST) said "not ready": in 2024 the price files knew the company of 79% of the trades, in January 2025 of 31%. Looked into, names only: of 1,314 trades of unknown companies (from three periods), 817 are of the board for small companies, which the price files do not hold and which can never be among the 500 largest; 173 of companies that came to the main board after the files end; 263 of companies renamed since, because the exchange shows today's symbol on old lines; 61 are not explained.
-So, v1.1: a symbol the price files do not know is walked back through the exchange's list of renamed symbols. The first two kinds count as explained. Nothing else changes: not the trades, the window, the limits, the look.
+So, v1.1: renames after the price files end are undone first, older ones only while the symbol is unknown; the company is the one that had the older symbol on the day it was given up, because somebody else may have had it on the day of the trade. The first two kinds count as explained. Nothing else changes: not the trades, the window, the limits, the look.
 
 ## Limits
 - From 2022 on some disclosures (790 of about 4,300 in the two months of 2024 looked at) do not name the kind of person; they are left out, so later years hold somewhat fewer promoters.

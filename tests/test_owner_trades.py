@@ -56,29 +56,49 @@ def test_nothing_counts_before_it_was_told_and_at_the_price_of_that_day():
 
 
 def test_a_renamed_company_is_found_and_the_small_board_is_explained():
-    """NEWER was NEW was OLD; two names that point at each other end; SMALL is rightly unknown, ODD is not."""
-    before = {"NEWER": "NEW", "NEW": "OLD", "ROUND": "ABOUT", "ABOUT": "ROUND"}
-    assert [ot.whose(s, "2016-08-10", Known(), before) for s in ("NEWER", "AAA", "ROUND", "ODD")] == ["A", "A", None, None]
+    """NEWER was NEW was OLD; an older rename helps only when the symbol is unknown; two names that point at each other end; SMALL is rightly unknown, ODD is not."""
+    at = pd.Timestamp
+    renames = {"NEWER": [(at("2026-05-01"), "NEW")], "NEW": [(at("2025-06-01"), "OLD")], "LATE": [(at("2024-08-09"), "BBB")], "AAA": [(at("2020-01-01"), "BBB")],
+               "ROUND": [(at("2026-01-01"), "ABOUT")], "ABOUT": [(at("2026-01-01"), "ROUND")]}
+    assert [ot.whose(s, "2016-08-10", Known(), renames) for s in ("NEWER", "LATE", "AAA", "ROUND", "ODD")] == ["A", "B", "A", None, None]
     close = pd.DataFrame({"A": 10.0, "B": 1.0}, index=pd.bdate_range("2016-08-08", "2016-08-12"))
     found, _ = ot.trades([told(symbol=s) for s in ("NEWER", "SMALL", "ODD", "BBB")])
-    net, shares = ot.worth(found, Known(), close, before, {"SMALL"})
+    net, shares = ot.worth(found, Known(), close, renames, {"SMALL"})
     assert net.loc["2016-08-10"].tolist() == [10000.0, 1000.0] and shares == {"known": {"2016": 0.5}, "explained": {"2016": 0.75}}
 
 
-def lists(main=1200, day="06-OCT-2008"):
+def test_a_symbol_that_changed_hands_does_not_give_the_trade_to_its_older_owner():
+    """S was the first company's until 2018, the second's from 2024, who was T before and is NEW since 2026: a trade of 2023 is the second's. The same when S was taken only after the price files end."""
+    who = mm.Companies()
+    for n, day in enumerate(pd.bdate_range("2017-01-02", "2025-03-07", freq="20B")):
+        first = "S" if day < pd.Timestamp("2018-06-01") else "S1"
+        second = "T" if day < pd.Timestamp("2024-06-01") else "S"
+        who.day(str(day.date()), [(first, "INE1"), (second, "INE2")])
+        assert n < 200
+    assert who.find({"symbol": "S", "day": "2017-05-05"}) == "INE1" and who.find({"symbol": "S", "day": "2025-01-31"}) == "INE2"
+    assert ot.whose("NEW", "2023-05-05", who, {"NEW": [(pd.Timestamp("2026-01-05"), "S")]}) == "INE2"
+    late = mm.Companies()
+    for day in pd.bdate_range("2017-01-02", "2025-03-07", freq="20B"):
+        late.day(str(day.date()), [("S" if day < pd.Timestamp("2018-06-01") else "S1", "INE1"), ("T", "INE2")])
+    assert ot.whose("NEW", "2023-05-05", late, {"NEW": [(pd.Timestamp("2026-01-05"), "S")], "S": [(pd.Timestamp("2025-06-02"), "T")]}) == "INE2"
+
+
+def lists(main=1200, day="06-OCT-2008", renamed="NAME OF THE COMPANY,OLD SYMBOL,NEW SYMBOL,EFFECTIVE DATE"):
     """The exchange's three lists."""
     head = "SYMBOL,NAME, SERIES, DATE OF LISTING\n"
-    return {ot.RENAMED: "NAME OF THE COMPANY,OLD SYMBOL,NEW SYMBOL,EFFECTIVE DATE\n" + "Old Company, OLD ,NEW,01-JAN-2026\n" * 600,
+    return {ot.RENAMED: renamed + "\n" + "Old Company, OLD ,NEW,01-JAN-2026\nOld Company,OLDER,NEW,01-JAN-2020\n" + "X,Y,Z,02-JAN-2019\n" * 600,
             ot.SMALL: head + "".join(f"SM{i},Small,ST,24-Dec-26\n" for i in range(150)),
-            ot.MAIN: head + "LATER,Later Limited,EQ,17-JUL-2025\nEDGE,Edge Limited,EQ,07-MAR-2025\n" + "".join(f"M{i},Main,EQ,{day}\n" for i in range(main))}
+            ot.MAIN: head + "LATER,Later Limited,EQ,17-JUL-2025\nEDGE,Edge Limited,EQ,07-MAR-2025\nNODAY,No Day,EQ,-\n" + "".join(f"M{i},Main,EQ,{day}\n" for i in range(main))}
 
 
 def test_the_exchanges_lists_of_names():
-    """Renamed, small, and listed after the files end; a list that is missing, short or has other days is refused."""
+    """Renamed (oldest first), small, and listed after the files end; one line without a day explains nothing. A list that is missing, short, lacks a column or has other days is refused; exchanged columns are read by name."""
     get = lambda found: lambda url: (200, found[url].encode("latin-1")) if url in found else (404, b"")
-    before, outside = ot.names(get(lists()))
-    assert before == {"NEW": "OLD"} and {"LATER", "SM0", "SM149"} <= outside and not {"EDGE", "M0", "SYMBOL"} & outside
-    for broken in (lists(main=10), lists(day="2008/10/06"), {k: v for k, v in lists().items() if k != ot.RENAMED}):
+    renames, outside = ot.names(get(lists()))
+    assert renames["NEW"] == [(pd.Timestamp("2020-01-01"), "OLDER"), (pd.Timestamp("2026-01-01"), "OLD")]
+    assert {"LATER", "SM0", "SM149"} <= outside and not {"EDGE", "M0", "SYMBOL", "NODAY"} & outside
+    assert "OLD" in ot.names(get(lists(renamed="NAME OF THE COMPANY,NEW SYMBOL,OLD SYMBOL,EFFECTIVE DATE")))[0]
+    for broken in (lists(main=10), lists(day="2008/10/06"), lists(renamed="NAME,OLD,NEW,DATE"), {k: v for k, v in lists().items() if k != ot.RENAMED}):
         with pytest.raises(RuntimeError, match="nseindia"):
             ot.names(get(broken))
 
