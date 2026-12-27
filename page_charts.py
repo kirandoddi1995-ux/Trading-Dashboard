@@ -16,3 +16,11 @@ def line(st: Any, frame: pd.DataFrame, what: str, decimals: int = 2) -> None:
     chart = alt.Chart(long).mark_line().encode(x=alt.X("day:T", title=None, axis=axis), y=alt.Y("figure:Q", title=what, scale=alt.Scale(zero=False)), color=alt.Color("line:N", title=None, sort=None, legend=alt.Legend(orient="bottom", labelLimit=0) if frame.shape[1] > 1 else None),
                                                tooltip=[alt.Tooltip("day:T"), alt.Tooltip("line:N"), alt.Tooltip("figure:Q", format=f",.{decimals}f")])
     st.altair_chart(chart, width="stretch")
+
+
+def bars(st: Any, figures: pd.Series) -> None:
+    """One bar a name, the largest on top, every name written out (Streamlit's own chart cuts long names)."""
+    import altair as alt
+    data = figures.rename("figure").rename_axis("name").reset_index().dropna()
+    chart = alt.Chart(data).mark_bar().encode(x=alt.X("figure:Q", title=None), y=alt.Y("name:N", title=None, sort="-x", axis=alt.Axis(labelLimit=320, labelOverlap=False)), tooltip=[alt.Tooltip("name:N"), alt.Tooltip("figure:Q", format=",.2f")])
+    st.altair_chart(chart.properties(height=alt.Step(24)), width="stretch")

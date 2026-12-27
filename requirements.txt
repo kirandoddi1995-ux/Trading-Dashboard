@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-28 (#327): the market, a search by words and a comparison in the helper
+# deploy-restart 2026-12-28 (#329): the AI's morning on the start page
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.
