@@ -32,6 +32,7 @@ NEW_EXTREME = 0.005             # how far, as a share of the price, the last pri
 MIN_COMPARED = 20               # stocks needed before "the middle F&O stock" means anything
 MAX_OPENING = 20                # opening ranges read at once: one request a stock
 OPENING_MINUTES = 15
+CLOSE = dt.time(15, 30)
 OPENING_READY = dt.time(9, 31)          # the last of those minutes is published by then
 WORDS = {"WAITING": "inside the range", "NO_BREAKOUT": "no breakout by 14:30", "NO_ENTRY": "broke out, then opened back past the stop"}
 
@@ -77,6 +78,12 @@ def _figures(quote: Mapping[str, Any], day: dt.date) -> dict[str, float] | str:
     if change is None or any(v is None or v <= 0 for v in out.values()) or out["last"] - change <= 0 or not out["low"] <= min(out["last"], out["open"], out["vwap"]) <= max(out["last"], out["open"], out["vwap"]) <= out["high"]:
         return "bad quote"
     return out | {"before": out["last"] - change}
+
+
+def trading_now(quote: Mapping[str, Any], at: dt.datetime) -> bool:
+    """Is it session time and has this stock traded today? Otherwise its order book is an old one or none."""
+    local = at.astimezone(IST)
+    return orb.OPEN <= local.time() < CLOSE and _figures(quote, local.date()) not in ("not traded", "bad quote")
 
 
 def table(quotes: Mapping[str, Mapping[str, Any]], stocks: Sequence[str], normal: Mapping[str, float], day: dt.date) -> tuple[pd.DataFrame, dict[str, list[str]]]:

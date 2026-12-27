@@ -46,4 +46,4 @@ def show(st) -> None:
     st.dataframe(pd.DataFrame(TESTED, columns=["idea", "tested on", "did it work?"]), hide_index=True, width="stretch")
     st.write("**Being counted on new days**")
     st.dataframe(pd.DataFrame(COUNTING, columns=["idea", "when it is judged"]), hide_index=True, width="stretch")
-    st.caption(f"As of {UPDATED}. An idea is judged only on the days fixed beforehand, after costs, and is not changed and tried again on the same years: that would only find luck.")
+    st.caption(f"As of {UPDATED}. An idea is judged only on the days fixed beforehand, after costs, and is not changed and tried again on the same years: that would only find luck. Figures are before income tax, which takes about a fifth (20.8%) of a gain on shares held up to 12 months; for same day, futures and options it is one's own slab.")

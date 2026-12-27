@@ -13,10 +13,12 @@ require_streamlit_auth(st)
 
 import datetime as dt  # noqa: E402
 import hashlib  # noqa: E402
+import math  # noqa: E402
 import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
+import intraday_view as live  # noqa: E402
 import opening_range as orb  # noqa: E402
 import option_strategy as strategy  # noqa: E402
 import page_stocks  # noqa: E402
@@ -121,13 +123,45 @@ def _charges(r: dict, kind: str, direction: str, entry: float, lot: int, slip: f
     units = r["qty"] * lot
     ends = lambda leave: (entry, leave) if direction == "long" else (leave, entry)
     parts, won = (costs.round_trip(kind, *ends(leave), units, slip) for leave in (r["stop"], r["target"]))
-    move, reward = costs.break_even(kind, direction, entry, units, slip), abs(r["target"] - entry) * units - won["all"]
+    gross = abs(r["target"] - entry) * units
+    move, reward = costs.break_even(kind, direction, entry, units, slip), gross - won["all"]
     needed = "Costs are larger than the whole price: it cannot earn." if move is None else f"The price must move ₹{move:,.2f} your way before you earn anything."
     ends_at = f"After costs the reward is {reward / r['rupees_at_risk']:.2f} times the risk." if reward > 0 else "**The costs are larger than the gain at the target.**"
     st.markdown(f"**What it costs:** about ₹{parts['all']:,.0f} to buy and sell, {parts['all'] / (entry * units) * 100:.2f}% of the position. {needed} {ends_at}")
+    if reward > 0:
+        rate = st.number_input("Income tax (% of the gain)", min_value=0.0, max_value=60.0, value=costs.tax_rate(kind), step=1.0, key=f"size_tax_{costs.tax_rate(kind):.0f}",
+                               help="Shares sold within 12 months: 20% and 4% cess. Same day, futures and options count as business income: your own slab. The highest slab stands here until you change it.")
+        tax = costs.tax_on(kind, gross, won, float(rate))
+        st.markdown(f"**At the target:** ₹{gross:,.0f} before costs, ₹{reward:,.0f} after costs, **₹{reward - tax:,.0f} after income tax**. To come out even over many trades (no gain, so no tax) it must win about {100 * r['rupees_at_risk'] / (r['rupees_at_risk'] + reward):.0f} times in 100.")
     with st.expander("The parts"):
         st.dataframe(pd.DataFrame([(k, round(v, 2)) for k, v in parts.items() if v], columns=["charge", "INR"]), hide_index=True)
-        st.caption(f"Rates since {costs.SINCE}. Broker taken as ₹{costs.BROKER:.0f} an order; yours may take less. Slippage is an assumption, not a measurement. Income tax is not included.")
+        st.caption(f"Rates since {costs.SINCE}. Broker taken as ₹{costs.BROKER:.0f} an order; yours may take less. Slippage is what stands in the field above. Income tax is worked out on the whole year's gains and losses, without surcharge; one trade is only a part of it. Not tax advice; other rules hold for someone who is not resident in India.")
+
+
+def _measure(symbol: str, key: str, entry: float, units: int) -> None:
+    """Button: read the stock's order book now and put what this many shares would pay into the slippage field. The reason stands on the page when it cannot be read."""
+    say = lambda text: st.session_state.__setitem__("size_book", (symbol, entry, units, text))
+    at = dt.datetime.now(IST)
+    if not token:
+        return say("The Upstox token is not configured on the server.")
+    if guard.blocked(at):
+        return say("The live scan (10:07 / 14:37 IST) uses Upstox now. Try again when it has ended.")
+    found = live.fetch(token, {symbol: key})
+    quote = found.get("quotes", {}).get(symbol)
+    if quote is None:
+        return say(f"The order book could not be read ({found.get('error', 'no answer for this stock')}).")
+    if not live.trading_now(quote, at):
+        return say("There is no order book now: it is open from 9:15 to 15:30 on trading days.")
+    try:
+        book = costs.book_cost(quote.get("depth") or {}, units)
+    except ValueError as exc:
+        return say(f"Not measured: {exc}.")
+    if abs(entry / book["middle"] - 1.0) > 0.2:
+        return say(f"{symbol} stands at ₹{book['middle']:,.2f}, far from the entry price above. Type an entry near it first, or the number of shares means nothing.")
+    slip = math.ceil(book["slippage_pct"] * 100) / 100
+    st.session_state["size_slip"] = min(slip, 5.0)
+    text = f"Measured at {at:%H:%M:%S} in the order book of {symbol}: best buyer and seller are {book['spread_pct']:.2f}% apart, and {units:,} shares would pay about {slip:.2f}% a side. That now stands in the slippage field."
+    return say(text + (f" Only {book['seen']:.0%} of your shares are visible in the five best prices, so the true figure is higher: buy in parts." if book["seen"] < 1 else ""))
 
 
 def _beside_range(symbol: str, entry: float, stop: float, target: float) -> None:
@@ -214,9 +248,12 @@ def _margin(legs: list, spot: float, days: float, volatility: float) -> None:
 
 
 @st.cache_data(ttl=900, show_spinner=False, max_entries=5)
-def _verdict(content: bytes, tried: int) -> dict:
+def _verdict(content: bytes, tried: int, taxed: float) -> dict:
     """The backtest check of one uploaded file, kept 15 minutes so another widget on the page does not repeat it; a refused file raises and is never kept."""
-    return lab.check_backtest(lab.parse_variants(content.decode("utf-8-sig", errors="replace")), tried)
+    table = lab.parse_variants(content.decode("utf-8-sig", errors="replace"))
+    found = lab.check_backtest(table, tried)
+    best = table.loc[:, [str(c) == found["best"] for c in table]].iloc[:, 0].to_numpy(dtype=float)
+    return found | lab.yearly(best, taxed) | {"too_little": lab.too_little(best)}
 
 
 def _ready(token: str, now: dt.datetime) -> bool:
@@ -302,7 +339,8 @@ with sizing:
     if kind == costs.OWN:
         cost, slip = e2.number_input("Cost per unit on top of the stop distance (INR)", min_value=0.0, value=0.0, step=0.1, key="size_cost"), 0.0
     else:
-        cost, slip = 0.0, e2.number_input("Slippage (% a side, at least one price step)", min_value=0.0, max_value=5.0, value=0.05, step=0.05, key="size_slip", help="How much worse than planned you buy and sell. Small stocks and the first minutes cost more.")
+        st.session_state.setdefault("size_slip", 0.05)          # not `value=`: the button below may write this field
+        cost, slip = 0.0, e2.number_input("Slippage (% a side, at least one price step)", min_value=0.0, max_value=5.0, step=0.05, key="size_slip", help="How much worse than planned you buy and sell. Small stocks and the first minutes cost more.")
     gap = e3.number_input("Gap allowance (% added to the stop distance)", min_value=0.0, value=0.0, step=0.5, key="size_gap")
     mode = st.radio("Stop", ["Type it", "ATR from daily bars"], horizontal=True, key="size_mode")
     stop = None
@@ -353,6 +391,12 @@ with sizing:
             st.markdown("**Is the stop outside the stock's ordinary moves?**")
             against = symbol if mode != "Type it" else st.selectbox("Stock", list(names), index=None, format_func=names.get, placeholder="Choose the stock of this trade", key="size_symbol")
             if against:
+                if kind in costs.KINDS_OF_SHARES and r["qty"]:
+                    st.button("Measure the slippage in the order book now", on_click=_measure, args=(against, "NSE_EQ|" + members[against]["isin"], float(entry), r["qty"] * int(lot)), key="size_measure")
+                    measured = st.session_state.get("size_book")
+                    if measured and measured[0] == against:          # fewer shares than measured pay no more; more of them, or another price, need a new look
+                        fits = measured[1] == float(entry) and r["qty"] * int(lot) <= measured[2] * 1.1
+                        st.caption(measured[3] if fits else "The entry price or the number of shares has changed since the order book was measured: measure again.")
                 _beside_range(against, float(entry), float(stop), r["target"])
 
 with openrisk:
@@ -533,12 +577,13 @@ with options:
 with luck:
     st.write("Upload the daily returns of every rule you tried (one column per rule, one row per day). This asks whether the best one is better than luck.")
     tried = int(st.number_input("Rules tried in total, including ones not in the file", min_value=2, max_value=100_000, value=2, step=1, key="luck_tried"))
+    taxed = float(st.number_input("Income tax (% of a year's gain)", min_value=0.0, max_value=60.0, value=costs.SHORT_GAIN, step=1.0, key="luck_tax", help="20.8% for shares sold within 12 months; your own slab for same day, futures and options."))
     sheet = st.file_uploader("Daily returns (CSV)", type=["csv"], key="luck_file")
     if sheet:
         try:
             if sheet.size > MAX_BYTES:
                 raise ValueError("the file is over 5 MB")
-            verdict = _verdict(sheet.getvalue(), tried)
+            verdict = _verdict(sheet.getvalue(), tried, taxed)
         except ValueError as exc:
             st.error(f"The file could not be checked: {exc}.")
         else:
@@ -546,6 +591,12 @@ with luck:
             v1.metric(f"Best rule: {verdict['best']}", f"Sharpe {verdict['sharpe_annual']:.2f}", f"{verdict['days']} days", delta_color="off")
             v2.metric("Chance it beats luck", f"{verdict['dsr']:.0%}", f"after {verdict['trials']} tries", delta_color="off")
             v3.metric("Chance the pick was overfitted", f"{verdict['pbo']:.0%}")
+            y1, y2, y3 = st.columns(3)
+            y1.metric("Return a year", f"{verdict['gross']:+.1f}%", "before income tax", delta_color="off")
+            y2.metric("Return a year after tax", f"{verdict['net']:+.1f}%", f"tax {taxed:g}% of each year's gain", delta_color="off")
+            y3.metric("Biggest fall", f"{verdict['worst']:.1f}%", "from a top to the next bottom", delta_color="off")
+            if verdict["too_little"]:
+                st.warning("Too little data: " + "; ".join(verdict["too_little"]) + ". Even a good result here can be chance.")
             if verdict["passes"]:
                 st.success("The best rule clears both checks on this data. That is a reason to test it forward, not proof that it works.")
             else:

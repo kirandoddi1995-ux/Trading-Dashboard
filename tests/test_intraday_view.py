@@ -24,6 +24,13 @@ def quote(token="K", **changes):
     return {**out, **changes, "ohlc": {**out["ohlc"], **ohlc}}
 
 
+def test_an_order_book_counts_only_in_the_session():
+    """Traded today and between 9:15 and 15:30; before, after, yesterday's trade and a bad quote do not count."""
+    at = lambda hour, minute: dt.datetime.combine(DAY, dt.time(hour, minute), iv.IST)
+    assert iv.trading_now(quote(), at(11, 0)) and not iv.trading_now(quote(), at(9, 14)) and not iv.trading_now(quote(), at(15, 30))
+    assert not iv.trading_now(quote(), at(11, 0) + dt.timedelta(days=1)) and not iv.trading_now({}, at(11, 0))
+
+
 def test_one_stock_worked_out_by_hand():
     """+4% on the day, a 2% gap, 0.97% above the average price, three quarters up the range, 10.3 crore traded."""
     rows, left = iv.table({"A": quote()}, ["A"], {}, DAY)

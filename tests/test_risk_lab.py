@@ -541,8 +541,38 @@ def test_the_backtest_tab_checks_a_file_and_refuses_a_bad_one(monkeypatch):
     out = run_page(monkeypatch, loader=lambda k: stock_bars())
     out.file_uploader(key="luck_file").upload("r.csv", csv(noise(20)).encode(), "text/csv").run()
     assert not out.exception and any("not clearly better than luck" in w.value for w in out.warning) and any(m.label.startswith("Best rule: v") for m in out.metric)
+    figures = {m.label: float(m.value.rstrip("%")) for m in out.metric if m.label in ("Return a year", "Return a year after tax", "Biggest fall")}
+    assert len(figures) == 3 and figures["Return a year after tax"] <= figures["Return a year"] and figures["Biggest fall"] < 0 and any(w.value.startswith("Too little data: ") for w in out.warning)
     out.file_uploader(key="luck_file").upload("one.csv", csv(noise(1)).encode(), "text/csv").run()
     assert not out.exception and any("found 1" in e.value for e in out.error) and out.calls == []
+
+
+def test_a_year_before_and_after_tax_by_hand():
+    """Year 1 loses 10%, year 2 doubles: the loss is taken off the gain before the tax. The deepest fall runs from a top, the start included. A day that loses everything is refused."""
+    days = np.zeros(2 * lab.TRADING_DAYS)
+    days[5], days[lab.TRADING_DAYS + 5] = -0.1, 1.0
+    out = lab.yearly(days, 20.0)
+    assert out["worst"] == pytest.approx(-10.0) and out["gross"] == pytest.approx((1.8 ** 0.5 - 1) * 100) and out["net"] == pytest.approx(((1.8 - 0.8 * 0.2) ** 0.5 - 1) * 100)
+    assert lab.yearly(days, 0.0)["net"] == pytest.approx(out["gross"])
+    for bad in ((np.array([0.1, -1.0]), 20.0), (days, 101.0)):
+        with pytest.raises(ValueError):
+            lab.yearly(*bad)
+
+
+def test_a_loss_is_forgotten_after_eight_years():
+    """10% lost in year 1 and gained in year 9 is not taxed; in year 10 it is."""
+    def net(year):
+        days = np.zeros(year * lab.TRADING_DAYS)
+        days[0], days[-1] = -0.1, 1 / 0.9 - 1
+        return (lab.yearly(days, 20.0)["net"] / 100 + 1) ** year
+    assert net(9) == pytest.approx(1.0) and net(10) == pytest.approx(0.98)
+
+
+def test_too_little_data_is_named():
+    """Two years with two trades: both reasons. Five years traded every day: none."""
+    few = np.zeros(2 * lab.TRADING_DAYS)
+    few[:2] = 0.01
+    assert [w.split(":")[0] for w in lab.too_little(few)] == ["2.0 years of days", "only 2 days with a gain or a loss"] and lab.too_little(np.full(5 * lab.TRADING_DAYS, 0.001)) == []
 
 
 def test_the_low_stop_choice_reaches_the_replay(monkeypatch):

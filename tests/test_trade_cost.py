@@ -67,3 +67,31 @@ def test_a_budget_the_fees_eat_buys_nothing():
     """10 rupees at risk do not even pay the broker."""
     found, _ = tc.sized(lambda cost: rv.size_trade(1000, 1.0, 100.0, 100.0, 95.0, cost_buffer=cost), DELIVERY, "long", 100.0, 95.0, 1, 0.05)
     assert found["qty"] == 0
+
+
+def book(buy=((99.0, 100), (98.0, 100)), sell=((101.0, 100), (103.0, 100))):
+    """An order book as the provider sends it, with an empty level."""
+    return {side: [{"price": p, "quantity": q, "orders": 1} for p, q in (*levels, (0.0, 0))] for side, levels in (("buy", buy), ("sell", sell))}
+
+
+def test_the_order_book_by_hand():
+    """100 shares pay the best prices: 1% from the middle. 150 pay 101.67 and get 98.67: 1.5%. 400 find only half of themselves. The order of the levels does not matter."""
+    assert tc.book_cost(book(), 100) == pytest.approx({"middle": 100.0, "spread_pct": 2.0, "slippage_pct": 1.0, "seen": 1.0})
+    assert tc.book_cost(book(), 150)["slippage_pct"] == pytest.approx(1.5) and tc.book_cost(book(), 400)["seen"] == 0.5
+    assert tc.book_cost(book(buy=((98.0, 100), (99.0, 100))), 100) == tc.book_cost(book(), 100)
+
+
+@pytest.mark.parametrize("bad,units", [(book(sell=()), 1), (book(buy=()), 1), (book(), 0), ({}, 1), ({"buy": None, "sell": []}, 1), (book(buy=((102.0, 5),)), 1), ({"buy": [{"price": "x", "quantity": 1}], "sell": []}, 1)])
+def test_no_figure_from_half_a_book(bad, units):
+    """One side empty (a stock at its limit), no book, prices that cross."""
+    with pytest.raises(ValueError):
+        tc.book_cost(bad, units)
+
+
+def test_income_tax_by_hand():
+    """1,000 made before 100 of costs, 60 of them STT: a share's gain may not take the STT off, a business income may. A loss pays nothing."""
+    parts = {"all": 100.0, "tax (STT)": 60.0}
+    assert tc.tax_rate(DELIVERY) == pytest.approx(20.8) and tc.tax_rate(SAME_DAY) == tc.tax_rate(OPTION) == pytest.approx(31.2)
+    assert tc.tax_on(DELIVERY, 1000.0, parts, 20.0) == pytest.approx(192.0) and tc.tax_on(SAME_DAY, 1000.0, parts, 30.0) == pytest.approx(270.0) and tc.tax_on(DELIVERY, 30.0, parts, 20.0) == 0.0
+    with pytest.raises(ValueError):
+        tc.tax_on(DELIVERY, 1.0, parts, 101.0)

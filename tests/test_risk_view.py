@@ -289,6 +289,8 @@ def test_the_default_trade_is_sized_with_its_costs(monkeypatch):
     assert any("Size the trade at 1,868" in s.value for s in out.success)
     line = next(m.value for m in out.markdown if m.value.startswith("**What it costs:**"))
     assert "about ₹655 to buy and sell, 0.35% of the position" in line and "₹0.36 your way" in line and "1.80 times the risk" in line and any("charge" in d.value.columns for d in out.dataframe)
+    after = next(m.value for m in out.markdown if m.value.startswith("**At the target:**"))
+    assert "₹18,680 before costs" in after and "after income tax" in after and "about 36 times in 100" in after
     out.number_input(key="size_gap").set_value(100.0).run()          # the gap allowance is part of the risk: 962 shares, and the reward is less than the risk
     assert {m.label: m.value for m in out.metric}["Shares"] == "962" and "is 0.92 times the risk" in next(m.value for m in out.markdown if m.value.startswith("**What it costs:**"))
     out.number_input(key="size_gap").set_value(0.0).run()
@@ -297,6 +299,43 @@ def test_the_default_trade_is_sized_with_its_costs(monkeypatch):
     out.radio(key="size_dir").set_value("short").run()
     out.number_input(key="size_stop").set_value(105.0).run()
     assert not out.exception and out.selectbox(key="size_kind_short").value == "Same day (intraday)" and 1_868 < int({m.label: m.value for m in out.metric}["Shares"].replace(",", "")) < 2_000
+
+
+def test_the_order_book_fills_the_slippage_field(monkeypatch):
+    """One press: the measured figure stands in the field and the size follows it. A closed market, an entry far from the price, a scan and a failed answer each leave the field alone and say why."""
+    import intraday_view
+    import scan_guard
+    name = lab_name()
+    monkeypatch.setattr(scan_guard, "blocked", lambda at: False)
+    monkeypatch.setattr(intraday_view, "trading_now", lambda q, at: q["open"])
+    answer = {"open": True, "depth": {"buy": [{"price": 99.8, "quantity": 1000}], "sell": [{"price": 100.2, "quantity": 1000}]}}
+    asked = []
+    monkeypatch.setattr(intraday_view, "fetch", lambda token, keys: (asked.append((token, dict(keys))), {"quotes": {name: answer}} if answer else {"error": "HTTP_500"})[1])
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    out.selectbox(key="size_symbol").select(name).run()
+    before = {m.label: m.value for m in out.metric}["Shares"]
+    out.button(key="size_measure").click().run()
+    assert not out.exception and not out.warning and out.number_input(key="size_slip").value == pytest.approx(0.21, abs=0.011) and asked[0][0] == "TOK" and list(asked[0][1]) == [name]
+    assert int({m.label: m.value for m in out.metric}["Shares"].replace(",", "")) < int(before.replace(",", "")) and any("0.40% apart" in c.value and "Only" in c.value for c in out.caption)
+    kept = out.number_input(key="size_slip").value
+    for change, words in (({"open": False}, "no order book now"), ({"open": True, "depth": {"buy": [], "sell": []}}, "nobody waits"), ({"depth": {"buy": [{"price": 999.0, "quantity": 9}], "sell": [{"price": 1000.0, "quantity": 9}]}}, "far from the entry")):
+        answer.update(change)
+        out.button(key="size_measure").click().run()
+        assert not out.exception and out.number_input(key="size_slip").value == kept and any(words in c.value for c in out.caption), words
+    out.number_input(key="size_entry").set_value(101.0).run()
+    assert any("measure again" in c.value for c in out.caption)
+    answer.clear()
+    out.button(key="size_measure").click().run()
+    assert any("HTTP_500" in c.value for c in out.caption)
+    monkeypatch.setattr(scan_guard, "blocked", lambda at: True)
+    out.button(key="size_measure").click().run()
+    assert any("live scan" in c.value for c in out.caption) and len(asked) == 5
+
+
+def lab_name():
+    """The first stock of the list."""
+    import nse_industry
+    return sorted(nse_industry.members())[0]
 
 
 def test_a_stop_on_the_wrong_side_is_an_error_not_a_trade(monkeypatch):
