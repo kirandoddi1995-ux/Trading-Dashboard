@@ -237,7 +237,8 @@ def test_the_search_and_the_comparison_cards(monkeypatch):
     at.companies = lambda: pd.DataFrame({"roe": [30.0, 50.0, 28.0], "debt_to_equity": [0.1, None, 0.0]}, index=["INFY", "TCS", "ITC"]).reindex(columns=list(cards.finder.FIGURES))
     card = cards.make(h.route("it companies with roe above 20 and low debt", NAMES)[0], at)
     said = words(card)
-    assert "return on equity % above 20\n" in said and "debt to equity below 0.5 (the app's usual mark" in said and "**1** of 2 Information Technology companies" in said and "1 are left out" in said and list(card.table["stock"]) == ["INFY"] and "not a signal" in said
+    assert "return on equity %: 20 or more\n" in said and "debt to equity: 0.5 or less (the app's usual mark" in said and "**1** of 2 Information Technology companies" in said and "1 are left out" in said and list(card.table["stock"]) == ["INFY"] and "not a signal" in said
+    assert "could not be read just now" in words(cards.make(h.route("companies with a pe below 15", NAMES)[0], at))          # no price at all: no empty result
     card = cards.make({"card": "compare", "stocks": ["INFY", "TCS"]}, at)
     table = card.table.set_index("figure")
     assert "Both are in Information Technology." in words(card) and table.loc["return on equity %"].tolist() == [30.0, 50.0] and table.loc["last price", "INFY"] == 1500.0 and "do not say which one will rise" in words(card)
@@ -445,6 +446,32 @@ def test_the_apps_answer_stands_while_google_writes(monkeypatch):
     turn = out.session_state["helper_talk"][-1]
     assert "paid all the charges" in turn["words"] and [c["card"] for c in turn["wanted"]] == ["counting"] and len(turn["cards"]) == 1 and len(seen) == 2
     assert not any(b.key.startswith("helper_start") for b in out.button)          # the starters are gone at once
+
+
+def test_a_search_on_the_page_reads_once_and_again_when_prices_come(monkeypatch):
+    """The filings are read once for the same prices; figures without any price, from during the live scan, are not kept for the time after it."""
+    import company_search
+    import intraday_view
+    import scan_guard
+    read, scanning = [], [True]
+    quotes = {"INFY": {"last_price": 1500.0, "last_trade_time": str(int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000))}}
+
+    def load(repo, day, prices):
+        """The figures with what is known of the prices."""
+        read.append(len(prices([])))
+        return pd.DataFrame({"roe": [30.0], "pe": [10.0]}, index=["INFY"]).reindex(columns=list(company_search.FIGURES))
+    monkeypatch.setattr(company_search, "load", load)
+    monkeypatch.setattr(intraday_view, "fetch", lambda token, keys: {"quotes": dict(quotes)})
+    monkeypatch.setattr(scan_guard, "blocked", lambda now: scanning[0])
+    monkeypatch.setattr("production_repository.ProductionRepository", lambda *a, **kw: None)
+    out = page(monkeypatch, h.Unanswered("Google is busy"), url="postgresql://x/y")
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "T")
+    for _ in range(2):
+        out.chat_input(key="helper_question").set_value("companies with roe above 20").run()
+    assert not out.exception and read == [0] and any("return on equity %: 20 or more" in m.value for m in out.markdown)
+    scanning[0] = False
+    out.chat_input(key="helper_question").set_value("companies with roe above 21").run()
+    assert not out.exception and read == [0, 1]
 
 
 def test_two_companies_fit_so_it_asks(monkeypatch):

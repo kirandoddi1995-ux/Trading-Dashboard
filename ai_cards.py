@@ -334,7 +334,10 @@ def _market(desk: Desk, _stock: str | None, _: Mapping[str, Any]) -> Card:
 
 def _screen(desk: Desk, _stock: str | None, asked: Mapping[str, Any]) -> Card:
     """The companies that meet his conditions."""
-    found, pool, lacking = finder.search(desk.companies(), desk.names, asked["conditions"], asked["industry"])
+    companies = desk.companies()
+    if any(c["figure"] in finder.PRICED and companies[c["figure"]].isna().all() for c in asked["conditions"]):
+        raise ValueError("P/E, P/B and the dividend yield need the last prices, and those could not be read just now: ask again in five minutes")
+    found, pool, lacking = finder.search(companies, desk.names, asked["conditions"], asked["industry"])
     lines = ["\n".join(f"- {finder.words(c)}" for c in asked["conditions"])]
     where = f"{asked['industry']} companies" if asked["industry"] else "companies"
     lines.append(f"**{len(found)}** of {pool} {where} on file meet this." + (f" {lacking} are left out because one of the figures is not known for them" + (" (banks and lenders file no debt or margin of this kind)." if asked["industry"] in (None, "Financial Services") else ".") if lacking else ""))

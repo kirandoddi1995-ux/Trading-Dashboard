@@ -32,6 +32,7 @@ INDUSTRIES = {"Financial Services": r"banks?|banking|nbfcs?|lenders?|insurers?|i
 FIGURE = r"(-?\d{1,5}(?:\.\d{1,3})?)"
 ABOVE, BELOW = r"(?:above|over|more than|greater than|higher than|at least|minimum|min|>=?|exceeding)", r"(?:below|under|less than|lower than|at most|maximum|max|<=?|up to)"
 HIGH, LOW = r"(?:high|higher|good|strong|great|best|solid|rising)", r"(?:low|lower|little|small|weak|poor|hardly any)"
+PRICED = ("pe", "pb", "dividend_yield")          # these need a price
 MOST = 60          # names shown
 
 
@@ -78,7 +79,7 @@ def allowed(condition: Mapping[str, Any], typed: set[float]) -> dict[str, Any] |
 
 def words(condition: Mapping[str, Any]) -> str:
     """One condition as a line."""
-    return f"{FIGURES[condition['figure']][0]} {condition['side']} {condition['value']:g}" + ("" if condition["typed"] else " (the app's usual mark: type your own figure to change it)")
+    return f"{FIGURES[condition['figure']][0]}: {condition['value']:g} or {'more' if condition['side'] == 'above' else 'less'}" + ("" if condition["typed"] else " (the app's usual mark: type your own figure to change it)")
 
 
 def load(repo: Any, day: dt.date, prices: Callable[[Sequence[str]], Mapping[str, float]]) -> pd.DataFrame:
@@ -107,7 +108,7 @@ def search(companies: pd.DataFrame, names: Mapping[str, Mapping[str, str]], cond
     known = pool[used].notna().all(axis=1)
     fits = known.copy()
     for c in conditions:
-        fits &= pool[c["figure"]].gt(c["value"]) if c["side"] == "above" else pool[c["figure"]].lt(c["value"])
+        fits &= pool[c["figure"]].ge(c["value"]) if c["side"] == "above" else pool[c["figure"]].le(c["value"])
     out = pool.loc[fits, used].sort_index().rename(columns={k: v[0] for k, v in FIGURES.items()}).round(2)
     out.insert(0, "company", [names.get(s, {}).get("name", "") for s in out.index])
     if industry is None:

@@ -58,6 +58,8 @@ def test_the_stored_filings_become_one_table(monkeypatch):
     names = {"AAA": {"name": "A", "industry": "Power"}, "BBB": {"name": "B", "industry": "Power"}, "BANK": {"name": "K", "industry": "Financial Services"}}
     found, pool, lacking = cs.search(table, names, [{"figure": "roe", "side": "above", "value": -1000.0, "typed": True}, {"figure": "debt_to_equity", "side": "above", "value": -1.0, "typed": True}], None)
     assert found["stock"].tolist() == ["AAA", "BBB"] and (pool, lacking) == (3, 1) and list(found.columns[:3]) == ["stock", "company", "industry"]
+    exact = float(table.loc["AAA", "roe"])
+    assert cs.search(table, names, [{"figure": "roe", "side": side, "value": exact, "typed": True} for side in cs.SIDES], "Power")[0]["stock"].tolist()[0] == "AAA"          # the mark itself counts, as the line says
     found, pool, lacking = cs.search(table, names, [{"figure": "pe", "side": "below", "value": 1e9, "typed": True}], "Power")
     assert found["stock"].tolist() == ["AAA"] and (pool, lacking) == (2, 1) and "industry" not in found.columns
     assert cs.beside(table, names, ["AAA", "BANK"])["figure"].tolist()[0] == "return on equity %"

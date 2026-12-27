@@ -8,6 +8,7 @@ from deployment_security import require_streamlit_auth  # noqa: E402
 require_streamlit_auth(st)
 
 import datetime as dt  # noqa: E402
+import hashlib  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
 
@@ -105,18 +106,26 @@ def _market() -> dict:
     return index_strip.newest(token)
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _closes(day_iso: str, _token_value: str, _url: str) -> dict:
+    """{stock: its last price}, up to 400 a request. A failed read is kept five minutes, so a provider that is down does not slow every question."""
+    known, quotes = sorted(members), {}
+    for start in range(0, len(known), fv.PRICES_A_REQUEST):
+        quotes |= live.fetch(_token_value, {s: "NSE_EQ|" + members[s]["isin"] for s in known[start:start + fv.PRICES_A_REQUEST]}).get("quotes", {})
+    return {s: p["price"] for s, p in fv.last_prices(quotes, dt.date.fromisoformat(day_iso)).items()}
+
+
 @st.cache_data(ttl=900, show_spinner=False)
-def _companies(day_iso: str, _url: str):
-    """All companies' yearly figures, kept for 15 minutes; without a price P/E and the like stay blank."""
-    def prices(symbols: list) -> dict:
-        """The last prices, up to 400 a request."""
-        known, quotes = [s for s in symbols if s in members], {}
-        if not token or guard.blocked(dt.datetime.now(IST)):
-            return {}
-        for start in range(0, len(known), fv.PRICES_A_REQUEST):
-            quotes |= live.fetch(token, {s: "NSE_EQ|" + members[s]["isin"] for s in known[start:start + fv.PRICES_A_REQUEST]}).get("quotes", {})
-        return {s: p["price"] for s, p in fv.last_prices(quotes, dt.date.fromisoformat(day_iso)).items()}
-    return finder.load(_repository(), dt.date.fromisoformat(day_iso), prices)
+def _figures(identity: str, day_iso: str, priced: int, _prices: dict):
+    """All companies' yearly figures, kept for 15 minutes for this database (`identity`: a one-way tag of its address) and this number of known prices."""
+    return finder.load(_repository(), dt.date.fromisoformat(day_iso), lambda symbols: _prices)
+
+
+def _companies():
+    """`_figures` with the last prices; without them P/E and the like stay blank."""
+    day = dt.datetime.now(IST)
+    closes = _closes(day.date().isoformat(), token, url) if token and not guard.blocked(day) else {}
+    return _figures(hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], day.date().isoformat(), len(closes), closes)
 
 
 def _desk() -> cards.Desk:
@@ -125,7 +134,7 @@ def _desk() -> cards.Desk:
         repo = _repository()
     except ValueError:
         repo = _NoDatabase()
-    return cards.Desk(repo, members, dt.datetime.now(IST), my_settings.current(st.session_state, _choices), _price, _notes, _market, lambda: _companies(dt.datetime.now(IST).date().isoformat(), url))
+    return cards.Desk(repo, members, dt.datetime.now(IST), my_settings.current(st.session_state, _choices), _price, _notes, _market, _companies)
 
 
 def _answer(question: str, alone: bool) -> dict:
