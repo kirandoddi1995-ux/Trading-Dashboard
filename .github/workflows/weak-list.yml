@@ -1,4 +1,4 @@
-name: Large stocks that may be weak tomorrow (PREREG23, unproven)
+name: Large stocks that may be weak (PREREG23 unproven)
 
 # weak_live.py: every evening the ten large stocks PREREG20's frozen trees expect to be weakest the next day -> one row in quant_app.ranked_lists (lane 'models', insert-only). No order, no advice, no result; the log gets counts, never a name.
 # Starts when the exchange files' job ends (started on time by Supabase Cron at 19:13, 21:17 and 07:17 IST). The first run of a quarter reads a year and a half of the exchange's files (about 20 minutes), the others the running quarter; finished quarters are kept between runs.
