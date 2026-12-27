@@ -76,7 +76,7 @@ def moves_of(opens, close, now):
     return lab.Moves(close / close.shift() - 1, {"open": opens, "close": close}, now)
 
 
-@pytest.mark.parametrize("sessions, side, wanted", [(0, 1, 2.0 - 0.2), (0, -1, -2.0 - 0.2), (1, 1, 5.06 - 0.5), (1, -1, -5.06 - 0.5)])
+@pytest.mark.parametrize("sessions, side, wanted", [(0, 1, 2.0 - 0.2), (0, -1, -2.0 - 0.2), (1, 1, 5.06 - 0.25 * 2.0506), (1, -1, -5.06 - 0.25 * 2.0506)])
 def test_the_days_and_the_cost_of_one_trade(sessions, side, wanted):
     """Chosen on evening 2, in at the open of day 3 at 100: +2% to the close, +5.06% to the next open. The rest of the market stands still but for its share."""
     opens, close, now = tiny()
@@ -99,8 +99,37 @@ def test_five_sessions_hold_a_fifth_each_day_and_a_locked_stock_is_left_out():
     pick[:, :10] = True
     paid = -lab.sessions_result(pick, moves, {True: np.zeros(8), False: np.zeros(8)}, 5, 1, np.full(opens.shape, 0.0025))
     assert paid == pytest.approx([0, *[0.0005] * 5, 0, 0], abs=1e-9)
-    opens.iloc[3, 0], opens.iloc[3, 1] = 105.0, np.nan
-    assert moves_of(opens, close, now).open[3].tolist() == [False, False, *[True] * 38]
+    opens.iloc[3, :5] = [105.0, np.nan, 95.0, 95.6, 104.4]
+    assert moves_of(opens, close, now).open[3].tolist() == [False, False, False, *[True] * 37]
+
+
+def test_a_purchase_keeps_its_shares():
+    """100, 102, 100 and flat: nothing gained, though equal weights kept up every day would show a gain. The cost of the sale is that of the money then in it."""
+    opens, close, now = tiny()
+    opens.iloc[4, :10] = close.iloc[3, :10] = 102.0
+    pick = np.zeros(opens.shape, dtype=bool)
+    pick[2, :10] = True
+    nothing = {True: np.zeros(8), False: np.zeros(8)}
+    got = lab.sessions_result(pick, moves_of(opens, close, now), nothing, 3, 1, np.zeros(opens.shape))
+    assert got == pytest.approx([0, 0, 0, 0.02 / 3, -0.02 / 3, 0, 0, 0]) and got.sum() == pytest.approx(0)
+    paid = -lab.sessions_result(pick, moves_of(opens, close, now), nothing, 1, 1, np.full(opens.shape, 0.0025)) + [0, 0, 0, 0.02, 0, 0, 0, 0]
+    assert paid == pytest.approx([0, 0, 0, 0.0025, 0.0025 * 1.02, 0, 0, 0])
+
+
+def test_the_search_sees_no_price_of_the_years_judged():
+    """Other prices from the first open of 2019 on change no month of the search, and only sessions with a purchase are counted."""
+    _, t, inside, _ = panel()
+    cut = DAYS.searchsorted(pd.Timestamp("2019-01-01"))
+    _, u, _, _ = panel(seed=9)
+    mixed = {k: pd.concat([t[k].iloc[:cut], u[k].iloc[cut:]]) for k in t}
+    seen = []
+    for v in (t, mixed):
+        moved = v["close"] / v["close"].shift() - 1
+        member = lab.groups(v["value"], inside)
+        seen.append(lab.run_all({"move_1": moved}, lab.scenarios(moved, member["all"]), member, lab.Moves(moved, v, member["all"])))
+    (a, bought), (b, again) = seen
+    pd.testing.assert_frame_equal(a.loc[:lab.SEARCH[1]], b.loc[:lab.SEARCH[1]])
+    assert not a.loc["2019-01"].equals(b.loc["2019-01"]) and bought == again and max(bought.values()) <= int((DAYS[:cut] >= "2013-01-01").sum())
 
 
 def test_the_ten_at_each_end():
@@ -193,5 +222,7 @@ def test_the_check_and_the_command(monkeypatch, capsys):
     monkeypatch.setattr(lab, "study", lambda *a: {"looked": True})
     assert lab.main(["--check"]) == 0 and json.loads(capsys.readouterr().out)["ready"] is True
     assert lab.main(["--study"]) == 0 and "looked" in capsys.readouterr().out
+    monkeypatch.setattr(lab.om, "table", lambda folder, companies: (iv.rename(index={iv.index[-1]: pd.Timestamp("2025-03-10")}), None, {}))
+    assert lab.main(["--check"]) == 1 and not capsys.readouterr().out          # sealed days
     monkeypatch.setattr(lab.om, "table", lambda folder, companies: (iv * np.nan, None, {}))
     assert lab.main(["--study"]) == 1 and "looked" not in capsys.readouterr().out

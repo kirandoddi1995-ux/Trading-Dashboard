@@ -19,7 +19,7 @@ Each evening the 10 stocks at one end of one signal are chosen. In at the next s
 
 44 x 2 x 3 x 4 x 7 = 7,392 tests. A stock that opens 4.5% or more from its last close, or does not open, is not traded. Not measured: whether the open price could be had, and whether a stock locked at its limit could be sold.
 
-**Result of a test**: by month, the sum over the sessions of what the ten made less what the average stock of the same group made (sold short: the other way round), after cost. Cost: same day 0.20% in and out; bought and held 0.25% a side for `large`, 0.50% for others; sold short and held 0.20% a side (futures).
+**Result of a test**: by month, the sum over the sessions of what the ten made less what the average stock of the same group made (sold short: the other way round), after cost. Cost: same day 0.20% in and out; bought and held 0.25% a side for `large`, 0.50% for others; sold short and held 0.20% a side (futures). A purchase keeps its number of shares until its day of sale. A stock chosen again on that day is kept: only what is really bought and sold costs. What ends at the first open of 2019 does not count for the search.
 
 ## Search: January 2013 to December 2018 (72 months)
 t = mean over its standard error. The best test of each signal, end and side; of these the 20 with the highest t, if t is at least 2 and they traded on at least 200 sessions.

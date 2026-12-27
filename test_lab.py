@@ -7,7 +7,8 @@ Failure model (written before the code):
 - The models learn from cases that had not ended: a year's model takes only cases sold before that year; tested.
 - A split taken for a fall: returns come from `results_hold.returns`; on a day it cannot read, the night counts as the average stock's.
 - A stock locked at its limit at the open cannot be had: opened 4.5% or more away, it is not traded.
-- Trading eats the result: cost on what is really bought and sold.
+- Trading eats the result: cost on what is really bought and sold. A purchase keeps its number of shares until it is sold: weights held level day by day would trade for nothing and flatter jumpy stocks.
+- A price of the years judged reaches the search: the last session of the search counts nothing that ends at the next open.
 - The names of tests that were not chosen must not leak from the years judged: only counts are printed.
 """
 from __future__ import annotations
@@ -96,7 +97,7 @@ def groups(value: Frame, inside: Frame) -> dict[str, Frame]:
 
 # ---------------------------------------------------------------- what the stocks did
 class Moves:
-    """What each stock made from open to close (`day`) and from open to the next open (`on`), and whether it could be bought at the open (`open`)."""
+    """What each stock made from open to close (`day`), its level at each open (`level`, 1 at the start), and whether it could be bought at the open (`open`)."""
 
     def __init__(self, step: Frame, t: Mapping[str, Frame], now: Frame) -> None:
         """All as plain arrays: one row a session, one column a stock."""
@@ -105,9 +106,9 @@ class Moves:
         mean = np.log1p(np.expm1(night).where(now.shift().eq(True)).mean(axis=1))
         night = night.where(night.notna() | t["close"].ffill().isna(), mean, axis=0)
         self.day = np.expm1(in_day).to_numpy()
-        self.on = np.expm1(in_day + night.shift(-1)).fillna(0.0).to_numpy()
-        self.open = (t["open"].notna() & (night.abs() < math.log1p(AWAY_AT_OPEN))).to_numpy()
-        self.level = (night.fillna(0.0).cumsum() + in_day.cumsum() - in_day).to_numpy()          # at each open
+        self.open = (t["open"].notna() & (np.expm1(night).abs() < AWAY_AT_OPEN)).to_numpy()
+        self.level = np.exp((night.fillna(0.0).cumsum() + in_day.cumsum() - in_day).to_numpy())
+        self.gain = np.diff(self.level, axis=0, append=self.level[-1:])          # to the next open
 
     def held(self, sessions: int) -> np.ndarray:
         """What a stock chosen tonight makes: in at the next open, out at the close (0) or `sessions` opens later. Blank at the end."""
@@ -115,7 +116,7 @@ class Moves:
         if sessions == 0:
             out[:-1] = self.day[1:]
         else:
-            out[:-1 - sessions] = np.expm1(self.level[1 + sessions:] - self.level[1:-sessions])
+            out[:-1 - sessions] = self.level[1 + sessions:] / self.level[1:-sessions] - 1.0
         return out
 
 
@@ -135,11 +136,11 @@ def sessions_result(pick: np.ndarray, moves: Moves, average: Mapping[bool, np.nd
     bought /= TEN
     if sessions == 0:
         return side * ((bought * moves.day).sum(axis=1) - bought.sum(axis=1) * average[True]) - SAME_DAY_COST * bought.sum(axis=1)
-    total = np.cumsum(bought, axis=0, dtype=np.float64)
-    total[sessions:] -= total[:-sessions].copy()
-    weight = total / sessions
-    traded = np.abs(np.diff(weight, axis=0, prepend=0.0))
-    return side * ((weight * moves.on).sum(axis=1) - weight.sum(axis=1) * average[False]) - (traded * a_side).sum(axis=1)
+    shares = np.cumsum(bought / moves.level, axis=0, dtype=np.float64)          # a share: what 1 rupee bought at the start
+    shares[sessions:] -= shares[:-sessions].copy()
+    shares /= sessions
+    traded = np.abs(np.diff(shares, axis=0, prepend=0.0)) * moves.level          # a stock chosen again is kept, not sold and bought back
+    return side * ((shares * moves.gain).sum(axis=1) - (shares * moves.level).sum(axis=1) * average[False]) - (traded * a_side).sum(axis=1)
 
 
 def average_of(group: np.ndarray, moves: Moves) -> dict[bool, np.ndarray]:
@@ -147,7 +148,7 @@ def average_of(group: np.ndarray, moves: Moves) -> dict[bool, np.ndarray]:
     use = np.zeros(group.shape, dtype=bool)
     use[1:] = group[:-1]
     many = np.maximum(use.sum(axis=1), 1)
-    return {True: (use * moves.day).sum(axis=1) / many, False: (use * moves.on).sum(axis=1) / many}
+    return {True: (use * moves.day).sum(axis=1) / many, False: (use * (moves.gain / moves.level)).sum(axis=1) / many}
 
 
 # ---------------------------------------------------------------- the tests
@@ -173,24 +174,25 @@ def chance_of_luck(x: np.ndarray, draws: int | None = None) -> np.ndarray:
 
 
 def run_all(known: Mapping[str, Frame], states: Mapping[str, pd.Series], member: Mapping[str, Frame], moves: Moves) -> tuple[Frame, dict[tuple[str, ...], int]]:
-    """(every test's result by month in %, on how many sessions of the search each one chose stocks). A test's name: signal, end, side, held, scenario."""
+    """(every test's result by month in %, on how many sessions of the search each one bought). A test's name: signal, end, side, held, scenario."""
     index = member["all"].index
     month, searched = index.to_period("M"), (index >= SEARCH[0]) & (index.to_period("M") <= pd.Period(SEARCH[1]))
     first = np.flatnonzero(np.r_[True, month[1:] != month[:-1]])
     group = {name: x.to_numpy() for name, x in member.items()}
     average = {name: average_of(x, moves) for name, x in group.items()}
     dear, short = np.where(group["large"], LARGE_SIDE, OTHER_SIDE), np.full(index.size, SHORT_SIDE)[:, None]
-    results, traded = {}, {}
+    results, traded, last = {}, {}, int(np.flatnonzero(searched)[-1])
     for signal, x in known.items():
         for end in ("highest", "lowest"):
             for side_name, (group_name, side) in SIDES.items():
                 pick = choose(x.to_numpy(), group[group_name], end == "highest")
                 for scenario, holds in states.items():
                     now = pick & holds.to_numpy()[:, None]
-                    n = int(now.any(axis=1)[searched].sum())
+                    n = int((now[:-1] & moves.open[1:]).any(axis=1)[searched[1:]].sum())
                     for held, sessions in HOLDS.items():
                         name = (signal, end, side_name, held, scenario)
                         by_session = sessions_result(now, moves, average[group_name], sessions, side, dear if side > 0 else short)
+                        by_session[last] *= sessions == 0          # what ends at the first open of the years judged is not for the search
                         results[name], traded[name] = np.add.reduceat(by_session, first) * 100.0, n
         log.info("%s done", signal)
     out = pd.DataFrame(results, index=month[first])
@@ -322,11 +324,11 @@ def check(step: Frame, t: Mapping[str, Frame], inside: Frame, iv: Frame) -> dict
     states, month = scenarios(step, member["all"]), step.index.to_period("M")
     spans = {name: np.asarray((month >= pd.Period(a)) & (month <= pd.Period(b))) for name, (a, b) in (("search", SEARCH), ("judged", JUDGED))}
     whole = spans["search"] | spans["judged"]
-    share = {n: round(float((x.notna() & (g := member["large" if n in FROM_OPTIONS else "all"]))[whole].sum().sum() / g[whole].sum().sum()), 3) for n, x in known.items()}
-    holds = {s: {name: round(float(x[use].mean()), 3) for name, use in spans.items()} for s, x in states.items()}
+    share = {n: float((x.notna() & (g := member["large" if n in FROM_OPTIONS else "all"]))[whole].sum().sum() / g[whole].sum().sum()) for n, x in known.items()}
+    holds = {s: {name: float(x[use].mean()) for name, use in spans.items()} for s, x in states.items()}
     shut = 1.0 - Moves(step, t, member["all"]).open[whole][member["all"].to_numpy()[whole]].mean()
     return {"sessions": {name: int(use.sum()) for name, use in spans.items()}, "months": {name: int(month[use].nunique()) for name, use in spans.items()}, "stocks": {name: int(g[whole].sum(axis=1).min()) for name, g in member.items()},
-            "signals": len(known), "known": share, "scenarios": holds, "not_traded_at_open": round(float(shut), 4),
+            "signals": len(known), "known": {n: round(v, 3) for n, v in share.items()}, "scenarios": {s: {name: round(v, 3) for name, v in x.items()} for s, x in holds.items()}, "not_traded_at_open": round(float(shut), 4),
             "ready": bool(all(v >= (0.6 if n in FROM_OPTIONS else 0.9) for n, v in share.items()) and all(v >= 0.05 for x in holds.values() for v in x.values()) and [int(month[use].nunique()) for use in spans.values()] == [72, 73])}
 
 
@@ -344,6 +346,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         companies, t, step, inside, _ = mm.ready(nse.make_get(ep.make_opener()), args.prices)
         iv = om.table(args.options, companies)[0]
+        if max(step.index[-1], iv.index[-1]) > pd.Timestamp(mm.PRICES[1]):
+            raise RuntimeError(f"the files go past {mm.PRICES[1]}: sealed")
         used = inside.columns[inside.any()]          # a stock never among the 500 is never chosen
         step, t, inside = step[used], {k: x[used] for k, x in t.items()}, inside[used]
         seen = check(step, t, inside, iv)
