@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import math
 import os
 import sys
 from collections.abc import Callable, Mapping
@@ -33,17 +34,25 @@ def in_window(now: dt.datetime) -> bool:
     return local.weekday() < 5 and FROM <= local.time() <= UNTIL
 
 
+def _figure(value: Any) -> float:
+    """A finite number from 0 up; ValueError for anything else."""
+    out = float(value)
+    if not math.isfinite(out) or out < 0:
+        raise ValueError("no figure")
+    return out
+
+
 def one(quote: Mapping[str, Any], day: dt.date) -> dict[str, float] | None:
     """{price, open, best bid and ask, quantity waiting on five levels and in all, each side} of one stock; None when it has not traded today or a figure is no number."""
     try:
         if dt.datetime.fromtimestamp(int(quote["last_trade_time"]) / 1000.0, IST).date() != day:
             return None
-        book = {side: [(float(x["price"]), int(x["quantity"])) for x in quote["depth"][side] if float(x["price"]) > 0 and int(x["quantity"]) > 0] for side in ("buy", "sell")}
-        out = {"p": float(quote["last_price"]), "o": float(quote["ohlc"]["open"]), "b": max((p for p, _ in book["buy"]), default=0.0), "a": min((p for p, _ in book["sell"]), default=0.0),
-               "b5": sum(q for _, q in book["buy"]), "a5": sum(q for _, q in book["sell"]), "tb": int(quote["total_buy_quantity"]), "ts": int(quote["total_sell_quantity"])}
+        book = {side: [(p, int(q)) for x in quote["depth"][side] if (p := _figure(x["price"])) > 0 < (q := _figure(x["quantity"]))] for side in ("buy", "sell")}
+        out = {"p": _figure(quote["last_price"]), "o": _figure(quote["ohlc"]["open"]), "b": max((p for p, _ in book["buy"]), default=0.0), "a": min((p for p, _ in book["sell"]), default=0.0),
+               "b5": sum(q for _, q in book["buy"]), "a5": sum(q for _, q in book["sell"]), "tb": int(_figure(quote["total_buy_quantity"])), "ts": int(_figure(quote["total_sell_quantity"]))}
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return None
-    return out if out["p"] > 0 and out["o"] > 0 and min(out["b5"], out["a5"], out["tb"], out["ts"]) >= 0 else None
+    return out if out["p"] > 0 and out["o"] > 0 else None
 
 
 def run(repo: Any, keys: Callable[[dt.date], Mapping[str, str]], fetch: Callable[[Mapping[str, str]], Mapping[str, Any]], now: dt.datetime) -> str:

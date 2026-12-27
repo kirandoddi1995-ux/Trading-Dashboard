@@ -72,7 +72,8 @@ def test_a_book():
     locked = bo.one(quote(depth={"buy": quote()["depth"]["buy"], "sell": []}, total_sell_quantity=0), day)
     assert locked["a"] == 0 and locked["a5"] == 0 and locked["ts"] == 0
     old = str(int((NOW - dt.timedelta(days=1)).timestamp() * 1000))
-    for bad in ({"last_trade_time": old}, {"depth": None}, {"last_price": None}, {"last_price": float("nan")}, {"total_buy_quantity": None}, {"ohlc": {}}, {"total_sell_quantity": float("inf")}):
+    for bad in ({"last_trade_time": old}, {"depth": None}, {"last_price": None}, {"last_price": float("nan")}, {"total_buy_quantity": None}, {"ohlc": {}}, {"total_sell_quantity": float("inf")}, {"last_price": float("inf")}, {"ohlc": {"open": float("inf")}}, {"total_buy_quantity": -1},
+                *({"depth": {"buy": [{"price": p, "quantity": q}], "sell": []}} for p, q in ((float("nan"), 5), (float("inf"), 5), (99.0, -5), (99.0, None)))):
         assert bo.one(quote(**bad), day) is None, bad
 
 
