@@ -1,44 +1,29 @@
-"""Form of the insiders' disclosures: first month, limits of one answer, words used. No prices."""
-import calendar
+"""Which promoters' trades belong to no company of the price files, and why? Names and counts only; no prices."""
 import collections
-import json
+import datetime as dt
+from pathlib import Path
+
+import pandas as pd
 
 import exchange_probe as ep
+import month_model as mm
 import nse_fundamental_load as nse
+import owner_trades as ot
+import results_hold as rh
 
+companies, t = mm.tables(Path("old_days"))
 get = nse.make_get(ep.make_opener())
-
-
-def rows(a, b):
-    status, body = get(f"https://www.nseindia.com/api/corporates-pit?index=equities&from_date={a}&to_date={b}")
-    if status != 200:
-        return []
-    d = json.loads(body, strict=False)
-    return d if isinstance(d, list) else d.get("data") or []
-
-
-for y, m in [(2015, 5), (2015, 9), (2015, 10), (2015, 11), (2015, 12), (2016, 1), (2016, 2), (2016, 3)]:
-    print("start", y, m, len(rows(f"01-{m:02d}-{y}", f"{calendar.monthrange(y, m)[1]}-{m:02d}-{y}")))
-whole = rows("01-08-2018", "31-08-2018")
-parts = [rows(f"{a:02d}-08-2018", f"{b:02d}-08-2018") for a, b in ((1, 7), (8, 14), (15, 21), (22, 31))]
-print("cap?", len(whole), [len(p) for p in parts], len({json.dumps(r, sort_keys=True) for p in parts for r in p}))
-who, how, kind, what, n, dup, late = (collections.Counter() for _ in range(7))
-for y in range(2016, 2025):
-    for m in (3, 9):
-        r = rows(f"01-{m:02d}-{y}", f"{calendar.monthrange(y, m)[1]}-{m:02d}-{y}")
-        n[y] += len(r)
-        who.update((y, x.get("personCategory")) for x in r)
-        how.update(x.get("acqMode") for x in r)
-        kind.update(x.get("tdpTransactionType") for x in r)
-        what.update(x.get("secType") for x in r)
-        pro = [x for x in r if str(x.get("personCategory")).startswith("Promoter") and x.get("acqMode") in ("Market Purchase", "Market Sale")]
-        keys = collections.Counter((x["symbol"], x["acqName"], x["secAcq"], x["acqfromDt"], x["acqtoDt"], x["acqMode"]) for x in pro)
-        dup[y] += sum(v - 1 for v in keys.values())
-        late[y] += len(pro)
-        both = collections.Counter((x["acqMode"], x["tdpTransactionType"]) for x in pro)
-        print(y, m, len(r), "promoter market", len(pro), "stocks buying", len({x["symbol"] for x in pro if x["acqMode"] == "Market Purchase"}), "selling", len({x["symbol"] for x in pro if x["acqMode"] == "Market Sale"}), dict(both), "no quantity", sum(not str(x["secAcq"]).replace(".", "").isdigit() for x in pro))
-print("repeats of all", dict(dup), dict(late))
-print("how", how.most_common(20))
-print("what", what.most_common(12))
-print("who 2016", [(k[1], v) for k, v in who.items() if k[0] == 2016])
-print("who 2024", [(k[1], v) for k, v in who.items() if k[0] == 2024])
+print("price files", t["close"].index[0].date(), t["close"].index[-1].date(), "names", len(companies.past))
+for first, last in ((dt.date(2021, 6, 1), dt.date(2021, 7, 31)), (dt.date(2024, 1, 1), dt.date(2024, 3, 31)), (dt.date(2024, 7, 1), dt.date(2024, 9, 30)), (dt.date(2025, 1, 1), dt.date(2025, 1, 31))):
+    rows = [r for a, b in rh._pieces(first, last, 7) for r in ot.asked(get, a, b)]
+    found, left = ot.trades(rows)
+    name = {r["symbol"]: (r.get("company"), r.get("exchange")) for r in rows if r.get("symbol")}
+    who = [companies.find({"symbol": s, "day": str(a.date())}) for s, a in zip(found["symbol"], found["at"])]
+    lost = found[[w is None for w in who]]
+    gone = found[[w is not None and w not in t["close"].columns for w in who]]
+    many = collections.Counter(lost["symbol"])
+    print(first, last, "lines", len(rows), "trades", len(found), "by month", found["at"].dt.to_period("M").astype(str).value_counts().sort_index().to_dict(), "unknown symbol", len(lost), "of", len(many), "symbols; known but without prices", len(gone), left)
+    print("   on", collections.Counter(name[s][1] for s in many).most_common(5))
+    print("   ", [(s, n, str(name[s][0])[:32]) for s, n in many.most_common(28)])
+    kinds = collections.Counter(str(r.get("personCategory")) for r in rows if ot.text(r.get("acqMode")) in ("market purchase", "market sale"))
+    print("   market trades by person", kinds.most_common(9))
