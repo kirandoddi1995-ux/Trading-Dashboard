@@ -15,7 +15,12 @@ concurrency:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        part: [0, 1, 2]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -23,5 +28,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -q -r requirements.txt
       - name: Probe NSE and BSE (status codes and field names only)
-        run: python exchange_probe_new.py
+        run: python scan_options.py ${{ matrix.part }}
