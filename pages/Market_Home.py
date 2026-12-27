@@ -28,6 +28,7 @@ import intraday_view as iv  # noqa: E402
 import market_home as mh  # noqa: E402
 import month_lists  # noqa: E402
 import nse_industry  # noqa: E402
+from nifty_session_calendar import cash_session  # noqa: E402
 import opening_range as orb  # noqa: E402
 import page_stocks  # noqa: E402
 import ranked_lists as ranked  # noqa: E402
@@ -290,6 +291,14 @@ def _intraday() -> None:
     _opening_ranges(list(shown["stock"]), keys, stored["normal"], now)
 
 
+def _closed(day: dt.date) -> bool:
+    """Whether the exchange has no session that day; a year without a reviewed calendar knows its weekends only."""
+    try:
+        return cash_session(day)["kind"] == "CLOSED"
+    except ValueError:
+        return day.weekday() >= 5
+
+
 def _todays_list(now: dt.datetime) -> dict:
     """Show today's ten o'clock list, or when it comes, and return {stock: its score}; {} without one."""
     try:
@@ -301,7 +310,7 @@ def _todays_list(now: dt.datetime) -> dict:
     with st.expander("Ten o'clock list and score (UNPROVEN, under a forward test)", expanded=True):
         st.caption(f"{ten.RULE} The first look is after {ten.DESCRIBE} days and the verdict after {ten.LOOK}; until then no average result is worked out, here or anywhere.")
         if newest is None or newest["list_date"] != now.date():
-            st.info("There is no list for today" + (": it is made between 10:01 and 10:15 IST on trading days." if now.time() < ten.END else ": none was stored between 10:00 and 10:15.")
+            st.info("There is no list for today" + (": the market is closed." if _closed(now.date()) else ": it is made between 10:01 and 10:15 IST on trading days." if now.time() < ten.END else ": none was stored between 10:00 and 10:15.")
                     + (f" The last one is of {newest['list_date']}." if newest else ""))
             return {}
         st.write(f"Prices of {newest['observed_at'].astimezone(IST):%H:%M:%S} IST, {len(newest['universe'])} stocks ranked. Days stored: {newest['days']}.")
@@ -376,6 +385,10 @@ with intraday_tab:
     else:
         _intraday()
 
+PAUSED = {"options": "no options list is made in the last week before a monthly expiry.", "futures": "no futures list is made in the week after a monthly expiry."}
+PAUSE_DAYS = 12          # a week without a list, with a weekend and a holiday on either side; beyond it a list is missing
+
+
 def _show_daily(lane: str) -> None:
     """The newest stored list of one segment."""
     title, rule = ranked.TITLES[lane]
@@ -392,7 +405,10 @@ def _show_daily(lane: str) -> None:
         st.info("No list is stored yet.")
         return
     today = dt.datetime.now(IST).date()
-    if lane != "quality" and newest["list_date"] < today - dt.timedelta(days=4):
+    age = (today - newest["list_date"]).days
+    if lane in PAUSED and 4 < age <= PAUSE_DAYS:
+        st.info(f"The newest list is from {newest['list_date']}. That can be right: {PAUSED[lane]}")
+    elif lane != "quality" and age > 4:
         st.warning(f"The newest list is from {newest['list_date']}: it is old.")
     if newest["version"] == ranked.version_of(lane):
         st.write(f"List of {newest['list_date']}, from {newest['ranked']} ranked. List days stored: {newest['days']}.")
