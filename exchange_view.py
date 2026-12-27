@@ -19,7 +19,7 @@ import pandas as pd
 import fo_positioning as fop
 
 CRORE = 1e7
-DAYS_BACK, MACRO_DAYS, MONTH, NEWS_BACK, STOCK_NEWS_BACK = 45, 200, 28, 14, 60
+DAYS_BACK, MACRO_DAYS, MONTH, NEWS_BACK, STOCK_NEWS_BACK, OWNERS_BACK = 45, 200, 28, 14, 60, 183
 STOCK_LISTS = {"short_sale": "shares sold short", "lending": "shares on loan", "pre_open": "opening auction gap %"}
 MACRO = {"DEXINUS": "Rupees per US dollar", "DCOILBRENTEU": "Brent crude (US dollars)", "INDIRLTLT01STM": "India 10-year government yield (%)",
          "DGS10": "US 10-year government yield (%)", "SP500": "S&P 500", "DTWEXBGS": "US dollar index (broad, not DXY)"}
@@ -34,6 +34,8 @@ NEWS_SQL = """SELECT symbol, trade_date, detail FROM quant_app.exchange_daily_fa
 ORDER BY trade_date DESC, detail->>'at' DESC, symbol"""
 STOCK_NEWS_SQL = """SELECT symbol, trade_date, detail FROM quant_app.exchange_daily_facts WHERE kind = 'notice' AND symbol = %s AND trade_date >= %s
 ORDER BY trade_date DESC, detail->>'at' DESC"""
+OWNERS_SQL = """SELECT trade_date, key, value, detail FROM quant_app.exchange_daily_facts WHERE kind = 'owner_trade' AND symbol = %s AND trade_date >= %s
+ORDER BY trade_date, detail->>'at'"""
 MACRO_SQL = "SELECT series_id, obs_date, value FROM quant_app.macro_series WHERE obs_date >= %s ORDER BY obs_date"
 
 
@@ -46,6 +48,30 @@ def read(repo: Any, today: dt.date) -> dict[str, list[dict[str, Any]]]:
 def read_stock_news(repo: Any, symbol: str, today: dt.date) -> list[dict[str, Any]]:
     """The kept announcements of one stock, loud or not, newest first."""
     return fop._read(repo, {"news": (STOCK_NEWS_SQL, (symbol, today - dt.timedelta(days=STOCK_NEWS_BACK)))})["news"]
+
+
+def read_owner_trades(repo: Any, symbol: str, today: dt.date) -> list[dict[str, Any]]:
+    """What the promoters of one stock told of their trades in the market, oldest first."""
+    return fop._read(repo, {"owners": (OWNERS_SQL, (symbol, today - dt.timedelta(days=OWNERS_BACK)))})["owners"]
+
+
+def owner_table(rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
+    """Promoters' purchases and sales in the market, newest first. A trade told again on a later day has the same key and counts once, from the first time."""
+    first: dict[str, Mapping[str, Any]] = {}
+    for r in sorted((r for r in rows if r["value"]), key=lambda r: (r["trade_date"], (r["detail"] or {}).get("at") or "")):
+        first.setdefault(r["key"], r)
+    days = lambda d: " to ".join(dict.fromkeys(x for x in (d.get("from"), d.get("to")) if x))
+    return pd.DataFrame([{"told on": r["trade_date"], "traded on": days(r["detail"] or {}), "side": "bought" if r["value"] > 0 else "sold", "shares": int(abs(r["value"])), "that holder has now %": (r["detail"] or {}).get("after")}
+                         for r in reversed(first.values())])
+
+
+def owner_words(table: pd.DataFrame, price: float | None) -> str:
+    """The sum of `owner_table` in a sentence; what it is worth only with a price."""
+    if table.empty:
+        return f"No purchase or sale of a promoter in the market is stored for the last {OWNERS_BACK // 30} months."
+    bought, sold = (int(table.loc[table["side"] == side, "shares"].sum()) for side in ("bought", "sold"))
+    more = f", {'more bought' if bought > sold else 'more sold'}: about {abs(bought - sold) * price / CRORE:,.1f} crore rupees at the last close" if price and bought != sold else ""
+    return f"In the last {OWNERS_BACK // 30} months promoters bought {bought:,} and sold {sold:,} shares in the market{more}."
 
 
 def news_table(rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
