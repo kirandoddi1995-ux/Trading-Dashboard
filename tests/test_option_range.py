@@ -72,8 +72,27 @@ def test_a_changed_file_stops_the_run():
         om.day_figures([{**r, "CLOSE": "abc"} for r in rows], DAY)
 
 
-def test_collect_goes_on_where_it_stopped(tmp_path, monkeypatch):
-    """Whole quarters are kept and not asked for again; a quarter cut short is not; a session without a file is an error; nothing after 2024."""
+def test_a_damaged_download_is_asked_for_again(monkeypatch, caplog):
+    """Whole at the third asking: used. Never whole: the run stops. Not there: said at once."""
+    answers = [RuntimeError("unreadable"), RuntimeError("unreadable"), [{"a": "1"}]]
+
+    def file(get, old, new, day):
+        """The next prepared answer."""
+        found = answers.pop(0)
+        if isinstance(found, RuntimeError):
+            raise found
+        return found
+    monkeypatch.setattr(om.rh, "_file", file)
+    assert om._rows(None, DAY) == [{"a": "1"}] and caplog.text.count("asked again") == 2
+    answers[:] = [RuntimeError("unreadable")] * 3
+    with pytest.raises(RuntimeError, match="unreadable"):
+        om._rows(None, DAY)
+    answers[:] = [None]
+    assert om._rows(None, DAY) is None and not answers
+
+
+def test_collect_goes_on_where_it_stopped(tmp_path, monkeypatch, caplog):
+    """Whole quarters are kept and not asked for again; a quarter cut short is not; a session the exchange has no file for is left out by name; nothing after 2024."""
     asked, clock = [], [0.0]
 
     def file(get, old, new, day):
@@ -87,8 +106,10 @@ def test_collect_goes_on_where_it_stopped(tmp_path, monkeypatch):
     assert om.collect(None, tmp_path, days, 0.4, lambda: clock[0]) is False and [p.name for p in tmp_path.iterdir()] == ["2012Q3.parquet"]
     asked.clear()
     assert om.collect(None, tmp_path, days, 9, lambda: clock[0]) is True and asked == [dt.date(2012, 10, 1), dt.date(2012, 10, 2)]
-    with pytest.raises(RuntimeError, match="no F&O file for the session 2012-10-03"):
-        om.collect(None, tmp_path / "x", pd.DatetimeIndex(["2012-10-03"]), 9, lambda: clock[0])
+    assert om.collect(None, tmp_path / "x", pd.DatetimeIndex(["2012-10-02", "2012-10-03"]), 9, lambda: clock[0]) and "no F&O file for the session 2012-10-03" in caplog.text
+    assert pd.read_parquet(tmp_path / "x" / "2012Q4.parquet")["day"].tolist() == [pd.Timestamp("2012-10-02")]
+    with pytest.raises(RuntimeError, match="no option figure in the whole of 2012Q4"):
+        om.collect(None, tmp_path / "y", pd.DatetimeIndex(["2012-10-03"]), 9, lambda: clock[0])
 
 
 def test_the_company_of_the_day_gets_the_figure(tmp_path):
@@ -154,8 +175,11 @@ def test_the_command(tmp_path, monkeypatch, capsys):
     assert om.main(["--study", "--folder", str(tmp_path)]) == 1
     many = pd.concat([iv] * 13, axis=1).set_axis([f"S{i}" for i in range(104)], axis=1)
     many.loc["2014-03-03"] = np.nan          # a day without any before the judged years does not stop the look
-    seen = om.check(pd.concat([step] * 13, axis=1).set_axis(many.columns, axis=1), pd.DataFrame(True, index=inside.index, columns=many.columns), many, long, {})
-    assert seen["ready"] is True and seen["sessions_without_any"] == 1 + int((iv.index < inside.index[0] + pd.offsets.BDay(1)).sum())
+    wide, members = pd.concat([step] * 13, axis=1).set_axis(many.columns, axis=1), pd.DataFrame(True, index=inside.index, columns=many.columns)
+    seen = om.check(wide, members, many, long, {})
+    assert seen["ready"] is True and seen["sessions_without_any"][-1] == "2014-03-03"
+    many.loc["2017-01-02":"2017-02-28"] = np.nan          # more than one in a hundred of the judged ones does
+    assert om.check(wide, members, many, long, {})["ready"] is False
     monkeypatch.setattr(om.mm, "tables", lambda folder: (companies, {"close": step}))
     monkeypatch.setattr(om, "collect", lambda *a: False)
     assert om.main(["--collect", "1", "--folder", str(tmp_path)]) == om.TIME_UP
@@ -164,7 +188,7 @@ def test_the_command(tmp_path, monkeypatch, capsys):
 def test_the_registered_rules_match_the_code():
     """The document names the numbers the code uses; the job has no secret, no schedule, and looks only when told to."""
     text = (HERE / "PREREG19_OPTIONS_IN_THE_RANGE_2026-12-27.md").read_text(encoding="utf-8")
-    assert all(x in text for x in ("3 September 2012 to 31 December 2024", "(108 months)", "at least 7 calendar days left", "at least 2 days left", "within 5% of the forward, the 3 nearest", "Below 5% or above 300%", str(om.SEED), "0.4% and 99.6%", "at least 1% below", "to June 2020, from July 2020", "77% to 83%", "7 of the 9 years"))
+    assert all(x in text for x in ("3 September 2012 to 31 December 2024", "(108 months)", "at least 7 calendar days left", "at least 2 days left", "within 5% of the forward, the 3 nearest", "Below 5% or above 300%", str(om.SEED), "0.4% and 99.6%", "at least 1% below", "at most 1% of the sessions from 2016", "to June 2020, from July 2020", "77% to 83%", "7 of the 9 years"))
     assert (om.USUAL_LEFT, om.LEAST_LEFT, om.NEAR, om.STRIKES, om.SANE, om.MONTHS, om.WORTH, om.FILES[1], rm.BLOCKS, rm.POINTS) == (7, 2, 0.05, 3, (0.05, 3.0), 108, 1.0, dt.date(2024, 12, 31), (3, 6, 12), (0.4, 99.6))
     job = (HERE / ".github/workflows/option-range.yml").read_text(encoding="utf-8")
     assert "secrets." not in job and "schedule:" not in job and "refs/heads/main" in job

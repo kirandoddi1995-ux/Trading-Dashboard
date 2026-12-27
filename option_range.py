@@ -7,7 +7,7 @@ Failure model (written before the code):
 - The forecast could know its own future: a year learns only from cases whose move had ended before it (tested by changing the future).
 - A gain could come from learning on large stocks alone, not from the options: the old inputs learnt from the same cases must be beaten too.
 - Stocks change symbols and symbols change hands: the company of the day decides (`month_model.Companies.find`).
-- A file that is missing or changed must not pass for a day without options: it stops the run; a quarter that broke off is not kept.
+- A file that is missing or changed must not pass for a day without options: it stops the run. A session the exchange itself has no file for is named and left out for all ranges; too many, and there is no look. A quarter that broke off is not kept.
 """
 from __future__ import annotations
 
@@ -34,9 +34,11 @@ import ranked_lists as rl
 import results_hold as rh
 
 log = logging.getLogger("option_range")
-VERSION = "prereg19-v1"
+VERSION = "prereg19-v1.1"
 FILES = (dt.date(2012, 9, 3), dt.date(2024, 12, 31))
 FIRST, LAST, HALF, MONTHS = pd.Timestamp("2016-01-01"), pd.Timestamp("2024-12-31"), pd.Timestamp("2020-07-01"), 108
+ASK_AGAIN = 2                                             # times a damaged file is asked for again
+MOST_MISSING = 0.01                                       # share of the judged sessions without any figure
 USUAL_LEFT, LEAST_LEFT, NEAR, STRIKES, SANE = 7, 2, 0.05, 3, (0.05, 3.0)
 A_YEAR = 252
 DAILY = math.sqrt(2.0 / math.pi / A_YEAR)                 # a year's volatility -> the usual size of one day's move
@@ -92,6 +94,16 @@ def volatility(forward: float, left: int, prices: Mapping[float, Mapping[str, fl
     return (float(good.mean()), len(good)) if len(good) else None
 
 
+def _rows(get: rh.Get, day: dt.date) -> rh.Rows | None:
+    """The day's F&O file, None when the exchange has none. A download can arrive damaged and be whole a minute later: asked again before it stops the run."""
+    for _ in range(ASK_AGAIN):
+        try:
+            return rh._file(get, *rh.FUTURES, day)
+        except RuntimeError as exc:
+            log.warning("asked again: %s", exc)
+    return rh._file(get, *rh.FUTURES, day)
+
+
 def collect(get: rh.Get, folder: Path, sessions: pd.DatetimeIndex, minutes: float, clock: Callable[[], float] = time.monotonic) -> bool:
     """One file a quarter for the sessions of FILES; what is there is left alone. False when the time was up before the end."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -99,19 +111,23 @@ def collect(get: rh.Get, folder: Path, sessions: pd.DatetimeIndex, minutes: floa
     for quarter in days.to_period("Q").unique():
         if (path := folder / f"{quarter}.parquet").exists():
             continue
-        parts = []
+        parts, sessions_read = [], 0
         for stamp in days[days.to_period("Q") == quarter]:
             if clock() - began > minutes * 60:
                 log.info("the time is up in %s", quarter)
                 return False
-            if (rows := rh._file(get, *rh.FUTURES, stamp.date())) is None:
-                raise RuntimeError(f"no F&O file for the session {stamp.date()}")
-            parts.append(pd.DataFrame(day_figures(rows, stamp.date()), columns=["symbol", "iv", "left", "strikes"]).assign(day=stamp))
-        found = pd.concat(parts, ignore_index=True)
+            if (rows := _rows(get, stamp.date())) is None:
+                log.warning("the exchange has no F&O file for the session %s", stamp.date())
+                continue
+            sessions_read += 1
+            parts += [{**r, "day": stamp} for r in day_figures(rows, stamp.date())]
+        if not parts:
+            raise RuntimeError(f"no option figure in the whole of {quarter}")
+        found = pd.DataFrame(parts)
         part = path.with_suffix(".part")
         found.to_parquet(part)
         part.replace(path)
-        log.info("%s: %s sessions, %.0f stocks a day", quarter, len(parts), len(found) / len(parts))
+        log.info("%s: %s sessions, %.0f stocks a day", quarter, sessions_read, len(found) / sessions_read)
     return True
 
 
@@ -229,10 +245,10 @@ def check(step: Frame, inside: Frame, iv: Frame, rows: Frame, unknown: Mapping[s
     size_now = move.abs().rolling(rm.BASE, min_periods=rm.BASE).mean().loc[days]
     ratio, count = mine * DAILY / size_now, mine.notna().sum(axis=1)
     year = lambda s, how: {str(y): round(float(getattr(v, how)()), 3) for y, v in s.groupby(s.index.year)}
-    left = rows["left"].clip(upper=40)
-    return {"sessions": len(days), "sessions_without_any": int((count == 0).sum()), "stocks_usual_day": year(count, "median"), "stocks_fewest_day": year(count, "min"), "figure_over_past_move": year(ratio.stack().droplevel(1), "median"),
+    left, later = rows["left"].clip(upper=40), count[count.index >= FIRST]
+    return {"sessions": len(days), "sessions_without_any": [str(d.date()) for d in count.index[count == 0]], "stocks_usual_day": year(count, "median"), "stocks_fewest_day": year(count, "min"), "figure_over_past_move": year(ratio.stack().droplevel(1), "median"),
             "figure_over_past_move_10_90": [round(float(v), 2) for v in ratio.stack().quantile([0.1, 0.9])], "days_left": {str(k): int(n) for k, n in left.value_counts().sort_index().items()}, "strikes": {str(k): int(n) for k, n in rows["strikes"].value_counts().items()},
-            "unknown_symbols": dict(list(unknown.items())[:30]), "march_2020_fewest": int(count.loc["2020-03"].min()), "ready": bool(all(v >= 100 for k, v in year(count, "median").items() if int(k) >= 2016))}
+            "unknown_symbols": dict(list(unknown.items())[:30]), "march_2020_fewest": int(count.loc["2020-03"].min()), "ready": bool(all(v >= 100 for k, v in year(count, "median").items() if int(k) >= 2016) and (later == 0).mean() <= MOST_MISSING)}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
