@@ -26,6 +26,7 @@ TESTED = (
     ("The words of company announcements", "the same 110 months", "Not shown. It led by 0.19% a month, which luck can explain."),
 )
 COUNTING = (
+    ("Ten large stocks that may fall in the next session, on the start page: do they fall more often than other large ones?", "every trading day from 28 December 2026; one look between 26 and 30 June 2027"),
     ("The scanner's stocks, held 15 sessions", "first look on 2 January 2027; the verdict comes later"),
     ("The swing and futures lists of every evening", "after 125 list days, and once more after 250"),
     ("The ten o'clock list", "a first look after 125 list days that judges nothing; the verdict after 250"),
