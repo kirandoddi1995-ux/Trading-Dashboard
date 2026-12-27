@@ -1,4 +1,4 @@
--- quant_app.exchange_daily_facts: one more kind, 'owner_trade' (what promoters bought and sold in the market), written by exchange_extras.py with promoter_trades.py.
+-- quant_app.exchange_daily_facts: one more kind, 'owner_trade' (what promoters bought and sold in the market), written by promoter_trades.py.
 -- Applied 27 Dec 2026 (standing owner approval for SQL). Only widens the list of allowed kinds: no row, grant or policy changes.
 ALTER TABLE quant_app.exchange_daily_facts DROP CONSTRAINT exchange_daily_facts_kind_check;
 ALTER TABLE quant_app.exchange_daily_facts ADD CONSTRAINT exchange_daily_facts_kind_check CHECK (kind IN (
