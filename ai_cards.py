@@ -393,7 +393,11 @@ def _dates(desk: Desk, stock: str | None, _: Mapping[str, Any]) -> Card:
     import safety_filter as safety
     from nifty_session_calendar import cash_session
     today = desk.now.date()
-    stored = {r["kind"]: r["detail"] or {} for r in _rows(desk, safety.LISTS_SQL, (today - dt.timedelta(days=10),)) if r["kind"] in ("results_date", "ex_date")}
+    try:
+        stored = {r["kind"]: r["detail"] or {} for r in _rows(desk, safety.LISTS_SQL, (today - dt.timedelta(days=10),)) if r["kind"] in ("results_date", "ex_date")}
+    except Exception as exc:          # hours, holidays and expiry days need no database
+        LOGGER.warning("results dates not read (%s)", type(exc).__name__)
+        stored = {}
     ahead = lambda days: sorted(d for d in (dt.date.fromisoformat(x) for x in days) if d >= today)
     if stock:
         results = ahead(stored.get("results_date", {}).get(stock, ()))
@@ -408,15 +412,19 @@ def _dates(desk: Desk, stock: str | None, _: Mapping[str, Any]) -> Card:
         first = "**The market is open** until 15:30." if dt.time(9, 15) <= now < dt.time(15, 30) else "**The market opens today at 9:15** and closes at 15:30." if now < dt.time(9, 15) else "**The market has closed for today** (9:15 to 15:30)."
     else:
         first = "**The market is closed today.**" if kind(today) == "CLOSED" else "**Today has a session with special hours:** see the exchange's notice."
-    opens = next(d for d in after if kind(d) == "REGULAR")
+    opens = next((d for d in after if kind(d) != "CLOSED"), None)
     holidays = [d for d in after if d.weekday() < 5 and kind(d) == "CLOSED"][:3]
-    expiries = [e for e in event_calendar.nifty_expiry_events() if e.event_at.date() >= today]
+    expiries = [e for e in event_calendar.nifty_expiry_events() if e.event_at > desk.now]
     month = next((e for e in expiries if "MONTHLY" in e.event_id), None)
-    lines = [f"{first} The next session after today is {opens:%a %d %b}.", "Next holidays: " + ", ".join(f"{d:%a %d %b %Y}" for d in holidays) + "."]
+    lines = [first + (f" The next session after today is {opens:%a %d %b}" + (", with special hours: see the exchange's notice." if kind(opens) == "SPECIAL" else ".") if opens else " The holiday list of the next year is not loaded here yet.")]
+    if holidays:
+        lines.append("Next holidays: " + ", ".join(f"{d:%a %d %b %Y}" for d in holidays) + ".")
     if expiries:
         lines.append(f"NIFTY expires next on {expiries[0].event_at:%a %d %b}" + (f"; futures and options of stocks on {month.event_at:%a %d %b}." if month else "."))
     soon = sorted((days[0], s) for s, found in stored.get("results_date", {}).items() if s in desk.names and (days := ahead(found)))
     table = pd.DataFrame([{"results on": d, "stock": s, "company": desk.names[s].get("name", "")} for d, s in soon[:15]]) if soon else None
+    if "results_date" not in stored:
+        lines.append("The results dates of the companies could not be read just now.")
     if table is not None:
         lines.append(f"The next results of NIFTY 500 companies ({len(soon)} dates on file):")
     return Card("Dates", lines, table)
@@ -426,8 +434,11 @@ def _cost(desk: Desk, stock: str | None, asked: Mapping[str, Any]) -> Card:
     """What buying and selling at the same price costs, for shares held and for the same day."""
     if stock is None:
         raise ValueError("Name a stock: the charges grow with its price")
+    units = asked.get("units")
+    if units is not None and (units < 1 or units != int(units)):
+        raise ValueError("Type a whole number of shares, for example 100")
     price, at = _last(desk, stock)
-    units = int(asked.get("units") or 0) or max(1, round(100_000 / price))
+    units = int(units or max(1, round(100_000 / price)))
     rows = []
     for kind in costs.KINDS_OF_SHARES:
         parts = costs.round_trip(kind, price, price, units, 0.0)

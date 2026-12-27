@@ -210,6 +210,15 @@ def test_everyday_questions(question, wanted):
     assert ",".join(short(c) for c in h.route(question, NAMES)) == wanted
 
 
+def test_shares_are_counted_as_typed_and_a_price_is_no_number_of_shares():
+    """Also with k and lakh; half a share stays half, for the card to refuse; the AI cannot add a number; a follow-up keeps its stock."""
+    assert [h._units(x) for x in ("1k shares", "1.5 lakh shares", "2.5 shares", "10,000 shares of itc", "buy sbin at 750", "charges for 3 days")] == [1000.0, 150_000.0, 2.5, 10_000.0, None, None]
+    raw = json.dumps({"say": "", "cards": [{"card": "cost", "stock": "SBIN", "units": 750}]})
+    assert h.parse(raw, "what are the charges to buy SBIN at 750", NAMES)[1] == [{"card": "cost", "stock": "SBIN"}]
+    assert h.route("and its results date?", NAMES, "INFY")[0] == {"card": "dates", "stock": "INFY"} and h.route("is the market open", NAMES, "INFY") == [{"card": "dates"}] and h.route("what are the charges for 10 shares", NAMES, "INFY") == [{"card": "cost", "stock": "INFY", "units": 10.0}]
+    assert [c["card"] for c in h.route("INFY price and ban", NAMES)] == ["careful", "price"] and [c["card"] for c in h.route("INFY news and ban", NAMES)] == ["careful", "news", "ai"]
+
+
 def test_the_dates_card(monkeypatch):
     """Open, closed, before and after; holidays and expiry from the reviewed calendars; results and ex-dates of one stock or the next ones."""
     lists = [{"kind": "results_date", "detail": {"INFY": ["2027-01-13", "2026-10-15"], "TCS": ["2027-01-08"], "NOBODY": ["2026-12-30"]}}, {"kind": "ex_date", "detail": {"INFY": [["2027-01-02", "Bonus 1:1"], ["2026-12-01", "Old"]]}}]
@@ -221,7 +230,17 @@ def test_the_dates_card(monkeypatch):
     for moment, wanted in ((dt.datetime(2026, 12, 29, 8, 0), "opens today at 9:15"), (dt.datetime(2026, 12, 29, 15, 30), "has closed for today"), (dt.datetime(2026, 12, 27, 12, 0), "closed today"), (dt.datetime(2026, 12, 25, 12, 0), "closed today")):
         at.now = moment.replace(tzinfo=cards.IST)
         assert wanted in words(cards.make({"card": "dates"}, at))
+    at.now = dt.datetime(2026, 12, 29, 16, 0, tzinfo=cards.IST)
+    assert "NIFTY expires next on Tue 05 Jan" in words(cards.make({"card": "dates"}, at))          # that day's expiry is over
+    at.now = dt.datetime(2027, 10, 28, 12, 0, tzinfo=cards.IST)
+    assert "next session after today is Fri 29 Oct, with special hours" in words(cards.make({"card": "dates"}, at))
+    at.now = dt.datetime(2027, 12, 31, 12, 0, tzinfo=cards.IST)
+    assert "The market is open" in words(cards.make({"card": "dates"}, at)) and "next year is not loaded" in words(cards.make({"card": "dates"}, at))
     at.now = NOW
+    down = desk(monkeypatch)
+    monkeypatch.setattr(cards, "_rows", lambda *a: 1 / 0)
+    assert "The market is open" in words(cards.make({"card": "dates"}, down)) and "could not be read just now" in words(cards.make({"card": "dates"}, down))
+    monkeypatch.setattr(cards, "_rows", lambda *a: lists)
     said = words(cards.make({"card": "dates", "stock": "INFY"}, at))
     assert "Wed 13 Jan 2027" in said and "02 Jan: Bonus 1:1" in said and "Old" not in said
     assert "No results date is on file" in words(cards.make({"card": "dates", "stock": "ITC"}, at)) and "could not be read" in words(cards.make({"card": "dates", "stock": "ITC"}, desk(monkeypatch)))
@@ -233,7 +252,7 @@ def test_the_cost_ban_and_trading_cards(monkeypatch):
     card = cards.make({"card": "cost", "stock": "INFY", "units": 100.0}, at)
     paid = trade_cost.round_trip("Same day (intraday)", 1500.0, 1500.0, 100, 0.0)
     assert "100 shares at ₹1,500.00" in words(card) and card.table["all, ₹"][1] == pytest.approx(paid["all"] - paid["slippage"], abs=0.01) and card.table["all, ₹"][0] > card.table["all, ₹"][1]
-    assert "about one lakh" in words(cards.make({"card": "cost", "stock": "INFY"}, at)) and "Name a stock" in words(cards.make({"card": "cost"}, at))
+    assert "about one lakh" in words(cards.make({"card": "cost", "stock": "INFY"}, at)) and "Name a stock" in words(cards.make({"card": "cost"}, at)) and all("whole number" in words(cards.make({"card": "cost", "stock": "INFY", "units": u}, at)) for u in (0.5, 2.7, 0.0))
     day = dt.date(2026, 12, 28)
     at = desk(monkeypatch, rows=[{"kind": "fo_ban_file", "symbol": "*", "trade_date": day}, {"kind": "fo_ban", "symbol": "KAYNES", "trade_date": day}])
     assert "List of Mon 28 Dec: **KAYNES**" in words(cards.make({"card": "ban"}, at)) and "No ban list" in words(cards.make({"card": "ban"}, desk(monkeypatch)))
