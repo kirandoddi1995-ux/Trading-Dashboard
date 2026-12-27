@@ -1,0 +1,45 @@
+name: The hour to buy (PREREG24)
+
+# buy_hour.py: was a large stock cheaper at 15:15 than at 09:20 of the same day, January 2022 to January 2025? Upstox's one-minute bars of 100 stocks (about 3,700 requests, more than an hour).
+# MANUAL ONLY, outside market hours (the live jobs share the provider's limit). Reads the database only to know which stocks are the most traded; bars are neither stored nor printed.
+# `check` = enough bars: no result. `study` = the registered look, ONCE.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check (no result) or study (the registered look, once)
+        required: true
+        default: check
+        type: choice
+        options: [check, study]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: buy-hour
+  cancel-in-progress: false
+
+jobs:
+  hour:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Check or look
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python buy_hour.py "--$MODE"
