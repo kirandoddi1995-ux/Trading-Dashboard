@@ -7,12 +7,13 @@ Failure model (written before the code):
 - A trade counted before it was told: only the exchange's own time of publication counts, up to 15:00 of the ranking day.
 - A part of the list that is missing looks like "nobody traded": every week must answer, from December 2015 on with at least one line.
 - A split between trade and publication: quantity and price must be of the same day, so the price is the close of the publication day, never an adjusted one.
-- A company under a new name must not drop out: it is found by its symbol of that day.
+- A company under a new name must not drop out: the exchange shows today's symbol on old lines, so its list of renamed symbols is walked back to one the price files know.
 - A month without enough names must not vanish from the count: it counts as 0.
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime as dt
 import json
 import logging
@@ -35,7 +36,7 @@ import results_hold as rh
 
 log = logging.getLogger("owner_trades")
 
-VERSION = "prereg22-v1"
+VERSION = "prereg22-v1.1"
 TOLD = (dt.date(2015, 11, 1), dt.date(2025, 1, 31))
 FULL_FROM = dt.date(2015, 12, 1)                               # the list starts in the course of November 2015
 TOLD_BY, WINDOW, LEAST_NET, LEAST = dt.time(15, 0), 126, 1e7, 10
@@ -45,6 +46,9 @@ LIST = "corporates-pit?index=equities"
 WHO, WHAT = {"promoter", "promoters", "promoter group", "promoters & promoters group", "member of promoter group"}, {"equity", "equity share", "equity shares"}
 HOW = {("market purchase", "buy"): 1, ("market sale", "sell"): -1}
 WAITS = (3, 10, 30)
+RENAMED = "https://nsearchives.nseindia.com/content/equities/symbolchange.csv"               # name, old symbol, new symbol, day
+SMALL = "https://nsearchives.nseindia.com/emerge/corporates/content/SME_EQUITY_L.csv"        # the board for small companies: not in the price files
+MAIN = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"                      # symbol, name, series, day of listing
 Frame = pd.DataFrame
 
 
@@ -92,11 +96,38 @@ def trades(rows: Sequence[Mapping[str, Any]]) -> tuple[Frame, dict[str, int]]:
     return pd.DataFrame(out, columns=["symbol", "at", "shares"]), dict(left)
 
 
-def worth(found: Frame, companies: mm.Companies, close: Frame) -> tuple[Frame, dict[str, Any]]:
-    """(rupees bought less sold: one row a session, one column a company, each trade on the first session whose 15:00 it was told by; the share of each year's trades whose company the price files know)."""
+def names(get: rh.Get) -> tuple[dict[str, str], set[str]]:
+    """({today's symbol: the one before}, symbols that are rightly not in the price files: the small companies' board, and what came to the main board after the files end). RuntimeError when a list is missing or has other columns."""
+    def table(url: str, at_least: int) -> list[list[str]]:
+        """The rows of one of the exchange's lists."""
+        code, body = get(url)
+        rows = [[x.strip() for x in r] for r in csv.reader(body.decode("latin-1").splitlines()) if len(r) >= 4] if code == 200 else []
+        if len(rows) < at_least:
+            raise RuntimeError(f"{url}: {len(rows)} rows ({code})")
+        return rows[1:]
+    listed = pd.Series({r[0]: r[3] for r in table(MAIN, 1000)})
+    day = pd.to_datetime(listed, format="%d-%b-%Y", errors="coerce")
+    if day.isna().mean() > 0.01:
+        raise RuntimeError(f"{MAIN}: its days of listing cannot be read")
+    return {r[2]: r[1] for r in table(RENAMED, 500)}, {r[0] for r in table(SMALL, 100)} | set(day.index[day > pd.Timestamp(mm.PRICES[1])])
+
+
+def whose(symbol: str, day: str, companies: mm.Companies, before: Mapping[str, str]) -> str | None:
+    """The company of a symbol on a day; a symbol the price files do not know is walked back through its older names."""
+    seen: set[str] = set()
+    while (company := companies.find({"symbol": symbol, "day": day})) is None and symbol in before and symbol not in seen:
+        seen.add(symbol)
+        symbol = before[symbol]
+    return company
+
+
+def worth(found: Frame, companies: mm.Companies, close: Frame, before: Mapping[str, str], outside: set[str]) -> tuple[Frame, dict[str, dict[str, float]]]:
+    """(rupees bought less sold: one row a session, one column a company, each trade on the first session whose 15:00 it was told by; by year the share of trades whose company the price files know, and the share known or rightly outside)."""
     sessions, last = close.index, close.ffill()
-    company = [companies.find({"symbol": s, "day": str(at.date())}) for s, at in zip(found["symbol"], found["at"])]
+    company = [whose(s, str(at.date()), companies, before) for s, at in zip(found["symbol"], found["at"])]
     known = pd.Series([c in close.columns for c in company], index=found.index, dtype=bool)
+    explained = known | found["symbol"].isin(outside)
+    by_year = lambda x: {str(y): float(part.mean()) for y, part in x.groupby(found["at"].dt.year)}
     out = pd.DataFrame(0.0, index=sessions, columns=close.columns)
     for name, at, shares in ((c, a, s) for c, a, s, k in zip(company, found["at"], found["shares"], known) if k):
         priced = sessions.searchsorted(at.normalize(), side="right") - 1          # the last session up to the day it was told
@@ -105,7 +136,7 @@ def worth(found: Frame, companies: mm.Companies, close: Frame) -> tuple[Frame, d
             counts += 1
         if priced >= 0 and counts < len(sessions) and np.isfinite(price := last.iat[priced, last.columns.get_loc(name)]):
             out.iat[counts, out.columns.get_loc(name)] += shares * price
-    return out, {str(y): float(x.mean()) for y, x in known.groupby(found["at"].dt.year)}
+    return out, {"known": by_year(known), "explained": by_year(explained)}
 
 
 def sides(net: Frame, inside: Frame) -> dict[str, Frame]:
@@ -150,13 +181,13 @@ def study(net: Frame, step: Frame, t: Mapping[str, Frame], inside: Frame) -> dic
     return out
 
 
-def check(found: Frame, left: Mapping[str, int], known: Mapping[str, float], net: Frame, inside: Frame) -> dict[str, Any]:
+def check(found: Frame, left: Mapping[str, int], shares: Mapping[str, Mapping[str, float]], net: Frame, inside: Frame) -> dict[str, Any]:
     """What the disclosures are like; no result."""
     days = inside.index[(inside.index >= mm.FIRST) & (inside.index <= mm.LAST)]
     many = {name: x.sum(axis=1) for name, x in sides(net, inside.loc[days]).items()}
     enough = {name: float((n >= LEAST).mean()) for name, n in many.items()}
-    return {"version": VERSION, "trades": {str(y): int(n) for y, n in found.groupby(found["at"].dt.year).size().items()}, "left_out": dict(left), "known": {y: round(x, 3) for y, x in known.items()}, "months": len(days), "months_with_enough": {name: round(x, 3) for name, x in enough.items()},
-            "stocks": {name: {str(y): float(x.median()) for y, x in n.groupby(n.index.year)} for name, n in many.items()}, "ready": len(days) == mm.MONTHS and min(known.values()) >= KNOWN and min(enough.values()) >= MONTHS_WITH}
+    return {"version": VERSION, "trades": {str(y): int(n) for y, n in found.groupby(found["at"].dt.year).size().items()}, "left_out": dict(left), **{k: {y: round(x, 3) for y, x in by.items()} for k, by in shares.items()}, "months": len(days), "months_with_enough": {name: round(x, 3) for name, x in enough.items()},
+            "stocks": {name: {str(y): float(x.median()) for y, x in n.groupby(n.index.year)} for name, n in many.items()}, "ready": len(days) == mm.MONTHS and min(shares["explained"].values()) >= KNOWN and min(enough.values()) >= MONTHS_WITH}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -174,8 +205,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         found, left = trades([r for a, b in rh._pieces(*TOLD, 7) for r in asked(get, a, b)])
         if found.empty:
             raise RuntimeError("no trade of a promoter in all the disclosures: the exchange's words or columns have changed")
-        net, known = worth(found, companies, t["close"])
-        out = check(found, left, known, net, inside)
+        net, shares = worth(found, companies, t["close"], *names(get))
+        out = check(found, left, shares, net, inside)
         if args.study:
             if not out["ready"]:
                 raise RuntimeError(f"no look: {json.dumps(out, sort_keys=True)}")

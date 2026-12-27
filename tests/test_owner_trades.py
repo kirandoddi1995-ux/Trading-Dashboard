@@ -50,9 +50,37 @@ def test_nothing_counts_before_it_was_told_and_at_the_price_of_that_day():
     close = pd.DataFrame({"A": [10.0, 11, 12, np.nan, 14, 5, 6], "B": 1.0}, index=days)
     lines = [("AAA", "10-Aug-2016 15:00"), ("OLD", "10-Aug-2016 15:01"), ("AAA", "11-Aug-2016 10:00"), ("AAA", "13-Aug-2016 10:00"), ("ZZZ", "11-Aug-2016 10:00"), ("AAA", "16-Aug-2016 15:30")]
     found, _ = ot.trades([told(symbol=s, date=d, shares=str(100 + i)) for i, (s, d) in enumerate(lines)])
-    net, known = ot.worth(found, Known(), close)
+    net, shares = ot.worth(found, Known(), close, {}, set())
     assert net["A"].round(6).to_dict() == {days[0]: 0, days[1]: 0, days[2]: 100 * 12.0, days[3]: 101 * 12.0 + 102 * 12.0, days[4]: 0, days[5]: 103 * 14.0, days[6]: 0}
-    assert known == {"2016": 5 / 6} and not net["B"].any()
+    assert shares == {"known": {"2016": 5 / 6}, "explained": {"2016": 5 / 6}} and not net["B"].any()
+
+
+def test_a_renamed_company_is_found_and_the_small_board_is_explained():
+    """NEWER was NEW was OLD; two names that point at each other end; SMALL is rightly unknown, ODD is not."""
+    before = {"NEWER": "NEW", "NEW": "OLD", "ROUND": "ABOUT", "ABOUT": "ROUND"}
+    assert [ot.whose(s, "2016-08-10", Known(), before) for s in ("NEWER", "AAA", "ROUND", "ODD")] == ["A", "A", None, None]
+    close = pd.DataFrame({"A": 10.0, "B": 1.0}, index=pd.bdate_range("2016-08-08", "2016-08-12"))
+    found, _ = ot.trades([told(symbol=s) for s in ("NEWER", "SMALL", "ODD", "BBB")])
+    net, shares = ot.worth(found, Known(), close, before, {"SMALL"})
+    assert net.loc["2016-08-10"].tolist() == [10000.0, 1000.0] and shares == {"known": {"2016": 0.5}, "explained": {"2016": 0.75}}
+
+
+def lists(main=1200, day="06-OCT-2008"):
+    """The exchange's three lists."""
+    head = "SYMBOL,NAME, SERIES, DATE OF LISTING\n"
+    return {ot.RENAMED: "NAME OF THE COMPANY,OLD SYMBOL,NEW SYMBOL,EFFECTIVE DATE\n" + "Old Company, OLD ,NEW,01-JAN-2026\n" * 600,
+            ot.SMALL: head + "".join(f"SM{i},Small,ST,24-Dec-26\n" for i in range(150)),
+            ot.MAIN: head + "LATER,Later Limited,EQ,17-JUL-2025\nEDGE,Edge Limited,EQ,07-MAR-2025\n" + "".join(f"M{i},Main,EQ,{day}\n" for i in range(main))}
+
+
+def test_the_exchanges_lists_of_names():
+    """Renamed, small, and listed after the files end; a list that is missing, short or has other days is refused."""
+    get = lambda found: lambda url: (200, found[url].encode("latin-1")) if url in found else (404, b"")
+    before, outside = ot.names(get(lists()))
+    assert before == {"NEW": "OLD"} and {"LATER", "SM0", "SM149"} <= outside and not {"EDGE", "M0", "SYMBOL"} & outside
+    for broken in (lists(main=10), lists(day="2008/10/06"), {k: v for k, v in lists().items() if k != ot.RENAMED}):
+        with pytest.raises(RuntimeError, match="nseindia"):
+            ot.names(get(broken))
 
 
 def test_the_two_sides(monkeypatch):
@@ -120,10 +148,11 @@ def test_the_check_tells_no_return_and_says_whether_the_look_may_run():
     t, net = plant(0.0)
     inside = mm.members(t["close"], t["value"], mm.rankings(t["close"].index))
     found, left = ot.trades([told()])
-    out = ot.check(found, left, {"2016": 0.95}, net, inside)
+    told_by = lambda share: {"known": {"2016": 0.5}, "explained": {"2016": share}}
+    out = ot.check(found, left, told_by(0.95), net, inside)
     assert out["ready"] and out["months"] == mm.MONTHS and out["stocks"]["sold"]["2018"] == 20.0 and out["trades"] == {"2016": 1}
-    assert not ot.check(found, left, {"2016": 0.8996}, net, inside)["ready"]          # shown as 0.9, still too few
-    assert not ot.check(found, left, {"2016": 0.89}, net, inside)["ready"] and not ot.check(found, left, {"2016": 1.0}, net.clip(lower=0), inside)["ready"]
+    assert not ot.check(found, left, told_by(0.8996), net, inside)["ready"]          # shown as 0.9, still too few
+    assert not ot.check(found, left, told_by(0.89), net, inside)["ready"] and not ot.check(found, left, told_by(1.0), net.clip(lower=0), inside)["ready"]
     assert not {"after_cost", "low", "before_cost"} & set(json.dumps(out).replace('"', " ").split())
 
 
@@ -152,6 +181,7 @@ def test_the_command_line(monkeypatch, capsys):
             return record["symbol"]
     monkeypatch.setattr(ot.nse, "make_get", lambda opener: None)
     monkeypatch.setattr(ot.mm, "ready", lambda get, folder: (Same(), t, step, inside, {}))
+    monkeypatch.setattr(ot, "names", lambda get: ({}, set()))
     monkeypatch.setattr(ot, "asked", lambda get, a, b: [told(who="Director")])
     assert ot.main(["--check"]) == 1
     lines = lambda get, a, b: [told(symbol=f"S{i:03d}", date=f"{a:%d-%b-%Y} 10:00", shares="10000", how=how, kind=kind, acqfromDt=str(a)) for i in range(80) for how, kind in ([("Market Purchase", "Buy")] if i < 20 else [("Market Sale", "Sell")] if i >= 60 else [])]
