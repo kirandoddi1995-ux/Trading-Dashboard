@@ -111,6 +111,8 @@ def _closes(day_iso: str, _token_value: str, _url: str) -> dict:
     """{stock: its last price}, up to 400 a request. A failed read is kept five minutes, so a provider that is down does not slow every question."""
     known, quotes = sorted(members), {}
     for start in range(0, len(known), fv.PRICES_A_REQUEST):
+        if guard.blocked(dt.datetime.now(IST)):
+            raise ValueError("the live scan has begun")          # an error is not kept: asked again after the scan
         quotes |= live.fetch(_token_value, {s: "NSE_EQ|" + members[s]["isin"] for s in known[start:start + fv.PRICES_A_REQUEST]}).get("quotes", {})
     return {s: p["price"] for s, p in fv.last_prices(quotes, dt.date.fromisoformat(day_iso)).items()}
 
@@ -124,7 +126,10 @@ def _figures(identity: str, day_iso: str, priced: int, _prices: dict):
 def _companies():
     """`_figures` with the last prices; without them P/E and the like stay blank."""
     day = dt.datetime.now(IST)
-    closes = _closes(day.date().isoformat(), token, url) if token and not guard.blocked(day) else {}
+    try:
+        closes = _closes(day.date().isoformat(), token, url) if token else {}
+    except ValueError:
+        closes = {}
     return _figures(hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], day.date().isoformat(), len(closes), closes)
 
 

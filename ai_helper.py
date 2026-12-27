@@ -157,7 +157,7 @@ def meant(text: str, names: Mapping[str, str]) -> list[str]:
     if (chosen := re.search(r"\(([A-Z0-9&-]{1,20})\)$", text.strip())) and chosen.group(1) in names:          # the answer to "which one do you mean"
         return [chosen.group(1)]
     shouted = text.upper() == text and len(text.split()) > 2          # all in capitals: a word like IDEA or POWER is no symbol then
-    capitals = [] if shouted else sorted({t for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9&-]*", text) if t in names and len(t) > 1 and t == t.upper()})
+    capitals = sorted({t for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9&-]*", text) if t in names and len(t) > 1 and t == t.upper() and not (shouted and t.casefold() in NOT_A_NAME)})
     if capitals:
         return capitals
     if called := [symbol for nick, symbol in NICKNAMES.items() if symbol in names and re.search(rf"(?<![\w&]){re.escape(nick)}(?![\w&])", text.casefold())]:
@@ -297,8 +297,10 @@ def parse(raw: str, question: str, names: Mapping[str, str], last: str | None = 
                 kept["kind"] = one["kind"]
         if card == "screen":
             mine, theirs = finder.asked(question) or {"conditions": [], "industry": finder.industry_of(question)}, one.get("conditions")
-            theirs = [c for c in (finder.allowed(x, typed) for x in (theirs if isinstance(theirs, list) else []) if isinstance(x, dict)) if c]
-            both = {c["figure"]: c for c in [*theirs, *mine["conditions"]]}          # what the app read itself stands
+            signed = typed | {-float(n) for n in re.findall(r"(?<![\w.])-(\d{1,7}(?:\.\d{1,4})?)(?![\d,.]*\d)", question)}
+            theirs = [c for c in (finder.allowed(x, signed) for x in (theirs if isinstance(theirs, list) else []) if isinstance(x, dict)) if c]
+            read = {c["figure"] for c in mine["conditions"]}          # what the app read itself stands; both bounds of a figure may be there
+            both = {(c["figure"], c["side"]): c for c in [*mine["conditions"], *(c for c in theirs if c["figure"] not in read)]}
             if not both:
                 continue
             kept |= {"conditions": list(both.values()), "industry": mine["industry"] or (one.get("industry") if one.get("industry") in finder.INDUSTRIES else None)}

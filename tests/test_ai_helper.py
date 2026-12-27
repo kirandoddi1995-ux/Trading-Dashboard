@@ -203,7 +203,7 @@ def test_one_stock_with_a_word_beside_it_is_no_comparison():
     """"ITC and its news" is about ITC; Tata Motors fits two and is asked back; words in capitals are no symbols in a shouted sentence."""
     assert h.several("itc and its news", NAMES) == [] and h.several("tata motors or itc", NAMES) == [] and h.several("price of itc", NAMES) == []
     shouted = {**NAMES, "IDEA": "Vodafone Idea Ltd."}
-    assert h.meant("GIVE ME AN IDEA PLEASE", shouted) == [] and h.meant("NEWS OF ITC PLEASE", shouted) == ["ITC"] and h.meant("IDEA", shouted) == ["IDEA"]
+    assert h.meant("GIVE ME AN IDEA PLEASE", shouted) == [] and h.meant("NEWS OF ITC PLEASE", shouted) == ["ITC"] and h.meant("NEWS OF LT", shouted) == ["LT"] and h.meant("IDEA", shouted) == ["IDEA"]
 
 
 def test_the_ai_can_only_choose_conditions_that_exist():
@@ -213,6 +213,8 @@ def test_the_ai_can_only_choose_conditions_that_exist():
     (got,) = h.parse(raw, "companies with roe above 20, not expensive", NAMES)[1]
     assert got == {"card": "screen", "industry": None, "conditions": [{"figure": "roe", "side": "above", "value": 20.0, "typed": True}, {"figure": "pe", "side": "below", "value": 15.0, "typed": False}]}
     assert h.parse(pick(conditions=[]), "good companies", NAMES)[1] == [] and h.parse(pick(conditions="x", industry="Power"), "good companies", NAMES)[1] == []
+    (got,) = h.parse(pick(conditions=[{"figure": "profit_growth", "side": "above", "value": -5}, {"figure": "roe", "side": "above", "value": 10}, {"figure": "roe", "side": "below", "value": 25}]), "profit must not shrink by more than -5, and roe from 10 up to 25", NAMES)[1]
+    assert [(c["figure"], c["side"], c["value"]) for c in got["conditions"]] == [("profit_growth", "above", -5.0), ("roe", "above", 10.0), ("roe", "below", 25.0)]
     both = json.dumps({"say": "", "cards": [{"card": "compare", "stocks": ["infy", "NOPE", "TCS", "TCS"]}, {"card": "compare", "stocks": ["INFY"]}]})
     assert h.parse(both, "the two big it names", NAMES)[1] == [{"card": "compare", "stocks": ["INFY", "TCS"]}]
     assert h.choose([{"card": "compare", "stocks": ["INFY", "TCS"]}], [{"card": "market"}])[0]["card"] == "compare"
@@ -241,11 +243,12 @@ def test_the_search_and_the_comparison_cards(monkeypatch):
     assert "could not be read just now" in words(cards.make(h.route("companies with a pe below 15", NAMES)[0], at))          # no price at all: no empty result
     card = cards.make({"card": "compare", "stocks": ["INFY", "TCS"]}, at)
     table = card.table.set_index("figure")
+    assert "Not known for all: debt to equity." in words(card) and table.loc["usual week, lower end %", "INFY"] < 0 < table.loc["usual week, upper end %", "INFY"]
     assert "Both are in Information Technology." in words(card) and table.loc["return on equity %"].tolist() == [30.0, 50.0] and table.loc["last price", "INFY"] == 1500.0 and "do not say which one will rise" in words(card)
     assert "different industries" in words(cards.make({"card": "compare", "stocks": ["INFY", "ITC"]}, at))
     at.companies = lambda: 1 / 0
     card = cards.make({"card": "compare", "stocks": ["INFY", "TCS"]}, at)
-    assert "the filed figures" in words(card) and len(card.table) == 2
+    assert "the filed figures" in words(card) and len(card.table) == 3
 
 
 def test_a_long_run_of_figures_or_spaces_takes_no_time():

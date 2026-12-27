@@ -364,16 +364,18 @@ def _compare(desk: Desk, _stock: str | None, asked: Mapping[str, Any]) -> Card:
         if None in got.values():
             missing.append(what)
 
-    def week(stock: str) -> float:
-        """Half the width of the stock's usual week, in %."""
+    def week(stock: str, end: int) -> float:
+        """One end of the stock's usual week, in % from the price."""
         found = _found_range(desk, stock)
-        low, high = found["ends"][5]
-        return round((high - low) / 2 / found["price"] * 100, 1)
+        return round((found["ends"][5][end] / found["price"] - 1) * 100, 1)
     row("last price", lambda s: round(_last(desk, s)[0], 2))
-    row("usual week, + or - %", week)
+    row("usual week, lower end %", lambda s: week(s, 0))
+    row("usual week, upper end %", lambda s: week(s, 1))
     table = pd.DataFrame(rows)
     try:
-        table = pd.concat([table, finder.beside(desk.companies(), desk.names, stocks)], ignore_index=True)
+        filed = finder.beside(desk.companies(), desk.names, stocks)
+        missing += filed.loc[filed[stocks].isna().any(axis=1), "figure"].tolist() if len(filed) else ["the filed figures"]
+        table = pd.concat([table, filed], ignore_index=True)
     except Exception as exc:
         LOGGER.warning("the filed figures of a comparison were not read (%s)", type(exc).__name__)
         missing.append("the filed figures")
