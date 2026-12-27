@@ -1,49 +1,47 @@
-"""How far back do the exchange's ownership filings and index changes go? Counts and column names only; no prices."""
+"""How far back do insiders' trades, institutions' holdings and index changes go? Counts and column names only; no prices."""
+import collections
+import io
 import json
 import re
+import subprocess
+import sys
 import urllib.request
 
 import exchange_probe as ep
 import nse_fundamental_load as nse
 
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "xlrd==2.0.1"], check=True)
+import pandas as pd
+
 opener = ep.make_opener()
 get = nse.make_get(opener)
-BASE = "https://www.nseindia.com/api/corporate-share-holdings-master?index=equities"
-PAGE = "https://www.nseindia.com/companies-listing/corporate-filings-shareholding-pattern"
 
 
-def show(name, url):
-    try:
-        status, body = get(url)
-        if status != 200:
-            print(name, "status", status)
-            return
-        data = json.loads(body)
-        rows = data if isinstance(data, list) else data.get("data", [])
-        keys = sorted(rows[0]) if rows else []
-        print(name, "rows", len(rows), "symbols", len({r.get("symbol") for r in rows}))
-        if rows:
-            print("   ", {k: str(rows[0][k])[:70] for k in keys})
-    except Exception as exc:
-        print(name, "ERROR", type(exc).__name__, str(exc)[:160])
+def rows(name, url):
+    status, body = get(url)
+    if status != 200:
+        print(name, "status", status)
+        return []
+    data = json.loads(body)
+    return data if isinstance(data, list) else data.get("data") or []
 
 
-for year in (2012, 2014, 2016, 2018, 2020, 2022, 2024, 2026):
-    show(f"list {year}", f"{BASE}&from_date=01-07-{year}&to_date=31-07-{year}")
-show("one company", f"{BASE}&symbol=RELIANCE")
-for url in ("https://archives.nseindia.com/content/indices/IndexInclExcl.xls", "https://nsearchives.nseindia.com/content/indices/IndexInclExcl.xls"):
-    try:
-        with opener(urllib.request.Request(url, headers={"User-Agent": ep.UA}), 40) as r:
-            body = r.read()
-        print(url, r.status, len(body), body[:8])
-        import io
-
-        import pandas as pd
-        try:
-            sheets = pd.read_excel(io.BytesIO(body), sheet_name=None, header=None)
-            for s, d in sheets.items():
-                print("  sheet", s, d.shape, d.head(4).values.tolist(), d.tail(2).values.tolist())
-        except Exception as exc:
-            print("  not read as a table:", type(exc).__name__, str(exc)[:120], sorted(set(re.findall(rb"(?:19|20)\d\d", body)))[-3:])
-    except Exception as exc:
-        print(url, "ERROR", type(exc).__name__, str(exc)[:160])
+for y in (2014, 2015, 2016, 2018, 2020, 2022, 2024):
+    r = rows(f"insiders {y}", f"https://www.nseindia.com/api/corporates-pit?index=equities&from_date=01-08-{y}&to_date=31-08-{y}")
+    print("insiders", y, len(r), collections.Counter((str(x.get("personCategory"))[:22], str(x.get("acqMode"))[:22], x.get("tdpTransactionType")) for x in r).most_common(6))
+    if y in (2016, 2024) and r:
+        print("   ", {k: str(v)[:50] for k, v in r[0].items()})
+base = "https://www.nseindia.com/api/corporate-share-holdings-master?index=equities"
+for y, m in ((2015, 10), (2016, 1), (2016, 4), (2016, 10), (2017, 4), (2017, 10), (2018, 1), (2019, 1), (2021, 1), (2023, 1), (2025, 1)):
+    r = rows(f"owners {y}-{m}", f"{base}&from_date=01-{m:02d}-{y}&to_date=28-{m:02d}-{y}")
+    print("owners", y, m, len(r), "with a file", sum(not str(x.get("xbrl", "-")).endswith("/-") for x in r))
+    f = next((x["xbrl"] for x in r if not str(x.get("xbrl", "-")).endswith("/-")), None)
+    if f:
+        f = f.replace("nseindia.in", "nseindia.com")
+        for u in (f, f + ".xml") if not f.endswith(".xml") else (f,):
+            s, b = get(u)
+            print("   ", u[-45:], s, len(b), sorted({t.decode() for t in re.findall(rb"<[\w-]+:(\w*(?:Institution|Mutual|ForeignPortfolio)\w*)", b)})[:6], sorted({t.decode()[:60] for t in re.findall(rb'contextRef="(\w*(?:Institution|Mutual|ForeignPortfolio)\w*)"', b)})[:6])
+with opener(urllib.request.Request("https://nsearchives.nseindia.com/content/indices/IndexInclExcl.xls", headers={"User-Agent": ep.UA}), 40) as r:
+    book = pd.read_excel(io.BytesIO(r.read()), sheet_name=None, header=None)
+for s, d in book.items():
+    print("sheet", s, d.shape, [[str(v)[:28] for v in x] for x in d.iloc[[0, 1, 2, -2, -1]].values.tolist()] if any(w in s.lower() for w in ("50", "500", "nifty")) else "")
