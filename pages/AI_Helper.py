@@ -8,13 +8,17 @@ from deployment_security import require_streamlit_auth  # noqa: E402
 require_streamlit_auth(st)
 
 import datetime as dt  # noqa: E402
+import hashlib  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
 
 import ai_cards as cards  # noqa: E402
 import ai_helper as helper  # noqa: E402
 import app_menu  # noqa: E402
+import company_search as finder  # noqa: E402
 import equity_positions as journal  # noqa: E402
+import fundamentals_view as fv  # noqa: E402
+import index_strip  # noqa: E402
 import intraday_view as live  # noqa: E402
 import my_settings  # noqa: E402
 import page_stocks  # noqa: E402
@@ -24,7 +28,7 @@ from production_repository import ProductionRepository  # noqa: E402
 LOGGER = logging.getLogger("ai_helper_page")
 IST = page_stocks.IST
 TALK, LAST = "helper_talk", "helper_stock"          # [{question, words, why, cards, choose, wanted, google}], and the stock spoken of last
-STARTERS = ("What matters today?", "What has passed its test here?", "Which stocks may be weak tomorrow?", "Tell me about RELIANCE", "How many shares of TCS with ₹10,000 at risk?", "What does slippage mean?")
+STARTERS = ("What matters today?", "How is the market?", "IT companies with ROE above 20 and low debt", "Compare INFY and TCS", "What has passed its test here?", "Which stocks may be weak tomorrow?", "Tell me about RELIANCE", "How many shares of TCS with ₹10,000 at risk?", "What does slippage mean?")
 MOST = 30          # questions kept in one visit
 UNCLEAR = "I did not understand that. Name a stock, or ask what a word means, how many shares, or what is proven."
 GOOGLE = "Words by Google's Gemini; it can be wrong. The figures are the app's own."
@@ -95,22 +99,56 @@ class _NoDatabase:
         raise ValueError("The database is not configured on this server")
 
 
+def _market() -> dict:
+    """The indices, from the read that all pages share."""
+    if not token:
+        raise ValueError("No Upstox token on this server: there are no prices")
+    return index_strip.newest(token)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _closes(day_iso: str, _token_value: str, _url: str) -> dict:
+    """{stock: its last price}, up to 400 a request. A failed read is kept five minutes, so a provider that is down does not slow every question."""
+    known, quotes = sorted(members), {}
+    for start in range(0, len(known), fv.PRICES_A_REQUEST):
+        if guard.blocked(dt.datetime.now(IST)):
+            raise ValueError("the live scan has begun")          # an error is not kept: asked again after the scan
+        quotes |= live.fetch(_token_value, {s: "NSE_EQ|" + members[s]["isin"] for s in known[start:start + fv.PRICES_A_REQUEST]}).get("quotes", {})
+    return {s: p["price"] for s, p in fv.last_prices(quotes, dt.date.fromisoformat(day_iso)).items()}
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _figures(identity: str, day_iso: str, priced: int, _prices: dict):
+    """All companies' yearly figures, kept for 15 minutes for this database (`identity`: a one-way tag of its address) and this number of known prices."""
+    return finder.load(_repository(), dt.date.fromisoformat(day_iso), lambda symbols: _prices)
+
+
+def _companies():
+    """`_figures` with the last prices; without them P/E and the like stay blank."""
+    day = dt.datetime.now(IST)
+    try:
+        closes = _closes(day.date().isoformat(), token, url) if token else {}
+    except ValueError:
+        closes = {}
+    return _figures(hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], day.date().isoformat(), len(closes), closes)
+
+
 def _desk() -> cards.Desk:
     """What the cards read from, at this moment."""
     try:
         repo = _repository()
     except ValueError:
         repo = _NoDatabase()
-    return cards.Desk(repo, members, dt.datetime.now(IST), my_settings.current(st.session_state, _choices), _price, _notes)
+    return cards.Desk(repo, members, dt.datetime.now(IST), my_settings.current(st.session_state, _choices), _price, _notes, _market, _companies)
 
 
 def _answer(question: str, alone: bool) -> dict:
     """The app's own words and cards for one question, at once. `google`: Google is still to be asked for better ones."""
     state = st.session_state
     found = helper.meant(question, names)
-    if len(found) > 1:
+    if len(found) > 1 and not helper.several(question, names):
         return {"question": question, "words": "Several companies fit. Which one do you mean?", "why": "", "cards": [], "choose": found[:8], "wanted": [], "google": False}
-    if found:
+    if len(found) == 1:
         state[LAST] = found[0]
     wanted, desk = helper.route(question, names, state.get(LAST)), _desk()
     made, words = [cards.make(c, desk) for c in wanted], helper.explain(question)

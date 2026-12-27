@@ -17,6 +17,11 @@ def _strip_cache() -> mh.StripCache:
     return mh.StripCache()
 
 
+def newest(token: str) -> dict:
+    """The indices once, from the same shared read."""
+    return _strip_cache().get(token, in_session=fv.in_nse_session(dt.datetime.now(IST)))
+
+
 @st.fragment(run_every=5)
 def show(token: str, only: tuple[str, ...] | None = None) -> None:
     """Re-runs alone every 5 seconds; the rest of the page does not reload. `only`: these of the indices."""

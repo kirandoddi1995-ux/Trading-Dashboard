@@ -19,6 +19,7 @@ import pandas as pd
 
 import ai_helper as helper
 import ai_view
+import company_search as finder
 import proven
 import risk_view as rv
 import trade_cost as costs
@@ -41,6 +42,11 @@ class Card:
     go: tuple[str, str, dict[str, Any]] | None = None
 
 
+def _not_here() -> Any:
+    """Stands for a source this desk does not have."""
+    raise ValueError("Not to be read here")
+
+
 @dataclass
 class Desk:
     """What the cards read from. `price(symbol)` gives an Upstox quote or raises; `notes()` the owner's notes; `money` his capital and limits."""
@@ -50,6 +56,8 @@ class Desk:
     money: Mapping[str, Any]
     price: Callable[[str], Mapping[str, Any]]
     notes: Callable[[], Mapping[str, list[Mapping[str, Any]]]]
+    market: Callable[[], Mapping[str, Any]] = _not_here          # `market_home.StripCache.get`
+    companies: Callable[[], pd.DataFrame] = _not_here          # `company_search.load`
 
     def key(self, stock: str) -> str:
         """Upstox's name of the share."""
@@ -250,7 +258,7 @@ def _ai(desk: Desk, stock: str, _: Mapping[str, Any]) -> Card:
     title, door = f"{stock}: what the news reader says", ("Open the AI's page", "pages/AI_Reader.py", {})
     if (found := ai_view.said(_rows(desk, ai_view.SAID_SQL, (ai_view.LANE, ai_view.VERSION)), stock)) is None:
         return Card(title, ["Nothing: in the last five stored mornings it filed nothing that the AI read."], go=door)
-    return Card(title, [f"{found[0]} In its words:", "Unproven: the count of this AI ends by June 2027."], text=[found[1]], go=door)
+    return Card(title, [found[0] + (" In its words:" if found[1] else ""), "Unproven: the count of this AI ends by June 2027."], text=[found[1]] if found[1] else [], go=door)
 
 
 def _note(desk: Desk, stock: str, _: Mapping[str, Any]) -> Card:
@@ -305,6 +313,80 @@ def _counting(_desk: Desk, _stock: str | None, _: Mapping[str, Any]) -> Card:
     return Card("Still being counted", ["No result is worked out before its day."], pd.DataFrame(proven.COUNTING, columns=["idea", "when it is judged"]))
 
 
+def _market(desk: Desk, _stock: str | None, _: Mapping[str, Any]) -> Card:
+    """The indices, and the size of NIFTY's move against what option prices expect of one day."""
+    found = desk.market()
+    if "error" in found:
+        raise ValueError(f"The indices could not be read ({found['error']})")
+    quotes = {name: q for name, q in found["quotes"].items() if "unavailable" not in q}
+    if not quotes:
+        raise ValueError("The indices could not be read just now")
+    at = dt.datetime.fromtimestamp(found["read_at"], IST)
+    lines = [f"Read at {at:%H:%M} on {at:%a %d %b}. Outside market hours these are the last traded prices."]
+    vix, nifty = quotes.get("India VIX", {}).get("last"), quotes.get("NIFTY 50", {}).get("change_pct")
+    if vix:
+        usual = vix / 252 ** 0.5
+        lines.append(f"India VIX {vix:.2f}: option prices expect NIFTY to end a day within about {usual:.1f}% of where it began, two days in three." + ("" if nifty is None else f" The last move of {nifty:+.2f}% is {'larger' if abs(nifty) > usual else 'smaller'} than that."))
+    lines.append("This says how much, not which way: nobody here knows that.")
+    table = pd.DataFrame([{"index": name, "last": round(q["last"], 2), "change %": None if q["change_pct"] is None else round(q["change_pct"], 2)} for name, q in quotes.items()])
+    return Card("The market", lines, table, go=("Open Market today", "pages/Market_Home.py", {}))
+
+
+def _screen(desk: Desk, _stock: str | None, asked: Mapping[str, Any]) -> Card:
+    """The companies that meet his conditions."""
+    companies = desk.companies()
+    if any(c["figure"] in finder.PRICED and companies[c["figure"]].isna().all() for c in asked["conditions"]):
+        raise ValueError("P/E, P/B and the dividend yield need the last prices, and those could not be read just now: ask again in five minutes")
+    found, pool, lacking = finder.search(companies, desk.names, asked["conditions"], asked["industry"])
+    lines = ["\n".join(f"- {finder.words(c)}" for c in asked["conditions"])]
+    where = f"{asked['industry']} companies" if asked["industry"] else "companies"
+    lines.append(f"**{len(found)}** of {pool} {where} on file meet this." + (f" {lacking} are left out because one of the figures is not known for them" + (" (banks and lenders file no debt or margin of this kind)." if asked["industry"] in (None, "Financial Services") else ".") if lacking else ""))
+    if len(found) > finder.MOST:
+        lines.append(f"The first {finder.MOST} by name are shown.")
+    lines.append("From the last yearly filing, in the order of the alphabet. A filter, not a signal: nobody has shown here that such companies do better.")
+    return Card("Companies that fit", lines, found.head(finder.MOST) if len(found) else None, go=("Open all figures", "pages/Fundamentals.py", {"fundamentals_tab": "Screen"}))
+
+
+def _compare(desk: Desk, _stock: str | None, asked: Mapping[str, Any]) -> Card:
+    """A few companies side by side: price, usual week, filed figures. What cannot be read is blank and named."""
+    stocks, rows, missing = asked["stocks"], [], []
+
+    def row(what: str, read: Callable[[str], float]) -> None:
+        """One line; a figure that fails is blank."""
+        got = {}
+        for stock in stocks:
+            try:
+                got[stock] = read(stock)
+            except Exception as exc:
+                LOGGER.warning("one figure of a comparison was not read (%s)", type(exc).__name__)
+                got[stock] = None
+        rows.append({"figure": what, **got})
+        if None in got.values():
+            missing.append(what)
+
+    def week(stock: str, end: int) -> float:
+        """One end of the stock's usual week, in % from the price."""
+        found = _found_range(desk, stock)
+        return round((found["ends"][5][end] / found["price"] - 1) * 100, 1)
+    row("last price", lambda s: round(_last(desk, s)[0], 2))
+    row("usual week, lower end %", lambda s: week(s, 0))
+    row("usual week, upper end %", lambda s: week(s, 1))
+    table = pd.DataFrame(rows)
+    try:
+        filed = finder.beside(desk.companies(), desk.names, stocks)
+        missing += filed.loc[filed[stocks].isna().any(axis=1), "figure"].tolist() if len(filed) else ["the filed figures"]
+        table = pd.concat([table, filed], ignore_index=True)
+    except Exception as exc:
+        LOGGER.warning("the filed figures of a comparison were not read (%s)", type(exc).__name__)
+        missing.append("the filed figures")
+    kinds = {desk.names[s].get("industry", "") for s in stocks}
+    lines = [f"Both are in {next(iter(kinds))}." if len(kinds) == 1 and len(stocks) == 2 else f"All are in {next(iter(kinds))}." if len(kinds) == 1 else "They are in different industries (" + ", ".join(f"{s}: {desk.names[s].get('industry', 'not known')}" for s in stocks) + "): a normal debt or margin differs from one to the other."]
+    if missing:
+        lines.append("Not known for all: " + ", ".join(missing) + ".")
+    lines.append("Facts side by side. They do not say which one will rise more.")
+    return Card(" beside ".join(stocks), lines, table, go=_company(stocks[0]))
+
+
 def _page(_desk: Desk, _stock: str | None, asked: Mapping[str, Any]) -> Card:
     """The door to a page."""
     page = asked["page"]
@@ -312,7 +394,7 @@ def _page(_desk: Desk, _stock: str | None, asked: Mapping[str, Any]) -> Card:
 
 
 MAKE: dict[str, Callable[[Desk, Any, Mapping[str, Any]], Card]] = {"price": _price, "range": _range, "size": _size, "check": _check, "careful": _careful, "lists": _lists, "news": _news, "owners": _owners, "ai": _ai, "note": _note,
-                                                                   "today": _today, "weak": _weak, "proven": _proven, "counting": _counting, "page": _page}
+                                                                   "today": _today, "weak": _weak, "proven": _proven, "counting": _counting, "page": _page, "market": _market, "screen": _screen, "compare": _compare}
 
 
 def make(asked: Mapping[str, Any], desk: Desk) -> Card:
