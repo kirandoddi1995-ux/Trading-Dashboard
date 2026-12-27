@@ -1394,11 +1394,11 @@ def test_the_company_page_reads_the_price_backwards(monkeypatch):
 def test_the_company_page_shows_the_promoters_own_trades(monkeypatch):
     """The sentence and the table for the company asked for; nothing stored is said; a failed read names its class only and leaves the rest of the page."""
     from datetime import date
-    told = lambda symbol, key, shares: (symbol, date(2026, 12, 22), key, shares, {"at": "18:05", "from": "2026-12-18", "to": "2026-12-21", "after": 51.3})
+    told = lambda symbol, key, shares: (symbol, date(2026, 12, 22), key, shares, {"at": "18:05", "from": "2026-12-18", "to": "2026-12-21", "after": 0.513})
     monkeypatch.setattr(FakeRepo, "owners", [told("AAA", "k1", 3000), told("BBB", "k2", -5)])
     out = run_page(monkeypatch, rows=rows_for("AAA"), company="AAA")
     assert not out.exception and any("promoters bought 3,000 and sold 0 shares in the market." in m.value for m in out.markdown)
-    assert any("that holder has now %" in d.value.columns and d.value["shares"].tolist() == [3000] for d in out.dataframe)
+    assert any("that holder has now %" in d.value.columns and d.value["shares"].tolist() == [3000] and d.value["that holder has now %"].tolist() == [51.3] for d in out.dataframe)
     monkeypatch.setattr(FakeRepo, "owners", [])
     out = run_page(monkeypatch, rows=rows_for("AAA"), company="AAA")
     assert any("No purchase or sale of a promoter" in m.value for m in out.markdown)

@@ -57,12 +57,12 @@ def read_owner_trades(repo: Any, symbol: str, today: dt.date) -> list[dict[str, 
 
 
 def owner_table(rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
-    """Promoters' purchases and sales in the market, newest first. A trade told again on a later day has the same key and counts once, from the first time."""
+    """Promoters' purchases and sales in the market, newest first. A trade told again on a later day has the same key and counts once, from the first time. The files give the share held as a part of 1."""
     first: dict[str, Mapping[str, Any]] = {}
     for r in sorted((r for r in rows if r["value"]), key=lambda r: (r["trade_date"], (r["detail"] or {}).get("at") or "")):
         first.setdefault(r["key"], r)
     days = lambda d: " to ".join(dict.fromkeys(x for x in (d.get("from"), d.get("to")) if x))
-    return pd.DataFrame([{"told on": r["trade_date"], "traded on": days(r["detail"] or {}), "side": "bought" if r["value"] > 0 else "sold", "shares": int(abs(r["value"])), "that holder has now %": (r["detail"] or {}).get("after")}
+    return pd.DataFrame([{"told on": r["trade_date"], "traded on": days(r["detail"] or {}), "side": "bought" if r["value"] > 0 else "sold", "shares": int(abs(r["value"])), "that holder has now %": None if (part := (r["detail"] or {}).get("after")) is None else round(100.0 * part, 2)}
                          for r in reversed(first.values())])
 
 

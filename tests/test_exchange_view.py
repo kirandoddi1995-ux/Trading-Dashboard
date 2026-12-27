@@ -72,9 +72,10 @@ def test_company_news_shows_the_words_and_the_filing():
 
 def test_promoters_trades_count_once_and_are_summed_up():
     """Newest first; told again on a later day: once, from the first time; one day of trade is written once; without a price no worth; a row without shares is left out."""
-    row = lambda day, key, value, **d: {"trade_date": day, "key": key, "value": Decimal(value) if value else None, "detail": {"at": "18:00", "from": "2026-12-01", "to": "2026-12-02", "after": 51.3, **d}}
+    row = lambda day, key, value, **d: {"trade_date": day, "key": key, "value": Decimal(value) if value else None, "detail": {"at": "18:00", "from": "2026-12-01", "to": "2026-12-02", "after": 0.513, **d}}
     t = xv.owner_table([row(D2, "a", "2000000"), row(D1, "a", "2000000"), row(D1, "b", "-500000", at="09:00", to="2026-12-01"), row(D2, "c", None), {"trade_date": D2, "key": "d", "value": Decimal(7), "detail": None}])
     assert t["told on"].tolist() == [D2, D1, D1] and t["side"].tolist() == ["bought", "bought", "sold"] and t["shares"].tolist() == [7, 2000000, 500000]
+    assert t["that holder has now %"].tolist()[1:] == [51.3, 51.3] and t["that holder has now %"].isna().tolist() == [True, False, False]
     assert t["traded on"].tolist() == ["", "2026-12-01 to 2026-12-02", "2026-12-01"]
     assert xv.owner_words(t.iloc[1:], 200.0) == "In the last 6 months promoters bought 2,000,000 and sold 500,000 shares in the market, more bought: about 30.0 crore rupees at the last close."
     assert xv.owner_words(t.iloc[2:], None).endswith("bought 0 and sold 500,000 shares in the market.") and "more sold: about 10.0" in xv.owner_words(t.iloc[2:], 200.0)
