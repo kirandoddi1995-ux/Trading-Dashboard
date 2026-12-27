@@ -68,3 +68,29 @@ def test_company_news_shows_the_words_and_the_filing():
     assert xv.news_table([]).empty
     repo = Repo()
     assert xv.read_stock_news(repo, "AAA", D2) == [{"a": 1, "b": 2}] and repo.log[2:] == [(xv.STOCK_NEWS_SQL, ("AAA", dt.date(2026, 10, 23)))]
+
+
+def test_promoters_trades_count_once_and_are_summed_up():
+    """Newest first; told again on a later day: once, from the first time; one day of trade is written once; without a price no worth; a row without shares is left out."""
+    row = lambda day, key, value, **d: {"trade_date": day, "key": key, "value": Decimal(value) if value else None, "detail": {"at": "18:00", "from": "2026-12-01", "to": "2026-12-02", "after": 0.513, **d}}
+    t = xv.owner_table([row(D2, "a", "2000000"), row(D1, "a", "2000000"), row(D1, "b", "-500000", at="09:00", to="2026-12-01"), row(D2, "c", None), {"trade_date": D2, "key": "d", "value": Decimal(7), "detail": None}])
+    assert t["told on"].tolist() == [D2, D1, D1] and t["side"].tolist() == ["bought", "bought", "sold"] and t["shares"].tolist() == [7, 2000000, 500000]
+    assert t["that holder has now %"].tolist()[1:] == [51.3, 51.3] and t["that holder has now %"].isna().tolist() == [True, False, False]
+    assert t["traded on"].tolist() == ["", "2026-12-01 to 2026-12-02", "2026-12-01"]
+    assert xv.owner_words(t.iloc[1:], 200.0) == "In the last 6 months promoters bought 2,000,000 and sold 500,000 shares in the market, more bought: about 30.0 crore rupees at the last close."
+    assert xv.owner_words(t.iloc[2:], None).endswith("bought 0 and sold 500,000 shares in the market.") and "more sold: about 10.0" in xv.owner_words(t.iloc[2:], 200.0)
+    assert xv.owner_table([]).empty and "No purchase or sale" in xv.owner_words(xv.owner_table([]), 200.0)
+    repo = Repo()
+    assert xv.read_owner_trades(repo, "AAA", D2) == [{"a": 1, "b": 2}] and repo.log[2:] == [(xv.OWNERS_SQL, ("AAA", D2 - dt.timedelta(days=183)))]
+
+
+def test_an_old_trade_told_again_does_not_come_back():
+    """The query itself, on a small table: told on 26 and 28 June with the window from the 27th: gone; first told on the 27th: both its rows; another stock and another kind: never."""
+    import re
+    import sqlite3
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE exchange_daily_facts (kind, symbol, trade_date, key, value, detail)")
+    db.executemany("INSERT INTO exchange_daily_facts VALUES (?, ?, ?, ?, ?, '{}')", [("owner_trade", "AAA", "2026-06-26", "old", 1), ("owner_trade", "AAA", "2026-06-28", "old", 1), ("owner_trade", "AAA", "2026-06-29", "new", 2),
+                   ("owner_trade", "AAA", "2026-06-27", "new", 2), ("owner_trade", "BBB", "2026-06-28", "b", 3), ("notice", "AAA", "2026-06-28", "n", 4)])
+    ask = re.sub(r"quant_app\.", "", xv.OWNERS_SQL).replace("%s", "?")
+    assert [r[:2] for r in db.execute(ask, ("AAA", "2026-06-27"))] == [("2026-06-27", "new"), ("2026-06-29", "new")]

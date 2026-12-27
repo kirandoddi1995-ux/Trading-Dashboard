@@ -96,6 +96,12 @@ def _exchange(_repo: ProductionRepository, identity: str, symbol: str, key: str,
     return safety.read_facts(_repo, [symbol], [key], dt.date.fromisoformat(today_iso), only=symbol)
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _owner_trades(_repo: ProductionRepository, identity: str, symbol: str, today_iso: str) -> list:
+    """What the promoters of one stock bought and sold in the market, cached like `_filings`."""
+    return xv.read_owner_trades(_repo, symbol, dt.date.fromisoformat(today_iso))
+
+
 def _financial() -> set:
     """Banks, lenders and insurers: their interest is business, so an operating margin says nothing."""
     return {s for s, m in nse_industry.members().items() if m["industry"] == "Financial Services"}
@@ -212,6 +218,20 @@ def _show_news(pick: str, anchored: bool = False) -> None:
         return
     st.dataframe(news.drop(columns="stock"), hide_index=True, width="stretch", column_config={"filing": st.column_config.LinkColumn(display_text="open")})
     st.caption("As filed with the exchange. Not a score: read the filing before you judge.")
+
+
+def _show_owner_trades(pick: str, price: float | None) -> None:
+    """What the promoters bought and sold in the market. A failed read is said and stops nothing else."""
+    try:
+        trades = xv.owner_table(_owner_trades(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], pick, dt.datetime.now(IST).date().isoformat()))
+    except Exception as exc:
+        LOGGER.exception("promoters' trades read failed")
+        st.warning(f"The promoters' own trades could not be read ({type(exc).__name__}). See the server log.")
+        return
+    st.markdown(f"**The promoters' own trades.** {xv.owner_words(trades, price)}")
+    if len(trades):
+        st.dataframe(trades, hide_index=True, width="stretch")
+        st.caption("As told to the exchange, days after the trade. Gifts, transfers and pledges are left out; a split or bonus in between is not worked in. A corrected filing can stand beside the first one. A fact, not a signal. Tested on 2016 to February 2025: stocks whose promoters bought led by a little, which luck can still explain; a sale was no warning.")
 
 
 def _show_return(pick: str, latest: dict, paid: float | None) -> None:
@@ -503,6 +523,7 @@ def _show_company(symbol: str) -> None:
         st.caption(f"Could not be read just now. {pledge_note}" if holders_failed else "No ownership figures are stored for this company.")
     if symbol in pledges.index:
         st.caption("Promoter shares pledged (% of promoter holding): " + ", ".join(f"{q}: {v:.2f}" for q, v in pledges.loc[symbol].dropna().items()) + ".")
+    _show_owner_trades(symbol, place["last"] if place else None)
 
     st.subheader("Deals", anchor="deals")
     mine_only = [r for r in facts["facts"] or () if r["symbol"] == symbol]

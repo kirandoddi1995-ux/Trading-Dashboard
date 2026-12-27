@@ -524,6 +524,8 @@ class FakeRepo:
     facts: list = []
     lists: list = []
     facts_fail: Exception | None = None
+    owners: list = []
+    owners_fail: Exception | None = None
     ex_dates_fail: Exception | None = None
     pledge_fail: Exception | None = None
     fail: Exception | None = None
@@ -559,6 +561,10 @@ class FakeRepo:
                     if FakeRepo.news_fail:
                         raise FakeRepo.news_fail
                     return FakeCursor([r for r in FakeRepo.news if r[0] == params[0]], ("symbol", "trade_date", "detail"))
+                if sql == xv.OWNERS_SQL:
+                    if FakeRepo.owners_fail:
+                        raise FakeRepo.owners_fail
+                    return FakeCursor([r[1:] for r in FakeRepo.owners if r[0] == params[0]], ("trade_date", "key", "value", "detail"))
                 if sql == stock_ranges.ONE_SQL:
                     if FakeRepo.ranges_fail:
                         raise FakeRepo.ranges_fail
@@ -912,7 +918,7 @@ def test_a_schema_or_role_refusal_stops_the_page_before_any_filing_is_read(monke
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], schema_fail=RepositoryUnavailable("runtime role is privileged"))
     assert any("runtime role is privileged" in e.value for e in out.error) and FakeRepo.events == ["ensure_schema"] and not out.dataframe
     ok = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
-    assert FakeRepo.events == ["ensure_schema", "connect"] * 8 and not ok.error   # filings, pledges, ex-dates, share codes, quarters, the chosen company's exchange facts, ranges and news
+    assert FakeRepo.events == ["ensure_schema", "connect"] * 9 and not ok.error   # filings, pledges, ex-dates, share codes, quarters, the chosen company's exchange facts, ranges, its promoters' trades and news
 
 
 def test_the_company_shows_its_news_and_says_when_there_is_none_or_it_failed(monkeypatch):
@@ -1383,3 +1389,20 @@ def test_the_company_page_reads_the_price_backwards(monkeypatch):
     assert cards(few)[0] == "#### +12% a year" and cards(few)[2] == "#### Not known" and any("Too few companies on file" in c.value for c in few.caption)
     blank = run_page(monkeypatch, rows=rows, company=names[0])
     assert not blank.exception and any("Needs a price and a yearly profit" in i.value for i in blank.info)
+
+
+def test_the_company_page_shows_the_promoters_own_trades(monkeypatch):
+    """The sentence and the table for the company asked for; nothing stored is said; a failed read names its class only and leaves the rest of the page."""
+    from datetime import date
+    told = lambda symbol, key, shares: (symbol, date(2026, 12, 22), key, shares, {"at": "18:05", "from": "2026-12-18", "to": "2026-12-21", "after": 0.513})
+    monkeypatch.setattr(FakeRepo, "owners", [told("AAA", "k1", 3000), told("BBB", "k2", -5)])
+    out = run_page(monkeypatch, rows=rows_for("AAA"), company="AAA")
+    assert not out.exception and any("promoters bought 3,000 and sold 0 shares in the market." in m.value for m in out.markdown)
+    assert any("that holder has now %" in d.value.columns and d.value["shares"].tolist() == [3000] and d.value["that holder has now %"].tolist() == [51.3] for d in out.dataframe)
+    monkeypatch.setattr(FakeRepo, "owners", [])
+    out = run_page(monkeypatch, rows=rows_for("AAA"), company="AAA")
+    assert any("No purchase or sale of a promoter" in m.value for m in out.markdown)
+    monkeypatch.setattr(FakeRepo, "owners_fail", RuntimeError("secret detail"))
+    out = run_page(monkeypatch, rows=rows_for("AAA"), company="AAA")
+    assert not out.exception and any("own trades could not be read (RuntimeError)" in w.value for w in out.warning) and "secret detail" not in str([w.value for w in out.warning])
+    assert {"Owners", "Deals", "Years"} <= {s.value for s in out.subheader}
