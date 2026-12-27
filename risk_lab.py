@@ -33,6 +33,7 @@ AVERAGE_DAYS, LOW_DAYS, LOW_BUFFER = 20, 20, 0.2
 OFF = 1e6                       # a trigger this many R (or ATRs) away is never reached: switches that rule off
 MIN_ROWS, MAX_VARIANTS, MAX_BLOCKS = 60, 50, 10
 LUCK_LINE = 0.95
+ENOUGH_YEARS, ENOUGH_TRADED = 5, 100          # good and bad markets, and more than a handful of trades: the usual advice, no law
 MIN_PREMIUM = 0.05              # one tick
 VOLATILITY_SHOCK = 0.2          # the share by which volatility moves against an option in the second result column
 LOSS_CAP, GAIN_ARMS = 0.25, 0.30          # conventions from the 20 Dec 2026 research list, not tested rules
@@ -298,6 +299,31 @@ def parse_variants(text: str) -> pd.DataFrame:
     if flat:
         raise ValueError("returns never change in: " + ", ".join(flat))
     return numbers
+
+
+def yearly(returns: np.ndarray, tax_pct: float) -> dict[str, float]:
+    """{"gross", "net": return a year in % before and after income tax, "worst": deepest fall from a top in %} of daily returns. A year is TRADING_DAYS sessions; a loss is carried into later years, as the law allows (for eight of them)."""
+    if not 0 <= tax_pct <= 100:
+        raise ValueError("the tax must be between 0 and 100%")
+    if (returns <= -1).any():
+        raise ValueError("a day loses everything: returns must be parts of 1 (0.01 for 1%)")
+    wealth = np.concatenate([[1.0], np.cumprod(1.0 + returns)])
+    money, carried = 1.0, 0.0
+    for start in range(0, len(returns), TRADING_DAYS):
+        before = money
+        money *= float(np.prod(1.0 + returns[start:start + TRADING_DAYS]))
+        carried += money - before
+        if carried > 0:
+            money, carried = money - carried * tax_pct / 100.0, 0.0
+    a_year = lambda end: (max(end, 0.0) ** (TRADING_DAYS / len(returns)) - 1.0) * 100.0
+    return {"gross": a_year(float(wealth[-1])), "net": a_year(money), "worst": float((wealth / np.maximum.accumulate(wealth) - 1.0).min()) * 100.0}
+
+
+def too_little(returns: np.ndarray) -> list[str]:
+    """Why these days say little, or nothing."""
+    years, traded = len(returns) / TRADING_DAYS, int((returns != 0).sum())
+    return ([f"{years:.1f} years of days: {ENOUGH_YEARS} or more are needed to have seen good and bad markets"] if years < ENOUGH_YEARS else []) + (
+        [f"only {traded} days with a gain or a loss: {ENOUGH_TRADED} or more are needed"] if traded < ENOUGH_TRADED else [])
 
 
 def check_backtest(returns: pd.DataFrame, tried: int) -> dict:

@@ -24,6 +24,7 @@ import momentum_paper as paper  # noqa: E402
 import page_charts  # noqa: E402
 import page_stocks  # noqa: E402
 import share_codes  # noqa: E402
+import trade_cost as costs  # noqa: E402
 
 LOGGER = logging.getLogger("momentum_page")
 NOTES = {
@@ -203,7 +204,9 @@ st.caption(f"Bought at the close of {result['start_session']}; last price {resul
            f"₹{result['cash']:,.0f}. Buys each new list at the first close after its check against NSE's list "
            "(which can come from NSE's announcement, about three weeks before NSE's index switches) and holds it "
            "until the next one. Price returns (no dividends), like "
-           "both benchmarks; before income tax on gains. The official monthly record (PREREG4 F2) re-weights "
+           "both benchmarks; before income tax on gains"
+           + (f" (sold today, about ₹{(result['value'] - capital) * costs.SHORT_GAIN / 100:,.0f} of this gain would go to it: 20% and 4% cess on shares held up to 12 months)" if result["value"] > capital else "") + ". "
+           "The official monthly record (PREREG4 F2) re-weights "
            "every month, so its numbers differ. A share split that changes the ISIN is booked as a sale and a "
            "purchase at the next review (small extra cost). Prices from before a split are shown in today's "
            "shares, so the number of shares bought then is counted in today's shares too.")
