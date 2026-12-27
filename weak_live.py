@@ -129,8 +129,8 @@ def keep_whole_quarters(folder: Path, day: dt.date) -> None:
             path.unlink()
 
 
-def read(get: rh.Get, folder: Path, day: dt.date) -> tuple[mm.Companies, dict[str, Frame], Frame, Frame, Frame]:
-    """(companies, prices, returns, the stocks of each month, option figures of the last sessions) up to `day`."""
+def read(get: rh.Get, folder: Path, day: dt.date) -> tuple[dict[str, tuple[str, str]], dict[str, Frame], Frame, Frame, Frame]:
+    """({company: its symbol and share code of that day}, prices, returns, the stocks of each month, option figures of the last sessions) up to `day`."""
     folder.mkdir(parents=True, exist_ok=True)
     keep_whole_quarters(folder, day)
     first, last_of_month = live.window(day), live.next_session(day).month != day.month
@@ -143,7 +143,10 @@ def read(get: rh.Get, folder: Path, day: dt.date) -> tuple[mm.Companies, dict[st
     now = inside.columns[inside.iloc[-1]]
     if (delivered := float(t["share"].iloc[-1].reindex(now).notna().mean())) < LEAST_DELIVERED:
         raise rl.NoList(f"the delivery file of {day} covers {delivered:.0%} of the stocks")
-    return companies, t, step, inside, options(get, companies, [d.date() for d in step.index[-OPTION_SESSIONS:]], step.columns)
+    rows = pd.read_parquet(folder / f"{pd.Period(day, 'Q')}.parquet")
+    rows = rows[rows["day"] == pd.Timestamp(day)]          # not `companies.by_symbol`: a company back under an older symbol would be shown under the one between
+    called = {companies.by_code[code]: (symbol, code) for symbol, code in zip(rows["symbol"], rows["isin"])}
+    return called, t, step, inside, options(get, companies, [d.date() for d in step.index[-OPTION_SESSIONS:]], step.columns)
 
 
 def options(get: rh.Get, companies: mm.Companies, days: Sequence[dt.date], columns: pd.Index) -> Frame:
@@ -158,20 +161,19 @@ def options(get: rh.Get, companies: mm.Companies, days: Sequence[dt.date], colum
     return out
 
 
-def rows_of(ten: pd.Series, large: Sequence[str], companies: mm.Companies) -> tuple[list[dict[str, Any]], list[list[str]]]:
+def rows_of(ten: pd.Series, large: Sequence[str], called: Mapping[str, tuple[str, str]]) -> tuple[list[dict[str, Any]], list[list[str]]]:
     """(the ten as stored, all large stocks as [symbol, share code])."""
-    symbols = {name: symbol for symbol, name in companies.by_symbol.items()}
-    return ([{"symbol": symbols[c], "side": "weak", "rank": n, "score": round(float(s), 6)} for n, (c, s) in enumerate(ten.items(), 1)], sorted([symbols[c], companies.code[c]] for c in large))
+    return ([{"symbol": called[c][0], "side": "weak", "rank": n, "score": round(float(s), 6)} for n, (c, s) in enumerate(ten.items(), 1)], sorted(list(called[c]) for c in large))
 
 
 def tonight(repo: Any, get: rh.Get, folder: Path, day: dt.date, clock: Any, dry: bool = False) -> dict[str, Any]:
     """Make the list of `day` and store it. `dry`: counts only. The log never holds a name: the repository is public and the list unproven."""
     try:
-        companies, t, step, inside, iv = read(get, folder, day)
+        called, t, step, inside, iv = read(get, folder, day)
         ten, large = choice(trees(), step, t, inside, iv)
     finally:
         keep_whole_quarters(folder, day)
-    members, universe = rows_of(ten, large, companies)
+    members, universe = rows_of(ten, large, called)
     out = {"day": day.isoformat(), "large": len(large), "ten": len(members), "with_option": int(iv.iloc[-1].reindex(large).notna().sum()), "stored": False}
     if not dry:
         if not rl.in_time(day, written := clock()):
@@ -246,6 +248,8 @@ def look(repo: Any, token: str, today: dt.date) -> dict[str, Any]:
         raise RuntimeError(f"the look is from {LOOK_FROM} to {LOOK_UNTIL}, once")
     stored = lists(repo)
     sessions = pd.DatetimeIndex(sorted({pd.Timestamp(d) for day, _, _ in stored if (d := live.next_session(day)) <= LAST_SESSION}))
+    if sessions.empty:
+        return judge([], Frame(), Frame())
     codes = sorted({code for _, _, universe in stored for _, code in universe})
     bars = weak_ten.prices(weak_ten.reader(token, requests.get), {c: [f"NSE_EQ|{c}"] for c in codes}, sessions)
     return judge(stored, bars[weak_ten.SOLD], bars[weak_ten.BACK])

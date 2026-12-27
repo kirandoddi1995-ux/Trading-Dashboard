@@ -101,8 +101,7 @@ class Companies:
 
     def __init__(self):
         """The invented names."""
-        self.by_symbol = {n: n for n in NAMES}
-        self.code = {n: f"INE{n}" for n in NAMES}
+        self.by_code = {f"INE{n}": n for n in NAMES}
 
     def find(self, record):
         """The symbol, when it is known."""
@@ -118,7 +117,8 @@ def files(monkeypatch, data, day=DAY, delivery=True, there=True):
     if not delivery:
         table["share"] = table["share"].mul(np.where(table["share"].index < pd.Timestamp(day), 1.0, np.nan), axis=0)
     monkeypatch.setattr(mm, "day_rows", lambda get, d: "rows" if there else None)
-    monkeypatch.setattr(mm, "collect", lambda get, folder, first, last: (folder / f"{pd.Period(last, 'Q')}.parquet").write_text("half a quarter"))
+    names = pd.DataFrame([(pd.Timestamp(d), f"{was}{n}", f"INE{n}") for d, was in ((day - dt.timedelta(days=3), "OLD"), (day, "")) for n in NAMES], columns=["day", "symbol", "isin"])
+    monkeypatch.setattr(mm, "collect", lambda get, folder, first, last: names.to_parquet(folder / f"{pd.Period(last, 'Q')}.parquet"))
     monkeypatch.setattr(mm, "ready", lambda get, folder, period, today: asked.append((period, today)) or (Companies(), table, cut(step), cut(inside), {}))
     monkeypatch.setattr(om, "_rows", lambda get, d: d)
     monkeypatch.setattr(om, "day_figures", lambda rows, d: [{"symbol": s, "iv": iv.loc[pd.Timestamp(d), s]} for s in NAMES] + [{"symbol": "ZZZ", "iv": 9.0}])
@@ -129,7 +129,8 @@ def test_the_evenings_files(taught, monkeypatch, tmp_path):
     """Option figures of eight sessions; the evening's own ranking only on a month's last session; a missing price, delivery or F&O file is no list."""
     data, _ = taught
     asked = files(monkeypatch, data)
-    *_, iv = wl.read(None, tmp_path / "new", DAY)
+    called, *_, iv = wl.read(None, tmp_path / "new", DAY)
+    assert called["S07"] == ("S07", "INES07") and len(called) == 48          # today's symbol, not the one of three days ago
     assert iv.shape == (8, 48) and iv.iloc[-1].tolist() == data[3].loc[pd.Timestamp(DAY)].tolist() and asked == [((live.window(DAY), DAY), None)]
     last = dt.date(2024, 12, 31)
     asked = files(monkeypatch, data, last)
@@ -267,6 +268,7 @@ def test_the_look_has_its_days(monkeypatch):
     for wrong in (dt.date(2027, 6, 25), dt.date(2027, 7, 1), DAY):
         with pytest.raises(RuntimeError, match="once"):
             wl.look(Repo(), "t", wrong)
+    assert wl.look(Repo(), "t", wl.LOOK_FROM) == {"version": wl.VERSION, "lists": 0, "sessions": 0, "status": "NO VERDICT"}
     lists, sold, back = made()
     asked = {}
     monkeypatch.setattr(wl.weak_ten, "prices", lambda read, tries, days: asked.update(tries=tries, days=days) or {wl.weak_ten.SOLD: sold, wl.weak_ten.BACK: back})
@@ -292,6 +294,7 @@ def test_the_command_line(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
     monkeypatch.setattr(fl, "Db", lambda url: Repo())
     monkeypatch.setattr(nse, "make_get", lambda opener: None)
+    monkeypatch.setattr(wl, "LOOK_FROM", dt.date(2099, 6, 26))
     assert wl.main(["--look"]) == 1          # not today
     today = dt.datetime.now(wl.ed.IST).date()
     for day, code in ((today, 0), (today - dt.timedelta(days=1), 1)):
