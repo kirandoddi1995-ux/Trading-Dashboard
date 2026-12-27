@@ -1,4 +1,4 @@
-# PREREG19: do option prices make our range better? (v1, 27 Dec 2026, before any option figure of these years was worked out)
+# PREREG19: do option prices make our range better? (v1.1, 27 Dec 2026, before any result)
 
 ## Why
 Kiran, 27 Dec 2026, 03:06: test "which range is right more often: ours, the options', or both together", like an AI expert. PREREG17's range uses only what a stock did. Option prices hold what buyers and sellers expect, results days and other news ahead included. In the markets studied, volatility implied by options forecasts later volatility about as well as or better than its past, and the two together often better than either (Poon and Granger, "Forecasting Volatility in Financial Markets: A Review", 2003; Busch, Christensen and Nielsen, 2011). Whether this holds for single stocks in India, where few strikes trade, is open.
@@ -44,4 +44,7 @@ The moves of these years and PREREG17's result on them (inside 79.9 / 79.8 / 79.
 Closing prices of options and stock need not be of the same minute. Few strikes traded in the early years. Stocks with options are the larger ones. In a crash the strikes near the new price may not trade: such cases are missing for all ranges alike, counted.
 
 ## Before the look
-`--check`: sessions without a file (none allowed), stocks with a figure by year and by days to expiry, symbols nobody knows, the figure against the stock's own past move. No outcome. The look is taken only if every year from 2016 has a figure for at least 100 stocks on a usual day.
+`--check`: sessions without an option figure, stocks with a figure by year and by days to expiry, symbols nobody knows, the figure against the stock's own past move. No outcome. The look is taken only if every year from 2016 has a figure for at least 100 stocks on a usual day and at most 1% of the sessions from 2016 have none.
+
+## v1.1 (27 Dec 2026, 06:30, before any result; figures of September 2012 to September 2013 had been read, for learning only)
+v1 allowed no session without a file. The exchange itself has none for 9 October 2013 (it answers "not found"). Such a session is named in the log and left out for all ranges alike; at most 1% of the judged sessions, or there is no look. Any other answer than the file or "not found" still stops the reading.
