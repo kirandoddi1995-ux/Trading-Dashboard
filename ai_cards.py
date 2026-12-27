@@ -164,7 +164,7 @@ def _size(desk: Desk, stock: str | None, asked: Mapping[str, Any]) -> Card:
     """How many shares."""
     trade, entry, stop, _, kind, said = _plan(desk, stock, asked)
     name = f"{stock}: " if stock else ""
-    door = ("Open the calculator", "pages/Risk_Management.py", {"size_entry": float(entry), "size_stop": float(stop), "size_dir": trade["way"]})
+    door = ("Open the calculator", "pages/Risk_Management.py", {"size_mode": "Type it", "size_entry": float(entry), "size_stop": float(stop), "size_dir": trade["way"]})
     if not trade["qty"]:
         return Card(f"{name}how many shares", [*said, "None: the costs and the distance to the stop are larger than the money at risk."], go=door)
     lost = trade["rupees_at_risk"]
@@ -191,7 +191,7 @@ def _check(desk: Desk, stock: str | None, asked: Mapping[str, Any]) -> Card:
         if missing:
             lines.append("Not checked: " + ", ".join(missing) + ".")
     lines.append("This checks the arithmetic and the warnings. It does not say whether the trade will win.")
-    return Card(f"{stock + ': ' if stock else ''}your plan", lines, table, text, ("Open the calculator", "pages/Risk_Management.py", {"size_entry": float(entry), "size_stop": float(stop), "size_dir": trade["way"]}))
+    return Card(f"{stock + ': ' if stock else ''}your plan", lines, table, text, ("Open the calculator", "pages/Risk_Management.py", {"size_mode": "Type it", "size_entry": float(entry), "size_stop": float(stop), "size_dir": trade["way"]}))
 
 
 def _lists(desk: Desk, stock: str, _: Mapping[str, Any]) -> Card:

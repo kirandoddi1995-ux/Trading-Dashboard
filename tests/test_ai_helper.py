@@ -172,7 +172,7 @@ def test_the_size_card(monkeypatch):
     at = desk(monkeypatch, sb_max_position_pct=100.0)
     card = cards.make({"card": "size", "stock": "INFY", "entry": 1500.0, "stop": 1450.0, "risk": 10_000.0}, at)
     shares = int(card.lines[0].split("**")[1].split()[0].replace(",", ""))
-    assert 170 < shares < 200 and "example" not in words(card) and card.go[2] == {"size_entry": 1500.0, "size_stop": 1450.0, "size_dir": "long"}
+    assert 170 < shares < 200 and "example" not in words(card) and card.go[2] == {"size_mode": "Type it", "size_entry": 1500.0, "size_stop": 1450.0, "size_dir": "long"}
     card = cards.make({"card": "size", "stock": "INFY"}, at)
     assert "₹1,440.00 is only an example" in words(card) and "the last price, ₹1,500.00" in words(card) and "₹10,000, 1% of ₹1,000,000" in words(card)
     assert "Type a stop price" in words(cards.make({"card": "size", "stock": "INFY"}, desk(monkeypatch, found=None)))
@@ -300,7 +300,7 @@ def test_without_google_the_app_answers_alone(monkeypatch):
     out = page(monkeypatch, ask="tell me about INFY", key="")
     assert not out.exception and out.sent[0][0] == ""          # the helper itself says that the key is missing
     out = page(monkeypatch, h.Unanswered("Google is busy"), ask="how far does INFY move")
-    assert not out.exception and any("app alone: Google is busy" in c.value for c in out.caption) and any("INFY: how far one stock usually moves" in m.value for m in out.markdown) and any("database is not configured" in m.value for m in out.markdown)
+    assert not out.exception and any("app alone: Google is busy" in c.value for c in out.caption) and any("INFY: how far one stock usually moves" in m.value for m in out.subheader) and any("database is not configured" in m.value for m in out.markdown)
     out = page(monkeypatch)
     out.toggle(key="helper_alone").set_value(True).run()
     out.chat_input(key="helper_question").set_value("what does slippage mean?").run()

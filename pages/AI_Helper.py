@@ -133,7 +133,7 @@ def _answer(question: str, alone: bool) -> dict:
 def _draw(card: cards.Card, name: str) -> None:
     """One card. `text` holds words of others and is shown without formatting."""
     with st.container(border=True):
-        st.markdown(f"**{card.title}**")
+        st.subheader(card.title, anchor=False)
         for line in card.lines:
             st.markdown(line)
         for line in card.text:
