@@ -82,8 +82,8 @@ How many of the 7,392 looked good in the search (t of 2 or more), how many luck 
 
 Reading:
 - Nothing passes: the best needs a chance of luck of at most 2.5% and has 9.4%.
-- The best is the question asked: the ten stocks the decision trees expect to do worst, sold short from open to close. They fell in 59.5% of 14,684 cases against 54.5% for an ordinary large stock, and did worse than the average one in 60.0% against 52.8%, in both halves. Before cost that is 0.27% a trade; 0.20% goes in cost.
-- The models tell the weak stocks of the next day better than the strong ones: none of the bought lists beat the average stock after cost, and their stocks rose no more often than ordinary ones.
+- The best is the question asked: the ten stocks the decision trees expect to do worst, sold short from open to close. They fell in 59.5% of 14,684 cases against 54.5% for an ordinary large stock, and did worse than the average one in 60.0% against 52.8%. After cost they beat the average stock in both halves. Before cost that is 0.27% a trade; 0.20% goes in cost.
+- The bought lists of the models also went the called way a little more often than ordinary stocks (decision trees, same day: 49.1% rose, against 45.0%), but none of them beat the average stock after cost.
 - The open is the weak point: it was taken as the price had. If openings are simply too high for these stocks, nobody can sell at them.
 
 What follows: these years are read; none of this is tried on them again to look for something better. The one trace may be tried where it can only fail (with real prices some minutes after the open) and on days that do not exist yet, under its own rules.
