@@ -51,6 +51,9 @@ jobs:
       matrix: ${{ steps.members.outputs.matrix }}
       days: ${{ steps.members.outputs.days }}
     steps:
+      - name: Not in a public repository (the run files hold prices, DATA_RIGHTS.md)
+        if: ${{ !github.event.repository.private }}
+        run: echo "Run files of a public repository can be downloaded by others, and these hold prices."; exit 1
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -123,6 +126,9 @@ jobs:
       contents: read
       actions: read   # download-artifact from another run
     steps:
+      - name: Not in a public repository (the run files hold prices, DATA_RIGHTS.md)
+        if: ${{ !github.event.repository.private }}
+        run: echo "Run files of a public repository can be downloaded by others, and these hold prices."; exit 1
       - name: Check from_run is a run of this workflow on this repository
         if: ${{ inputs.from_run != '' }}
         env:

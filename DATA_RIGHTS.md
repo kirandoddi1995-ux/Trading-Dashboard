@@ -10,10 +10,11 @@ Looked up on 27 December 2026. Not legal advice.
 
 ## Rules
 1. The app stays behind its sign-in, for the owner only. No second person gets access, no price is posted, sold or sent on.
-2. This repository is public. No price, quote, order book, exchange file or licensed record is committed, printed in a run's log or uploaded as an artifact. `tests/test_data_rights.py` refuses data files that are not on its list.
+2. This repository is public. No price, quote, order book, exchange file or licensed record is committed, printed in a run's log or uploaded as an artifact. `tests/test_data_rights.py` refuses data files that are not on its list, JSON too, and keeps the one job whose run files hold prices (`stage2-rule-replay.yml`) from running here.
 3. A price that Upstox gives is taken from Upstox. No new automated reading of NSE's site is added until NSE has answered; what runs already is not made more frequent.
 4. Before a second user, a payment or any publication: written permission or a licence first (NSE Data & Analytics Ltd., or an authorised vendor), and for signals to others a look at SEBI's rules for research analysts.
 
 ## Known exceptions
+- Three run files of that job (23 and 24 November 2026, `replay-shards-of-...`) hold opening prices, stops and targets and can be downloaded until 21 to 22 February 2027. To be deleted when the owner has said yes.
 - `nse_industries.json` and `momentum_lists/` hold names of index members and industries of NSE's public lists, without prices. The registered tests PREREG3 and PREREG4 read them from here; to be moved out of the public repository after their looks (February 2027).
 - Caches of workflow runs hold exchange files. They cannot be downloaded from the site, but a run started by a pull request could read them. Repository setting to choose: Settings, Actions, General, "Require approval for all external contributors".
