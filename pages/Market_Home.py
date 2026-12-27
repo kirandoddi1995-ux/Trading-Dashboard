@@ -385,10 +385,6 @@ with intraday_tab:
     else:
         _intraday()
 
-PAUSED = {"options": "no options list is made in the last week before a monthly expiry.", "futures": "no futures list is made in the week after a monthly expiry."}
-PAUSE_DAYS = 12          # a week without a list, with a weekend and a holiday on either side; beyond it a list is missing
-
-
 def _show_daily(lane: str) -> None:
     """The newest stored list of one segment."""
     title, rule = ranked.TITLES[lane]
@@ -406,8 +402,8 @@ def _show_daily(lane: str) -> None:
         return
     today = dt.datetime.now(IST).date()
     age = (today - newest["list_date"]).days
-    if lane in PAUSED and 4 < age <= PAUSE_DAYS:
-        st.info(f"The newest list is from {newest['list_date']}. That can be right: {PAUSED[lane]}")
+    if age > 4 and safety.lane_paused(lane, newest["list_date"], today):
+        st.info(f"The newest list is from {newest['list_date']}. That is right: by its rule none is made in these days around the monthly expiry.")
     elif lane != "quality" and age > 4:
         st.warning(f"The newest list is from {newest['list_date']}: it is old.")
     if newest["version"] == ranked.version_of(lane):
