@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -37,7 +38,7 @@ FIRST, LAST, HALF = pd.Period("2022-01"), pd.Period("2025-01"), pd.Period("2023-
 SOLD, BACK, ALSO = "09:20", "15:15", ("09:16", "09:30", "10:00")
 WANTED, MARGIN = {"choices": 14684, "went_the_way": 59.5, "beat_the_average": 60.0}, {"choices": 147, "went_the_way": 0.3, "beat_the_average": 0.3}
 LEAST_WITH_BARS, KEPT, COST = 0.90, 0.5, lab.SAME_DAY_COST
-GIVE_UP = 3                                               # months in a row, from the first, without an answer: the provider does not know the code
+UNKNOWN = (400, 404)                                      # how the provider answers for a share code it does not have
 Frame = pd.DataFrame
 Read = Callable[[str, Any, Any], pd.DataFrame | None]
 
@@ -66,23 +67,32 @@ def keys(companies: mm.Companies, names: Sequence[str]) -> dict[str, list[str]]:
     return {name: list(dict.fromkeys(f"NSE_EQ|{code}" for code in (today.get(name), companies.code.get(name, name)) if code)) for name in names}
 
 
+def reader(token: str, get: Callable[..., Any], sleep: Callable[[float], None] = time.sleep) -> Read:
+    """`alert_rule_study.fetch`, but a code the provider does not have is asked for once and never again."""
+    dead = set()
+
+    def read(key: str, first: Any, last: Any) -> pd.DataFrame | None:
+        """One month of one code; None when it could not be read."""
+        def once(url: str, **kw: Any) -> Any:
+            """The request, unless the code has just been found dead."""
+            if key in dead:
+                raise LookupError(key)
+            if (answer := get(url, **kw)).status_code in UNKNOWN:
+                dead.add(key)
+            return answer
+        return None if key in dead else past.fetch(token, key, first, last, get=once, sleep=lambda seconds: None if key in dead else sleep(seconds))
+    return read
+
+
 def prices(read: Read, tries: Mapping[str, Sequence[str]], days: pd.DatetimeIndex) -> dict[str, Frame]:
     """{minute: the opening price of its bar, one row a session, one column a stock}."""
     minutes, months = (SOLD, BACK, *ALSO), list(past.months(days[0].date(), days[-1].date()))
     out: dict[str, dict[str, pd.Series]] = {m: {} for m in minutes}
     for n, (name, codes) in enumerate(tries.items(), 1):
-        left, never, parts = list(codes), dict.fromkeys(codes, 0), []
+        parts = []
         for month in reversed(months):          # each month from today's code, or else from the older one
-            for code in list(left):
-                if (p := read(code, *month)) is None:
-                    never[code] += 1
-                    if never[code] == GIVE_UP:
-                        left.remove(code)
-                    continue
-                never[code] = -len(months)          # it answers: one lost month later does not end it
-                if not p.empty:
-                    parts.append(p)
-                    break
+            if (p := next((p for code in codes if (p := read(code, *month)) is not None and not p.empty), None)) is not None:
+                parts.append(p)
         if parts:
             bars = pd.concat(parts).sort_index()
             for m in minutes:
@@ -156,7 +166,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         now = np.asarray((month >= FIRST) & (month <= LAST))
         names = [str(n) for n in used[large[now].any()]]
         ten, large, opening = ten.loc[now, names], large.loc[now, names], pd.DataFrame(moves.day, index=step.index, columns=used).loc[now, names]
-        bars = prices(lambda key, a, b: past.fetch(token, key, a, b, get=requests.get), keys(companies, names), ten.index)
+        bars = prices(reader(token, requests.get), keys(companies, names), ten.index)
         seen = coverage(ten, large, bars[BACK] / bars[SOLD] - 1.0)
         if args.study and not seen["ready"]:
             raise RuntimeError("no verdict: too few of the ten have minute prices")

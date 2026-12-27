@@ -49,7 +49,7 @@ def test_a_stock_without_bars_is_left_out_on_both_sides():
 
 
 def test_only_the_bar_of_the_minute_and_the_code_that_has_it():
-    """Prices at 9:20 exactly. A code nobody knows is given up after three months; one that begins later leaves the months before to the older code; one lost month is only that month."""
+    """Prices at 9:20 exactly. A code that never answers leaves every month to the older one; one that begins later leaves the months before to the older code; one lost month is only that month."""
     days, asked = pd.bdate_range("2022-01-03", "2022-06-30"), []
 
     def read(key, first, last):
@@ -61,10 +61,35 @@ def test_only_the_bar_of_the_minute_and_the_code_that_has_it():
         bars = pd.DataFrame({"Open": [x.hour * 100.0 + x.minute + (key == "OLD") / 2 for x in at]}, index=pd.DatetimeIndex(at))
         return bars.iloc[:0] if key == "LATE" and first.month < 4 else bars
     bars = wt.prices(read, {"A": ["UNKNOWN", "OLD"], "B": ["LATE", "OLD"], "C": ["UNKNOWN"], "D": ["LATE"]}, days)
-    assert [m for k, m in asked if k == "UNKNOWN"] == [6, 5, 4, 6, 5, 4]
+    assert [m for k, m in asked if k == "OLD"] == [6, 5, 4, 3, 2, 1, 5, 3, 2, 1]
     price = bars["09:20"].drop(days[3])
     assert price["A"].eq(920.5).all() and price["B"].groupby(price.index.month).first().tolist() == [920.5, 920.5, 920.5, 920, 920.5, 920] and bars["09:20"].iloc[3].isna().all()
     assert price["C"].isna().all() and price["D"].groupby(price.index.month).count().gt(0).tolist() == [False, False, False, True, False, True] and bars["15:15"]["A"].eq(1515.5).all() and bars["10:00"].isna().all().all()
+
+
+def test_a_code_the_provider_does_not_have_is_asked_for_once():
+    """Refused: one request, no waiting, never again. A fault is tried again and does not end the code. A rejected token ends everything."""
+    class Answer:
+        """A status and one candle."""
+
+        def __init__(self, status):
+            """As told."""
+            self.status_code = status
+
+        def json(self):
+            """One bar."""
+            return {"data": {"candles": [["2022-01-03T09:20:00+05:30", 1, 1, 1, 1, 1, 0]]}}
+    asked, waited, plan = [], [], [404, 500, 200, 401]
+
+    def get(url, **kw):
+        """The next planned status."""
+        asked.append(url)
+        return Answer(plan.pop(0))
+    read, first, last = wt.reader("SYNTHETIC", get, waited.append), pd.Timestamp("2022-01-01").date(), pd.Timestamp("2022-01-31").date()
+    assert read("NSE_EQ|DEAD", first, last) is None and read("NSE_EQ|DEAD", first, last) is None and len(asked) == 1 and len(waited) == 1
+    assert len(read("NSE_EQ|GOOD", first, last)) == 1 and len(asked) == 3
+    with pytest.raises(PermissionError):
+        read("NSE_EQ|GOOD", first, last)
 
 
 def test_todays_code_first(monkeypatch):

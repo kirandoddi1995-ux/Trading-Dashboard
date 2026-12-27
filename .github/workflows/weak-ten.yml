@@ -1,6 +1,6 @@
 name: The weak ten some minutes after the open (PREREG21, can only fail)
 
-# weak_ten.py: PREREG20's best trace with real minute prices instead of the opening price. Reads the two stores of the test lab, the exchange's list of ex-dates and Upstox's one-minute bars (January 2022 to January 2025, about 6,000 requests, an hour).
+# weak_ten.py: PREREG20's best trace with real minute prices instead of the opening price. Reads the two stores of the test lab, the exchange's list of ex-dates and Upstox's one-minute bars (January 2022 to January 2025, about 6,000 requests, two hours).
 # MANUAL ONLY. No database, no order, no schedule; bars are neither stored nor printed.
 # `check` = the same ten, and do they have minute prices: no result. `study` = the registered look, ONCE.
 on:
@@ -24,7 +24,7 @@ jobs:
   ten:
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 340
     env:
       PYTHONUNBUFFERED: '1'
       MODE: ${{ inputs.mode }}
