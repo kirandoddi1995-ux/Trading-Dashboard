@@ -4,7 +4,7 @@
 Failure model (written before the code):
 - Another ten than PREREG20's would be a new test: its own figures must come out again first.
 - A stock without minutes is no stock that stood still: it is left out on both sides and counted; too many, no verdict.
-- A share code that changed after a split finds no bars: today's code is tried first, then the old one.
+- A share code that changed after a split finds no bars: each month is asked from today's code first, then from the old one.
 - A price from another minute slips in: only the bar of exactly that minute counts.
 """
 from __future__ import annotations
@@ -37,6 +37,7 @@ FIRST, LAST, HALF = pd.Period("2022-01"), pd.Period("2025-01"), pd.Period("2023-
 SOLD, BACK, ALSO = "09:20", "15:15", ("09:16", "09:30", "10:00")
 WANTED, MARGIN = {"choices": 14684, "went_the_way": 59.5, "beat_the_average": 60.0}, {"choices": 147, "went_the_way": 0.3, "beat_the_average": 0.3}
 LEAST_WITH_BARS, KEPT, COST = 0.90, 0.5, lab.SAME_DAY_COST
+GIVE_UP = 3                                               # months in a row, from the first, without an answer: the provider does not know the code
 Frame = pd.DataFrame
 Read = Callable[[str, Any, Any], pd.DataFrame | None]
 
@@ -70,16 +71,23 @@ def prices(read: Read, tries: Mapping[str, Sequence[str]], days: pd.DatetimeInde
     minutes, months = (SOLD, BACK, *ALSO), list(past.months(days[0].date(), days[-1].date()))
     out: dict[str, dict[str, pd.Series]] = {m: {} for m in minutes}
     for n, (name, codes) in enumerate(tries.items(), 1):
-        for code in codes:
-            if read(code, *months[-1]) is None:          # a code the provider does not know: not asked for month by month
-                continue
-            parts = [p for a, b in months if (p := read(code, a, b)) is not None and not p.empty]
-            if parts:
-                bars = pd.concat(parts)
-                for m in minutes:
-                    at = bars.loc[(bars.index.strftime("%H:%M") == m) & ~bars.index.duplicated(), "Open"]
-                    out[m][name] = at.set_axis(at.index.normalize())
-                break
+        left, never, parts = list(codes), dict.fromkeys(codes, 0), []
+        for month in reversed(months):          # each month from today's code, or else from the older one
+            for code in list(left):
+                if (p := read(code, *month)) is None:
+                    never[code] += 1
+                    if never[code] == GIVE_UP:
+                        left.remove(code)
+                    continue
+                never[code] = -len(months)          # it answers: one lost month later does not end it
+                if not p.empty:
+                    parts.append(p)
+                    break
+        if parts:
+            bars = pd.concat(parts).sort_index()
+            for m in minutes:
+                at = bars.loc[(bars.index.strftime("%H:%M") == m) & ~bars.index.duplicated(), "Open"]
+                out[m][name] = at.set_axis(at.index.normalize())
         if n % 20 == 0:
             log.info("%s of %s stocks", n, len(tries))
     return {m: pd.DataFrame(x).reindex(index=days, columns=list(tries)) for m, x in out.items()}

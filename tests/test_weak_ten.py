@@ -48,20 +48,23 @@ def test_a_stock_without_bars_is_left_out_on_both_sides():
     assert wt.study(ten, large, bars, opening)["from_the_opening_price"] < 15
 
 
-def test_only_the_bar_of_the_minute_and_the_code_that_answers():
-    """Prices at 9:20 exactly; a code the provider refuses is asked once, then the older one is read month by month."""
-    days, asked = pd.bdate_range("2022-01-03", "2022-02-28"), []
+def test_only_the_bar_of_the_minute_and_the_code_that_has_it():
+    """Prices at 9:20 exactly. A code nobody knows is given up after three months; one that begins later leaves the months before to the older code; one lost month is only that month."""
+    days, asked = pd.bdate_range("2022-01-03", "2022-06-30"), []
 
     def read(key, first, last):
-        """Minutes 9:15 to 9:21 and 15:15; the price tells the minute."""
-        asked.append(key)
-        if key == "NSE_EQ|NEW":
+        """Minutes 9:15 to 9:21 and 15:15; the price tells the minute, a half on top the older code."""
+        asked.append((key, first.month))
+        if key == "UNKNOWN" or (key, first.month) == ("LATE", 5):
             return None
         at = [d + pd.Timedelta(hours=h, minutes=m) for d in days[(days >= pd.Timestamp(first)) & (days <= pd.Timestamp(last))] for h, m in [(9, k) for k in range(15, 22) if not (k == 20 and d == days[3])] + [(15, 15)]]
-        return pd.DataFrame({"Open": [x.hour * 100.0 + x.minute for x in at]}, index=pd.DatetimeIndex(at))
-    bars = wt.prices(read, {"A": ["NSE_EQ|NEW", "NSE_EQ|OLD"], "B": ["NSE_EQ|NEW"]}, days)
-    assert asked == ["NSE_EQ|NEW", *["NSE_EQ|OLD"] * 3, "NSE_EQ|NEW"]
-    assert bars["09:20"]["A"].drop(days[3]).eq(920).all() and np.isnan(bars["09:20"]["A"].iloc[3]) and bars["15:15"]["A"].eq(1515).all() and bars["10:00"].isna().all().all() and bars["15:15"]["B"].isna().all()
+        bars = pd.DataFrame({"Open": [x.hour * 100.0 + x.minute + (key == "OLD") / 2 for x in at]}, index=pd.DatetimeIndex(at))
+        return bars.iloc[:0] if key == "LATE" and first.month < 4 else bars
+    bars = wt.prices(read, {"A": ["UNKNOWN", "OLD"], "B": ["LATE", "OLD"], "C": ["UNKNOWN"], "D": ["LATE"]}, days)
+    assert [m for k, m in asked if k == "UNKNOWN"] == [6, 5, 4, 6, 5, 4]
+    price = bars["09:20"].drop(days[3])
+    assert price["A"].eq(920.5).all() and price["B"].groupby(price.index.month).first().tolist() == [920.5, 920.5, 920.5, 920, 920.5, 920] and bars["09:20"].iloc[3].isna().all()
+    assert price["C"].isna().all() and price["D"].groupby(price.index.month).count().gt(0).tolist() == [False, False, False, True, False, True] and bars["15:15"]["A"].eq(1515.5).all() and bars["10:00"].isna().all().all()
 
 
 def test_todays_code_first(monkeypatch):
