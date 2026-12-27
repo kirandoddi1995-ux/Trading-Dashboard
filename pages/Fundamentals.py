@@ -231,7 +231,7 @@ def _show_owner_trades(pick: str, price: float | None) -> None:
     st.markdown(f"**The promoters' own trades.** {xv.owner_words(trades, price)}")
     if len(trades):
         st.dataframe(trades, hide_index=True, width="stretch")
-        st.caption("As told to the exchange, days after the trade. Gifts, transfers and pledges are left out; a split or bonus in between is not worked in. A corrected filing can stand beside the first one. A fact, not a signal: whether it foretells the price is being tested.")
+        st.caption("As told to the exchange, days after the trade. Gifts, transfers and pledges are left out; a split or bonus in between is not worked in. A corrected filing can stand beside the first one. A fact, not a signal. Tested on 2016 to February 2025: stocks whose promoters bought led by a little, which luck can still explain; a sale was no warning.")
 
 
 def _show_return(pick: str, latest: dict, paid: float | None) -> None:
