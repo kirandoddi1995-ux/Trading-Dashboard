@@ -51,6 +51,18 @@ def test_the_size_agrees_with_its_own_cost(direction, stop, kind, lot):
     assert cost == pytest.approx(tc.per_unit(kind, direction, 100.0, stop, found["qty"] * lot, 0.05))
 
 
+@pytest.mark.parametrize("kind,direction,entry,units,slip", [(DELIVERY, "long", 100.0, 100, 5.0), (SAME_DAY, "short", 1001.0, 3, 0.5), (OPTION, "long", 2.0, 50, 1.0), (FUTURES, "short", 25_000.0, 75, 10.0), (DELIVERY, "long", 0.5, 1, 0.0)])
+def test_at_the_break_even_price_nothing_is_won_or_lost(kind, direction, entry, units, slip):
+    """The gain at that price is the cost at that price."""
+    move = tc.break_even(kind, direction, entry, units, slip)
+    assert move == pytest.approx(tc.per_unit(kind, direction, entry, entry + move if direction == "long" else entry - move, units, slip), rel=1e-6)
+
+
+def test_a_short_that_can_never_pay():
+    """One share at two rupees: the fees are more than the price can fall."""
+    assert tc.break_even(SAME_DAY, "short", 2.0, 1, 0.05) is None
+
+
 def test_a_budget_the_fees_eat_buys_nothing():
     """10 rupees at risk do not even pay the broker."""
     found, _ = tc.sized(lambda cost: rv.size_trade(1000, 1.0, 100.0, 100.0, 95.0, cost_buffer=cost), DELIVERY, "long", 100.0, 95.0, 1, 0.05)

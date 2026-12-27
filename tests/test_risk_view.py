@@ -288,7 +288,10 @@ def test_the_default_trade_is_sized_with_its_costs(monkeypatch):
     assert values["Shares"] == "1,868" and 9_990 < float(values["Rupees at risk"].replace(",", "")) <= 10_000 and values["Position value"] == "186,800" and values["Target"] == "110.00"
     assert any("Size the trade at 1,868" in s.value for s in out.success)
     line = next(m.value for m in out.markdown if m.value.startswith("**What it costs:**"))
-    assert "about ₹655 to buy and sell, 0.35% of the position" in line and "₹0.35 your way" in line and "1.80 times the risk" in line and any("charge" in d.value.columns for d in out.dataframe)
+    assert "about ₹655 to buy and sell, 0.35% of the position" in line and "₹0.36 your way" in line and "1.80 times the risk" in line and any("charge" in d.value.columns for d in out.dataframe)
+    out.number_input(key="size_gap").set_value(100.0).run()          # the gap allowance is part of the risk: 962 shares, and the reward is less than the risk
+    assert {m.label: m.value for m in out.metric}["Shares"] == "962" and "is 0.92 times the risk" in next(m.value for m in out.markdown if m.value.startswith("**What it costs:**"))
+    out.number_input(key="size_gap").set_value(0.0).run()
     out.selectbox(key="size_kind_long").select("My own figure").run()
     assert {m.label: m.value for m in out.metric}["Shares"] == "2,000" and not any(m.value.startswith("**What it costs:**") for m in out.markdown)
     out.radio(key="size_dir").set_value("short").run()

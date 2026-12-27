@@ -121,9 +121,10 @@ def _charges(r: dict, kind: str, direction: str, entry: float, lot: int, slip: f
     units = r["qty"] * lot
     ends = lambda leave: (entry, leave) if direction == "long" else (leave, entry)
     parts, won = (costs.round_trip(kind, *ends(leave), units, slip) for leave in (r["stop"], r["target"]))
-    reward, risk = abs(r["target"] - entry) * units - won["all"], abs(entry - r["stop"]) * units + parts["all"]
-    st.markdown(f"**What it costs:** about ₹{parts['all']:,.0f} to buy and sell, {parts['all'] / (entry * units) * 100:.2f}% of the position. The price must move ₹{parts['all'] / units:,.2f} your way before you earn anything. "
-                f"After costs the reward is {reward / risk:.2f} times the risk.")
+    move, reward = costs.break_even(kind, direction, entry, units, slip), abs(r["target"] - entry) * units - won["all"]
+    needed = "Costs are larger than the whole price: it cannot earn." if move is None else f"The price must move ₹{move:,.2f} your way before you earn anything."
+    ends_at = f"After costs the reward is {reward / r['rupees_at_risk']:.2f} times the risk." if reward > 0 else "**The costs are larger than the gain at the target.**"
+    st.markdown(f"**What it costs:** about ₹{parts['all']:,.0f} to buy and sell, {parts['all'] / (entry * units) * 100:.2f}% of the position. {needed} {ends_at}")
     with st.expander("The parts"):
         st.dataframe(pd.DataFrame([(k, round(v, 2)) for k, v in parts.items() if v], columns=["charge", "INR"]), hide_index=True)
         st.caption(f"Rates since {costs.SINCE}. Broker taken as ₹{costs.BROKER:.0f} an order; yours may take less. Slippage is an assumption, not a measurement. Income tax is not included.")

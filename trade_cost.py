@@ -55,6 +55,17 @@ def per_unit(kind: str, direction: str, entry: float, leave: float, units: int, 
     return round_trip(kind, bought, sold, units, slippage_pct)["all"] / units
 
 
+def break_even(kind: str, direction: str, entry: float, units: int, slippage_pct: float) -> float | None:
+    """How far the price must move the right way before the trade has paid its own costs, which grow or shrink with that price; None when a short would need a price of zero."""
+    last = move = 0.0
+    for _ in range(60):          # each round changes the answer by a tenth of the round before, or less
+        leave = entry + move if direction == "long" else entry - move
+        if leave <= 0:
+            return None
+        last, move = move, per_unit(kind, direction, entry, leave, units, slippage_pct)
+    return max(last, move)          # they differ only where the price step changes: then the dearer one
+
+
 def sized(size: Callable[[float], Mapping[str, Any]], kind: str, direction: str, entry: float, stop: float, lot: int, slippage_pct: float) -> tuple[Mapping[str, Any], float]:
     """(the trade as `size(cost per unit)` gives it, the cost per unit it was sized with). Each round has fewer shares or as many, so it ends; no share at all is an answer too."""
     cost, found = 0.0, size(0.0)
