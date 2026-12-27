@@ -233,12 +233,13 @@ def _show_ai_word(pick: str) -> None:
         found = ai_view.said(_ai_said(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]), pick)
     except Exception as exc:
         LOGGER.exception("the AI's word read failed")
-        st.caption(f"What the AI made of its news could not be read ({type(exc).__name__}).")
+        st.warning(f"What the AI made of its news could not be read ({type(exc).__name__}). See the server log.")
         return
     if found:
         with st.container(border=True):
-            st.markdown(f"**The AI that reads the news (unproven).** {found[0]} In its words:")
-            st.text(found[1])          # st.text: an AI's words are never read as formatting
+            st.markdown(f"**The AI that reads the news (unproven).** {found[0]}" + (" In its words:" if found[1] else ""))
+            if found[1]:
+                st.text(found[1])          # st.text: an AI's words are never read as formatting
             st.caption("Whether this AI is ever right is being counted until June 2027.")
 
 

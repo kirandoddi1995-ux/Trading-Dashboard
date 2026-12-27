@@ -183,6 +183,70 @@ def test_the_right_page_is_found(question, title):
     assert h.title_of(h._page_for(question)) == title
 
 
+@pytest.mark.parametrize("question,card,more", [
+    ("compare infosys and tcs", "compare", {"stocks": ["INFY", "TCS"]}), ("INFY, TCS or WIPRO?", "compare", {"stocks": ["INFY", "TCS", "WIPRO"]}), ("which is better, itc or lupin", "compare", {"stocks": ["ITC", "LUPIN"]}),
+    ("how is the market", "market", {}), ("why is NIFTY down", "market", {}), ("IT companies with ROE above 20 and low debt", "screen", {"industry": "Information Technology"}), ("SHOW ME COMPANIES WITH LOW DEBT", "screen", {"industry": None})])
+def test_the_market_a_search_and_a_comparison_are_understood(question, card, more):
+    """Without any AI."""
+    got = h.route(question, NAMES)[0]
+    assert got["card"] == card and more.items() <= got.items()
+
+
+@pytest.mark.parametrize("question,card,where", [("sbi or pnb, which is better", "compare", ["SBIN", "PNB"]), ("news of l&t", "news", "LT"), ("how far does airtel move", "range", "BHARTIARTL"), ("price of gold", "page", "app.py"), ("a new ipo", "page", "pages/ETF_IPO_Currency.py")])
+def test_what_people_call_things(question, card, where):
+    """Nicknames of companies, and things that have their own page."""
+    got = h.route(question, NAMES)[0]
+    assert got["card"] == card and where in (got.get("stocks"), got.get("stock"), got.get("page"))
+
+
+def test_one_stock_with_a_word_beside_it_is_no_comparison():
+    """"ITC and its news" is about ITC; Tata Motors fits two and is asked back; words in capitals are no symbols in a shouted sentence."""
+    assert h.several("itc and its news", NAMES) == [] and h.several("tata motors or itc", NAMES) == [] and h.several("price of itc", NAMES) == []
+    shouted = {**NAMES, "IDEA": "Vodafone Idea Ltd."}
+    assert h.meant("GIVE ME AN IDEA PLEASE", shouted) == [] and h.meant("NEWS OF ITC PLEASE", shouted) == ["ITC"] and h.meant("IDEA", shouted) == ["IDEA"]
+
+
+def test_the_ai_can_only_choose_conditions_that_exist():
+    """His own figures stand, an invented one becomes the app's mark, an unknown figure or industry goes; without a condition there is no search."""
+    pick = lambda **more: json.dumps({"say": "", "cards": [{"card": "screen"} | more]})
+    raw = pick(industry="Moon", conditions=[{"figure": "roe", "side": "above", "value": 25}, {"figure": "pe", "side": "below", "value": 12}, {"figure": "luck", "side": "above"}, "x"])
+    (got,) = h.parse(raw, "companies with roe above 20, not expensive", NAMES)[1]
+    assert got == {"card": "screen", "industry": None, "conditions": [{"figure": "roe", "side": "above", "value": 20.0, "typed": True}, {"figure": "pe", "side": "below", "value": 15.0, "typed": False}]}
+    assert h.parse(pick(conditions=[]), "good companies", NAMES)[1] == [] and h.parse(pick(conditions="x", industry="Power"), "good companies", NAMES)[1] == []
+    both = json.dumps({"say": "", "cards": [{"card": "compare", "stocks": ["infy", "NOPE", "TCS", "TCS"]}, {"card": "compare", "stocks": ["INFY"]}]})
+    assert h.parse(both, "the two big it names", NAMES)[1] == [{"card": "compare", "stocks": ["INFY", "TCS"]}]
+    assert h.choose([{"card": "compare", "stocks": ["INFY", "TCS"]}], [{"card": "market"}])[0]["card"] == "compare"
+
+
+def test_the_market_card(monkeypatch):
+    """The indices, and the day's move against what option prices expect; an index that is missing is left out; a failed read says so."""
+    at = desk(monkeypatch)
+    quotes = {"NIFTY 50": {"last": 25280.4, "change_pct": -0.96}, "SENSEX": {"unavailable": True}, "India VIX": {"last": 12.66, "change_pct": None}}
+    at.market = lambda: {"read_at": NOW.timestamp(), "quotes": quotes}
+    card = cards.make({"card": "market"}, at)
+    assert "within about 0.8%" in words(card) and "-0.96% is larger than that" in words(card) and "not which way" in words(card) and list(card.table["index"]) == ["NIFTY 50", "India VIX"]
+    at.market = lambda: {"error": "AUTH_REQUIRED"}
+    assert "AUTH_REQUIRED" in words(cards.make({"card": "market"}, at)) and "Not to be read here" in words(cards.make({"card": "market"}, desk(monkeypatch)))
+
+
+def test_the_search_and_the_comparison_cards(monkeypatch):
+    """Conditions above the table, unknown figures counted; two companies side by side with what could not be read named."""
+    at = desk(monkeypatch)
+    names = {"INFY": {"name": "Infosys", "industry": "Information Technology", "isin": "A"}, "TCS": {"name": "TCS", "industry": "Information Technology", "isin": "B"}, "ITC": {"name": "ITC", "industry": "Fast Moving Consumer Goods", "isin": "C"}}
+    at.names = names
+    at.companies = lambda: pd.DataFrame({"roe": [30.0, 50.0, 28.0], "debt_to_equity": [0.1, None, 0.0]}, index=["INFY", "TCS", "ITC"]).reindex(columns=list(cards.finder.FIGURES))
+    card = cards.make(h.route("it companies with roe above 20 and low debt", NAMES)[0], at)
+    said = words(card)
+    assert "return on equity % above 20\n" in said and "debt to equity below 0.5 (the app's usual mark" in said and "**1** of 2 Information Technology companies" in said and "1 are left out" in said and list(card.table["stock"]) == ["INFY"] and "not a signal" in said
+    card = cards.make({"card": "compare", "stocks": ["INFY", "TCS"]}, at)
+    table = card.table.set_index("figure")
+    assert "Both are in Information Technology." in words(card) and table.loc["return on equity %"].tolist() == [30.0, 50.0] and table.loc["last price", "INFY"] == 1500.0 and "do not say which one will rise" in words(card)
+    assert "different industries" in words(cards.make({"card": "compare", "stocks": ["INFY", "ITC"]}, at))
+    at.companies = lambda: 1 / 0
+    card = cards.make({"card": "compare", "stocks": ["INFY", "TCS"]}, at)
+    assert "the filed figures" in words(card) and len(card.table) == 2
+
+
 def test_a_long_run_of_figures_or_spaces_takes_no_time():
     """Patterns that look at a typed text end quickly on any text."""
     start = h.time.perf_counter()
@@ -341,7 +405,7 @@ def test_a_question_brings_words_and_cards(monkeypatch):
     """A starter, Google's words, the app's card, then a second question that carries the first one's words but no card."""
     out = page(monkeypatch, ("The tests are below.", [{"card": "proven"}]))
     assert not out.exception and out.title[0].value == "Ask the app" and out.sent == [] and "never a price, a note" in out.caption[0].value
-    out.button(key="helper_start_1").click().run()
+    next(b for b in out.button if b.label == "What has passed its test here?").click().run()
     assert not out.exception and any(m.value == "The tests are below." for m in out.markdown) and any("One forecast has passed" in m.value for m in out.markdown) and any("Gemini" in c.value for c in out.caption[1:])
     out.chat_input(key="helper_question").set_value("and RSI?").run()
     key, question, names, talk, last = out.sent[1]

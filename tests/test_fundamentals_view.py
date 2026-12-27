@@ -955,11 +955,14 @@ def test_the_company_page_says_what_the_ai_made_of_its_news(monkeypatch):
     line = [m.value for m in out.markdown if "AI that reads the news" in m.value]
     assert not out.exception and len(line) == 1 and "since the close of 24 Dec: over five sessions it should do better than the average large stock, strength 4 of 5." in line[0] and "unproven" in line[0]
     assert [t.value for t in out.text if "large" in t.value or "other one" in t.value or "older" in t.value] == ["**large** order"]
+    monkeypatch.setattr(FakeRepo, "ai_said", [(date(2026, 12, 28), [{"symbol": names[0], "call": "none", "strength": 1, "why": None}])])
+    (line,) = [m.value for m in run_page(monkeypatch, rows=rows).markdown if "AI that reads the news" in m.value]
+    assert line.endswith("it has no view.")          # no reason was given: no empty quotation
     monkeypatch.setattr(FakeRepo, "ai_said", [])
     assert not any("AI that reads the news" in m.value for m in run_page(monkeypatch, rows=rows).markdown)
     monkeypatch.setattr(FakeRepo, "ai_fail", RuntimeError("secret detail"))
     out = run_page(monkeypatch, rows=rows)
-    assert not out.exception and [c.value for c in out.caption if "What the AI made" in c.value] == ["What the AI made of its news could not be read (RuntimeError)."]
+    assert not out.exception and [w.value for w in out.warning if "What the AI made" in w.value] == ["What the AI made of its news could not be read (RuntimeError). See the server log."]
 
 
 def test_a_different_database_is_never_served_the_previous_ones_rows(monkeypatch):
