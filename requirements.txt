@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-27 (#300): the result of 7,392 tests at once
+# deploy-restart 2026-12-27 (#303): the result of the profit surprise test
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.
