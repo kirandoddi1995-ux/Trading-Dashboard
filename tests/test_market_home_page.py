@@ -659,3 +659,57 @@ def test_the_quality_list_of_the_ended_count_is_named_as_such(monkeypatch):
     old = run_page(monkeypatch, extra={sql: (cols, [(r[0], rl.VERSION, *r[2:]) for r in rows])}, choose="Half a year")
     said = [" ".join(m.value for m in out.markdown) for out in (new, old)]
     assert not new.exception and not old.exception and "List days stored: 3." in said[0] and "old count" not in said[0] and "old count, which has ended" in said[1] and "List days stored" not in said[1]
+
+
+def test_a_pause_around_the_expiry_is_named_and_any_other_gap_is_a_warning(monkeypatch):
+    """The page says "by its rule" only when `lane_paused` agrees, and only once the list is over 4 days old; otherwise the old-list warning stays."""
+    import ranked_lists as rl
+    sql = "SELECT * FROM (" + rl.PAGE_SQL + ") q WHERE newest = 1"
+    member = {"symbol": "AAA", "side": "long", "rank": 1, "score": 0.99, "price": 100.0}
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+
+    def said(paused, days):
+        """(the page names the pause, the page warns of an old list) for an options list so many days old."""
+        monkeypatch.setattr(sf, "lane_paused", lambda lane, newest, now: paused and (lane, newest, now) == ("options", today - dt.timedelta(days=days), today))
+        extra = {sql: (("lane", "version", "list_date", "members", "ranked", "days"), [("options", rl.VERSION, today - dt.timedelta(days=days), [member], 180, 3)])}
+        out = run_page(monkeypatch, rows=TWO, extra=extra, choose="Options")
+        assert not out.exception
+        return any("by its rule none is made" in i.value for i in out.info), any("it is old" in w.value for w in out.warning)
+
+    assert [said(True, 5), said(False, 5), said(True, 4)] == [(True, False), (False, True), (False, False)]
+
+
+def test_only_sessions_inside_the_pause_excuse_a_missing_list():
+    """The real calendar: expiry on Tuesday 29 Dec 2026. Options pause from 23 to 29 December, futures for the five sessions after the 29th."""
+    day = lambda text: dt.date.fromisoformat(text)          # noqa: E731
+    options = lambda newest, today: sf.lane_paused("options", day(newest), day(today))          # noqa: E731
+    futures = lambda newest, today: sf.lane_paused("futures", day(newest), day(today))          # noqa: E731
+    assert options("2026-12-22", "2026-12-27") and options("2026-12-22", "2026-12-30")
+    assert not options("2026-12-21", "2026-12-27")          # the 22nd is still a week before the expiry: a list was due
+    assert not options("2026-12-22", "2026-12-31")          # the 30th belongs to the January expiry: a list was due
+    assert not options("2026-12-09", "2026-12-15")          # the middle of the month
+    assert futures("2026-12-28", "2027-01-06") and not futures("2026-12-28", "2027-01-07")
+    assert not futures("2026-12-22", "2026-12-28")
+    assert not sf.lane_paused("swing", day("2026-12-22"), day("2026-12-27")) and not options("2026-12-26", "2026-12-27")
+    assert not options("2027-12-22", "2028-01-03")          # no reviewed calendar
+
+
+def test_on_a_closed_day_the_missing_ten_oclock_list_is_no_fault(monkeypatch):
+    """A Sunday or holiday: "the market is closed", not "none was stored". A year the calendar does not know: weekends still count."""
+    import nifty_session_calendar as calendar
+    import nse_industry
+    names = sorted(nse_industry.members())[:2]
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+    monkeypatch.setattr(calendar, "cash_session", lambda day: {"kind": "CLOSED"})
+    out = ten_oclock(monkeypatch, today - dt.timedelta(days=1), names)
+    assert any("There is no list for today: the market is closed." in i.value for i in out.info)
+    monkeypatch.setattr(calendar, "cash_session", lambda day: {"kind": "REGULAR"})
+    out = ten_oclock(monkeypatch, today - dt.timedelta(days=1), names)
+    assert not any("the market is closed" in i.value for i in out.info)
+
+    def unknown(day):
+        """The calendar's answer for a year nobody has reviewed."""
+        raise ValueError("NSE_CASH_CALENDAR_YEAR_UNREVIEWED")
+    monkeypatch.setattr(calendar, "cash_session", unknown)
+    out = ten_oclock(monkeypatch, today - dt.timedelta(days=1), names)
+    assert any("the market is closed" in i.value for i in out.info) == (today.weekday() >= 5)

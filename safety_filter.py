@@ -374,6 +374,21 @@ def expiry_note(today: dt.date) -> str:
     return ""
 
 
+def lane_paused(lane: str, newest: dt.date, today: dt.date) -> bool:
+    """Whether the pause around a monthly expiry explains EVERY session without a list since `newest`: options in the week before it, futures in the five sessions after it.
+    One session outside the pause, another list, or a year without a reviewed calendar: no, and the missing list stays a warning."""
+    import event_calendar
+    import ranked_lists
+    if lane not in ("options", "futures") or today > event_calendar.LAST_SUPPORTED_DAY:
+        return False
+    expiries = [e.event_at.astimezone(event_calendar.IST).date() for e in event_calendar.nifty_expiry_events() if "_MONTHLY_" in e.event_id]
+    missing = [d for d in (newest + dt.timedelta(days=i) for i in range(1, (today - newest).days)) if _session_day(d)]
+    if lane == "options":
+        return bool(missing) and all(any(0 <= (e - d).days < ranked_lists.MIN_EXPIRY_DAYS for e in expiries) for d in missing)
+    after = {d for e in expiries for d in [x for x in (e + dt.timedelta(days=i) for i in range(20)) if _session_day(x)][:ranked_lists.OI_DAYS + 1]}
+    return bool(missing) and after.issuperset(missing)
+
+
 def index_note(today: dt.date) -> str:
     """A line for the sessions around an index change: index funds then trade near the close whatever the price is. Empty in a year whose holidays are not loaded (`expiry_note` says so)."""
     first = today.replace(day=1)
