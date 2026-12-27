@@ -6,7 +6,8 @@ Failure model (written before the code):
 - A second look with more days: the first LOOK days that count are fixed by their dates; later ones change nothing.
 - The first open of a guess is the one after its list day; a list day that is no session of the price files would shift it: such a day is left out and counted.
 - An unhandled split looks like a crash; a stock whose prices end is missing: `reason_guesses.outcome` leaves both out, and how many is said.
-- A half-read universe has another average: under MIN_SHARE of the stocks the run fails.
+- A half-read universe has another average: under MIN_SHARE of the stocks, or without the index's own list, the run fails.
+- A stock guessed on a later day would move the average of earlier days: the average is that of the NIFTY 500 alone, whoever was guessed.
 - The public log gets shares, means and counts, never a stock."""
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import json
 import logging
 import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -30,6 +31,7 @@ START, LAST = dt.date(2026, 12, 31), dt.date(2027, 6, 30)          # the close b
 LOOK, LEAST, HELD, STRONG, COST_PCT = 100, 60, 5, 3, 0.50
 BLOCKS, SEED = (5, 10, 20), 20270118
 HISTORY_DAYS = 420
+LEAST_MEMBERS = 450          # the NIFTY 500 list came whole
 STORED_SQL = "SELECT list_date, members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s AND list_date >= %s AND list_date < %s ORDER BY list_date"
 Frame = pd.DataFrame
 Day = tuple[dt.date, Sequence[Mapping[str, Any]]]
@@ -54,12 +56,13 @@ def finished(days: Sequence[Day], today: dt.date) -> list[Day]:
     return out
 
 
-def results(days: Sequence[Day], f: Mapping[str, Frame]) -> tuple[Frame, dict[str, int]]:
+def results(days: Sequence[Day], f: Mapping[str, Frame], index: Collection[str]) -> tuple[Frame, dict[str, int]]:
     """(one row a guess: day, stock, side, strength, results filing or not, what the stock did more than the average until the fifth close, its jump at the first open, its usual traded value; what was left out)."""
-    more = rg.outcome(f, HELD)
-    jump = (f["O"].shift(-1) / f["C"] - 1.0) * 100.0
-    jump = jump.sub(jump.mean(axis=1), axis=0)
-    value = (f["C"] * f["V"]).rolling(20, min_periods=10).mean()
+    of_index = [s for s in f["C"].columns if s in index]          # the average is theirs; a guessed stock that has left the index is only held against it
+    against = lambda x: x.sub(x[of_index].mean(axis=1), axis=0)
+    more = against(rg.outcome(f, HELD))
+    jump = against((f["O"].shift(-1) / f["C"] - 1.0) * 100.0)
+    value = (f["C"] * f["V"])[of_index].rolling(20, min_periods=10).mean()
     rows, left = [], {"days without a session": 0, "guesses without a price": 0}
     for day, members in days:
         when = pd.Timestamp(day)
@@ -106,12 +109,13 @@ def due(days: Sequence[Day], today: dt.date) -> bool:
     return len(days) >= LOOK or today >= LAST
 
 
-def look(days: Sequence[Day], bars: Mapping[str, Frame], wanted: int) -> dict[str, Any]:
+def look(days: Sequence[Day], bars: Mapping[str, Frame], index: Collection[str], wanted: int) -> dict[str, Any]:
     """The look on the days given. `bars`: daily bars by stock. "COUNTING" when too few of them have prices and it is not LAST yet is for `main` to say."""
     if len(bars) < rg.MIN_SHARE * wanted:
         raise RuntimeError(f"only {len(bars)} of {wanted} stocks were read")
-    rows, left = results(days, rg.frames(bars))
-    return {"version": VERSION, "days": int(rows["day"].nunique()), "left out": left, **judge(rows)}
+    rows, left = results(days, rg.frames(bars), index)
+    usable = int(rows["day"].nunique())
+    return {"version": VERSION, "days": min(usable, LOOK), "usable days": usable, "left out of all days": left, **judge(rows)}
 
 
 def main() -> int:
@@ -137,10 +141,12 @@ def main() -> int:
             raise RuntimeError("UPSTOX_ANALYTICS_TOKEN is required for the look")
         codes = share_codes.read(repo, today)
         members = share_codes.current(nse_industry.members(), codes)
-        keys = {s: f"NSE_EQ|{m['isin']}" for s, m in members.items()} | {m["symbol"]: f"NSE_EQ|{codes[m['symbol']]}" for _, said in days for m in counted(said) if m["symbol"] in codes}
+        if len(members) < LEAST_MEMBERS:
+            raise RuntimeError(f"the NIFTY 500 list holds only {len(members)} stocks")
+        keys = {m["symbol"]: f"NSE_EQ|{codes[m['symbol']]}" for _, said in days for m in counted(said) if m["symbol"] in codes} | {s: f"NSE_EQ|{m['isin']}" for s, m in members.items()}
         since = (today - days[0][0]).days if days else 0
         bars = rg.read_all(keys, upstox_loader(token, today=today, days=since + HISTORY_DAYS))
-        found = look(days, bars, len(keys))
+        found = look(days, bars, members, len(keys))
         if found["days"] < LOOK and today < LAST:          # some days have no price: go on counting, and say no figure
             found = {"version": VERSION, "status": "COUNTING", "days": found["days"], "needed": LOOK}
         print(json.dumps(found, sort_keys=True))

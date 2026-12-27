@@ -32,7 +32,7 @@ Who read which stock is stored with each guess (`by`) and described at the look.
 
 ## v1.2, 28 December 2026, before the first counted guess: how the look reads its figures
 The rules above stay. The program of the look is `ai_news_look.py`. What the rules left open is fixed here:
-- A guess's result is `reason_guesses.outcome` over five sessions: from the first open after the list day to the close of the fifth session, less the mean of all usable stocks read (the NIFTY 500 of the day of the look, and the guessed stocks that have left it). A stock without one of these prices, with a step outside `JUMP` on the way (an unhandled split), or with less than 60 sessions of history is left out; how many is said.
+- A guess's result is `reason_guesses.outcome` over five sessions: from the first open after the list day to the close of the fifth session, less the mean of all usable stocks of the NIFTY 500 of the day of the look. A guessed stock that has left the index is held against that mean and is no part of it, so a later guess cannot change an earlier result. A stock without one of these prices, with a step outside `JUMP` on the way (an unhandled split), or with less than 60 sessions of history is left out; how many is said.
 - The days are the first 100, by date, that have a counted guess with a result, from the list day 31 December 2026 on. If there are fewer on 30 June 2027, those there are.
 - TELLS and PAYS each need 60 days; PAYS uses the days that have an `up` guess of strength 3 or more. PAYS is only said together with TELLS.
 - "Results" are filings whose kind holds the word result or outcome. "100 most traded": by the mean traded value of the 20 sessions up to the list day.
