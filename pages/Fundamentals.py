@@ -18,6 +18,7 @@ import os  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
+import ai_view  # noqa: E402
 import app_menu  # noqa: E402
 import equity_positions as journal  # noqa: E402
 import exchange_view as xv  # noqa: E402
@@ -100,6 +101,12 @@ def _exchange(_repo: ProductionRepository, identity: str, symbol: str, key: str,
 def _owner_trades(_repo: ProductionRepository, identity: str, symbol: str, today_iso: str) -> list:
     """What the promoters of one stock bought and sold in the market, cached like `_filings`."""
     return xv.read_owner_trades(_repo, symbol, dt.date.fromisoformat(today_iso))
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _ai_said(_repo: ProductionRepository, identity: str) -> list:
+    """The newest five mornings of the AI that reads the news, cached like `_filings`."""
+    return ai_view.read_said(_repo)
 
 
 def _financial() -> set:
@@ -218,6 +225,21 @@ def _show_news(pick: str, anchored: bool = False) -> None:
         return
     st.dataframe(news.drop(columns="stock"), hide_index=True, width="stretch", column_config={"filing": st.column_config.LinkColumn(display_text="open")})
     st.caption("As filed with the exchange. Not a score: read the filing before you judge.")
+
+
+def _show_ai_word(pick: str) -> None:
+    """What the AI that reads the news said about it lately, if anything. A failed read is said and stops nothing else."""
+    try:
+        found = ai_view.said(_ai_said(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]), pick)
+    except Exception as exc:
+        LOGGER.exception("the AI's word read failed")
+        st.caption(f"What the AI made of its news could not be read ({type(exc).__name__}).")
+        return
+    if found:
+        with st.container(border=True):
+            st.markdown(f"**The AI that reads the news (unproven).** {found[0]} In its words:")
+            st.text(found[1])          # st.text: an AI's words are never read as formatting
+            st.caption("Whether this AI is ever right is being counted until June 2027.")
 
 
 def _show_owner_trades(pick: str, price: float | None) -> None:
@@ -536,6 +558,7 @@ def _show_company(symbol: str) -> None:
     st.caption("Could not be read just now." if facts["facts"] is None else f"Large-holder filings, bulk and block deals of the last {safety.LOOKBACK_DAYS} days." if tables else f"No large-holder filing, bulk or block deal is stored for the last {safety.LOOKBACK_DAYS} days.")
 
     _show_news(symbol, anchored=True)
+    _show_ai_word(symbol)
     st.subheader("Years", anchor="years")
     if lender or symbol not in table.index:
         st.caption("The latest year of every bank and lender is under the tab Banks and lenders." if lender else "No yearly figures of this kind are stored for this company.")

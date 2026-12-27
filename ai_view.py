@@ -14,6 +14,8 @@ END = dt.date(2027, 6, 30)                              # the last day of the on
 DAYS_SQL = "SELECT list_date, members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s ORDER BY list_date DESC LIMIT 20"
 COUNT_SQL = """SELECT count(*) FROM quant_app.ranked_lists WHERE lane = %s AND version = %s AND list_date >= %s AND list_date < %s
 AND jsonb_path_exists(members, '$[*] ? (@.call != "none" && @.strength >= 3)')"""
+SAID_SQL = "SELECT list_date, members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s ORDER BY list_date DESC LIMIT 5"
+WORD = {"up": "should do better than the average large stock", "down": "should do worse than the average large stock", "none": "has no view"}
 FILING = re.compile(r"https://(?:nsearchives|www|archives)\.nseindia\.com/")
 COLUMNS = ["stock", "company", "how sure (1 to 5)", "why, in the AI's words", "filing"]
 
@@ -23,6 +25,22 @@ def side(members: Sequence[Mapping[str, Any]], call: str, names: Mapping[str, Ma
     rows = [{"stock": m["symbol"], "company": names.get(m["symbol"], {}).get("name", ""), "how sure (1 to 5)": int(m["strength"]), "why, in the AI's words": str(m.get("why") or ""),
              "filing": m["file"] if FILING.match(str(m.get("file") or "")) else None} for m in members if m.get("call") == call]
     return pd.DataFrame(sorted(rows, key=lambda r: (-r["how sure (1 to 5)"], r["stock"])), columns=COLUMNS)
+
+
+def read_said(repo: Any) -> list[dict[str, Any]]:
+    """The newest five mornings, READ ONLY."""
+    import fo_positioning as fop
+    return fop._read(repo, {"rows": (SAID_SQL, (LANE, VERSION))})["rows"]
+
+
+def said(rows: Sequence[Mapping[str, Any]], stock: str) -> tuple[str, str] | None:
+    """(the newest thing the AI said about this stock, its reason in its own words), or None. `rows`: `read_said`."""
+    for row in rows:
+        for m in row["members"]:
+            if m.get("symbol") == stock and m.get("call") in WORD and not m.get("unanswered"):
+                sure = f", strength {int(m['strength'])} of 5" if m["call"] != "none" else ""
+                return f"Filings since the close of {row['list_date']:%d %b}: over five sessions it {WORD[m['call']]}{sure}.", str(m.get("why") or "")
+    return None
 
 
 def unread(members: Sequence[Mapping[str, Any]]) -> int:

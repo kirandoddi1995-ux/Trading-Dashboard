@@ -166,6 +166,23 @@ def test_only_cards_and_stocks_that_exist_and_figures_that_were_typed():
     assert h.parse(plan, "entry 100 stop 95", NAMES)[1] == [{"card": "check", "entry": 100.0, "stop": 95.0}] and h.parse(plan, "entry 100", NAMES)[1] == []
 
 
+def test_typed_figures_keep_their_places_and_the_stock_stays():
+    """Seen live on 28 December: the AI put the figures of a plan in each other's places. The word before a figure decides. A pick without the stock of the question is not taken."""
+    asked = "I bought INFY at 1500, stop 1450, target 1650, is this plan ok?"
+    wrong = json.dumps({"say": "Use the check card to see it. The plan is below.", "cards": [{"card": "check", "stock": "INFY", "entry": 1500, "stop": 1650, "target": 1450, "risk": 1450}]})
+    right = [{"card": "check", "stock": "INFY", "entry": 1500.0, "stop": 1450.0, "target": 1650.0}]
+    assert h.parse(wrong, asked, NAMES) == ("The plan is below.", right) and h.route(asked, NAMES) == right
+    general, about = [{"card": "weak"}, {"card": "proven"}], [{"card": "price", "stock": "TCS"}, {"card": "range", "stock": "TCS"}]
+    assert h.choose(about, general) == about and h.choose(general, about) == about and h.choose(about, []) == about and h.choose([], general) == general and h.choose(about, about[:1] + general) == about[:1] + general
+
+
+@pytest.mark.parametrize("question,title", [("where do I see my practice trades", "Practice trades"), ("where can i find mutual funds", "Mutual funds"), ("where is the gold price", "Options, futures, screener"), ("where can I change my settings", "Options, futures, screener"),
+                                            ("where are the charts", "Charts"), ("where do i write my notes", "Companies and my notes"), ("which page is for the momentum list", "Momentum list"), ("where am i", "Home")])
+def test_the_right_page_is_found(question, title):
+    """By the name in the menu first, then by what stands on it."""
+    assert h.title_of(h._page_for(question)) == title
+
+
 def test_a_long_run_of_figures_or_spaces_takes_no_time():
     """Patterns that look at a typed text end quickly on any text."""
     start = h.time.perf_counter()

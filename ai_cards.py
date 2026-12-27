@@ -18,6 +18,7 @@ from typing import Any
 import pandas as pd
 
 import ai_helper as helper
+import ai_view
 import proven
 import risk_view as rv
 import trade_cost as costs
@@ -25,7 +26,6 @@ import trade_cost as costs
 LOGGER = logging.getLogger("ai_cards")
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 SLIP = 0.05          # % a side, as the calculator starts
-SAID_SQL = "SELECT list_date, members FROM quant_app.ranked_lists WHERE lane = 'models' AND version = 'prereg18-v1' ORDER BY list_date DESC LIMIT 5"
 KIND_OF = dict(zip(helper.KINDS, costs.KINDS, strict=True))
 LOTS = ("futures", "option")
 UNPROVEN = "Unproven: no list or signal here has passed its test."
@@ -247,13 +247,10 @@ def _owners(desk: Desk, stock: str, _: Mapping[str, Any]) -> Card:
 
 def _ai(desk: Desk, stock: str, _: Mapping[str, Any]) -> Card:
     """What the news reader said, from its newest five mornings."""
-    word = {"up": "should do better than the average large stock", "down": "should do worse than the average large stock", "none": "has no view"}
-    for row in _rows(desk, SAID_SQL):
-        for m in row["members"]:
-            if m.get("symbol") == stock and not m.get("unanswered"):
-                sure = f", strength {int(m['strength'])} of 5" if m["call"] != "none" else ""
-                return Card(f"{stock}: what the news reader says", [f"Filings since the close of {row['list_date']:%d %b}: over five sessions it {word[m['call']]}{sure}. In its words:", "Unproven: the count of this AI ends by June 2027."], text=[str(m.get("why") or "")], go=("Open the AI's page", "pages/AI_Reader.py", {}))
-    return Card(f"{stock}: what the news reader says", ["Nothing: in the last five stored mornings it filed nothing that the AI read."], go=("Open the AI's page", "pages/AI_Reader.py", {}))
+    title, door = f"{stock}: what the news reader says", ("Open the AI's page", "pages/AI_Reader.py", {})
+    if (found := ai_view.said(_rows(desk, ai_view.SAID_SQL, (ai_view.LANE, ai_view.VERSION)), stock)) is None:
+        return Card(title, ["Nothing: in the last five stored mornings it filed nothing that the AI read."], go=door)
+    return Card(title, [f"{found[0]} In its words:", "Unproven: the count of this AI ends by June 2027."], text=[found[1]], go=door)
 
 
 def _note(desk: Desk, stock: str, _: Mapping[str, Any]) -> Card:
@@ -278,7 +275,7 @@ def _today(desk: Desk, _stock: str | None, _: Mapping[str, Any]) -> Card:
         LOGGER.warning("notes not read (%s)", type(exc).__name__)
         lines.append("Your notes could not be read just now.")
     try:
-        rows = _rows(desk, SAID_SQL)
+        rows = _rows(desk, ai_view.SAID_SQL, (ai_view.LANE, ai_view.VERSION))
         if rows and (day - rows[0]["list_date"]).days <= 4:
             strong = sorted((m for m in rows[0]["members"] if m.get("call") in ("up", "down") and m.get("strength", 0) >= 3), key=lambda m: (-m["strength"], m["symbol"]))
             lines.append(f"The news reader (an AI, unproven) read the filings since {rows[0]['list_date']:%d %b}: " + (f"{len(strong)} with a clear view." if strong else "no clear view."))
@@ -311,7 +308,7 @@ def _counting(_desk: Desk, _stock: str | None, _: Mapping[str, Any]) -> Card:
 def _page(_desk: Desk, _stock: str | None, asked: Mapping[str, Any]) -> Card:
     """The door to a page."""
     page = asked["page"]
-    return Card("Where to find it", [helper.PAGES[page][0].upper() + helper.PAGES[page][1:] + "."], go=("Open it", page, {}))
+    return Card(f"Where to find it: {helper.title_of(page)}", [helper.PAGES[page][0].upper() + helper.PAGES[page][1:] + "."], go=("Open it", page, {}))
 
 
 MAKE: dict[str, Callable[[Desk, Any, Mapping[str, Any]], Card]] = {"price": _price, "range": _range, "size": _size, "check": _check, "careful": _careful, "lists": _lists, "news": _news, "owners": _owners, "ai": _ai, "note": _note,

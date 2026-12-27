@@ -127,7 +127,8 @@ def _better(turn: dict, before: list) -> None:
     except helper.Unanswered as exc:
         turn["why"] = f"Answered by the app alone: {exc}."
         return
-    if picked and picked != turn["wanted"]:
+    picked = helper.choose(turn["wanted"], picked)
+    if picked != turn["wanted"]:
         desk = _desk()
         turn.update(cards=[cards.make(c, desk) for c in picked], wanted=picked)
         state[LAST] = next((c["stock"] for c in picked if "stock" in c), state.get(LAST))
@@ -160,7 +161,9 @@ if st.session_state[TALK] and top.button("Start again", icon=":material/delete_s
     st.session_state[TALK], st.session_state[LAST] = [], None
     st.rerun()
 
-asked = st.chat_input("For example: why is INFY on a list?", key="helper_question", max_chars=helper.LONGEST) or st.session_state.pop(app_menu.ASKED, None)
+with st.container():          # inside a container it stays on top; at the foot of the page it would pull the view down to the oldest answer
+    typed = st.chat_input("For example: why is INFY on a list?", key="helper_question", max_chars=helper.LONGEST)
+asked = typed or st.session_state.pop(app_menu.ASKED, None)
 if not st.session_state[TALK] and not asked:
     st.write("**Try one of these**")
     row = st.container(horizontal=True)

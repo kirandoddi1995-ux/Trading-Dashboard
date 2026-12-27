@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+import ai_view
 import exchange_view as xv
 import safety_filter as sf
 import stock_ranges
@@ -524,6 +525,8 @@ class FakeRepo:
     facts: list = []
     lists: list = []
     facts_fail: Exception | None = None
+    ai_said: list = []
+    ai_fail: Exception | None = None
     owners: list = []
     owners_fail: Exception | None = None
     ex_dates_fail: Exception | None = None
@@ -561,6 +564,10 @@ class FakeRepo:
                     if FakeRepo.news_fail:
                         raise FakeRepo.news_fail
                     return FakeCursor([r for r in FakeRepo.news if r[0] == params[0]], ("symbol", "trade_date", "detail"))
+                if sql == ai_view.SAID_SQL:
+                    if FakeRepo.ai_fail:
+                        raise FakeRepo.ai_fail
+                    return FakeCursor(FakeRepo.ai_said, ("list_date", "members"))
                 if sql == xv.OWNERS_SQL:
                     if FakeRepo.owners_fail:
                         raise FakeRepo.owners_fail
@@ -918,7 +925,7 @@ def test_a_schema_or_role_refusal_stops_the_page_before_any_filing_is_read(monke
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], schema_fail=RepositoryUnavailable("runtime role is privileged"))
     assert any("runtime role is privileged" in e.value for e in out.error) and FakeRepo.events == ["ensure_schema"] and not out.dataframe
     ok = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
-    assert FakeRepo.events == ["ensure_schema", "connect"] * 9 and not ok.error   # filings, pledges, ex-dates, share codes, quarters, the chosen company's exchange facts, ranges, its promoters' trades and news
+    assert FakeRepo.events == ["ensure_schema", "connect"] * 10 and not ok.error   # filings, pledges, ex-dates, share codes, quarters, the chosen company's exchange facts, ranges, its promoters' trades, news and what the AI made of them
 
 
 def test_the_company_shows_its_news_and_says_when_there_is_none_or_it_failed(monkeypatch):
@@ -936,6 +943,23 @@ def test_the_company_shows_its_news_and_says_when_there_is_none_or_it_failed(mon
     out = run_page(monkeypatch, rows=rows)
     said = [w.value for w in out.warning if "Company news could not be read" in w.value]
     assert not out.exception and len(said) == 2 and "RuntimeError" in said[0] and "secret" not in said[0] and any("What could I earn" in s.value for s in out.subheader)
+
+
+def test_the_company_page_says_what_the_ai_made_of_its_news(monkeypatch):
+    """The newest morning that names it, with the AI's own words as plain text; another company's never; nothing when it said nothing; a failed read is one line."""
+    names = sorted(one_industry(5)[1])
+    rows = [r for s in names for r in rows_for(s)]
+    said = lambda stock, call, why: {"symbol": stock, "call": call, "strength": 4, "why": why}
+    monkeypatch.setattr(FakeRepo, "ai_said", [(date(2026, 12, 28), [said(names[1], "down", "other one"), {**said(names[0], "none", ""), "unanswered": True}]), (date(2026, 12, 24), [said(names[0], "up", "**large** order")]), (date(2026, 12, 23), [said(names[0], "down", "older")])])
+    out = run_page(monkeypatch, rows=rows)
+    line = [m.value for m in out.markdown if "AI that reads the news" in m.value]
+    assert not out.exception and len(line) == 1 and "since the close of 24 Dec: over five sessions it should do better than the average large stock, strength 4 of 5." in line[0] and "unproven" in line[0]
+    assert [t.value for t in out.text if "large" in t.value or "other one" in t.value or "older" in t.value] == ["**large** order"]
+    monkeypatch.setattr(FakeRepo, "ai_said", [])
+    assert not any("AI that reads the news" in m.value for m in run_page(monkeypatch, rows=rows).markdown)
+    monkeypatch.setattr(FakeRepo, "ai_fail", RuntimeError("secret detail"))
+    out = run_page(monkeypatch, rows=rows)
+    assert not out.exception and [c.value for c in out.caption if "What the AI made" in c.value] == ["What the AI made of its news could not be read (RuntimeError)."]
 
 
 def test_a_different_database_is_never_served_the_previous_ones_rows(monkeypatch):
