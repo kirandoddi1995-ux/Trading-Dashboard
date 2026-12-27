@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-27 (#316): large stocks that may be weak, on the start page
+# deploy-restart 2026-12-27 (#317): what a trade costs, in the risk calculator
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

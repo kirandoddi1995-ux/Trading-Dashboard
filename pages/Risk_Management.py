@@ -27,6 +27,7 @@ import scan_guard as guard  # noqa: E402
 import equity_positions  # noqa: E402
 import my_settings  # noqa: E402
 import span_margin as margin  # noqa: E402
+import trade_cost as costs  # noqa: E402
 import stock_ranges  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
@@ -111,6 +112,22 @@ def _range(_url: str, identity: str, symbol: str) -> dict | None:
     with repo.connect() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
         return stock_ranges.one(conn, symbol)
+
+
+def _charges(r: dict, kind: str, direction: str, entry: float, lot: int, slip: float) -> None:
+    """What the sized trade costs when it ends at its stop, what that means, and its parts."""
+    if kind == costs.OWN or not r["qty"]:
+        return
+    units = r["qty"] * lot
+    ends = lambda leave: (entry, leave) if direction == "long" else (leave, entry)
+    parts, won = (costs.round_trip(kind, *ends(leave), units, slip) for leave in (r["stop"], r["target"]))
+    move, reward = costs.break_even(kind, direction, entry, units, slip), abs(r["target"] - entry) * units - won["all"]
+    needed = "Costs are larger than the whole price: it cannot earn." if move is None else f"The price must move ₹{move:,.2f} your way before you earn anything."
+    ends_at = f"After costs the reward is {reward / r['rupees_at_risk']:.2f} times the risk." if reward > 0 else "**The costs are larger than the gain at the target.**"
+    st.markdown(f"**What it costs:** about ₹{parts['all']:,.0f} to buy and sell, {parts['all'] / (entry * units) * 100:.2f}% of the position. {needed} {ends_at}")
+    with st.expander("The parts"):
+        st.dataframe(pd.DataFrame([(k, round(v, 2)) for k, v in parts.items() if v], columns=["charge", "INR"]), hide_index=True)
+        st.caption(f"Rates since {costs.SINCE}. Broker taken as ₹{costs.BROKER:.0f} an order; yours may take less. Slippage is an assumption, not a measurement. Income tax is not included.")
 
 
 def _beside_range(symbol: str, entry: float, stop: float, target: float) -> None:
@@ -280,9 +297,13 @@ with sizing:
     entry = d2.number_input("Entry price", min_value=0.01, value=100.0, step=1.0, key="size_entry")
     reward = d3.number_input("Target = this many times the risk", min_value=0.1, value=2.0, step=0.25, key="size_reward")
     lot = d4.number_input("Lot size (1 for cash equity)", min_value=1, value=1, step=1, key="size_lot")
-    e1, e2 = st.columns(2)
-    cost = e1.number_input("Cost per unit on top of the stop distance (INR)", min_value=0.0, value=0.0, step=0.1, key="size_cost")
-    gap = e2.number_input("Gap allowance (% added to the stop distance)", min_value=0.0, value=0.0, step=0.5, key="size_gap")
+    e1, e2, e3 = st.columns(3)
+    kind = e1.selectbox("Charges of", costs.kinds(direction), key=f"size_kind_{direction}", help="Taxes, exchange, GST, broker and demat charge for buying and selling, taken into the number of shares.")
+    if kind == costs.OWN:
+        cost, slip = e2.number_input("Cost per unit on top of the stop distance (INR)", min_value=0.0, value=0.0, step=0.1, key="size_cost"), 0.0
+    else:
+        cost, slip = 0.0, e2.number_input("Slippage (% a side, at least one price step)", min_value=0.0, max_value=5.0, value=0.05, step=0.05, key="size_slip", help="How much worse than planned you buy and sell. Small stocks and the first minutes cost more.")
+    gap = e3.number_input("Gap allowance (% added to the stop distance)", min_value=0.0, value=0.0, step=0.5, key="size_gap")
     mode = st.radio("Stop", ["Type it", "ATR from daily bars"], horizontal=True, key="size_mode")
     stop = None
     if mode == "Type it":
@@ -313,7 +334,8 @@ with sizing:
             st.info("Read the bars to set the stop (it resets when the stock, entry, direction or ATR multiple changes).")
     if stop is not None:
         try:
-            r = rv.size_trade(capital, risk_pct, cap_pct, float(entry), float(stop), float(reward), direction, float(cost), float(gap), int(lot))
+            size = lambda c: rv.size_trade(capital, risk_pct, cap_pct, float(entry), float(stop), float(reward), direction, float(c), float(gap), int(lot))
+            r, cost = (size(cost), cost) if kind == costs.OWN else costs.sized(size, kind, direction, float(entry), float(stop), int(lot), float(slip))
         except ValueError as exc:
             st.error(str(exc))
         else:
@@ -327,6 +349,7 @@ with sizing:
             m3.metric("Position value", f"{r['position_value']:,.0f}", f"{r['position_pct_of_capital']:.1f}% of capital", delta_color="off")
             m4.metric("Target", f"{r['target']:,.2f}", f"reward : risk {r['risk_reward']:.2f}", delta_color="off")
             st.caption(f"With a {r['risk_reward']:.1f} reward-to-risk, a strategy breaks even at a {r['breakeven_win_rate_pct']:.0f}% win rate before costs. Quantity is the smaller of what the risk budget and the position limit allow.")
+            _charges(r, kind, direction, float(entry), int(lot), float(slip))
             st.markdown("**Is the stop outside the stock's ordinary moves?**")
             against = symbol if mode != "Type it" else st.selectbox("Stock", list(names), index=None, format_func=names.get, placeholder="Choose the stock of this trade", key="size_symbol")
             if against:

@@ -280,13 +280,23 @@ def test_signed_out_shows_the_sign_in_error_and_nothing_else(monkeypatch):
     assert not out.exception and any("Authentication is not configured" in e.value for e in out.error) and not out.title and out.calls == []
 
 
-def test_the_default_trade_is_sized_at_two_thousand_shares(monkeypatch):
-    """Defaults 1,000,000 / 1% / 20% / entry 100 / stop 95 / 2R: 2000 shares, 10,000 at risk, 200,000 in the position, target 110; six tabs and no price read."""
+def test_the_default_trade_is_sized_with_its_costs(monkeypatch):
+    """Defaults 1,000,000 / 1% / 20% / entry 100 / stop 95 / 2R, kept overnight: 1,868 shares, so that the loss at the stop with all charges stays within 10,000; six tabs and no price read. One's own cost of 0: 2,000 shares and no cost line. A short: the charges of the same day."""
     out = run_page(monkeypatch, loader=lambda k: stock_bars())
     assert not out.exception and not out.error and len(out.tabs) == 6 and out.calls == []
     values = {m.label: m.value for m in out.metric}
-    assert values["Shares"] == "2,000" and values["Rupees at risk"] == "10,000" and values["Position value"] == "200,000" and values["Target"] == "110.00"
-    assert any("Size the trade at 2,000" in s.value for s in out.success)
+    assert values["Shares"] == "1,868" and 9_990 < float(values["Rupees at risk"].replace(",", "")) <= 10_000 and values["Position value"] == "186,800" and values["Target"] == "110.00"
+    assert any("Size the trade at 1,868" in s.value for s in out.success)
+    line = next(m.value for m in out.markdown if m.value.startswith("**What it costs:**"))
+    assert "about ₹655 to buy and sell, 0.35% of the position" in line and "₹0.36 your way" in line and "1.80 times the risk" in line and any("charge" in d.value.columns for d in out.dataframe)
+    out.number_input(key="size_gap").set_value(100.0).run()          # the gap allowance is part of the risk: 962 shares, and the reward is less than the risk
+    assert {m.label: m.value for m in out.metric}["Shares"] == "962" and "is 0.92 times the risk" in next(m.value for m in out.markdown if m.value.startswith("**What it costs:**"))
+    out.number_input(key="size_gap").set_value(0.0).run()
+    out.selectbox(key="size_kind_long").select("My own figure").run()
+    assert {m.label: m.value for m in out.metric}["Shares"] == "2,000" and not any(m.value.startswith("**What it costs:**") for m in out.markdown)
+    out.radio(key="size_dir").set_value("short").run()
+    out.number_input(key="size_stop").set_value(105.0).run()
+    assert not out.exception and out.selectbox(key="size_kind_short").value == "Same day (intraday)" and 1_868 < int({m.label: m.value for m in out.metric}["Shares"].replace(",", "")) < 2_000
 
 
 def test_a_stop_on_the_wrong_side_is_an_error_not_a_trade(monkeypatch):
