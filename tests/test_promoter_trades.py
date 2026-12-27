@@ -26,7 +26,7 @@ def answer(*lines):
 def trade(**over):
     """One trade in a file: a promoter's purchase in the market."""
     names = {v: k for k, v in pt.KEPT.items()}
-    return {names[k]: v for k, v in ({"who": "Promoter and Director", "what": "Equity", "mode": "Market Purchase", "side": "Buy", "shares": "1000", "name": "A Person &amp; Sons", "from": "2026-12-18", "to": "2026-12-21", "after": "51.3"} | over).items()}
+    return {names[k]: v for k, v in ({"who": "Promoter and Director", "what": "Equity", "mode": "Market Purchase", "side": "Buy", "shares": "1000", "name": "A Person &amp; Sons", "from": "2026-12-18", "to": "2026-12-21", "after": "0.513"} | over).items()}
 
 
 def file(*trades):
@@ -47,7 +47,7 @@ def test_a_purchase_and_a_sale():
     """Shares with their sign, when it was told, the days of the trade, the share held after; no person and no typed rupees."""
     up, down = read(trade(), trade(who="Promoter  Group", mode="Market Sale", side="Sell", after="", to="soon"))
     assert (up["kind"], up["symbol"], up["trade_date"], up["value"]) == ("owner_trade", "AAA", dt.date(2026, 12, 22), 1000.0)
-    assert json.loads(up["detail"]) == {"at": "18:05", "from": "2026-12-18", "to": "2026-12-21", "after": 51.3}
+    assert json.loads(up["detail"]) == {"at": "18:05", "from": "2026-12-18", "to": "2026-12-21", "after": 0.513}
     assert down["value"] == -1000.0 and json.loads(down["detail"]) == {"at": "18:05", "from": "2026-12-18", "to": None, "after": None}
     assert "Person" not in str([up, down]) and "Somebody" not in str(up) and json.loads(read(trade(), corrects=True)[0]["detail"])["corrects"] is True
 
