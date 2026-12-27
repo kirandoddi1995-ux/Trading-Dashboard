@@ -72,6 +72,25 @@ def test_a_changed_file_stops_the_run():
         om.day_figures([{**r, "CLOSE": "abc"} for r in rows], DAY)
 
 
+def test_a_damaged_download_is_asked_for_again(monkeypatch, caplog):
+    """Whole at the third asking: used. Never whole: the run stops. Not there: said at once."""
+    answers = [RuntimeError("unreadable"), RuntimeError("unreadable"), [{"a": "1"}]]
+
+    def file(get, old, new, day):
+        """The next prepared answer."""
+        found = answers.pop(0)
+        if isinstance(found, RuntimeError):
+            raise found
+        return found
+    monkeypatch.setattr(om.rh, "_file", file)
+    assert om._rows(None, DAY) == [{"a": "1"}] and caplog.text.count("asked again") == 2
+    answers[:] = [RuntimeError("unreadable")] * 3
+    with pytest.raises(RuntimeError, match="unreadable"):
+        om._rows(None, DAY)
+    answers[:] = [None]
+    assert om._rows(None, DAY) is None and not answers
+
+
 def test_collect_goes_on_where_it_stopped(tmp_path, monkeypatch, caplog):
     """Whole quarters are kept and not asked for again; a quarter cut short is not; a session the exchange has no file for is left out by name; nothing after 2024."""
     asked, clock = [], [0.0]

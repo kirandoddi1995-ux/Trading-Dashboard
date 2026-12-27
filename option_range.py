@@ -34,9 +34,10 @@ import ranked_lists as rl
 import results_hold as rh
 
 log = logging.getLogger("option_range")
-VERSION = "prereg19-v1"
+VERSION = "prereg19-v1.1"
 FILES = (dt.date(2012, 9, 3), dt.date(2024, 12, 31))
 FIRST, LAST, HALF, MONTHS = pd.Timestamp("2016-01-01"), pd.Timestamp("2024-12-31"), pd.Timestamp("2020-07-01"), 108
+ASK_AGAIN = 2                                             # times a damaged file is asked for again
 MOST_MISSING = 0.01                                       # share of the judged sessions without any figure
 USUAL_LEFT, LEAST_LEFT, NEAR, STRIKES, SANE = 7, 2, 0.05, 3, (0.05, 3.0)
 A_YEAR = 252
@@ -93,6 +94,16 @@ def volatility(forward: float, left: int, prices: Mapping[float, Mapping[str, fl
     return (float(good.mean()), len(good)) if len(good) else None
 
 
+def _rows(get: rh.Get, day: dt.date) -> rh.Rows | None:
+    """The day's F&O file, None when the exchange has none. A download can arrive damaged and be whole a minute later: asked again before it stops the run."""
+    for _ in range(ASK_AGAIN):
+        try:
+            return rh._file(get, *rh.FUTURES, day)
+        except RuntimeError as exc:
+            log.warning("asked again: %s", exc)
+    return rh._file(get, *rh.FUTURES, day)
+
+
 def collect(get: rh.Get, folder: Path, sessions: pd.DatetimeIndex, minutes: float, clock: Callable[[], float] = time.monotonic) -> bool:
     """One file a quarter for the sessions of FILES; what is there is left alone. False when the time was up before the end."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -105,7 +116,7 @@ def collect(get: rh.Get, folder: Path, sessions: pd.DatetimeIndex, minutes: floa
             if clock() - began > minutes * 60:
                 log.info("the time is up in %s", quarter)
                 return False
-            if (rows := rh._file(get, *rh.FUTURES, stamp.date())) is None:
+            if (rows := _rows(get, stamp.date())) is None:
                 log.warning("the exchange has no F&O file for the session %s", stamp.date())
                 continue
             sessions_read += 1
