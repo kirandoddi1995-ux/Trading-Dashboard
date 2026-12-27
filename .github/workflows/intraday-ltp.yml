@@ -53,3 +53,9 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
         run: python intraday_ltp.py
+      - name: Order book of the F&O stocks, once a day about 09:20 (book_open.py; does nothing in every other run)
+        if: ${{ !cancelled() && env.REAL_RUN == 'true' && steps.admission.outcome == 'success' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python book_open.py
