@@ -56,8 +56,8 @@ def the_ten(step: Frame, t: Mapping[str, Frame], inside: Frame, iv: Frame) -> tu
     if any(abs(again[k] - v) > MARGIN[k] for k, v in WANTED.items()):
         raise RuntimeError(f"not the ten of PREREG20: {again}")
     log.info("the ten of PREREG20: %s", again)
-    sold = lambda x: pd.DataFrame(x, index=step.index, columns=step.columns).shift(1, fill_value=False) & moves.open
-    return sold(pick), sold(large), moves
+    next_day = lambda x: pd.DataFrame(x, index=step.index, columns=step.columns).shift(1, fill_value=False)
+    return next_day(pick) & moves.open, next_day(large), moves          # the 4.5% rule is for what is traded, not for the average it is held against
 
 
 def keys(companies: mm.Companies, names: Sequence[str]) -> dict[str, list[str]]:
@@ -147,6 +147,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         companies, t, step, inside, _ = mm.ready(nse.make_get(ep.make_opener()), args.prices)
         iv = om.table(args.options, companies)[0]
+        if step.index[-1] != pd.Timestamp(mm.PRICES[1]):
+            raise RuntimeError(f"the price files end on {step.index[-1].date()}, not on {mm.PRICES[1]}")
         used = inside.columns[inside.any()]
         step, t, inside = step[used], {k: x[used] for k, x in t.items()}, inside[used]
         ten, large, moves = the_ten(step, t, inside, iv)

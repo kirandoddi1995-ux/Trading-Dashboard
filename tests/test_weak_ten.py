@@ -75,6 +75,19 @@ def test_todays_code_first(monkeypatch):
     assert wt.keys(known, ["INE001", "INE002"]) == {"INE001": ["NSE_EQ|INE009", "NSE_EQ|INE001"], "INE002": ["NSE_EQ|INE002"]}
 
 
+def test_the_gap_rule_is_for_the_ten_only(monkeypatch):
+    """A stock that opens 10% higher is not among the ten sold, but stays in the average."""
+    step, t, inside, iv = lab_panel()
+    monkeypatch.setitem(lab.MODELS, "decision trees", lab._sum_model)
+    monkeypatch.setattr(wt, "MARGIN", dict.fromkeys(wt.WANTED, 1e6))
+    ten, _, _ = wt.the_ten(step, t, inside, iv)
+    day = pd.Timestamp("2023-05-10")
+    name, opens = ten.columns[ten.loc[day]][0], t["open"].copy()
+    opens.loc[day, name] = t["close"][name].shift().loc[day] * 1.10
+    again, large, _ = wt.the_ten(step, t | {"open": opens}, inside, iv)
+    assert not again.loc[day, name] and large.loc[day, name] and again.loc[day].sum() == ten.loc[day].sum() - 1
+
+
 def lab_panel():
     """Invented prices of the whole time."""
     days = pd.bdate_range("2011-09-12", "2025-03-07")
@@ -106,6 +119,10 @@ def test_the_command_wants_the_same_ten(monkeypatch, capsys):
         read.append(len(tries))
         return {m: pd.DataFrame(np.nan if read[0] == "none" else 100.0 + n, index=days, columns=list(tries)) for n, m in enumerate((wt.SOLD, wt.BACK, *wt.ALSO))}
     monkeypatch.setattr(wt, "prices", prices)
+    whole = panel[0]
+    panel = (whole.iloc[:-1], *panel[1:])          # a store that ends a day early
+    assert wt.main(["--check"]) == 1 and not read
+    panel = (whole, *panel[1:])
     assert wt.main(["--check"]) == 1 and not read
     monkeypatch.setattr(wt, "WANTED", {"choices": 15890, "went_the_way": 50.0, "beat_the_average": 50.0})
     monkeypatch.setattr(wt, "MARGIN", {"choices": 400, "went_the_way": 5.0, "beat_the_average": 5.0})
