@@ -16,6 +16,7 @@ import app_menu  # noqa: E402
 import equity_positions as journal  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
 import index_strip  # noqa: E402
+import not_today  # noqa: E402
 import page_stocks  # noqa: E402
 import safety_filter as safety  # noqa: E402
 import shortlist_alerts as alerts  # noqa: E402
@@ -88,6 +89,27 @@ def _show_waiting(url: str, day: dt.date) -> None:
     st.markdown("\n\n".join(lines) or ":material/check_circle: Nothing waits for you.")
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _weak(_url: str) -> tuple | None:
+    """The newest list of large stocks that may be weak. Kept five minutes."""
+    return not_today.newest(ProductionRepository(_url, schema_mode="validate", enforce_restricted_role=True))
+
+
+def _show_weak(url: str, moment: dt.datetime) -> None:
+    """The ten names, what they are worth, and that they are unproven. A failed read says so and stops nothing else."""
+    st.subheader("Large stocks that may be weak", anchor=False)
+    try:
+        line, names = not_today.shown(_weak(url), moment)
+    except Exception as exc:
+        LOGGER.exception("list of weak stocks not read")
+        st.caption(f"Could not be read just now ({type(exc).__name__}).")
+        return
+    st.markdown(line)
+    if names:
+        st.markdown(" ".join(f":orange-badge[{name}]" for name in names))
+    st.caption(not_today.ABOUT)
+
+
 def _show_finder(url: str) -> None:
     """One stock by name, then where to look at it."""
     names = {s: f"{s}: {row['name']}" for s, row in sorted(page_stocks.members(url).items())}
@@ -115,6 +137,10 @@ with left.container(border=True, height="stretch"):
 with right.container(border=True, height="stretch"):
     st.subheader("Waiting for you", anchor=False)
     _show_waiting(database, now.date())
+
+if database.startswith(("postgresql://", "postgres://")):
+    with st.container(border=True):
+        _show_weak(database, now)
 
 st.subheader("What do you want to do?", anchor=False)
 for start in range(0, len(DOORS), 3):
