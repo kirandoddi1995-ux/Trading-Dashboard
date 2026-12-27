@@ -1,4 +1,4 @@
-# PREREG14: profit against the same quarter a year before, stocks held a month or longer (v1.1, 25 Dec 2026)
+# PREREG14: profit against the same quarter a year before, stocks held a month or longer (v1.1, 25 Dec 2026; result below)
 
 Written before any return for it was computed and before the results of PREREG12 and PREREG13 were known. Program: `surprise_model.py`.
 
@@ -42,3 +42,22 @@ Described, never judged: the best 20 only, each year, the share of stocks with a
 - Which quarter a meeting told: the oldest one not told yet that ended before it, at most 125 days before. When in doubt a profit is dated later, never earlier.
 - A wrong unit: left out when the filing's own earnings per share contradict the profit by more than 5 times and the company's other quarters by more than 10 times. Counted by `--check`.
 - The company alone is read only where two group figures cannot be compared.
+
+## The check, 27 December 2026, 12:57 IST (run 52071252953), before the look
+The surprise is known for 93% of the month's stocks at the end of 2015, 90 / 90 / 92 / 86 / 76 / 80 / 77 / 75 / 80% in 2016 to 2024 and 72% in January 2025; 60% was asked. 46,053 filings, 46 with a wrong unit left out, 2,004 without a profit. Told 41 days after the quarter's end in the middle.
+
+## Result, 27 December 2026, 13:35 IST (one look, run 52075100323)
+**NOT SHOWN.** 110 months.
+
+| | |
+|---|---|
+| Better than the average stock, after cost | +0.33% a month |
+| Interval | -0.04 to +0.72% |
+| Halves (to June 2020, from July 2020) | +0.63 / +0.03% |
+| Before cost | +0.45% a month |
+| Months ahead | 54% |
+| A year: the 50 stocks / the average stock | 19.1 / 13.9% |
+| Best 20 only | +0.34% a month |
+| By year held, 2016 to January 2025 | +0.05, +0.82, +0.99, +0.44, +0.35, +0.87, +0.15, -0.37, +0.01, -1.49 |
+
+Reading: the idea has the right sign, as the literature says, and misses by little: the interval reaches just below 0. But almost all of the gain lies before July 2020; since 2022 nothing is left. As registered: closed on these years, no other window, scale or basis is tried on them, and the months kept aside stay closed for it.
