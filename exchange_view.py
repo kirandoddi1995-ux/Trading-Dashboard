@@ -34,8 +34,9 @@ NEWS_SQL = """SELECT symbol, trade_date, detail FROM quant_app.exchange_daily_fa
 ORDER BY trade_date DESC, detail->>'at' DESC, symbol"""
 STOCK_NEWS_SQL = """SELECT symbol, trade_date, detail FROM quant_app.exchange_daily_facts WHERE kind = 'notice' AND symbol = %s AND trade_date >= %s
 ORDER BY trade_date DESC, detail->>'at' DESC"""
-OWNERS_SQL = """SELECT trade_date, key, value, detail FROM quant_app.exchange_daily_facts WHERE kind = 'owner_trade' AND symbol = %s AND trade_date >= %s
-ORDER BY trade_date, detail->>'at'"""
+# The window goes by the first time a trade was told: an old one that is told again must not come back as a new one.
+OWNERS_SQL = """SELECT trade_date, key, value, detail FROM (SELECT *, min(trade_date) OVER (PARTITION BY key) AS first_told FROM quant_app.exchange_daily_facts WHERE kind = 'owner_trade' AND symbol = %s) f
+WHERE first_told >= %s ORDER BY trade_date, detail->>'at'"""
 MACRO_SQL = "SELECT series_id, obs_date, value FROM quant_app.macro_series WHERE obs_date >= %s ORDER BY obs_date"
 
 

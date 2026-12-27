@@ -81,3 +81,15 @@ def test_promoters_trades_count_once_and_are_summed_up():
     assert xv.owner_table([]).empty and "No purchase or sale" in xv.owner_words(xv.owner_table([]), 200.0)
     repo = Repo()
     assert xv.read_owner_trades(repo, "AAA", D2) == [{"a": 1, "b": 2}] and repo.log[2:] == [(xv.OWNERS_SQL, ("AAA", D2 - dt.timedelta(days=183)))]
+
+
+def test_an_old_trade_told_again_does_not_come_back():
+    """The query itself, on a small table: told on 26 and 28 June with the window from the 27th: gone; first told on the 27th: both its rows; another stock and another kind: never."""
+    import re
+    import sqlite3
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE exchange_daily_facts (kind, symbol, trade_date, key, value, detail)")
+    db.executemany("INSERT INTO exchange_daily_facts VALUES (?, ?, ?, ?, ?, '{}')", [("owner_trade", "AAA", "2026-06-26", "old", 1), ("owner_trade", "AAA", "2026-06-28", "old", 1), ("owner_trade", "AAA", "2026-06-29", "new", 2),
+                   ("owner_trade", "AAA", "2026-06-27", "new", 2), ("owner_trade", "BBB", "2026-06-28", "b", 3), ("notice", "AAA", "2026-06-28", "n", 4)])
+    ask = re.sub(r"quant_app\.", "", xv.OWNERS_SQL).replace("%s", "?")
+    assert [r[:2] for r in db.execute(ask, ("AAA", "2026-06-27"))] == [("2026-06-27", "new"), ("2026-06-29", "new")]
