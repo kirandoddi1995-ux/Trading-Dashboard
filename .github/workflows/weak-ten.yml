@@ -1,0 +1,58 @@
+name: The weak ten some minutes after the open (PREREG21, can only fail)
+
+# weak_ten.py: PREREG20's best trace with real minute prices instead of the opening price. Reads the two stores of the test lab, the exchange's list of ex-dates and Upstox's one-minute bars (January 2022 to January 2025, about 6,000 requests, an hour).
+# MANUAL ONLY. No database, no order, no schedule; bars are neither stored nor printed.
+# `check` = the same ten, and do they have minute prices: no result. `study` = the registered look, ONCE.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check (no result) or study (the registered look, once)
+        required: true
+        default: check
+        type: choice
+        options: [check, study]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weak-ten
+  cancel-in-progress: false
+
+jobs:
+  ten:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Price files read by the month model
+        uses: actions/cache/restore@v5
+        with:
+          path: old_days
+          key: old-days-only-restored
+          restore-keys: old-days-
+          fail-on-cache-miss: true
+      - name: Option figures read by option-range.yml
+        uses: actions/cache/restore@v5
+        with:
+          path: old_options
+          key: old-options-only-restored
+          restore-keys: old-options-
+          fail-on-cache-miss: true
+      - name: Check or look
+        env:
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python weak_ten.py "--$MODE"
