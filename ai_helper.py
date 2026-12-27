@@ -7,6 +7,7 @@ Failure model (written before the code):
 - The AI invents a figure: a sentence with a figure that stands neither in the question nor in GUIDE is taken out (`clean`), and numbers for a card count only when the question holds them.
 - The AI is asked for tips: no list or signal here has passed its test; a sentence that tells to buy or sell is taken out, and the page says so beside every answer.
 - Google is busy, the limit is used up, no key: `route` finds the cards from the words of the question, without any AI.
+- A model takes a minute (seen on 28 December 2026): the page shows the app's own answer first, and `ask` asks the next model beside a slow one and takes the first that answers.
 - An answer that is no JSON, a card or stock that does not exist, a link or picture in the text: thrown away.
 No orders, nothing stored, no forecast of its own: a new forecast needs its own rules first.
 """
@@ -18,15 +19,19 @@ import threading
 import time
 from collections import deque
 from collections.abc import Mapping, Sequence
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from functools import lru_cache
 from typing import Any
 
 import proven
 
 NEWS_MODELS = ("gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.5-flash-lite")          # ai_news.READERS on main
-MODELS = ("gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.1-flash-lite")
+MODELS = ("gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3.7-flash")          # the quickest first
 ADDRESS = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
-TIMEOUT, WAIT, LONGEST, SAY, MOST_CARDS, TURNS = (5, 25), 30, 1000, 1400, 6, 3          # WAIT: seconds after which no further model is tried
+TIMEOUT, NEXT, WAIT, LONGEST, SAY, MOST_CARDS, TURNS = (5, 25), 6, 25, 1000, 1400, 6, 3          # NEXT: seconds until a second model is asked beside a slow one; WAIT: seconds until nobody waits any longer
+ALSO = {"break-even": ("break even", "breakeven"), "stop": ("stop loss", "stoploss", "stop-loss", "sl"), "reward to risk": ("risk reward", "risk to reward", "risk-reward", "reward risk"), "put-call ratio": ("pcr", "put call ratio"), "open interest": ("oi",),
+        "implied volatility": ("iv",), "P/E": ("pe", "p/e ratio", "pe ratio"), "delivery percentage": ("delivery",), "promoters": ("promoter",), "circuit": ("upper circuit", "lower circuit"), "FII and DII": ("fii", "dii"), "moving average": ("dma", "ema", "sma")}          # other ways to write a word of TERMS
+UNKNOWN_WAY = "Nobody here knows whether a stock will rise or fall: no list and no signal of this app has passed its test. What is known stands below."
 # card: what it answers (the AI chooses by these words)
 CARDS = {
     "today": "what matters today: notes due, expiry, what the news reader found", "price": "one stock's live price and day", "range": "how far one stock usually moves in a day, a week and a month",
@@ -49,6 +54,7 @@ PAGES = {
     "pages/Paper_Trading.py": "what the day-trading models would have earned with pretend money", "pages/Reasons.py": "guesses why stocks move, and whether they were right", "pages/AI_Reader.py": "every morning an AI reads the companies' filings and guesses, stored before the open and counted",
 }
 TERMS = {
+    "break-even": "the price at which the gain has paid all the charges and nothing is won or lost", "swing trade": "a purchase held for a few days to a few weeks", "day trade": "bought and sold on the same day (intraday); hardly any extra cost for the night, but the charges come every day",
     "stop": "the price at which one gets out with a loss, chosen before the purchase", "target": "the price at which one takes the gain", "reward to risk": "what the trade earns at the target against what it loses at the stop",
     "position size": "the number of shares, so that a stop costs no more than the money one is ready to lose", "slippage": "how much worse than planned one really buys and sells", "ATR": "the usual size of a day's move over 14 days",
     "RSI": "how one-sided the last 14 days were, from 0 to 100", "moving average": "the average close of the last days, for example 50 or 200", "VWAP": "the average price paid today, weighted by the shares traded", "volume": "how many shares changed hands",
@@ -197,9 +203,14 @@ def route(question: str, names: Mapping[str, str], last: str | None = None) -> l
 
 
 def explain(question: str) -> str:
-    """The meaning of the words of TERMS in a question, for when Google is not asked or does not answer."""
+    """The app's own words, without any AI: that no rise or fall is known, when he asks for one, and the meaning of the words of TERMS, when he asks for that."""
     text = question.casefold()
-    return " ".join(f"{word[0].upper()}{word[1:]}: {means}." for word, means in TERMS.items() if re.search(rf"(?<!\w){re.escape(word.casefold())}(?!\w)", text))
+    has = lambda words: re.search(rf"\b(?:{words})\b", text)
+    asks = (has("should i|good|worth|right time|time to") and has("buy|buying|sell|selling|enter")) or (has("will|going|goes") and has("rise|fall|up|down")) or has("predict|prediction|forecast")
+    said = [UNKNOWN_WAY] if asks and not _typed(text) else []
+    if len(text.split()) <= 3 or re.search(r"\b(?:what|mean|means|meaning|explain|define|how (?:does|do|is))\b", text):
+        said += [f"{word[0].upper()}{word[1:]}: {means}." for word, means in TERMS.items() if any(re.search(rf"(?<!\w){re.escape(w.casefold())}(?!\w)", text) for w in (word, *ALSO.get(word, ())))]
+    return " ".join(said)
 
 
 def _typed(text: str) -> dict[str, float]:
@@ -268,23 +279,34 @@ def request(question: str, talk: Sequence[tuple[str, str]] = ()) -> dict[str, An
             "generationConfig": {"temperature": 0.2, "maxOutputTokens": 2048, "responseMimeType": "application/json", "responseSchema": SCHEMA, "thinkingConfig": {"thinkingLevel": "low"}}}
 
 
+def _one(session: Any, model: str, key: str, body: Mapping[str, Any]) -> str:
+    """The text one model sends back, or Unanswered in plain words."""
+    try:
+        got = session.post(ADDRESS.format(model), headers={"x-goog-api-key": key}, json=body, timeout=TIMEOUT)
+        if got.status_code == 200:
+            return "".join(p.get("text", "") for p in got.json()["candidates"][0]["content"]["parts"] if not p.get("thought"))
+    except Exception as exc:          # an address in a library's text could carry more than it should
+        raise Unanswered(f"Google could not be reached ({type(exc).__name__})") from None
+    raise Unanswered({429: "the free limit of the day or minute is used up", 503: "Google is busy", 401: "Google refused the key", 403: "Google refused the key"}.get(got.status_code, f"Google answered with code {got.status_code}"))
+
+
 def ask(key: str, question: str, names: Mapping[str, str], talk: Sequence[tuple[str, str]] = (), last: str | None = None, *, session: Any = None) -> tuple[str, list[dict[str, Any]]]:
-    """(words, cards) from the first model that answers. Unanswered with a plain reason when none does."""
+    """(words, cards) from the first model that answers: one that is slow gets the next one beside it. Unanswered with a plain reason when none does in WAIT seconds."""
     import requests
     if not key:
         raise Unanswered("the Google key is not on this server")
-    body, why, start = request(question, talk), "Google did not answer", time.monotonic()
-    for model in MODELS:
-        if time.monotonic() - start > WAIT:
-            break
-        try:
-            got = (session or requests).post(ADDRESS.format(model), headers={"x-goog-api-key": key}, json=body, timeout=TIMEOUT)
-            if got.status_code == 200:
-                parts = got.json()["candidates"][0]["content"]["parts"]
-                return parse("".join(p.get("text", "") for p in parts if not p.get("thought")), question, names, last)
-            why = {429: "the free limit of the day or minute is used up", 503: "Google is busy", 401: "Google refused the key", 403: "Google refused the key"}.get(got.status_code, f"Google answered with code {got.status_code}")
-        except Unanswered as exc:
-            why = str(exc)
-        except Exception as exc:          # an address in a library's text could carry more than it should
-            why = f"Google could not be reached ({type(exc).__name__})"
-    raise Unanswered(why)
+    body, end, left = request(question, talk), time.monotonic() + WAIT, list(MODELS)
+    pool, waiting, why = ThreadPoolExecutor(len(MODELS), thread_name_prefix="helper"), set(), "Google took too long"
+    try:
+        while (waiting or left) and (now := time.monotonic()) < end:
+            if left:
+                waiting.add(pool.submit(_one, session or requests, left.pop(0), key, body))
+            done, waiting = wait(waiting, timeout=min(NEXT, end - now) if left else end - now, return_when=FIRST_COMPLETED)
+            for answer in done:
+                try:
+                    return parse(answer.result(), question, names, last)
+                except Unanswered as exc:
+                    why = str(exc)
+        raise Unanswered(why)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)

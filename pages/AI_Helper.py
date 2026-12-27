@@ -23,9 +23,11 @@ from production_repository import ProductionRepository  # noqa: E402
 
 LOGGER = logging.getLogger("ai_helper_page")
 IST = page_stocks.IST
-TALK, LAST = "helper_talk", "helper_stock"          # [{question, words, why, cards, choose}], and the stock spoken of last
+TALK, LAST = "helper_talk", "helper_stock"          # [{question, words, why, cards, choose, wanted, google}], and the stock spoken of last
 STARTERS = ("What matters today?", "What has passed its test here?", "Which stocks may be weak tomorrow?", "Tell me about RELIANCE", "How many shares of TCS with ₹10,000 at risk?", "What does slippage mean?")
 MOST = 30          # questions kept in one visit
+UNCLEAR = "I did not understand that. Name a stock, or ask what a word means, how many shares, or what is proven."
+GOOGLE = "Words by Google's Gemini; it can be wrong. The figures are the app's own."
 
 
 def _secret(*names: str) -> str:
@@ -103,31 +105,33 @@ def _desk() -> cards.Desk:
 
 
 def _answer(question: str, alone: bool) -> dict:
-    """Words and cards for one question. The app's own reading of it stands in when Google is not asked or does not answer."""
-    state, talk = st.session_state, st.session_state[TALK]
-    last = state.get(LAST)
+    """The app's own words and cards for one question, at once. `google`: Google is still to be asked for better ones."""
+    state = st.session_state
     found = helper.meant(question, names)
     if len(found) > 1:
-        return {"question": question, "words": "Several companies fit. Which one do you mean?", "why": "", "cards": [], "choose": found[:8]}
+        return {"question": question, "words": "Several companies fit. Which one do you mean?", "why": "", "cards": [], "choose": found[:8], "wanted": [], "google": False}
     if found:
-        state[LAST] = last = found[0]
-    own = helper.route(question, names, last)
-    words, wanted, why = helper.explain(question), own, "Answered by the app alone."
-    if not alone:
-        key = _secret("GEMINI_API_KEY")
-        try:
-            if key and not _quota().allow():
-                raise helper.Unanswered("eight questions a minute are the most")
-            words, picked = helper.ask(key, question, names, [(t["question"], t["words"]) for t in talk if t["words"] and not t["choose"]], last)
-            wanted, why = (picked or own), "Words by Google's Gemini; it can be wrong. The figures are the app's own."
-            state[LAST] = next((c["stock"] for c in wanted if "stock" in c), last)
-        except helper.Unanswered as exc:
-            why = f"Answered by the app alone: {exc}."
-    desk = _desk()
-    made = [cards.make(c, desk) for c in wanted]
-    if not words and not made:
-        words = "I did not understand that. Name a stock, or ask what a word means, how many shares, or what is proven."
-    return {"question": question, "words": words, "why": why, "cards": made, "choose": []}
+        state[LAST] = found[0]
+    wanted, desk = helper.route(question, names, state.get(LAST)), _desk()
+    made, words = [cards.make(c, desk) for c in wanted], helper.explain(question)
+    return {"question": question, "words": words or ("" if made else UNCLEAR), "why": "Answered by the app alone.", "cards": made, "choose": [], "wanted": wanted, "google": not alone}
+
+
+def _better(turn: dict, before: list) -> None:
+    """Google's words, and its choice of cards, for an answer that already stands on the page. Without them the app's own stay, with the reason."""
+    state, key = st.session_state, _secret("GEMINI_API_KEY")
+    try:
+        if key and not _quota().allow():
+            raise helper.Unanswered("eight questions a minute are the most")
+        words, picked = helper.ask(key, turn["question"], names, [(t["question"], t["words"]) for t in before if t["words"] and not t["choose"]], state.get(LAST))
+    except helper.Unanswered as exc:
+        turn["why"] = f"Answered by the app alone: {exc}."
+        return
+    if picked and picked != turn["wanted"]:
+        desk = _desk()
+        turn.update(cards=[cards.make(c, desk) for c in picked], wanted=picked)
+        state[LAST] = next((c["stock"] for c in picked if "stock" in c), state.get(LAST))
+    turn.update(words=words or turn["words"], why=GOOGLE)
 
 
 def _draw(card: cards.Card, name: str) -> None:
@@ -166,12 +170,17 @@ if not st.session_state[TALK] and not asked:
 if asked:
     with st.spinner("Looking it up"):
         st.session_state[TALK] = [*st.session_state[TALK], _answer(asked.strip()[:helper.LONGEST], alone)][-MOST:]
+    st.rerun()          # draws the page without the starters and with "Start again"
 
+waiting, newest = None, len(st.session_state[TALK]) - 1
 for n, turn in reversed(list(enumerate(st.session_state[TALK]))):          # the newest on top: no scrolling to the answer
     with st.chat_message("user"):
         st.text(turn["question"])
     with st.chat_message("assistant", avatar=":material/forum:"):
-        if turn["words"]:
+        asking = turn["google"] and n == newest
+        if asking:
+            waiting = st.empty()
+        if turn["words"] and not (asking and turn["words"] == UNCLEAR):
             st.write(turn["words"])
         if turn["choose"]:
             row = st.container(horizontal=True)
@@ -181,5 +190,12 @@ for n, turn in reversed(list(enumerate(st.session_state[TALK]))):          # the
                     st.rerun()
         for i, card in enumerate(turn["cards"]):
             _draw(card, f"helper_{n}_{i}")
-        if turn["why"]:
+        if turn["why"] and not asking:
             st.caption(turn["why"])
+
+if waiting is not None:          # the app's own answer stands; now Google's words, which can take a while
+    turn = st.session_state[TALK][-1]
+    turn["google"] = False          # whoever clicks meanwhile leaves it at the app's own answer
+    with waiting, st.spinner("Google is writing a few words; the figures below are complete"):
+        _better(turn, st.session_state[TALK][:-1])
+    st.rerun()

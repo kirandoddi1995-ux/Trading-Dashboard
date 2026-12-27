@@ -109,6 +109,44 @@ def test_the_wait_has_an_end(monkeypatch):
     assert len(google.sent) == 1
 
 
+def test_a_slow_model_gets_the_next_one_beside_it(monkeypatch):
+    """The first is still thinking: the second is asked too and its answer is taken; nobody waits for the first. When all are slow the wait ends with a reason."""
+    import threading
+    hold = threading.Event()
+
+    class Slow(Google):
+        """Models of `slow` answer only when the test is over."""
+
+        slow = frozenset(h.MODELS[:1])
+
+        def post(self, url, *, headers, json, timeout):
+            """One request."""
+            got = super().post(url, headers=headers, json=json, timeout=timeout)
+            if any(f"/{m}:" in url for m in self.slow):
+                hold.wait(20)
+            return got
+    monkeypatch.setattr(h, "NEXT", 0.05)
+    google, start = Slow(reply()), h.time.monotonic()
+    try:
+        assert h.ask("K", "x", NAMES, session=google) == ("It shows the usual moves.", []) and len(google.sent) == 2
+        monkeypatch.setattr(h, "WAIT", 0.3)
+        google.slow = set(h.MODELS)
+        with pytest.raises(h.Unanswered, match="took too long"):
+            h.ask("K", "x", NAMES, session=google)
+        assert h.time.monotonic() - start < 5
+    finally:
+        hold.set()
+
+
+@pytest.mark.parametrize("question,said,unsaid", [
+    ("Is the market good for buying TCS today?", "Nobody here knows", "Stop:"), ("will infy go up tomorrow", "Nobody here knows", "Stop:"), ("what does break even mean?", "paid all the charges", "Nobody"), ("PCR?", "open puts against", "Nobody"),
+    ("explain stop loss and risk reward", "Reward to risk:", "Nobody"), ("check my plan TCS buy at 3000 stop 2900 target 3300", "", "Stop:"), ("how many shares can i buy", "", "Nobody"), ("tell me about INFY", "", "Nobody")])
+def test_the_apps_own_words(question, said, unsaid):
+    """A question for a rise gets the plain truth, a question for a word its meaning, anything else no words."""
+    got = h.explain(question)
+    assert (said in got if said else got == "") and unsaid not in got
+
+
 def test_figures_links_and_tips_are_taken_out_of_the_words():
     """An invented price or percentage, a call to buy, a picture: gone. A figure of the question or of the guide stays."""
     said = "It trades at ₹1,234 now. The price is 2540. It rose 3%. You should buy it. Buy at once. I recommend this. ![x](https://a.b/c?d=1) The range held 80% of the time. You can buy fewer shares with ₹10,000 at risk. RSI looks at 14 days. It has three parts."
@@ -307,6 +345,25 @@ def test_without_google_the_app_answers_alone(monkeypatch):
     assert out.sent == [] and any("how much worse than planned" in m.value for m in out.markdown)
     out.chat_input(key="helper_question").set_value("good morning").run()
     assert any("I did not understand" in m.value for m in out.markdown)
+
+
+def test_the_apps_answer_stands_while_google_writes(monkeypatch):
+    """What the page holds when Google is asked: words and cards of the app are there. Another choice of cards replaces them, the same one does not."""
+    import streamlit as st
+    seen = []
+
+    def google(key, question, names, talk, last):
+        """Looks at the talk as it is now."""
+        seen.append(dict(st.session_state["helper_talk"][-1]))
+        return "", [{"card": "counting"}] if question.startswith("what") else []
+    out = page(monkeypatch)
+    monkeypatch.setattr(h, "ask", google)
+    out.chat_input(key="helper_question").set_value("how far does INFY move").run()
+    assert not out.exception and seen[0]["cards"][0].title.startswith("INFY") and out.session_state["helper_talk"][-1]["cards"] is seen[0]["cards"] and not out.session_state["helper_talk"][-1]["google"]
+    out.chat_input(key="helper_question").set_value("what does break even mean?").run()
+    turn = out.session_state["helper_talk"][-1]
+    assert "paid all the charges" in turn["words"] and [c["card"] for c in turn["wanted"]] == ["counting"] and len(turn["cards"]) == 1 and len(seen) == 2
+    assert not any(b.key.startswith("helper_start") for b in out.button)          # the starters are gone at once
 
 
 def test_two_companies_fit_so_it_asks(monkeypatch):
