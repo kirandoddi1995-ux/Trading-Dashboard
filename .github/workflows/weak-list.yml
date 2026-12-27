@@ -1,0 +1,91 @@
+name: Large stocks that may be weak tomorrow (PREREG23, unproven)
+
+# weak_live.py: every evening the ten large stocks PREREG20's frozen trees expect to be weakest the next day -> one row in quant_app.ranked_lists (lane 'models', insert-only). No order, no advice, no result; the log gets counts, never a name.
+# Starts when the exchange files' job ends (started on time by Supabase Cron at 19:13, 21:17 and 07:17 IST). The first run of a quarter reads a year and a half of the exchange's files (about 20 minutes), the others the running quarter; finished quarters are kept between runs.
+# By hand: dry-run (counts only); store (refused after 09:00 of the next weekday); learn (the trees, once, printed as text); same (live against all years, no result); look (the registered look, ONCE, 26 to 30 June 2027).
+on:
+  workflow_run:
+    workflows: ["Exchange daily facts (research data)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: dry-run, store, learn (once), same (no result) or look (once, 26 to 30 June 2027)
+        required: true
+        default: dry-run
+        type: choice
+        options: [dry-run, store, learn, same, look]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weak-list-${{ inputs.mode || 'store' }}
+  cancel-in-progress: false
+
+jobs:
+  weak:
+    if: ${{ github.ref == 'refs/heads/main' && github.event.workflow_run.event != 'pull_request' }}          # not after a pull request's dry run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode || 'store' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read-only storage admission before any write
+        if: ${{ env.MODE == 'store' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python collector_storage_preflight.py --check
+      - name: Finished quarters read by earlier runs
+        if: ${{ env.MODE == 'store' || env.MODE == 'dry-run' }}
+        uses: actions/cache/restore@v5
+        with:
+          path: live_days
+          key: live-days-only-restored
+          restore-keys: live-days-
+      - name: Price files read by the month model
+        if: ${{ env.MODE == 'learn' || env.MODE == 'same' }}
+        uses: actions/cache/restore@v5
+        with:
+          path: old_days
+          key: old-days-only-restored
+          restore-keys: old-days-
+          fail-on-cache-miss: true
+      - name: Option figures read by option-range.yml
+        if: ${{ env.MODE == 'learn' || env.MODE == 'same' }}
+        uses: actions/cache/restore@v5
+        with:
+          path: old_options
+          key: old-options-only-restored
+          restore-keys: old-options-
+          fail-on-cache-miss: true
+      - name: Read, choose and store
+        id: run
+        env:
+          DATABASE_URL: ${{ (inputs.mode == 'store' || inputs.mode == 'look' || inputs.mode == '') && secrets.DATABASE_URL || '' }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ inputs.mode == 'look' && secrets.UPSTOX_ANALYTICS_TOKEN || '' }}
+          HOW: ${{ (inputs.mode && inputs.mode != 'store') && format('--{0}', inputs.mode) || '' }}
+        run: python weak_live.py $HOW
+      - name: Keep the finished quarters
+        if: ${{ !cancelled() && (env.MODE == 'store' || env.MODE == 'dry-run') && hashFiles('live_days/*.parquet') != '' }}
+        uses: actions/cache/save@v5
+        with:
+          path: live_days
+          key: live-days-${{ hashFiles('live_days/*.parquet') }}
+      - name: Phone alert when this run fails (no-op until the Telegram secrets exist)
+        if: failure() || cancelled()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+        run: python3 run_failure_alert.py --label weak-list
