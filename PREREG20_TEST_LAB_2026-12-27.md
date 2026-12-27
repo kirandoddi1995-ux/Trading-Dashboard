@@ -1,4 +1,4 @@
-# PREREG20: the test lab, batch 1 (v1, 27 Dec 2026, before any figure was worked out)
+# PREREG20: the test lab, batch 1 (v1, 27 Dec 2026; result below)
 
 ## Why
 Kiran, 27 December 2026, 10:18: go on testing without stopping, many kinds, many scenarios. His question is always the same: which 1 to 10 stocks go up or down, and how often is that right?
@@ -46,3 +46,44 @@ How many of the 7,392 looked good in the search (t of 2 or more), how many luck 
 
 ## Before the look
 `--check`, no result: sessions, stocks a day in both groups, how much of each signal is known, how often each scenario holds. The look is taken only if every signal except the three from options is known for at least 90% of the stocks from 2013 on, the option ones for at least 60% of `large`, and each scenario holds on at least 5% of the sessions of both stretches.
+
+## The check, 27 December 2026, 11:17 IST (run 52064079761), before the look
+`ready`: true. 1,483 and 1,511 sessions; signals known for 99.8 to 100%, the option ones 91%; each scenario on at least 14% of the sessions; 1.35% of the choices not tradable at the open. In the weakest month only 276 stocks traded enough, not 500 (PREREG12's rule).
+
+## Result, 27 December 2026, 11:50 IST (one look, run 52064456103)
+**No CANDIDATE.** 7,392 tests searched. 5 looked good (t of 2 or more); luck alone, if trading cost nothing extra, gives about 214. Costs push almost everything below 0. Of the 5, 3 were still above 0 in the years judged and 0 still good. Three were different enough to be judged, with their mean and the 16 of the models: a family of 20.
+
+| test | % a month after cost | t | chance of luck | halves | went the called way % | further than the average stock % |
+|---|---|---|---|---|---|---|
+| decision trees, short, same day | +1.48 | 2.56 | 9.4% | +1.83 / +1.14 | 59.5 | 60.0 |
+| weighted sum, short, 20 sessions | +1.17 | 1.72 | 31.1% | +1.91 / +0.45 | 50.6 | 57.7 |
+| decision trees, short, 5 sessions | +0.96 | 1.42 | 45.1% | +1.36 / +0.56 | 52.7 | 57.4 |
+| decision trees, short, 20 sessions | +0.92 | 1.39 | 46.5% | +1.64 / +0.23 | 51.6 | 58.3 |
+| move_year, highest, bought of 500, 20 sessions, wild | +0.28 | 0.76 | 79.6% | +0.65 / -0.08 | 54.2 | 48.4 |
+| from_low_year, highest, bought of 500, 20 sessions, wild | +0.20 | 0.56 | 87.0% | +0.40 / +0.01 | 53.3 | 48.0 |
+| mean of the chosen | +0.04 | 0.44 | 90.7% | +0.14 / -0.06 |  |  |
+| weighted sum, short, 5 sessions | +0.09 | 0.15 | 96.7% | +0.45 / -0.25 | 50.9 | 55.8 |
+| weighted sum, short, same day | -0.04 | -0.07 | 98.6% | +0.32 / -0.38 | 58.3 | 58.7 |
+| from_low_year, lowest, short of large, 20 sessions, calm | -0.07 | -0.30 | 99.6% | +0.14 / -0.28 | 45.7 | 52.7 |
+| decision trees, short, 1 session | -0.39 | -0.56 | 99.9% | +0.75 / -1.50 | 54.7 | 58.5 |
+| weighted sum, bought, 20 sessions | -0.33 | -0.79 | 100.0% | -0.23 / -0.43 | 56.6 | 49.3 |
+| decision trees, bought, 20 sessions | -0.37 | -0.97 | 100.0% | -0.01 / -0.72 | 56.6 | 48.2 |
+| decision trees, bought, 5 sessions | -0.68 | -1.94 | 100.0% | -0.53 / -0.81 | 55.3 | 49.7 |
+| decision trees, bought, same day | -0.81 | -2.20 | 100.0% | -0.95 / -0.69 | 49.1 | 52.0 |
+| weighted sum, bought, 5 sessions | -0.97 | -2.55 | 100.0% | -0.91 / -1.03 | 55.5 | 49.6 |
+| weighted sum, short, 1 session | -2.29 | -3.46 | 100.0% | -1.32 / -3.23 | 53.0 | 56.0 |
+| weighted sum, bought, same day | -1.69 | -4.82 | 100.0% | -2.16 / -1.24 | 48.3 | 51.7 |
+| decision trees, bought, 1 session | -4.60 | -10.16 | 100.0% | -4.39 / -4.80 | 53.6 | 50.9 |
+| weighted sum, bought, 1 session | -4.75 | -12.43 | 100.0% | -4.58 / -4.92 | 52.7 | 49.4 |
+
+(The mean of the chosen is in units of their own spread, not in %.)
+
+**What an ordinary stock of the 100 largest did in the same years** (no signal used, run 52068223064, 149,391 cases): from open to close it fell in 54.5% of cases, 0.13% a day in the mean, and ended below the average stock in 52.8%. After 1, 5 and 20 sessions it had risen in 50.1, 52.7 and 54.8%.
+
+Reading:
+- Nothing passes: the best needs a chance of luck of at most 2.5% and has 9.4%.
+- The best is the question asked: the ten stocks the decision trees expect to do worst, sold short from open to close. They fell in 59.5% of 14,684 cases against 54.5% for an ordinary large stock, and did worse than the average one in 60.0% against 52.8%. After cost they beat the average stock in both halves. Before cost that is 0.27% a trade; 0.20% goes in cost.
+- The bought lists of the models also went the called way a little more often than ordinary stocks (decision trees, same day: 49.1% rose, against 45.0%), but none of them beat the average stock after cost.
+- The open is the weak point: it was taken as the price had. If openings are simply too high for these stocks, nobody can sell at them.
+
+What follows: these years are read; none of this is tried on them again to look for something better. The one trace may be tried where it can only fail (with real prices some minutes after the open) and on days that do not exist yet, under its own rules.
