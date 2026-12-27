@@ -53,22 +53,25 @@ class Drive:
 
     folder_id = "F"
 
-    def __init__(self, folder=None, spoil=None, trashed=False):
-        """`spoil`: the how-manieth copy comes back one byte short."""
-        self.folder, self.spoil, self.trashed, self.stored = folder or {"shared": False, "ownedByMe": True}, spoil, trashed, {}
+    def __init__(self, folder=None, spoil=None, late=None, **info):
+        """`spoil`: the how-manieth copy comes back one byte short. `info`: what Drive says of each file; `late`: what it says from the third question on."""
+        self.folder, self.spoil, self.info, self.late, self.asked, self.stored = folder or {"shared": False, "ownedByMe": True}, spoil, info, late or {}, 0, {}
 
     def check_folder(self):
         """Always writable here."""
 
-    def request(self, *_, **__):
-        """The folder's sharing."""
-        outer = self
+    def request(self, _method, url, **__):
+        """The folder's sharing, or a file's state."""
+        body = self.folder
+        if not url.endswith("/F"):
+            self.asked += 1
+            body = {"trashed": False, "shared": False, "ownedByMe": True, "sha256Checksum": url.rsplit("/", 1)[1]} | self.info | (self.late if self.asked > 2 else {})
 
         class Reply:
             """A context manager, as requests' answer is."""
 
             def __enter__(self):
-                return Answer(200, body=outer.folder)
+                return Answer(200, body=body)
 
             def __exit__(self, *_):
                 return False
@@ -84,10 +87,6 @@ class Drive:
         """The bytes, spoiled if asked."""
         return self.stored[kept] if self.spoil != len(self.stored) else self.stored[kept][:-1]
 
-    def metadata(self, kept):
-        """In the bin or not."""
-        return {"trashed": self.trashed}
-
 
 def hub(site):
     """The client on the invented site."""
@@ -100,10 +99,14 @@ def test_copies_are_proven_and_nothing_is_deleted_unless_asked():
     done = rf.run(hub(site), drive, delete=False)
     assert [(d["name"], d["shards"], d["rows"], d["deleted"]) for d in done] == [("replay-shards-of-1", 2, 6, False), ("replay-shards-of-2", 2, 10, False)] and len(drive.stored) == 2 and site.deleted == []
     assert all(d["deleted"] for d in rf.run(hub(site), drive, delete=True)) and site.deleted == [1, 2]
+    without = Site({1: packed()})
+    assert rf.run(hub(without), Drive(sha256Checksum=None), delete=True)[0]["deleted"] and without.deleted == [1]          # no checksum from Drive: worked out from the bytes
 
 
 @pytest.mark.parametrize("site,drive,why", [
-    (Site({1: packed(), 2: packed(4)}), Drive(spoil=2), "DRIVE_COPY_DIFFERS"), (Site({1: packed(), 2: packed(4)}), Drive(trashed=True), "DRIVE_COPY_DIFFERS"),
+    (Site({1: packed(), 2: packed(4)}), Drive(spoil=2), "DRIVE_COPY_DIFFERS"), (Site({1: packed(), 2: packed(4)}), Drive(trashed=True), "DRIVE_COPY_BINNED"),
+    (Site({1: packed()}), Drive(shared=True), "DRIVE_COPY_BINNED"), (Site({1: packed()}), Drive(ownedByMe=False), "DRIVE_COPY_BINNED"), (Site({1: packed()}), Drive(sha256Checksum="0"), "DRIVE_COPY_DIFFERS"),
+    (Site({1: packed(), 2: packed(4)}), Drive(late={"trashed": True}), "DRIVE_COPY_BINNED"),
     (Site({1: packed()}, digest="sha256:0"), Drive(), "RUN_FILE_CHECKSUM_MISMATCH"), (Site({1: packed()}, size_in_bytes=rf.MAX_BYTES + 1), Drive(), "RUN_FILE_TOO_LARGE"),
     (Site({1: packed(), 2: b"no zip"}), Drive(), "RUN_FILE_DOES_NOT_OPEN"), (Site({1: packed(body="{")}), Drive(), "RUN_FILE_DOES_NOT_OPEN"), (Site({1: packed(body="[]")}), Drive(), "RUN_FILE_HAS_NO_ROWS"),
     (Site({1: packed(0)}), Drive(), "RUN_FILE_HAS_NO_ROWS"), (Site({}), Drive(), "NO_RUN_FILES_FOUND"), (Site({1: packed()}), Drive({"shared": True, "ownedByMe": True}), "DRIVE_FOLDER_IS_SHARED"), (Site({1: packed()}), Drive({"ownedByMe": True}), "DRIVE_FOLDER_IS_SHARED")])

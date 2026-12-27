@@ -102,23 +102,37 @@ def private(drive: DriveArchive) -> None:
         raise ArchiveError("DRIVE_FOLDER_IS_SHARED")
 
 
+def safe(drive: DriveArchive, kept: str, sha: str) -> None:
+    """Stops unless this very file lies on Drive now: not in the bin, the owner's alone (a file can be shared by itself), and with the right bytes."""
+    with drive.request("GET", f"{DRIVE_API}/{kept}", params={"fields": "trashed,shared,ownedByMe,sha256Checksum"}) as answer:
+        info = answer.json()
+    if info.get("trashed") is not False or info.get("shared") is not False or info.get("ownedByMe") is not True:
+        raise ArchiveError("DRIVE_COPY_BINNED_OR_SHARED")
+    if (info.get("sha256Checksum") or digest(drive.download(kept))) != sha:          # Drive does not always give its checksum
+        raise ArchiveError("DRIVE_COPY_DIFFERS")
+
+
 def run(github: GitHub, drive: DriveArchive, *, delete: bool) -> list[dict[str, Any]]:
     """Copy and prove every file; delete them all afterwards if asked. One line per file for the log."""
     files = github.files()
     if not files:
         raise ArchiveError("NO_RUN_FILES_FOUND")
     private(drive)
-    done = []
+    done, copies = [], []
     for file in files:
         data = github.read(file)
         shards, rows = contents(data)
         kept = drive.put(f"{file['name']}.zip", data, digest(data), "data", "application/zip")
         back = drive.download(kept)
-        if back != data or contents(back) != (shards, rows) or drive.metadata(kept).get("trashed") is not False:
+        if back != data or contents(back) != (shards, rows):
             raise ArchiveError("DRIVE_COPY_DIFFERS")
+        safe(drive, kept, digest(data))
+        copies.append((kept, digest(data)))
         done.append({"name": file["name"], "bytes": len(data), "shards": shards, "rows": rows, "sha256": digest(data)[:12], "on_drive": True, "deleted": False})
         log.info("%s", json.dumps(done[-1]))
     if delete:
+        for kept, sha in copies:          # all of them once more: the first copy is some minutes old by now
+            safe(drive, kept, sha)
         for file, line in zip(files, done, strict=True):
             github.delete(file)
             line["deleted"] = True
