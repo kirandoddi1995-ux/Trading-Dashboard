@@ -11,6 +11,7 @@ TESTED = (
     ("How far a stock moves in a day, a week and a month: a range that should hold 8 times in 10", "500 stocks a day, 2016 to February 2025, 1.1 million cases each", "Yes. It held 80% of the time, for calm and for wild stocks. It does not say up or down, and in a crash it is wrong half of the time. On each company's page."),
     ("Option prices mixed into that range, to make it better", "163 stocks with options a day, 2016 to 2024, 364,000 cases each", "No, not by enough. Better by 0.91% for a day, 0.997% for a week and 0.25% for a month; at least 1% was asked. The range stays as it is."),
     ("7,392 tests at once and two AI models: the ten stocks that go up or down next", "searched in 2013 to 2018, judged in 2019 to January 2025", "No. Costs ate almost all of them. The best trace: ten large stocks an AI model expected to fall during the next day did fall in 59.5% of cases; an ordinary large stock fell in 54.5%. After costs little was left, and luck can still explain it (9 in 100; at most 2.5 was asked)."),
+    ("Those ten weak stocks again, sold at 09:20 at a real price and bought back at 15:15", "7,457 cases, January 2022 to January 2025", "No money in it. They did fall more often than ordinary large stocks (58.3% against 53.3% of cases), and before costs that was worth 3.9% a month. Trading them every day cost more than that: -0.2% a month was left."),
     ("Stocks whose profit surprised upwards, held month by month", "500 stocks, 110 months, 2016 to February 2025", "Not shown, by a hair. It led by 0.33% a month after costs, but luck can just explain it, and since 2022 nothing is left of it."),
     ("Stocks whose own promoters bought them in the market in the last half year", "500 stocks, 110 months, 2016 to February 2025", "Not shown, but the steadiest trace so far. They led by 0.37% a month after costs, the same in both halves and above 0 in 8 of 9 years. Luck is not ruled out as strictly as was asked, and fewer than half of the stocks (48%) beat the average: a few big winners made the lead."),
     ("Stocks whose own promoters sold them in the market in the last half year", "the same 110 months", "No. They did as well as the average stock: a promoter's sale is no warning by itself."),
@@ -33,7 +34,6 @@ COUNTING = (
     ("The momentum list, beside the Nifty 200", "monthly from January 2027, 36 months"),
     ("The ranges on new days", "every trading morning from 28 December 2026; the share that was right stands on each company's page"),
     ("An AI that reads the companies' filings every morning", "after 100 mornings from January 2027, at the latest on 30 June 2027"),
-    ("The ten weak stocks of the AI model, sold some minutes after the open", "being tested with real minute prices of 2022 to January 2025; a good result would only allow a count on new days"),
 )
 
 
