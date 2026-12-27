@@ -45,3 +45,12 @@ def test_the_days_under_the_chart_are_days_of_the_table():
         page_charts.line(page, pd.DataFrame({"a": range(len(days))}, index=days.date), "x")
         assert len(shown[-1]["values"]) <= 8 and {(v["year"], v["month"], v["date"]) for v in shown[-1]["values"]} <= {(d.year, d.month, d.day) for d in days}
     assert [a["format"] for a in shown] == ["%d %b", "%b %Y"]
+
+
+def test_every_name_of_a_bar_chart_is_written_out():
+    """Largest first, long names not cut or left out, a blank figure no bar."""
+    drawn = []
+    page_charts.bars(SimpleNamespace(altair_chart=lambda chart, width: drawn.append(chart.to_dict())), pd.Series({"Automobile and Auto Components": -0.4, "Fast Moving Consumer Goods": 1.2, "Realty": None}))
+    (chart,) = drawn
+    assert chart["encoding"]["y"]["sort"] == "-x" and chart["encoding"]["y"]["axis"] == {"labelLimit": 320, "labelOverlap": False} and chart["height"] == {"step": 24}
+    assert [r["name"] for r in next(iter(chart["datasets"].values()))] == ["Automobile and Auto Components", "Fast Moving Consumer Goods"]

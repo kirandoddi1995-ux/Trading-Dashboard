@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+import ai_view
 import app_menu
 from test_market_home_page import FAKE_URL, FakeRepo
 
@@ -143,7 +144,7 @@ def test_the_tabs_and_views_named_on_home_exist():
     assert all(f'"{tab}"' in tabs for tab in ("My stocks and reasons", "Screen", "One company"))
 
 
-def home(monkeypatch, auth=True, url=FAKE_URL, token="T", notes=None, held=(), sent=0, fail=False, weak=None):
+def home(monkeypatch, auth=True, url=FAKE_URL, token="T", notes=None, held=(), sent=0, fail=False, weak=None, ai=()):
     """Run the home page; `fail`: neither the notes nor the alerts nor the list of weak stocks can be read."""
     import pandas as pd
     import streamlit as st
@@ -166,6 +167,7 @@ def home(monkeypatch, auth=True, url=FAKE_URL, token="T", notes=None, held=(), s
     monkeypatch.setattr(market_home, "fetch_index_strip", lambda t, **kw: {"read_at": 1.0, "quotes": QUOTES})
     monkeypatch.setattr(page_stocks, "members", lambda url: {"INFY": {"name": "Infosys"}, "TCS": {"name": "Tata Consultancy"}})
     monkeypatch.setattr(not_today, "newest", lambda repo: read(weak))
+    monkeypatch.setattr(ai_view, "read_said", lambda repo: read(list(ai)))
     monkeypatch.setattr(equity_positions, "owner_of", lambda key: "me")
     monkeypatch.setattr(equity_positions.PositionRepository, "notes", lambda self, owner: read(notes or {}))
     monkeypatch.setattr(equity_positions.PositionRepository, "list_open", lambda self, owner: [{"ticker": s} for s in held])
@@ -238,6 +240,22 @@ def test_doors_and_segments_open(monkeypatch):
     out.button(key="door_How many shares?").click().run()
     out.button(key="more_Commodities").click().run()
     assert opened[0] == ("pages/Risk_Management.py", {}) and opened[-1] == ("app.py", {"primary_section": "Research", "subpage_Research": "Commodities (MCX)"})
+
+
+def test_home_names_whom_the_ai_named(monkeypatch):
+    """The surest first, weak guesses not at all, at most eight; an old morning is not shown as new; a failed read is said; the door leads to its page."""
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+    said = lambda s, call, sure: {"symbol": s, "call": call, "strength": sure, "why": "x"}
+    members = [said("AAA", "up", 3), said("BBB", "up", 5), said("CCC", "up", 2), said("DDD", "down", 4), said("EEE", "none", 1)]
+    text = lambda out: " ".join(m.value for m in out.markdown)
+    out = home(monkeypatch, ai=[{"list_date": today - dt.timedelta(days=1), "members": members}])
+    assert not out.exception and "5 companies." in text(out) and ":green-badge[BBB] :green-badge[AAA]" in text(out) and ":orange-badge[DDD]" in text(out) and "CCC" not in text(out) and any("UNPROVEN guesses" in c.value for c in out.caption)
+    many = [said(f"S{i}", "up", 3) for i in range(10)]
+    assert " and 2 more" in text(home(monkeypatch, ai=[{"list_date": today, "members": many}]))
+    assert "no clear view" in text(home(monkeypatch, ai=[{"list_date": today, "members": members[-1:]}]))
+    assert "Nothing new is stored" in text(home(monkeypatch, ai=[{"list_date": today - dt.timedelta(days=6), "members": members}])) and "Nothing new is stored" in text(home(monkeypatch))
+    out = home(monkeypatch, fail=True)
+    assert not out.exception and sum("Could not be read just now (" in c.value for c in out.caption) == 2
 
 
 def test_home_names_the_stocks_that_may_be_weak(monkeypatch):

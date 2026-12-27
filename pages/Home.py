@@ -12,6 +12,7 @@ import datetime as dt  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
 
+import ai_view  # noqa: E402
 import app_menu  # noqa: E402
 import equity_positions as journal  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
@@ -24,6 +25,7 @@ from production_repository import ProductionRepository  # noqa: E402
 
 LOGGER = logging.getLogger("home_page")
 IST = page_stocks.IST
+NAMED = 8          # stocks named on this page; the others stand on the AI's own page
 COMPANIES, CHARTS, RISK, TODAY = "pages/Fundamentals.py", "pages/Technical_Analysis.py", "pages/Risk_Management.py", "pages/Market_Home.py"
 # (label, icon, what it answers, page, choices made there)
 DOORS = (
@@ -110,6 +112,30 @@ def _show_weak(url: str, moment: dt.datetime) -> None:
     st.caption(not_today.ABOUT)
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _ai_said(_url: str) -> list:
+    """The newest mornings of the AI that reads the news. Kept five minutes."""
+    return ai_view.read_said(ProductionRepository(_url, schema_mode="validate", enforce_restricted_role=True))
+
+
+def _show_ai(url: str, day: dt.date) -> None:
+    """Whom the AI named this morning, and that nobody knows whether it is right. A failed read says so and stops nothing else."""
+    st.subheader("The AI that reads the news", anchor=False)
+    try:
+        line, up, down = ai_view.morning(_ai_said(url), day)
+    except Exception as exc:
+        LOGGER.exception("the AI's morning not read")
+        st.caption(f"Could not be read just now ({type(exc).__name__}).")
+        return
+    st.markdown(line)
+    for words, color, stocks in (("Better than the average large stock over five sessions", "green", up), ("Worse", "orange", down)):
+        if stocks:
+            st.markdown(f"{words}: " + " ".join(f":{color}-badge[{s}]" for s in stocks[:NAMED]) + (f" and {len(stocks) - NAMED} more" if len(stocks) > NAMED else ""))
+    st.caption("UNPROVEN guesses of Google's Gemini from the companies' own filings, being counted until June 2027. No reason to buy or sell.")
+    if st.button("Read why", icon=":material/arrow_forward:", type="tertiary", key="home_ai"):
+        app_menu.go(st, "pages/AI_Reader.py")
+
+
 def _show_finder(url: str) -> None:
     """One stock by name, then where to look at it."""
     names = {s: f"{s}: {row['name']}" for s, row in sorted(page_stocks.members(url).items())}
@@ -148,8 +174,11 @@ with right.container(border=True, height="stretch"):
     _show_waiting(database, now.date())
 
 if database.startswith(("postgresql://", "postgres://")):
-    with st.container(border=True):
+    weak, said = st.columns(2, gap="medium")
+    with weak.container(border=True, height="stretch"):
         _show_weak(database, now)
+    with said.container(border=True, height="stretch"):
+        _show_ai(database, now.date())
 
 st.subheader("What do you want to do?", anchor=False)
 for start in range(0, len(DOORS), 3):
