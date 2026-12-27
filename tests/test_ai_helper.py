@@ -176,6 +176,13 @@ def test_typed_figures_keep_their_places_and_the_stock_stays():
     assert h.choose(about, general) == about and h.choose(general, about) == about and h.choose(about, []) == about and h.choose([], general) == general and h.choose(about, about[:1] + general) == about[:1] + general
 
 
+@pytest.mark.parametrize("question,title", [("where do I see my practice trades", "Practice trades"), ("where can i find mutual funds", "Mutual funds"), ("where is the gold price", "Options, futures, screener"), ("where can I change my settings", "Options, futures, screener"),
+                                            ("where are the charts", "Charts"), ("where do i write my notes", "Companies and my notes"), ("which page is for the momentum list", "Momentum list"), ("where am i", "Home")])
+def test_the_right_page_is_found(question, title):
+    """By the name in the menu first, then by what stands on it."""
+    assert h.title_of(h._page_for(question)) == title
+
+
 def test_a_long_run_of_figures_or_spaces_takes_no_time():
     """Patterns that look at a typed text end quickly on any text."""
     start = h.time.perf_counter()

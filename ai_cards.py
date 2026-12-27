@@ -308,7 +308,7 @@ def _counting(_desk: Desk, _stock: str | None, _: Mapping[str, Any]) -> Card:
 def _page(_desk: Desk, _stock: str | None, asked: Mapping[str, Any]) -> Card:
     """The door to a page."""
     page = asked["page"]
-    return Card("Where to find it", [helper.PAGES[page][0].upper() + helper.PAGES[page][1:] + "."], go=("Open it", page, {}))
+    return Card(f"Where to find it: {helper.title_of(page)}", [helper.PAGES[page][0].upper() + helper.PAGES[page][1:] + "."], go=("Open it", page, {}))
 
 
 MAKE: dict[str, Callable[[Desk, Any, Mapping[str, Any]], Card]] = {"price": _price, "range": _range, "size": _size, "check": _check, "careful": _careful, "lists": _lists, "news": _news, "owners": _owners, "ai": _ai, "note": _note,
