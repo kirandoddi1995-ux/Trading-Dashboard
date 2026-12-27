@@ -122,13 +122,14 @@ def test_the_tabs_and_views_named_on_home_exist():
     assert all(f'"{tab}"' in tabs for tab in ("My stocks and reasons", "Screen", "One company"))
 
 
-def home(monkeypatch, auth=True, url=FAKE_URL, token="T", notes=None, held=(), sent=0, fail=False):
-    """Run the home page; `fail`: neither the notes nor the alerts can be read."""
+def home(monkeypatch, auth=True, url=FAKE_URL, token="T", notes=None, held=(), sent=0, fail=False, weak=None):
+    """Run the home page; `fail`: neither the notes nor the alerts nor the list of weak stocks can be read."""
     import pandas as pd
     import streamlit as st
     from streamlit.testing.v1 import AppTest
     import equity_positions
     import market_home
+    import not_today
     import page_stocks
     import production_repository
     import shortlist_alerts
@@ -143,6 +144,7 @@ def home(monkeypatch, auth=True, url=FAKE_URL, token="T", notes=None, held=(), s
     monkeypatch.setattr(production_repository, "ProductionRepository", FakeRepo)
     monkeypatch.setattr(market_home, "fetch_index_strip", lambda t, **kw: {"read_at": 1.0, "quotes": QUOTES})
     monkeypatch.setattr(page_stocks, "members", lambda url: {"INFY": {"name": "Infosys"}, "TCS": {"name": "Tata Consultancy"}})
+    monkeypatch.setattr(not_today, "newest", lambda repo: read(weak))
     monkeypatch.setattr(equity_positions, "owner_of", lambda key: "me")
     monkeypatch.setattr(equity_positions.PositionRepository, "notes", lambda self, owner: read(notes or {}))
     monkeypatch.setattr(equity_positions.PositionRepository, "list_open", lambda self, owner: [{"ticker": s} for s in held])
@@ -215,3 +217,17 @@ def test_doors_and_segments_open(monkeypatch):
     out.button(key="door_How many shares?").click().run()
     out.button(key="more_Commodities").click().run()
     assert opened[0] == ("pages/Risk_Management.py", {}) and opened[-1] == ("app.py", {"primary_section": "Research", "subpage_Research": "Commodities (MCX)"})
+
+
+def test_home_names_the_stocks_that_may_be_weak(monkeypatch):
+    """A list whose session is still ahead: its ten names and that it is unproven. One that is over, none at all, or a failed read: no name, and it is said."""
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+    ten = [{"symbol": s} for s in ("ZEEL", "INFY")]
+    out = home(monkeypatch, weak=(today, ten))
+    assert not out.exception and ":orange-badge[INFY] :orange-badge[ZEEL]" in words(out) and any("UNPROVEN" in c.value for c in out.caption)
+    out = home(monkeypatch, weak=(today - dt.timedelta(days=20), ten))
+    assert "orange-badge" not in words(out) and "The last list was for" in words(out)
+    assert "The first list comes" in words(home(monkeypatch))
+    out = home(monkeypatch, fail=True)
+    assert not out.exception and any("Could not be read just now (RuntimeError)" in c.value for c in out.caption) and "secret detail" not in str([c.value for c in out.caption])
+    assert not any("may be weak" in s.value for s in home(monkeypatch, url="").subheader)
