@@ -14,9 +14,11 @@ PAGE = "https://www.nseindia.com/companies-listing/corporate-filings-shareholdin
 
 def show(name, url):
     try:
-        body = get(url, PAGE) if get.__code__.co_argcount > 1 else get(url)
-        text = body.decode("utf-8", "replace") if isinstance(body, bytes) else body if isinstance(body, str) else json.dumps(body)
-        data = json.loads(text)
+        status, body = get(url)
+        if status != 200:
+            print(name, "status", status)
+            return
+        data = json.loads(body)
         rows = data if isinstance(data, list) else data.get("data", [])
         keys = sorted(rows[0]) if rows else []
         print(name, "rows", len(rows), "symbols", len({r.get("symbol") for r in rows}))
