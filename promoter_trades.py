@@ -84,7 +84,7 @@ def parse_list(raw: bytes, first: date, last: date) -> list[dict[str, Any]]:
 
 
 def parse_file(raw: bytes, told: Mapping[str, Any], *, observed_at: datetime) -> list[dict[str, Any]]:
-    """The promoters' market trades in one disclosure: value = shares, sales negative; detail = the time it was told, the days of the trade, the holder's % of the company after it. FactError when the file holds no trade of anybody."""
+    """The promoters' market trades in one disclosure: value = shares, sales negative; detail = the time it was told, the days of the trade, the part of the company the holder has after it (`after`, 0 to 1 as in the file: 0.9 is 90%). FactError when the file holds no trade of anybody."""
     trades: dict[str, dict[str, str]] = {}
     for _, tag, context, value in FIELD.findall(raw.decode("utf-8", "replace")):
         if tag in KEPT:
