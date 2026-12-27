@@ -27,6 +27,7 @@ IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 SLIP = 0.05          # % a side, as the calculator starts
 SAID_SQL = "SELECT list_date, members FROM quant_app.ranked_lists WHERE lane = 'models' AND version = 'prereg18-v1' ORDER BY list_date DESC LIMIT 5"
 KIND_OF = dict(zip(helper.KINDS, costs.KINDS, strict=True))
+LOTS = ("futures", "option")
 UNPROVEN = "Unproven: no list or signal here has passed its test."
 
 
@@ -123,6 +124,8 @@ def _plan(desk: Desk, stock: str | None, asked: Mapping[str, Any]) -> tuple[dict
     """(the sized trade, entry, stop, target multiple, kind, how missing figures were filled). ValueError in plain words when a figure is missing that nobody may make up."""
     said = []
     entry, stop = asked.get("entry"), asked.get("stop")
+    if asked.get("kind") == "option" and None in (entry, stop):          # the stock's own price and range say nothing about a premium
+        raise ValueError("For an option type its premium as the entry and a stop for the premium")
     if entry is None:
         if stock is None:
             raise ValueError("Name the stock or type an entry price")
@@ -140,6 +143,8 @@ def _plan(desk: Desk, stock: str | None, asked: Mapping[str, Any]) -> tuple[dict
     kind = KIND_OF.get(asked.get("kind") or "", "Delivery (kept overnight or longer)" if way == "long" else "Same day (intraday)")
     if kind not in costs.kinds(way):
         raise ValueError("A stop above the entry means selling first: that works for the same day or with futures")
+    if asked.get("kind") in LOTS:
+        said.append("Counted in single units. Futures and options trade in whole lots only: open the calculator and type the lot size of the contract.")
     capital = float(desk.money["sb_investment_capital"]) or 1.0
     risk = asked.get("risk") or capital * float(desk.money["sb_max_risk_pct"]) / 100
     if "risk" not in asked:
@@ -163,7 +168,7 @@ def _size(desk: Desk, stock: str | None, asked: Mapping[str, Any]) -> Card:
     if not trade["qty"]:
         return Card(f"{name}how many shares", [*said, "None: the costs and the distance to the stop are larger than the money at risk."], go=door)
     lost = trade["rupees_at_risk"]
-    return Card(f"{name}how many shares", [f"**{trade['qty']:,} shares**, ₹{trade['position_value']:,.0f} in all. At the stop of ₹{stop:,.2f} about ₹{lost:,.0f} is lost, all costs included.", f"Limited by the {trade['binding']}. Counted as: {kind.lower()}.", *said], go=door)
+    return Card(f"{name}how many {'units' if asked.get('kind') in LOTS else 'shares'}", [f"**{trade['qty']:,} {'units' if asked.get('kind') in LOTS else 'shares'}**, ₹{trade['position_value']:,.0f} in all. At the stop of ₹{stop:,.2f} about ₹{lost:,.0f} is lost, all costs included.", f"Limited by the {trade['binding']}. Counted as: {kind.lower()}.", *said], go=door)
 
 
 def _check(desk: Desk, stock: str | None, asked: Mapping[str, Any]) -> Card:
@@ -175,7 +180,7 @@ def _check(desk: Desk, stock: str | None, asked: Mapping[str, Any]) -> Card:
     if trade["qty"]:
         ends = lambda leave: (entry, leave) if trade["way"] == "long" else (leave, entry)
         won = abs(trade["target"] - entry) * trade["qty"] - costs.round_trip(kind, *ends(trade["target"]), trade["qty"], SLIP)["all"]
-        lines.append(f"**{trade['qty']:,} shares.** Reward to risk {times:.2f} before costs, {won / trade['rupees_at_risk']:.2f} after them." + (" The costs are larger than the gain at the target." if won <= 0 else f" It must win about {100 * trade['rupees_at_risk'] / (trade['rupees_at_risk'] + won):.0f} times in 100 to come out even."))
+        lines.append(f"**{trade['qty']:,} {'units' if asked.get('kind') in LOTS else 'shares'}.** Reward to risk {times:.2f} before costs, {won / trade['rupees_at_risk']:.2f} after them." + (" The costs are larger than the gain at the target." if won <= 0 else f" It must win about {100 * trade['rupees_at_risk'] / (trade['rupees_at_risk'] + won):.0f} times in 100 to come out even."))
     else:
         lines.append("No share fits: the costs and the distance to the stop are larger than the money at risk.")
     if stock and (found := _found_range(desk, stock)):

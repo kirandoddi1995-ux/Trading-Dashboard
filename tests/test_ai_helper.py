@@ -55,6 +55,7 @@ def test_a_question_is_understood_without_any_ai(question, stock, first):
 def test_several_companies_or_none():
     """Tata Motors is two companies: ask. "and its news" is about the one before; without one there is no card."""
     assert h.meant("is tata motors safe", NAMES) == ["TMCV", "TMPV"] and h.find_stock("is tata motors safe", NAMES) is None and len(h.meant("hdfc", NAMES)) > 1
+    assert h.meant("RELIANCE or TCS?", NAMES) == ["RELIANCE", "TCS"] and h.meant("RELIANCE or TCS? (TCS)", NAMES) == ["TCS"]
     assert h.route("and its news?", NAMES, "SBIN")[0] == {"card": "news", "stock": "SBIN"} and h.route("and its news?", NAMES) == []
 
 
@@ -62,6 +63,8 @@ def test_figures_are_read_as_people_type_them():
     """Commas, k, lakh; each after its own word."""
     assert h.numbers("10,000 or 10k or 1.5 lakh, 2 crore") >= {10_000.0, 150_000.0, 2e7}
     assert h.route("how many TCS, buy at 3,000 stop loss 2,900 target 3300 risk 10k", NAMES)[0] | {} == {"card": "size", "stock": "TCS", "entry": 3000.0, "stop": 2900.0, "target": 3300.0, "risk": 10_000.0}
+    assert h.route("buy TCS at ₹3,000, stop: 2,900, how many", NAMES)[0] == {"card": "size", "stock": "TCS", "entry": 3000.0, "stop": 2900.0}
+    assert h.route("how many shares, entry 100 stop 95", NAMES) == [{"card": "size", "entry": 100.0, "stop": 95.0}] and h.route("how many shares", NAMES) == []          # a plan can do without a stock, not without its figures
     assert "how much worse than planned" in h.explain("what does slippage mean?") and h.explain("hello") == ""
 
 
@@ -110,6 +113,7 @@ def test_figures_links_and_tips_are_taken_out_of_the_words():
     """An invented price or percentage, a call to buy, a picture: gone. A figure of the question or of the guide stays."""
     said = "It trades at ₹1,234 now. The price is 2540. It rose 3%. You should buy it. Buy at once. I recommend this. ![x](https://a.b/c?d=1) The range held 80% of the time. You can buy fewer shares with ₹10,000 at risk. RSI looks at 14 days. It has three parts."
     assert h.clean(said, h.numbers("risk 10,000")) == "!x( The range held 80% of the time. You can buy fewer shares with ₹10,000 at risk. RSI looks at 14 days. It has three parts."
+    assert h.clean("Please buy RELIANCE now. Selling TCS is your choice.", set()) == "Selling TCS is your choice."
     assert "<" not in h.clean("<b>bold</b> [a](b)", set()) and len(h.clean("word " * 900, set())) <= h.SAY
 
 
@@ -120,6 +124,16 @@ def test_only_cards_and_stocks_that_exist_and_figures_that_were_typed():
     words, got = h.parse(raw, "TCS at 3000 with 10k at risk", NAMES)
     assert words == "Here." and got == [{"card": "size", "stock": "TCS", "entry": 3000.0, "risk": 10000.0, "kind": "delivery"}, {"card": "page", "page": h._page_for("TCS at 3000 with 10k at risk")}]
     assert h.parse(raw, "x", NAMES, "INFY")[1][1] == {"card": "news", "stock": "INFY"} and h.parse('{"say": 5, "cards": {}}', "x", NAMES) == ("5", [])
+    plan = json.dumps({"say": "", "cards": [{"card": "check", "entry": 100, "stop": 95}]})
+    assert h.parse(plan, "entry 100 stop 95", NAMES)[1] == [{"card": "check", "entry": 100.0, "stop": 95.0}] and h.parse(plan, "entry 100", NAMES)[1] == []
+
+
+def test_a_long_run_of_figures_or_spaces_takes_no_time():
+    """Patterns that look at a typed text end quickly on any text."""
+    start = h.time.perf_counter()
+    for text in ("0" * 1000, "0" + " " * 998 + "0", "entry" + " " * 990, "1," * 500, "₹" * 1000):
+        h.numbers(text), h.route(text, NAMES), h.clean(text, set())
+    assert h.time.perf_counter() - start < 2
 
 
 def test_the_guide_knows_every_page_and_every_card_has_its_maker():
@@ -164,6 +178,12 @@ def test_the_size_card(monkeypatch):
     assert "Type a stop price" in words(cards.make({"card": "size", "stock": "INFY"}, desk(monkeypatch, found=None)))
     for wrong, why in (({"entry": 100.0, "stop": 100.0}, "a distance"), ({"entry": 100.0, "stop": 105.0, "kind": "delivery"}, "selling first"), ({"entry": 100.0, "stop": 95.0, "risk": 2e6}, "more than your capital"), ({"entry": 100.0, "stop": 95.0, "risk": 10.0}, "None: the costs")):
         assert why in words(cards.make({"card": "size"} | wrong, desk(monkeypatch)))
+
+
+def test_futures_and_options_are_units_not_lots(monkeypatch):
+    """Whole lots are said to be needed; an option needs its own premium and stop."""
+    said = words(cards.make({"card": "size", "stock": "INFY", "entry": 100.0, "stop": 95.0, "kind": "futures"}, desk(monkeypatch)))
+    assert "units**" in said and "whole lots only" in said and "type its premium" in words(cards.make({"card": "size", "stock": "INFY", "kind": "option"}, desk(monkeypatch)))
 
 
 def test_the_plan_card(monkeypatch):
