@@ -46,7 +46,7 @@ Described, never judged: the best 20 only, each year, the share of stocks with a
 ## The check, 27 December 2026, 12:57 IST (run 52071252953), before the look
 The surprise is known for 93% of the month's stocks at the end of 2015, 90 / 90 / 92 / 86 / 76 / 80 / 77 / 75 / 80% in 2016 to 2024 and 72% in January 2025; 60% was asked. 46,053 filings, 46 with a wrong unit left out, 2,004 without a profit. Told 41 days after the quarter's end in the middle.
 
-## Result, 27 December 2026, 13:35 IST (one look, run 52075100323)
+## Result, 27 December 2026, about 13:30 IST (one look, run 52075100323)
 **NOT SHOWN.** 110 months.
 
 | | |
