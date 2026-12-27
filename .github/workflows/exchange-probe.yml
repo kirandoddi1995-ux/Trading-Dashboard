@@ -6,7 +6,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
         with:
@@ -24,4 +24,11 @@ jobs:
           key: old-days-only-restored
           restore-keys: old-days-
           fail-on-cache-miss: true
-      - run: python owners_probe.py
+      - name: Option figures read by option-range.yml
+        uses: actions/cache/restore@v5
+        with:
+          path: old_options
+          key: old-options-only-restored
+          restore-keys: old-options-
+          fail-on-cache-miss: true
+      - run: python learn_and_compare.py
