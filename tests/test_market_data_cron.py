@@ -77,3 +77,13 @@ def test_the_started_workflows_accept_the_fixed_inputs_and_the_snapshot_has_no_l
     assert "schedule:" not in ltp and "cron:" not in ltp and "workflow_dispatch:" in ltp
     assert "REAL_RUN: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run }}" in ltp
     assert re.search(r"dry_run:.*?default: true\n\s+type: boolean", ltp, re.S) and "      days_back:\n" in daily and "      dry_run:\n" in daily
+
+
+def test_running_the_collector_file_again_leaves_the_retired_jobs_off():
+    """The three jobs retired in October are defined there, and switched off after that, in one go with the rest."""
+    text = (Path(il.__file__).parent / "supabase" / "scheduled-collector-cron.sql").read_text(encoding="utf-8")
+    off = text.index("select cron.alter_job(jobid, active := false)")
+    assert off > text.rindex("select cron.schedule(")
+    retired = text[off:text.index(";", off)]
+    assert all(f"'{name}'" in retired for name in ("collector-open-0925-ist", "collector-close-1545-ist", "collector-global-0315-ist"))
+    assert "scan" not in retired and "weekly" not in retired

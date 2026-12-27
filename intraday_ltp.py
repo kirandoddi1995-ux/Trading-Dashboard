@@ -32,8 +32,9 @@ log = logging.getLogger("intraday_ltp")
 IST = ZoneInfo("Asia/Kolkata")
 LTP_URL = "https://api.upstox.com/v3/market-quote/ltp"
 INDEX_KEYS = ("NSE_INDEX|Nifty 50", "NSE_INDEX|Nifty Bank", "NSE_INDEX|India VIX", "BSE_INDEX|SENSEX", "NSE_INDEX|Nifty IT", "NSE_INDEX|Nifty Fin Service")
-WATCH_SQL = ("SELECT DISTINCT instrument_key FROM quant_app.scanner_observations WHERE stage2_pass "
-             "AND as_of_date = (SELECT max(as_of_date) FROM quant_app.scanner_observations)")
+STAGE1, STAGE2 = "equity-stage1-scheduled-v1", "equity-stage2-scheduled-shadow-v1"          # the collector's own two stages (scheduled_collector, equity_stage2_collector): either one dates its newest scan, a scan started in the app does not
+WATCH_SQL = (f"SELECT DISTINCT instrument_key FROM quant_app.scanner_observations WHERE stage2_pass AND strategy_version = '{STAGE2}' "
+             f"AND as_of_date = (SELECT max(as_of_date) FROM quant_app.scanner_observations WHERE strategy_version IN ('{STAGE1}', '{STAGE2}'))")
 INSERT_SQL = ("INSERT INTO quant_app.intraday_ltp (instrument_key, observed_at, last_price, prev_close, volume) "
               "VALUES (%(instrument_key)s, %(observed_at)s, %(last_price)s, %(prev_close)s, %(volume)s) ON CONFLICT (instrument_key, observed_at) DO NOTHING")
 PRUNE_SQL = "DELETE FROM quant_app.intraday_ltp WHERE observed_at < %(cutoff)s"

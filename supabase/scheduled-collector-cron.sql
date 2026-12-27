@@ -114,7 +114,12 @@ select cron.schedule(
   $job$
 );
 
--- Installation check: six active rows with the UTC schedules above.
+-- Retired in October 2026 and kept only as definitions: running this file again must not switch them back on.
+select cron.alter_job(jobid, active := false)
+from cron.job
+where jobname in ('collector-open-0925-ist', 'collector-close-1545-ist', 'collector-global-0315-ist');
+
+-- Installation check: six rows with the UTC schedules above; the two scans and the weekly run active, the other three not.
 select jobname, schedule, active
 from cron.job
 where jobname like 'collector-%-ist'

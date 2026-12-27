@@ -51,9 +51,23 @@ def test_parse_survives_huge_and_out_of_range_optional_fields():
 
 
 def test_watch_list_picks_the_latest_scan_date_before_filtering_passes():
-    """If the newest scan has no Stage-2 passes the job is indices-only, never yesterday's stale candidates."""
-    assert "max(as_of_date) FROM quant_app.scanner_observations)" in il.WATCH_SQL
-    assert "WHERE stage2_pass)" not in il.WATCH_SQL
+    """If the collector's newest scan has no Stage-2 passes the job is indices-only, never yesterday's stale candidates. A newer scan started in the app (25 Dec 2026, a holiday: it emptied the list) does not count."""
+    import re
+    import sqlite3
+
+    import equity_stage2_collector as collector
+    import scheduled_collector
+    assert (il.STAGE1, il.STAGE2) == (scheduled_collector.SCHEDULED_STAGE1_VERSION, collector.STAGE2_SHADOW_VERSION)
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE scanner_observations (instrument_key, stage2_pass, strategy_version, as_of_date)")
+    ask = re.sub(r"quant_app\.", "", il.WATCH_SQL)
+    db.executemany("INSERT INTO scanner_observations VALUES (?, ?, ?, ?)", [
+        ("OLD", 1, il.STAGE2, "2026-12-23"), ("NOW", 1, il.STAGE2, "2026-12-24"), ("FAILED", 0, il.STAGE2, "2026-12-24"), ("APP", 0, "equity-scanner-v19.0:quick", "2026-12-25"), ("APP2", 1, "equity-scanner-v19.0:quick", "2026-12-24")])
+    assert db.execute(ask).fetchall() == [("NOW",)]
+    db.execute("INSERT INTO scanner_observations VALUES ('NONE', 0, ?, '2026-12-28')", (il.STAGE1,))          # nothing passed the first stage: the second stores no row at all
+    assert db.execute(ask).fetchall() == []
+    db.execute("INSERT INTO scanner_observations VALUES ('NEW', 1, ?, '2026-12-28')", (il.STAGE2,))
+    assert db.execute(ask).fetchall() == [("NEW",)]
 
 
 def test_workflow_does_not_cancel_a_running_snapshot():
