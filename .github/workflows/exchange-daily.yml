@@ -38,6 +38,11 @@ on:
         required: false
         default: '7'
         type: string
+      owner_days:
+        description: Days of promoters' own market trades to read back, 7 to 400
+        required: false
+        default: '7'
+        type: string
       dry_run:
         description: Fetch and parse only, write nothing
         required: false
@@ -49,6 +54,7 @@ on:
       - exchange_extras.py
       - other_segments.py
       - company_notices.py
+      - promoter_trades.py
       - index_analytics.py
       - fo_chain.py
       - span_margin.py
@@ -98,7 +104,8 @@ jobs:
           ACTION_YEARS: ${{ inputs.action_years || '2' }}
           INDEX_DAYS: ${{ inputs.index_days || '3' }}
           NOTICE_DAYS: ${{ inputs.notice_days || '7' }}
-        run: python exchange_extras.py --dry-run --days-back "$DAYS_BACK" --action-years "$ACTION_YEARS" --index-days "$INDEX_DAYS" --notice-days "$NOTICE_DAYS"
+          OWNER_DAYS: ${{ inputs.owner_days || '7' }}
+        run: python exchange_extras.py --dry-run --days-back "$DAYS_BACK" --action-years "$ACTION_YEARS" --index-days "$INDEX_DAYS" --notice-days "$NOTICE_DAYS" --owner-days "$OWNER_DAYS"
       - name: Ranked lists dry run (the 13 sector indices are still in NSE's index file)
         if: ${{ !cancelled() && env.REAL_RUN != 'true' }}
         run: python ranked_lists.py --dry-run
@@ -123,7 +130,8 @@ jobs:
           ACTION_YEARS: ${{ inputs.action_years || '1' }}
           INDEX_DAYS: ${{ inputs.index_days || '3' }}
           NOTICE_DAYS: ${{ inputs.notice_days || '7' }}
-        run: python exchange_extras.py --days-back "$DAYS_BACK" --action-years "$ACTION_YEARS" --index-days "$INDEX_DAYS" --notice-days "$NOTICE_DAYS"
+          OWNER_DAYS: ${{ inputs.owner_days || '7' }}
+        run: python exchange_extras.py --days-back "$DAYS_BACK" --action-years "$ACTION_YEARS" --index-days "$INDEX_DAYS" --notice-days "$NOTICE_DAYS" --owner-days "$OWNER_DAYS"
       - name: Ranked lists (PREREG5; after the F&O figures, insert-only, refused once the next session may have begun)
         if: ${{ !cancelled() && env.REAL_RUN == 'true' && steps.admission.outcome == 'success' }}
         env:
