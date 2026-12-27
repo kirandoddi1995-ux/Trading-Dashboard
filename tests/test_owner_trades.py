@@ -52,7 +52,7 @@ def test_nothing_counts_before_it_was_told_and_at_the_price_of_that_day():
     found, _ = ot.trades([told(symbol=s, date=d, shares=str(100 + i)) for i, (s, d) in enumerate(lines)])
     net, known = ot.worth(found, Known(), close)
     assert net["A"].round(6).to_dict() == {days[0]: 0, days[1]: 0, days[2]: 100 * 12.0, days[3]: 101 * 12.0 + 102 * 12.0, days[4]: 0, days[5]: 103 * 14.0, days[6]: 0}
-    assert known == {"2016": round(5 / 6, 3)} and not net["B"].any()
+    assert known == {"2016": 5 / 6} and not net["B"].any()
 
 
 def test_the_two_sides(monkeypatch):
@@ -122,6 +122,7 @@ def test_the_check_tells_no_return_and_says_whether_the_look_may_run():
     found, left = ot.trades([told()])
     out = ot.check(found, left, {"2016": 0.95}, net, inside)
     assert out["ready"] and out["months"] == mm.MONTHS and out["stocks"]["sold"]["2018"] == 20.0 and out["trades"] == {"2016": 1}
+    assert not ot.check(found, left, {"2016": 0.8996}, net, inside)["ready"]          # shown as 0.9, still too few
     assert not ot.check(found, left, {"2016": 0.89}, net, inside)["ready"] and not ot.check(found, left, {"2016": 1.0}, net.clip(lower=0), inside)["ready"]
     assert not {"after_cost", "low", "before_cost"} & set(json.dumps(out).replace('"', " ").split())
 
@@ -151,6 +152,8 @@ def test_the_command_line(monkeypatch, capsys):
             return record["symbol"]
     monkeypatch.setattr(ot.nse, "make_get", lambda opener: None)
     monkeypatch.setattr(ot.mm, "ready", lambda get, folder: (Same(), t, step, inside, {}))
+    monkeypatch.setattr(ot, "asked", lambda get, a, b: [told(who="Director")])
+    assert ot.main(["--check"]) == 1
     lines = lambda get, a, b: [told(symbol=f"S{i:03d}", date=f"{a:%d-%b-%Y} 10:00", shares="10000", how=how, kind=kind, acqfromDt=str(a)) for i in range(80) for how, kind in ([("Market Purchase", "Buy")] if i < 20 else [("Market Sale", "Sell")] if i >= 60 else [])]
     monkeypatch.setattr(ot, "asked", lines)
     assert ot.main(["--check"]) == 0 and json.loads(capsys.readouterr().out)["known"]["2016"] == 1.0

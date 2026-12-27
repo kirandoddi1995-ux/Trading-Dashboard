@@ -105,7 +105,7 @@ def worth(found: Frame, companies: mm.Companies, close: Frame) -> tuple[Frame, d
             counts += 1
         if priced >= 0 and counts < len(sessions) and np.isfinite(price := last.iat[priced, last.columns.get_loc(name)]):
             out.iat[counts, out.columns.get_loc(name)] += shares * price
-    return out, {str(y): round(float(x.mean()), 3) for y, x in known.groupby(found["at"].dt.year)}
+    return out, {str(y): float(x.mean()) for y, x in known.groupby(found["at"].dt.year)}
 
 
 def sides(net: Frame, inside: Frame) -> dict[str, Frame]:
@@ -141,12 +141,12 @@ def study(net: Frame, step: Frame, t: Mapping[str, Frame], inside: Frame) -> dic
     after = mm.month_returns(step, t["open"], t["close"], inside)
     days = mm.span(after)
     after, inside, out = after.loc[days], inside.loc[days], {"version": VERSION}
-    beat = after.gt(after.where(inside).mean(axis=1), axis=0).astype(float).where(after.notna())
+    ahead = after.sub(after.where(inside).mean(axis=1), axis=0)
     for name, hold in sides(net, inside).items():
         sign = 1 if name == "bought" else -1
         out[name] = look(against(hold, after, inside), sign)
-        share = float(np.nanmean(beat.where(hold).to_numpy()) * 100.0) if hold.to_numpy().any() else 50.0
-        out[name]["described"]["stocks_that_went_the_way"] = share if sign > 0 else 100.0 - share
+        each = (sign * ahead.where(hold)).stack().dropna()
+        out[name]["described"]["stocks_that_went_the_way"] = float((each > 0).mean() * 100.0) if len(each) else None
     return out
 
 
@@ -154,8 +154,8 @@ def check(found: Frame, left: Mapping[str, int], known: Mapping[str, float], net
     """What the disclosures are like; no result."""
     days = inside.index[(inside.index >= mm.FIRST) & (inside.index <= mm.LAST)]
     many = {name: x.sum(axis=1) for name, x in sides(net, inside.loc[days]).items()}
-    enough = {name: round(float((n >= LEAST).mean()), 3) for name, n in many.items()}
-    return {"version": VERSION, "trades": {str(y): int(n) for y, n in found.groupby(found["at"].dt.year).size().items()}, "left_out": dict(left), "known": dict(known), "months": len(days), "months_with_enough": enough,
+    enough = {name: float((n >= LEAST).mean()) for name, n in many.items()}
+    return {"version": VERSION, "trades": {str(y): int(n) for y, n in found.groupby(found["at"].dt.year).size().items()}, "left_out": dict(left), "known": {y: round(x, 3) for y, x in known.items()}, "months": len(days), "months_with_enough": {name: round(x, 3) for name, x in enough.items()},
             "stocks": {name: {str(y): float(x.median()) for y, x in n.groupby(n.index.year)} for name, n in many.items()}, "ready": len(days) == mm.MONTHS and min(known.values()) >= KNOWN and min(enough.values()) >= MONTHS_WITH}
 
 
@@ -172,6 +172,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         get = nse.make_get(ep.make_opener())
         companies, t, step, inside, _ = mm.ready(get, args.prices)
         found, left = trades([r for a, b in rh._pieces(*TOLD, 7) for r in asked(get, a, b)])
+        if found.empty:
+            raise RuntimeError("no trade of a promoter in all the disclosures: the exchange's words or columns have changed")
         net, known = worth(found, companies, t["close"])
         out = check(found, left, known, net, inside)
         if args.study:
