@@ -651,7 +651,7 @@ def test_the_stop_and_the_target_are_held_against_the_usual_moves_from_the_entry
 
 
 @pytest.mark.parametrize("found, entry, words, rows", [
-    (RANGES, 200.0, "inside one ordinary day", 3), (RANGES, 300.0, "far from the entry", None), (None, 200.0, "No range is stored", None), (RuntimeError("secret"), 200.0, "could not be read (RuntimeError)", None)])
+    ({**RANGES, "day": dt.datetime.now(dt.timezone.utc).date()}, 200.0, "inside one ordinary day", 3), ({**RANGES, "day": dt.date(2026, 9, 1)}, 200.0, "This range is old", 3), (RANGES, 300.0, "far from the entry", None), (None, 200.0, "No range is stored", None), (RuntimeError("secret"), 200.0, "could not be read (RuntimeError)", None)])
 def test_the_calculator_shows_the_range_of_the_chosen_stock(monkeypatch, found, entry, words, rows):
     """Nothing is read before a stock is chosen; then the table and the warning, or why there is nothing to compare."""
     import production_repository
@@ -702,4 +702,5 @@ def test_the_calculator_shows_the_range_of_the_chosen_stock(monkeypatch, found, 
     out.selectbox(key="size_symbol").set_value(stock).run()
     said = [m.value for m in (*out.warning, *out.info)]
     assert not out.exception and any(words in s for s in said) and not any("secret" in s for s in said) and asked[-2:] == ["SET TRANSACTION READ ONLY", stock]
+    assert any("This range is old" in s for s in said) is (words == "This range is old")
     assert any("usually ends from" in d.value.columns and len(d.value) == rows for d in out.dataframe) is (rows is not None)
