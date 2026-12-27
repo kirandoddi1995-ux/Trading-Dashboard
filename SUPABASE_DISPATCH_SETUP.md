@@ -32,7 +32,7 @@ The GitHub token must never be committed, placed in Cron SQL, sent in the Cron r
 6. Create `collector_dispatch_project_url` with the value `https://YOUR_PROJECT_REF.supabase.co`, using the project's real reference.
 7. Open **Edge Functions > Deploy a new function > Via Editor**. Name it `dispatch-scheduled-collector`, replace the generated `index.ts` with `supabase/functions/dispatch-scheduled-collector/index.ts`, turn off **Verify JWT**, and deploy. The function performs its own shared-secret check.
 8. Open **Integrations > Cron** and enable Cron if prompted. Enable `pg_net` under **Database > Extensions** if it is not already enabled.
-9. Open **SQL Editor > New query**, paste `supabase/scheduled-collector-cron.sql`, and run it. The script contains secret names only and creates all six active jobs.
+9. Open **SQL Editor > New query**, paste `supabase/scheduled-collector-cron.sql`, and run it. The script contains secret names only, defines six jobs and leaves the three retired ones (open 09:25, close 15:45, global 03:15) switched off.
 
 ## Verification queries
 
