@@ -15,6 +15,7 @@ import pandas as pd
 
 import indicator_library as il
 from risk_engine import RiskEngine
+from stock_ranges import WHEN
 
 TRADING_DAYS = 252
 MIN_RETURNS = 60              # common sessions needed before a volatility / VaR / drawdown is shown
@@ -94,6 +95,15 @@ def size_trade(capital: float, risk_pct: float, max_position_pct: float, entry: 
             "binding": "risk budget" if sizing.risk_based_qty <= sizing.capital_based_qty else "position limit", "rupees_at_risk": at_risk,
             "risk_pct_of_capital": at_risk / capital * 100.0, "position_value": required, "position_pct_of_capital": required / capital * 100.0,
             "risk_reward": engine.calculate_risk_reward(entry, stop, target), "breakeven_win_rate_pct": 100.0 / (1.0 + reward_multiple), "ok": ok, "message": message}
+
+
+def beside_range(found: Mapping, entry: float, stop: float, target: float) -> pd.DataFrame:
+    """The stop and the target against how far the stock usually moves from `entry`: one row a horizon of `found` (stock_ranges.one). A price the stock reaches with an ordinary move is "inside"."""
+    rows = []
+    for sessions, (low, high) in found["ends"].items():
+        low, high = (end / found["price"] * entry for end in (low, high))
+        rows.append({"after": WHEN[sessions], "usually ends from": low, "to": high, **{name: "inside" if low <= price <= high else "outside" for name, price in (("your stop is", stop), ("your target is", target))}})
+    return pd.DataFrame(rows)
 
 
 def heat(positions: pd.DataFrame, capital: float) -> dict:
