@@ -1,4 +1,4 @@
-# PREREG22: do stocks do better after their own promoters bought them in the market, and worse after they sold? (test lab, batch 3; v1.1, 27 Dec 2026)
+# PREREG22: do stocks do better after their own promoters bought them in the market, and worse after they sold? (test lab, batch 3; v1.1, 27 Dec 2026; result below)
 
 Written before any price or return was joined to these disclosures. Program: `owner_trades.py`.
 Seen before writing: how many disclosures there are, their columns and words (three trials on 27 Dec, 15:46 to 15:56 IST). No price.
@@ -45,3 +45,27 @@ So, v1.1: renames after the price files end are undone first, older ones only wh
 - A sale can be forced (a pledge sold by a lender is left out only when it is called that).
 - A split between the trade and its publication makes the worth too small or too large; rare, and only the sign and the limit of 1 crore matter.
 - Short selling most of these stocks for a month is not possible in the cash market. "Sold" can say what to avoid, not more.
+
+## The second check, 27 December 2026, 18:12 IST (run 52108474657), before the look
+Explained: 98.4% or more of the trades of every year (known to the price files: 99% in 2015 to 2020, 95 / 96 / 93 / 83% in 2021 to 2024, 31% in January 2025; the rest is the board for small companies and later arrivals). 110 months; at least 10 stocks in 95.5% of them on the side "bought", in all on the side "sold". 1,886 repeated and 5 unreadable lines left out. Nothing spoke against the look.
+
+## Result, 27 December 2026, about 18:30 IST (one look, run 52110353232)
+**NOT SHOWN, both tests.** 110 months.
+
+| | Bought: better than the average stock | Sold: worse than the average stock |
+|---|---|---|
+| After cost | +0.37% a month | -0.12% a month |
+| Before cost | +0.47% | -0.02% |
+| Lowest 0.3125% point | -0.09 | -0.63 |
+| Halves (to June 2020, from July 2020) | +0.34 / +0.40% | -0.15 / -0.09% |
+| Months that went the way, after cost | 54% | 46% |
+| Stocks that went the way against their month's average | 47.6% | 54.1% |
+| Stocks held, in the mean | 40 | 41 |
+| By year held, 2016 to 2024 | +0.09, +0.46, +0.24, +0.66, +0.77, +0.26, -0.02, +0.59, +0.32 | +0.76, +0.44, -0.89, -0.27, -0.52, +0.03, +0.48, -0.17, -0.94 |
+
+Reading
+- Bought: the steadiest trace of all batches: the same size in both halves and above 0 in eight of nine years. It misses the strict line of batch 3 by little. It would be wrong to lower the line now.
+- It is not a way to say which stock goes up: fewer than half of the bought stocks beat the average. The lead comes from a few big winners, so only the whole basket had it.
+- Sold: nothing. The study of 2008 to 2014 found most of its effect there; in our years it is gone. A sale by a promoter is no warning by itself.
+- As registered: closed on these years; no other window, limit or group is tried on them, and March 2025 on stays closed for it.
+- From 27 December 2026 on `promoter_trades.py` stores these trades every day with the time they were told. A test on new months can therefore be run later under its own rules, without anything lost. At this size and spread it would need more than ten years to be sure, so none is promised.
