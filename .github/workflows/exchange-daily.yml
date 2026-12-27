@@ -38,6 +38,11 @@ on:
         required: false
         default: '7'
         type: string
+      owner_days:
+        description: Days of promoters' own market trades to read back, 7 to 240 (up to 400 files a run; start again for more)
+        required: false
+        default: '7'
+        type: string
       dry_run:
         description: Fetch and parse only, write nothing
         required: false
@@ -49,6 +54,7 @@ on:
       - exchange_extras.py
       - other_segments.py
       - company_notices.py
+      - promoter_trades.py
       - index_analytics.py
       - fo_chain.py
       - span_margin.py
@@ -99,6 +105,9 @@ jobs:
           INDEX_DAYS: ${{ inputs.index_days || '3' }}
           NOTICE_DAYS: ${{ inputs.notice_days || '7' }}
         run: python exchange_extras.py --dry-run --days-back "$DAYS_BACK" --action-years "$ACTION_YEARS" --index-days "$INDEX_DAYS" --notice-days "$NOTICE_DAYS"
+      - name: Promoters' trades dry run (the list of a week and 25 files)
+        if: ${{ !cancelled() && env.REAL_RUN != 'true' }}
+        run: python promoter_trades.py --dry-run --files 25
       - name: Ranked lists dry run (the 13 sector indices are still in NSE's index file)
         if: ${{ !cancelled() && env.REAL_RUN != 'true' }}
         run: python ranked_lists.py --dry-run
@@ -138,3 +147,9 @@ jobs:
           MACRO_DAYS: ${{ inputs.macro_days_back }}
         run: |
           if [ -n "$MACRO_DAYS" ]; then python macro_series.py --days-back "$MACRO_DAYS"; else python macro_series.py; fi
+      - name: Promoters' own market trades (only the disclosures not read before; last, because a first run reads for minutes)
+        if: ${{ !cancelled() && env.REAL_RUN == 'true' && steps.admission.outcome == 'success' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          OWNER_DAYS: ${{ inputs.owner_days || '7' }}
+        run: python promoter_trades.py --days "$OWNER_DAYS"
