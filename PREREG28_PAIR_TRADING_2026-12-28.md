@@ -53,3 +53,30 @@ Candidate: first the same rules once more on data that holds the companies that 
 `--check`, no result: months, stocks and pairs a month. The look is taken only with at least 60 stocks and 20 pairs in every month, 142 judged months, and 235 to 252 sessions in each year from 2012 to 2024 (the guard PREREG12 and PREREG20 used for these years).
 
 **The check, 28 December 2026, 21:20 IST (run 52327922504), before the look:** 467 stocks with bars, 147 months of pairs, at least 99 stocks and 20 pairs in each, 142 months judged, 22% of the pairs the same as a month before. Sessions a year 243 to 252. It said "not ready" because of a lower limit of 244 taken over from PREREG25, which began in 2016: 2014 has 243. 2014 had 261 weekdays and about 18 holidays (polling days among them), so 243 is what one expects; the limit is put right here, before any result.
+
+---
+# The look, 28 December 2026, 22:13 IST: NOT SHOWN, both rules
+Run 52337907806, once, on 467 stocks and 142 months; the check before it (run 52335574740) said ready. Closed on these years, as fixed above.
+
+| after cost, a month, in % of the money for all 120 pairs | closest | returns most surely |
+|---|---|---|
+| **result** | **-0.045** | **-0.080** |
+| chance of luck (asked: at most 0.0195%) | 90% | 96% |
+| to December 2018 / from January 2019 | -0.019 / -0.070 | +0.008 / -0.163 |
+| before cost | +0.067 | +0.031 |
+| cost | 0.112 | 0.111 |
+| at 0.20% a side | -0.093 | -0.128 |
+| cost a side at which nothing is left | 0.004% | below 0 |
+| trades | 4,064 | 4,168 |
+| came back within the half year | 44% | 45% |
+| ended with a gain | 58% | 58% |
+| a trade, after cost, of the money in both stocks | -0.15% | -0.33% |
+| sessions held, middle trade | 50 | 46 |
+| deepest fall | -12.1% | -17.1% |
+| above the 200 random runs | 100% of them | 98% |
+
+Random pairs by the same rule: -0.160 a month in the middle (-0.248 to -0.073).
+
+Years, "closest": 2013 +0.6 (from April), 2014 +1.6, 2015 +0.8, 2016 -0.2, 2017 -2.6, 2018 -1.4, 2019 +3.3, 2020 -1.3, 2021 -4.2, 2022 +0.6, 2023 -0.7, 2024 -3.2, 2025 +0.6 (January).
+
+**What it says.** Choosing alike stocks is better than choosing by chance, so there is something in it; it is smaller than what the trades and the monthly new contracts cost. More trades won than lost, but the pairs that never came back lost more than the others made. The companies that failed are missing here, which flatters the result: the "no" stands all the more. No screen, list or alert is built from it.
