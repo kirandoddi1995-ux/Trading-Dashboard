@@ -1,14 +1,15 @@
 -- On-time market-data loads: Supabase Cron -> dispatch-scheduled-collector Edge Function ->
 -- GitHub workflow_dispatch of intraday-ltp.yml (every 5 minutes, 09:15-15:30 IST), intraday-list.yml
 -- (10:01 IST; it refuses quotes read after 10:15), shortlist-alerts.yml (09:20, 09:25, then every
--- 15 minutes to 14:15 IST; one run watches until 15:00, the next stands by) and
+-- 15 minutes to 14:15 IST; one run watches until 15:00, the next stands by), price-alerts.yml (every
+-- 15 minutes from 08:40 to 15:25 IST; the owner's own price alerts until 15:30) and
 -- exchange-daily.yml (07:17 IST, for the F&O ban list in force that day, which NSE posts the evening
 -- before under the next day's date; 19:13 and 21:17 IST). GitHub starts this repository's own schedules 1-8 h
 -- late, so a 5-minute price snapshot could never run on them. The workflows skip NSE holidays or
 -- are insert-only, so an extra start costs seconds and writes nothing twice.
 --
 -- Prerequisites: the same ones as supabase/archive-nightly-cron.sql, and the Edge Function
--- redeployed with the intraday-ltp / intraday-list / shortlist-alerts / exchange-daily targets.
+-- redeployed with the intraday-ltp / intraday-list / shortlist-alerts / price-alerts / exchange-daily targets.
 -- Contains secret NAMES only. Safe to re-run. Undo: see the last comment.
 
 -- 0. Pre-check before any change: both Vault secrets the jobs read must exist.
@@ -24,7 +25,7 @@ $precheck$;
 
 select cron.unschedule(jobid)
 from cron.job
-where jobname in ('intraday-ltp-open-ist', 'intraday-ltp-day-ist', 'intraday-ltp-close-ist', 'intraday-list-1001-ist', 'shortlist-alerts-ist', 'shortlist-alerts-day-ist', 'exchange-daily-0717-ist', 'exchange-daily-1913-ist', 'exchange-daily-2117-ist');
+where jobname in ('intraday-ltp-open-ist', 'intraday-ltp-day-ist', 'intraday-ltp-close-ist', 'intraday-list-1001-ist', 'shortlist-alerts-ist', 'shortlist-alerts-day-ist', 'price-alerts-ist', 'exchange-daily-0717-ist', 'exchange-daily-1913-ist', 'exchange-daily-2117-ist');
 
 select cron.schedule(
   'intraday-ltp-open-ist',
@@ -85,6 +86,22 @@ select cron.schedule(
         'x-dispatch-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_shared_secret')
       ),
       body := '{"target":"intraday-list","schedule":"10:01 IST Monday-Friday"}'::jsonb,
+      timeout_milliseconds := 10000
+    );
+  $job$
+);
+
+select cron.schedule(
+  'price-alerts-ist',
+  '10-55/15 3-9 * * 1-5',
+  $job$
+    select net.http_post(
+      url := (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_project_url') || '/functions/v1/dispatch-scheduled-collector',
+      headers := jsonb_build_object(
+        'content-type', 'application/json',
+        'x-dispatch-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'collector_dispatch_shared_secret')
+      ),
+      body := '{"target":"price-alerts","schedule":"08:40-15:25 IST Monday-Friday, every 15 min (one run watches, the next stands by)"}'::jsonb,
       timeout_milliseconds := 10000
     );
   $job$
@@ -170,11 +187,11 @@ select cron.schedule(
   $job$
 );
 
--- Installation check: nine rows, active, with these schedules.
+-- Installation check: ten rows, active, with these schedules.
 select jobid, jobname, schedule, active
 from cron.job
-where jobname like 'intraday-l%-ist' or jobname like 'exchange-daily-%-ist' or jobname like 'shortlist-alerts%-ist'
+where jobname like 'intraday-l%-ist' or jobname like 'exchange-daily-%-ist' or jobname like 'shortlist-alerts%-ist' or jobname = 'price-alerts-ist'
 order by jobname;
 
--- Undo (stops the price snapshots, the ten o'clock list and the alerts; exchange-daily keeps its late GitHub schedule):
---   select cron.unschedule(jobid) from cron.job where jobname like 'intraday-l%-ist' or jobname like 'exchange-daily-%-ist' or jobname like 'shortlist-alerts%-ist';
+-- Undo (stops the price snapshots, the ten o'clock list and both kinds of alerts; exchange-daily keeps its late GitHub schedule):
+--   select cron.unschedule(jobid) from cron.job where jobname like 'intraday-l%-ist' or jobname like 'exchange-daily-%-ist' or jobname like 'shortlist-alerts%-ist' or jobname = 'price-alerts-ist';
