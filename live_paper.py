@@ -49,6 +49,7 @@ STT, STAMP = 0.00025, 0.00003                                             # sold
 OUT, LAST_SIGNAL = pm.OUT, (pm.UNTIL + 1) * pm.FIVE                       # minutes after 9:15
 EVERY, OFFSET, GAPS, MAX_FAILED = 60.0, 5.0, 2, 10                       # a round begins OFFSET seconds after the full minute, so its candle is finished
 LONGEST = dt.timedelta(minutes=335)                                       # begun by 9:05 it lasts past the last entry; the next run then only has to leave what is open
+LAST_TRIES = dt.timedelta(minutes=5)                                      # longer, while trades are not written yet: the next run knows only what is in the table
 AGAIN = dt.timedelta(minutes=15)                                          # between two catch-ups: the provider allows about 2,000 requests in 30 minutes
 FAST = 0.25                                                               # seconds between the single requests of a catch-up: 240 a minute, half of what is allowed
 EXITS, SIDES = ("stop", "hold"), ("all", "with")
@@ -174,11 +175,11 @@ class Session:
         self.count["minutes"] += 1
         self.count["fresh"] += sum(now_minute - 1 in bars for bars in found.values())
 
-    def look(self, now_minute: int) -> bool:
-        """At the end of a five-minute candle: every signal of that very candle becomes an order for the next minute. Whether there was one to look at."""
+    def look(self, now_minute: int) -> None:
+        """At the end of a five-minute candle: every signal of that very candle becomes an order for the next minute."""
         candle = now_minute // pm.FIVE - 1
         if candle <= self.done_candle or not pm.FROM <= candle <= pm.UNTIL or now_minute % pm.FIVE:
-            return False
+            return
         self.done_candle, minutes, usable = candle, now_minute, 0
         for stock, bars in self.bars.items():
             day = day_so_far(bars, minutes)
@@ -192,7 +193,6 @@ class Session:
                     self.orders.append({"model": model, "s": stock, "side": side, "risk": risk, "for": now_minute + 1})
         self.count["candles"] += 1
         self.count["usable"] += usable
-        return True
 
     def begin(self, now_minute: int, quotes: Mapping[str, Mapping[str, Any]]) -> set[str]:
         """Fill the orders of this minute at the book; one that is a minute or more too late is dropped. The models that changed."""
@@ -322,7 +322,7 @@ def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, 
             continue
         if here >= OUT + 5:
             return True
-        if now - begun >= LONGEST:
+        if now - begun >= LONGEST + (LAST_TRIES if unsaved else dt.timedelta()):
             return False
         try:
             session.learn(minutes(here), here)
@@ -344,8 +344,8 @@ def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, 
             unread, read_again = 0, clock()
             continue          # the reading took a while: begin again with the next full minute
         unsaved |= session.begin(here, answer["quotes"]) | session.leave(here, answer["quotes"])
-        looked = session.look(here)
-        if unsaved or looked:
+        session.look(here)
+        if unsaved or here % pm.FIVE == 0:          # the page sees that it runs, also when nothing happens
             try:
                 save(unsaved)
                 unsaved = set()

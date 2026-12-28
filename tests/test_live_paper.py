@@ -303,6 +303,24 @@ def test_a_used_up_run_makes_room_and_failed_writing_is_tried_again():
     assert lp.LONGEST <= clock() - begun < lp.LONGEST + dt.timedelta(minutes=2) and "hammer" in tries[0] and "hammer" in tries[1] and session.count["unsaved"] == 1
 
 
+def test_a_trade_that_could_not_be_written_is_tried_again_before_the_run_makes_room():
+    """The last minute's trade fails to be written: the run stays for one more, and for LAST_TRIES at most."""
+    for heals in (True, False):
+        clock, sleep = _clocked(dt.datetime(2026, 12, 29, 9, 5, tzinfo=IST))
+        begun, kept = clock(), []
+
+        def save(models, clock=clock, begun=begun, kept=kept, heals=heals):
+            """Fails in the last minutes of the run."""
+            if clock() - begun > lp.LONGEST - dt.timedelta(minutes=2) and not (heals and clock() - begun >= lp.LONGEST):
+                raise OSError("no")
+            kept.append(set(models))
+        session = lp.Session(DAY, {"A": "A"}, {}, {"hammer": [{"s": "A", "side": 1, "in": 1, "entry": 100.0, "shares": 10, "stop": 99.0, "target": 102.0, "with": True}]})
+        last = lp.minute_of(begun + lp.LONGEST) - 1
+        bars = lambda before, last=last: {"A": {before - 1: (100.0, 103.0 if before >= last else 101.0, 99.5, 101.0, 5.0)}}
+        assert lp.run(session, minutes=bars, books=lambda: {"quotes": {"A": _quote(101.0)}}, catch_up=lambda: None, save=save, clock=clock, sleep=sleep) is False
+        assert any("hammer" in k for k in kept) is heals and clock() - begun <= lp.LONGEST + lp.LAST_TRIES + dt.timedelta(minutes=2)
+
+
 def test_the_calendar_decides():
     """The calendar decides."""
     assert lp.open_today(dt.datetime(2026, 12, 29, 9, 5, tzinfo=IST)) and not lp.open_today(dt.datetime(2026, 12, 29, 15, 10, tzinfo=IST)) and not lp.open_today(dt.datetime(2026, 12, 27, 11, 0, tzinfo=IST))
