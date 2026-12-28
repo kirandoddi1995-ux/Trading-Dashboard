@@ -128,6 +128,14 @@ def test_only_the_registered_days_are_asked_for():
         return one
     out = tm.read({"S": "A", "T": "B"}, load)
     assert {a[1:] for a in asked} == {(dt.date(2018, 7, 1), tm.LAST), (tm.START, dt.date(2018, 6, 30))} and len(out["S"]) == 4 and len(out["T"]) == 2
+    def broken(last, days):
+        """The provider does not answer."""
+        def one(key):
+            """An error."""
+            raise OSError("down")
+        return one
+    with pytest.raises(RuntimeError, match="only 0 of 2 requests"):
+        tm.read({"S": "A"}, broken)
     with pytest.raises(RuntimeError, match="after the last allowed"):
         tm.read({"S": "A"}, lambda last, days: lambda key: pd.DataFrame({"Close": [1.0]}, index=[pd.Timestamp("2025-03-03")]))
 

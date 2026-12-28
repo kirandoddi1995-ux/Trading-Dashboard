@@ -179,10 +179,20 @@ def study(m: Mapping[str, Frame]) -> dict[str, Any]:
 
 def read(keys: Mapping[str, str], load: Callable[[dt.date, int], Callable[[str], Frame]]) -> dict[str, Frame]:
     """Each stock's daily bars from START to LAST, in two requests: the provider gives at most ten years at once."""
-    middle = dt.date(2018, 6, 30)
-    late, early = rg.read_all(keys, load(LAST, (LAST - middle).days - 1), pause=0.3), rg.read_all(keys, load(middle, (middle - START).days), pause=0.3)
-    if len(late) < MIN_SHARE * len(keys):
-        raise RuntimeError(f"only {len(late)} of {len(keys)} stocks were read")
+    middle, answered = dt.date(2018, 6, 30), []
+
+    def noted(one: Callable[[str], Frame]) -> Callable[[str], Frame]:
+        """Counts the answers: a company listed later answers with nothing, and that is no failure."""
+        def load_one(key: str) -> Frame:
+            """One stock's bars."""
+            bars = one(key)
+            answered.append(key)
+            return bars
+        return load_one
+    late, early = rg.read_all(keys, noted(load(LAST, (LAST - middle).days - 1)), pause=0.3), rg.read_all(keys, noted(load(middle, (middle - START).days)), pause=0.3)
+    if len(answered) < MIN_SHARE * 2 * len(keys):
+        raise RuntimeError(f"only {len(answered)} of {2 * len(keys)} requests were answered")
+    log.info("%s stocks have bars, %s of them before July 2018", len(late), len(early))
     out = {s: pd.concat([early[s], bars]) if s in early else bars for s, bars in late.items()}
     out = {s: b[~b.index.duplicated(keep="last")].sort_index() for s, b in out.items()}
     if any(b.index[-1].date() > LAST for b in out.values()):
