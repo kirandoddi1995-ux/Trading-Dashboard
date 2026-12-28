@@ -35,7 +35,7 @@ log = logging.getLogger("pair_lab")
 
 VERSION = "prereg28-v1.1"
 PAIRS, YEAR, TRADED, HALF_YEAR, AWAY = 20, 252, 250, 126, 2.0
-LEAST_STOCKS = 60
+LEAST_STOCKS, SESSIONS = 60, (235, 252)          # sessions a year: the guard of PREREG12 and 20 for these years
 SIDE, ROLL = 0.0010, 0.0010 / 21          # of a stock's value: every purchase or sale; every session held (a new contract each month)
 FIRST_PAIRS, LAST_PAIRS, JUDGED, HALF = "2012-10", "2024-12", ("2013-04", "2025-01"), "2018-12"
 LEVEL, DRAWS, SEED, RANDOM_RUNS = 0.05 / 2**8, 200_000, 20281228, 200
@@ -196,7 +196,7 @@ def check(market: Market) -> dict[str, Any]:
     pairs = {name: min(len(market.pairs(e, order)) for e in market.evenings) for name, order in RULES.items()}
     month = market.index.to_period("M")
     sessions = pd.Series(1, index=market.index.year).groupby(level=0).sum().loc[2012:2024]
-    whole = len(sessions) == 13 and bool(sessions.between(*tm.SESSIONS).all())          # a year with lost days would stretch every window
+    whole = len(sessions) == 13 and bool(sessions.between(*SESSIONS).all())          # a year with lost days would stretch every window
     months = int(month[(month >= pd.Period(JUDGED[0])) & (month <= pd.Period(JUDGED[1]))].nunique())
     kept = [len({frozenset(p[:2]) for p in market.pairs(a, closeness)} & {frozenset(p[:2]) for p in market.pairs(b, closeness)}) for a, b in zip(market.evenings, market.evenings[1:], strict=False)]
     return {"evenings": len(market.evenings), "months": months, "stocks": {"fewest": min(stocks), "middle": float(np.median(stocks))}, "pairs_fewest": pairs, "same_pairs_next_month": round(float(np.mean(kept)) / PAIRS, 3), "sessions_by_year": {int(y): int(n) for y, n in sessions.items()},

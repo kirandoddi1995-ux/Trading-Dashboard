@@ -34,7 +34,7 @@ def panel(tied=0, seed=1, days=DAYS):
 def small(monkeypatch):
     """Forty large stocks, ten pairs, few draws."""
     monkeypatch.setattr(tl, "LARGE", 40)
-    monkeypatch.setattr(pl.tm, "SESSIONS", (255, 262))          # invented days have no holidays
+    monkeypatch.setattr(pl, "SESSIONS", (255, 262))          # invented days have no holidays
     for name, value in (("PAIRS", 10), ("LEAST_STOCKS", 30), ("DRAWS", 3000), ("RANDOM_RUNS", 4)):
         monkeypatch.setattr(pl, name, value)
     monkeypatch.setattr(pl.once_each, "__defaults__", (10,))
