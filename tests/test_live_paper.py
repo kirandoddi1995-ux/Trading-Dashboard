@@ -116,6 +116,17 @@ def test_a_stop_leaves_at_the_book_of_that_minute_and_a_target_only_when_passed(
     assert (trade["exit"], trade["why"]) == (100.25, "stop")          # both in one minute: the stop
 
 
+def test_after_a_gap_the_minutes_count_in_their_order():
+    """The target passed first and the stop later is the target, and the other way round, for a purchase and a sale."""
+    up, down, flat = (100, 102.5, 100, 102, 1), (100, 100, 98, 99, 1), (100, 100.5, 99.5, 100, 1)
+    for side, first, then, why in ((1, up, down, "target"), (1, down, up, "stop"), (-1, up, down, "stop"), (-1, (100, 100, 97, 98, 1), up, "target")):
+        session, trade = _one(side=side)
+        session.bars["A"] = {39: down, 45: then, 41: flat, 43: first}
+        session.leave(46, {"A": _quote(100.0)})
+        assert trade["why"] == why and trade["exit"] == (trade["target"] if why == "target" else 100.0)
+    assert lp.first_hit(trade, {}) is None and lp.first_hit(trade, {lp.OUT: up}) is None
+
+
 def test_without_a_buyer_the_trade_waits_and_at_1510_everything_is_left():
     """Without a buyer the trade waits and at 1510 everything is left."""
     session, trade = _one()

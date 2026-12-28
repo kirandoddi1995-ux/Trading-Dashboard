@@ -148,6 +148,19 @@ def result(trade: Mapping[str, Any], leave: float) -> float:
     return ((leave - entry) * side * shares - costs) / (entry * shares) * 100.0
 
 
+def first_hit(trade: Mapping[str, Any], bars: Mapping[int, Bar]) -> str | None:
+    """"stop" or "target", whichever the minutes since the entry reached first, None for neither. A minute with both is the stop; after a gap several minutes are looked at in their order."""
+    side = trade["side"]
+    for minute in sorted(m for m in bars if trade["in"] <= m < OUT):
+        _, high, low, _, _ = bars[minute]
+        worst, best = (low, high) if side > 0 else (high, low)
+        if (worst - trade["stop"]) * side <= 0:
+            return "stop"
+        if (best - trade["target"]) * side > 0:
+            return "target"
+    return None
+
+
 def direction(quotes: Mapping[str, Mapping[str, Any]], first: Mapping[str, float]) -> int:
     """Where the middle stock stands against its open: 1, -1, or 0 when it cannot be said."""
     moved = [float(q["last_price"]) / first[s] - 1.0 for s, q in quotes.items() if s in first and isinstance(q.get("last_price"), (int, float)) and q["last_price"] > 0]
@@ -225,10 +238,8 @@ class Session:
                 side, over = t["side"], now_minute >= OUT
                 now = fill(quotes.get(t["s"]), t["shares"], side < 0)
                 if "out" not in t:
-                    since = [b for m, b in self.bars[t["s"]].items() if t["in"] <= m < OUT]
-                    worst, best = (min((b[2] for b in since), default=math.inf), max((b[1] for b in since), default=-math.inf)) if side > 0 else (max((b[1] for b in since), default=-math.inf), min((b[2] for b in since), default=math.inf))
-                    stopped, reached = bool(since) and (worst - t["stop"]) * side <= 0, bool(since) and (best - t["target"]) * side > 0
-                    price, why = (now, "stop") if stopped else (t["target"], "target") if reached else (now, "15:10") if over else (None, "")
+                    hit = first_hit(t, self.bars[t["s"]])
+                    price, why = (now, "stop") if hit == "stop" else (t["target"], "target") if hit else (now, "15:10") if over else (None, "")
                     if price is not None:
                         t |= {"out": now_minute, "exit": round(price, 4), "why": why}
                         changed.add(model)
