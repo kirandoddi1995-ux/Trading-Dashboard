@@ -13,7 +13,7 @@ NAMES = [f"S{n:02d}" for n in range(48)]
 
 
 def panel(tied=0, seed=1, days=DAYS):
-    """(returns, tables, members at each month's end, option volatility) of invented stocks; the first `tied` stocks come in twos whose gap always returns to its middle."""
+    """(returns, tables, members at each month's end) of invented stocks; the first `tied` stocks come in twos whose gap always returns to its middle."""
     r = np.random.default_rng(seed)
     move = r.normal(0, 0.015, (len(days), len(NAMES)))
     for a in range(0, tied, 2):
@@ -27,13 +27,14 @@ def panel(tied=0, seed=1, days=DAYS):
     close, opens = frame(100 * np.exp(level)), frame(100 * np.exp(level - day))
     t = {"open": opens, "close": close, "value": frame(r.lognormal(18, 0.5, close.shape) * (1 + np.arange(len(NAMES))[::-1])), "share": frame(np.full(close.shape, 0.5))}
     ends = pd.Series(days, index=days).groupby(days.to_period("M")).last()[11:-1]
-    return close / close.shift() - 1, t, pd.DataFrame(True, index=pd.DatetimeIndex(ends), columns=NAMES), frame(np.full(close.shape, 0.3))
+    return close / close.shift() - 1, t, pd.DataFrame(True, index=pd.DatetimeIndex(ends), columns=NAMES)
 
 
 @pytest.fixture(autouse=True)
 def small(monkeypatch):
     """Forty large stocks, ten pairs, few draws."""
     monkeypatch.setattr(tl, "LARGE", 40)
+    monkeypatch.setattr(pl.tm, "SESSIONS", (255, 262))          # invented days have no holidays
     for name, value in (("PAIRS", 10), ("LEAST_STOCKS", 30), ("DRAWS", 3000), ("RANDOM_RUNS", 4)):
         monkeypatch.setattr(pl, name, value)
     monkeypatch.setattr(pl.once_each, "__defaults__", (10,))
@@ -42,12 +43,12 @@ def small(monkeypatch):
 def test_nothing_later_decides_a_pair_or_an_entry():
     """Other prices after an evening: the same pairs, and the same trades up to that evening."""
     days = DAYS[:700]
-    step, t, inside, iv = panel(4, days=days)
-    other, u, _, _ = panel(4, seed=2, days=days)
+    step, t, inside = panel(4, days=days)
+    other, u, _ = panel(4, seed=2, days=days)
     cut = 640
     mixed = lambda a, b: pd.concat([a.iloc[:cut], b.iloc[cut:]])
     u = {k: u[k] * (t[k].iloc[cut - 1] / u[k].iloc[cut - 1]) if k in ("open", "close") else u[k] for k in u}
-    a, b = pl.Market(step, t, inside, iv), pl.Market(mixed(step, other), {k: mixed(t[k], u[k]) for k in t}, inside, iv)
+    a, b = pl.Market(step, t, inside), pl.Market(mixed(step, other), {k: mixed(t[k], u[k]) for k in t}, inside)
     evening = max(e for e in a.evenings if e < cut)
     for order in pl.RULES.values():
         assert a.pairs(evening, order) == b.pairs(evening, order)
@@ -59,16 +60,14 @@ def test_nothing_later_decides_a_pair_or_an_entry():
             assert np.allclose(one[:cut - 1], two[:cut - 1])
 
 
-def test_only_large_stocks_with_a_future_and_a_whole_year_each_once():
-    """No option figure in the last 21 sessions, too few sessions, not large: never in a pair; a stock stands in one pair only."""
-    step, t, inside, iv = panel(days=DAYS[:700])
-    iv.iloc[:, 3] = np.nan
-    iv.iloc[600:, 4] = np.nan
+def test_only_large_stocks_with_a_whole_year_each_once():
+    """Too few sessions, not large: never in a pair; a stock stands in one pair only."""
+    step, t, inside = panel(days=DAYS[:700])
     t["close"].iloc[500:510, 5] = np.nan
-    market = pl.Market(step, t, inside, iv)
+    market = pl.Market(step, t, inside)
     evening = max(e for e in market.evenings if e < 650)
     mine = set(market.stocks(evening).tolist())
-    assert not mine & {3, 4, 5} and {0, 1, 2} <= mine and len(mine) == 37 and 47 not in mine
+    assert 5 not in mine and {0, 1, 2, 3, 4} <= mine and len(mine) == 39 and 47 not in mine
     for order in (*pl.RULES.values(), pl.by_chance(1)):
         pairs = market.pairs(evening, order)
         assert len(pairs) == 10 and len({s for p in pairs for s in p[:2]}) == 20
@@ -128,11 +127,17 @@ def test_an_exit_once_decided_is_kept_while_a_stock_is_shut(monkeypatch):
     assert ended[0][0] == 3 and ended[0][2] is True
 
 
-def test_the_last_pairs_are_those_the_option_figures_reach():
-    """Prices to March 2025, option figures to December 2024: ready all the same, and nothing is chosen later."""
-    step, t, inside, iv = panel()
-    market = pl.Market(step, t, inside, iv.loc[:"2024-12-31"])
-    assert pl.check(market)["ready"] and market.index[market.evenings[-1]].to_period("M") == pd.Period("2024-12") and market.index[market.evenings[0]].to_period("M") == pd.Period("2012-10")
+def test_a_year_with_lost_sessions_is_not_ready():
+    """Twenty sessions of 2019 are missing for all stocks."""
+    lost = (DAYS >= "2019-05-06") & (DAYS < "2019-06-03")
+    seen = pl.check(pl.Market(*panel(days=DAYS[~lost])))
+    assert seen["sessions_by_year"][2019] < 245 and seen["months"] == 142 and not seen["ready"]
+
+
+def test_pairs_are_chosen_from_october_2012_to_december_2024():
+    """The months judged need no later ones."""
+    market = pl.Market(*panel())
+    assert market.index[market.evenings[-1]].to_period("M") == pd.Period("2024-12") and market.index[market.evenings[0]].to_period("M") == pd.Period("2012-10")
 
 
 def test_pull_back_is_the_t_of_the_slope():
@@ -158,7 +163,7 @@ def test_a_planted_pull_is_found_and_luck_is_not(tied, monkeypatch):
     out = pl.study(market)
     json.dumps(out)
     for name, found in out["judged"].items():
-        assert (found["status"] == "SHOWN") is bool(tied), name
+        assert (found["status"] == "CANDIDATE") is bool(tied), name
         assert found["with_twice_the_cost_a_side"] < found["a_month"] and (found["nothing_left_at_a_side"] > 0.1) is bool(found["a_month"] > 0)
         assert found["trades"] > 200 and found["cost_a_month"] > 0
         if tied:
@@ -167,26 +172,43 @@ def test_a_planted_pull_is_found_and_luck_is_not(tied, monkeypatch):
             assert abs(found["before_cost_a_month"]) < 0.4 and found["a_month"] < found["before_cost_a_month"]
 
 
-def test_too_few_stocks_is_not_ready():
-    """Half of the stocks without options."""
-    step, t, inside, iv = panel()
-    iv.iloc[:, :24] = np.nan
-    seen = pl.check(pl.Market(step, t, inside, iv))
-    assert not seen["ready"] and seen["stocks"]["fewest"] < 30
+def bars_of(t, name):
+    """One stock's daily bars as the provider sends them."""
+    return pd.DataFrame({"Open": t["open"][name], "High": t["close"][name], "Low": t["close"][name], "Close": t["close"][name], "Volume": t["value"][name] / t["close"][name]})
 
 
-def test_the_command_reads_the_kept_files_and_never_later_ones(monkeypatch, capsys):
-    """`main` with invented files: a check prints the counts, a look on too few stocks and files past the sealed date are refused."""
-    import exchange_probe
-    step, t, inside, iv = panel()
-    monkeypatch.setattr(exchange_probe, "make_opener", lambda: None)
-    monkeypatch.setattr(pl.nse, "make_get", lambda opener: None)
-    monkeypatch.setattr(pl.mm, "ready", lambda get, folder: ("companies", t, step, inside, None))
-    monkeypatch.setattr(pl.om, "table", lambda folder, companies: (iv, None, {}))
+def test_the_tables_come_from_the_bars():
+    """Returns, prices, traded value and the stocks of a month; a jump is blank, not a fall."""
+    _, t, _ = panel(days=DAYS[:700])
+    bars = {s: bars_of(t, s) for s in NAMES}
+    bars["S00"].loc[DAYS[400]:, ["Open", "High", "Low", "Close"]] *= 0.1
+    step, got, inside = pl.tables(bars)
+    assert np.isnan(step.loc[DAYS[400], "S00"]) and step.loc[DAYS[401], "S00"] == pytest.approx(t["close"]["S00"].iloc[401] / t["close"]["S00"].iloc[400] - 1)
+    assert got["value"].loc[DAYS[10], "S07"] == pytest.approx(t["value"].loc[DAYS[10], "S07"]) and inside.iloc[-1].sum() == 48
+
+
+def test_the_command(monkeypatch, capsys, caplog):
+    """`main` with invented bars: not set up, a check, a look, too few stocks, bars past the sealed date; no address in the log."""
+    import fundamental_load
+    import nse_industry
+    import share_codes
+    _, t, _ = panel()
+    bars = {s: bars_of(t, s).loc[:"2025-02-28"] for s in NAMES}
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert pl.main(["--check"]) == 2
+    monkeypatch.setenv("DATABASE_URL", "postgres://secret")
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
+    monkeypatch.setattr(fundamental_load, "Db", lambda url: None)
+    monkeypatch.setattr(share_codes, "read", lambda db, day: None)
+    monkeypatch.setattr(share_codes, "current", lambda members, codes: {s: {"isin": s} for s in NAMES})
+    monkeypatch.setattr(nse_industry, "members", dict)
+    monkeypatch.setattr(pl.tm, "read", lambda keys, load: bars)
     monkeypatch.setattr(pl, "study", lambda market: {"looked": True})
     assert pl.main(["--check"]) == 0 and json.loads(capsys.readouterr().out)["ready"] is True
     assert pl.main(["--study"]) == 0 and json.loads(capsys.readouterr().out) == {"looked": True}
     monkeypatch.setattr(pl, "LEAST_STOCKS", 45)
     assert pl.main(["--study"]) == 1 and not capsys.readouterr().out
-    monkeypatch.setattr(pl.mm, "PRICES", (pl.mm.PRICES[0], pd.Timestamp("2024-12-31").date()))
-    assert pl.main(["--check"]) == 1 and not capsys.readouterr().out
+    monkeypatch.setattr(pl.tm, "LAST", pd.Timestamp("2024-12-31").date())
+    assert pl.main(["--check"]) == 1 and "sealed" in caplog.text
+    monkeypatch.setattr(pl.tm, "read", lambda keys, load: (_ for _ in ()).throw(ValueError("postgres://secret")))
+    assert pl.main(["--check"]) == 1 and "secret" not in caplog.text and not capsys.readouterr().out
