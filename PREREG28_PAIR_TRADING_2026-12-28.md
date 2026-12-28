@@ -1,4 +1,4 @@
-# PREREG28: does pair trading earn after costs on the largest Indian stocks? (v1, 28 Dec 2026, 19:20 IST, before any result; the last month of pairs and the wait for an open made exact at 19:55, also before any result; batch 8 of the test lab)
+# PREREG28: does pair trading earn after costs on the largest Indian stocks? (v1.1, 28 Dec 2026, 20:50 IST, before any result; v1 of 19:20 had another source of prices, see Data; batch 8 of the test lab)
 
 ## Why
 Kiran asked on 28 December which classic models the app has. Pair trading, the best known bet on a return to the middle, was missing. He said yes to this test.
@@ -12,7 +12,11 @@ Two shares that moved together drift apart; the dearer one is sold, the cheaper 
 So the honest expectation is: something before costs, little or nothing after.
 
 ## Data
-The files kept for PREREG12 and PREREG19 (12 September 2011 to 7 March 2025). Nothing later is read. At each month's end from October 2012 to December 2024 (the option figures end there): the 100 most traded stocks (`test_lab.groups`, "large") that traded on at least 250 of the last 252 sessions and had an option figure in the last 21 (they have a future, so they can be held short overnight).
+Daily bars of today's NIFTY 500 from Upstox, 1 September 2011 to 28 February 2025, read as in PREREG25 (`touch_model.read`), never stored. Nothing later is read. A step outside `reason_guesses.JUMP` is an unhandled split and counts as the average stock's; dividends are not worked in. At each month's end from October 2012 to December 2024: the 100 most traded of these stocks (`month_model.members`, `test_lab.groups`, "large") that traded on at least 250 of the last 252 sessions. Stocks of this size nearly always had a future, so they could be held short overnight; whether each one had is not checked.
+
+**Why not the exchange's old files, as v1 said:** the run cache that held them was emptied by GitHub before the first run (seen in the data check, 20:27; no price was read). Reading about 6,900 files again from the exchange's site is against the decision of 28 December (no new automated reading there before the exchange answers).
+
+**What this costs:** companies that failed since are missing from today's list. A pair with one of them would have lost most, so the result looks better than it was. A "no" is therefore safe; a "yes" is not a proof.
 
 ## Pairs, each month's last evening
 From all pairs of these stocks the best 20 in which no stock stands twice, by one of two rules:
@@ -30,7 +34,7 @@ No other rule or setting is tried.
 Six months' pairs run side by side. By month: what all of them made after cost, in % of the money set aside for all 120 pairs (both stocks of each), also for those that do not trade. Futures bind less money than that, but carry the same loss.
 
 ## Judged, once: April 2013 to January 2025 (142 months)
-**SHOWN** needs both, for a rule:
+**CANDIDATE** needs both, for a rule:
 1. the chance that the better of two rules worth nothing looks this good is at most **0.0195%** (`test_lab.chance_of_luck`: circular block bootstrap of the months, both rules drawn together, blocks of 3, 6 and 12, the largest of the three, 200,000 draws);
 2. above 0 in both halves (to December 2018, from January 2019).
 **NOT SHOWN**: anything else. It is then closed on these years: no other window, distance or group is tried on them.
@@ -39,7 +43,7 @@ Six months' pairs run side by side. By month: what all of them made after cost, 
 Result before cost and at 0.20% a side; the cost a side at which nothing is left; number of trades, share that came back, sessions held, share with a gain; the years; the deepest fall; and 200 runs of 20 pairs drawn by chance from the same stocks each month, traded by the same rules.
 
 ## What follows
-Shown: it goes to the sealed months (March 2025 to November 2026) once, under rules written before, then forward with pretend money. Not shown: said in the app under what was tested. No real money in any case.
+Candidate: first the same rules once more on data that holds the companies that failed; then the sealed months (March 2025 to November 2026) once, under rules written before, then forward with pretend money. Not shown: said in the app under what was tested. No real money in any case.
 
 ## Limits
 - Prices are those of the shares, not of the futures: the gap between them and dividends' timing are left out.

@@ -1,40 +1,41 @@
 """PREREG28: does pair trading earn after costs on the largest Indian stocks? Rules fixed in PREREG28_PAIR_TRADING_2026-12-28.md.
 
-`--check`: what the data is like, never a result. `--study`: the registered look, once. Reads the price files month-model.yml keeps and the option figures option-range.yml keeps, and the exchange's list of ex-dates (GET); no database, no order; prints counts, shares and means, never a price or a name.
+`--check`: what the data is like, never a result. `--study`: the registered look, once. Needs DATABASE_URL (today's share codes) and UPSTOX_ANALYTICS_TOKEN; daily bars are read (GET), never stored; no order; prints counts, shares and means, never a price or a name.
 Failure model (written before the code):
 - A pair known to have come back is chosen afterwards: pairs, middle and spread of a month come from the 252 sessions up to its last evening; a test changes the future and wants the same pairs.
 - The price of the signal is not the price of the trade: seen at a close, traded at the next open; a stock that opens 4.5% or more away or not at all is not entered.
-- Shares cannot be held short overnight: only stocks that had traded options (and so a future) in the last 21 sessions.
+- Companies that failed are missing from today's list, and a pair with one of them would have lost most: the look can say no, but a yes would need the whole market of those years.
 - Two trades each way and a new contract every month eat the result: SIDE on every purchase and sale, ROLL for every month held.
 - The few pairs that never come back are the risk: they are held to the end of their half year and count in full.
-- A split or bonus taken for a gap: levels come from `test_lab.Moves`, as in PREREG20.
+- A split or bonus taken for a gap: a step outside `reason_guesses.JUMP` counts as the average stock's, as in PREREG20 (`test_lab.Moves`).
 - Luck: random pairs from the same stocks are traded by the same rule beside it.
 - Six months' pairs run side by side: a month's result is that of all of them together, and months are drawn in blocks.
 """
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import logging
+import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 import month_model as mm
-import nse_fundamental_load as nse
-import option_range as om
-import results_hold as rh
+import ranked_lists as rl
+import reason_guesses as rg
 import test_lab as tl
+import touch_model as tm
 
 log = logging.getLogger("pair_lab")
 
-VERSION = "prereg28-v1"
+VERSION = "prereg28-v1.1"
 PAIRS, YEAR, TRADED, HALF_YEAR, AWAY = 20, 252, 250, 126, 2.0
-OPTION_SEEN, LEAST_STOCKS = 21, 60
+LEAST_STOCKS = 60
 SIDE, ROLL = 0.0010, 0.0010 / 21          # of a stock's value: every purchase or sale; every session held (a new contract each month)
 FIRST_PAIRS, LAST_PAIRS, JUDGED, HALF = "2012-10", "2024-12", ("2013-04", "2025-01"), "2018-12"
 LEVEL, DRAWS, SEED, RANDOM_RUNS = 0.05 / 2**8, 200_000, 20281228, 200
@@ -77,21 +78,20 @@ def once_each(order: Sequence[int], i: np.ndarray, j: np.ndarray, most: int = PA
 class Market:
     """What is known and what the stocks did, as plain arrays: one row a session, one column a stock."""
 
-    def __init__(self, step: Frame, t: Mapping[str, Frame], inside: Frame, iv: Frame) -> None:
-        """`inside`: the 500 of each month's end; `iv`: the option figures, which only stocks with a future have."""
+    def __init__(self, step: Frame, t: Mapping[str, Frame], inside: Frame) -> None:
+        """`inside`: the stocks of each month's end that trade enough (`month_model.members`)."""
         group = tl.groups(t["value"], inside)
         self.moves, self.index = tl.Moves(step, t, group["all"]), step.index
         self.large = group["large"].to_numpy()
         self.there = t["close"].notna().to_numpy()
         self.opened = t["open"].notna().to_numpy()
-        self.option = iv.reindex(index=step.index, columns=step.columns).notna().to_numpy()
         self.log_close = np.log(self.moves.level * (1.0 + self.moves.day))
         self.evenings = [int(n) for n in step.index.get_indexer(mm.rankings(step.index)) if pd.Period(FIRST_PAIRS) <= step.index[n].to_period("M") <= pd.Period(LAST_PAIRS)]
 
     def stocks(self, evening: int) -> np.ndarray:
         """The stocks a pair of this evening may hold."""
         year = slice(evening - YEAR + 1, evening + 1)
-        return np.flatnonzero(self.large[evening] & self.there[evening] & (self.there[year].sum(axis=0) >= TRADED) & self.option[evening - OPTION_SEEN + 1:evening + 1].any(axis=0))
+        return np.flatnonzero(self.large[evening] & self.there[evening] & (self.there[year].sum(axis=0) >= TRADED))
 
     def pairs(self, evening: int, order: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]) -> list[tuple[int, int, float, float]]:
         """[(stock, stock, middle of the gap, its spread)] chosen on this evening by an order of all pairs, the lowest first."""
@@ -101,6 +101,13 @@ class Market:
         chosen = once_each(np.argsort(order(logs, i, j), kind="stable").tolist(), i, j)
         gap = logs[:, i[chosen]] - logs[:, j[chosen]]
         return [(int(mine[i[k]]), int(mine[j[k]]), float(gap[:, n].mean()), float(gap[:, n].std(ddof=1))) for n, k in enumerate(chosen)]
+
+
+def tables(bars: Mapping[str, Frame]) -> tuple[Frame, dict[str, Frame], Frame]:
+    """(returns, {open, close, value}, the stocks of each month's end) from daily bars; a step outside `reason_guesses.JUMP` is blank."""
+    f = rg.frames(bars)
+    t = {"open": f["O"], "close": f["C"], "value": f["C"] * f["V"]}
+    return rg.moves(f)["step"], t, mm.members(t["close"], t["value"], mm.rankings(t["close"].index))
 
 
 # ---------------------------------------------------------------- what a pair makes
@@ -179,7 +186,7 @@ def study(market: Market) -> dict[str, Any]:
     for n, name in enumerate(table.columns):
         mean, halves = float(table[name].mean()), [float(table[name][early].mean()), float(table[name][~early].mean())]
         judged[name] = {"a_month": round(mean, 4), "t": round(float(t[n]), 2), "chance_of_luck": round(float(luck[n]), 6), "halves": [round(h, 4) for h in halves], "better_than_random_runs": round(float(np.mean(np.asarray(random) < mean)), 3),
-                        "status": "SHOWN" if luck[n] <= LEVEL and min(halves) > 0 else "NOT SHOWN"} | described[name]
+                        "status": "CANDIDATE" if luck[n] <= LEVEL and min(halves) > 0 else "NOT SHOWN"} | described[name]
     return {"version": VERSION, "months": len(table), "judged": judged, "random_a_month": {"middle": round(float(np.median(random)), 4), "lowest": round(min(random), 4), "highest": round(max(random), 4)}}
 
 
@@ -195,31 +202,35 @@ def check(market: Market) -> dict[str, Any]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI. Needs the kept price files and option figures."""
+    """CLI; see the top of the file."""
     parser = argparse.ArgumentParser(description=__doc__)
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--check", action="store_true", help="what the data is like, no result")
     which.add_argument("--study", action="store_true", help="the registered look: once")
-    parser.add_argument("--prices", type=Path, default=Path("old_days"))
-    parser.add_argument("--options", type=Path, default=Path("old_options"))
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    import exchange_probe as ep
+    url, token = os.environ.get("DATABASE_URL", ""), os.environ.get("UPSTOX_ANALYTICS_TOKEN", "").strip()
+    if not (url and token):
+        log.error("DATABASE_URL and UPSTOX_ANALYTICS_TOKEN are required")
+        return 2
+    import fundamental_load as fl
+    import nse_industry
+    import share_codes
+    from momentum_paper import upstox_loader
     try:
-        companies, t, step, inside, _ = mm.ready(nse.make_get(ep.make_opener()), args.prices)
-        iv = om.table(args.options, companies)[0]
-        if max(step.index[-1], iv.index[-1]) > pd.Timestamp(mm.PRICES[1]):
-            raise RuntimeError(f"the files go past {mm.PRICES[1]}: sealed")
-        used = inside.columns[inside.any()]
-        market = Market(step[used], {k: x[used] for k, x in t.items()}, inside[used], iv)
+        members = share_codes.current(nse_industry.members(), share_codes.read(fl.Db(url), dt.datetime.now(rl.ed.IST).date()))
+        keys = {s: "NSE_EQ|" + row["isin"] for s, row in members.items()}
+        step, t, inside = tables(tm.read(keys, lambda last, days: upstox_loader(token, today=last, days=days)))
+        if step.index[-1] > pd.Timestamp(tm.LAST):
+            raise RuntimeError(f"the bars go past {tm.LAST}: sealed")
+        market = Market(step, t, inside)
         seen = check(market)
         if args.study and not seen["ready"]:
             raise RuntimeError("the data does not meet the rules' demands before the look")
-        out = seen if args.check else study(market)
-    except (RuntimeError, rh.ed.FactError) as exc:
-        log.error("broke off: %s", exc)
+        print(json.dumps(seen if args.check else study(market), sort_keys=True))
+    except Exception as exc:          # a driver's text could carry the address
+        log.error("broke off: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
         return 1
-    print(json.dumps(out, sort_keys=True))
     return 0
 
 
