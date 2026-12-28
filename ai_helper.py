@@ -60,6 +60,7 @@ PAGES = {
     "pages/Fundamentals.py": "companies: one company on one page, a screen by profit, debt and growth, banks, quarterly results, owners, pledges, and the owner's notes on why he holds a stock",
     "pages/Technical_Analysis.py": "charts with the usual indicators", "pages/Swing_Radar.py": "stocks that calm down before a possible move (tested: no money in it)",
     "pages/Momentum_List.py": "the thirty strongest large stocks by NSE's published method, with a pretend portfolio", "pages/Risk_Management.py": "how many shares, how much one can lose, open risk, portfolio risk, exit rules, option strategies with margin, and a check of one's own backtest",
+    "pages/Price_Alerts.py": "alerts: a message on the phone (Telegram) when a stock reaches a level the owner types in",
     "pages/ETF_IPO_Currency.py": "exchange traded funds, new issues and currencies", "pages/Mutual_Fund_Analytics.py": "mutual funds: return, risk, overlap", "pages/Index_Analytics.py": "the indices",
     "pages/Paper_Trading.py": "what the day-trading models would have earned with pretend money", "pages/Reasons.py": "guesses why stocks move, and whether they were right", "pages/AI_Reader.py": "every morning an AI reads the companies' filings and guesses, stored before the open and counted",
 }
@@ -226,6 +227,9 @@ def _page_for(text: str) -> str:
     return max(PAGES, key=lambda p: 3 * len(asked & words(title_of(p))) + len(asked & words(PAGES[p])))
 
 
+ALERT = re.compile(r"\b(?:set|price|phone|add|new|my|an?) alerts?\b|\balert me\b|\b(?:tell|notify|message|inform|warn) me (?:when|if|once)\b|\bon my phone\b")
+
+
 def route(question: str, names: Mapping[str, str], last: str | None = None) -> list[dict[str, Any]]:
     """The cards for a question without any AI. `last`: the stock spoken of before, for "and its news?"."""
     text = question.casefold()
@@ -241,10 +245,14 @@ def route(question: str, names: Mapping[str, str], last: str | None = None) -> l
         wanted.remove("market")
     if stock:
         wanted = list(dict.fromkeys("careful" if c == "ban" else c for c in wanted))          # "is X in ban" is about X
-        door = [{"card": "page", "page": "app.py"}] if re.search(r"option chain|\bgreeks?\b|\bfutures\b", text) else []
+        door = [{"card": "page", "page": "app.py"}] if re.search(r"option chain|\bgreeks?\b|\bfutures\b|\blots?\b", text) else []
         wanted = [c for c in wanted if c not in ("weak", "proven", "page", "today", "market")] or ["price", "range", "careful", "lists"]
     else:
         door = []
+    if ALERT.search(text):          # to be told of it, not to know how likely it is
+        return [{"card": "page", "page": "pages/Price_Alerts.py"}, *([{"card": "touch", "stock": stock or last, **move}] if (stock or last) and (move := _touch(text)) else [])]
+    if stock is None and re.search(r"\bmoving (?:now|today|most)\b|\bmoves now\b|\bmovers\b", text):
+        return [{"card": "page", "page": "pages/Market_Home.py"}]
     if (stock or last) and (move := _touch(text)) and re.search(r"likely|chance|probab|touch|reach|\bhits?\b|cross|how often|\bwill\b|\bcan\b", text):
         return [{"card": "touch", "stock": stock or last, **move}, {"card": "range", "stock": stock or last}]
     if stock is None and "ban" in wanted:

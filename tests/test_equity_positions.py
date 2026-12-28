@@ -356,3 +356,36 @@ def test_the_owners_settings_are_read_and_replaced_in_his_own_transaction():
     journal.keep_choices(OWNER, {'sb_max_risk_pct': 1.0})
     sql, params = conn.calls[-1]
     assert 'ON CONFLICT (owner_id) DO UPDATE' in sql and params == (OWNER, '{"sb_max_risk_pct": 1.0}') and conn.commits == 1 and backend.closed
+
+
+def test_a_price_alert_takes_its_side_from_the_price_now():
+    """Higher than now: told at or above. The same one twice is said; slips, too many and odd symbols are refused."""
+    for level, above in ((150, True), (140.5, False)):
+        journal, conn, backend = repo((3,))
+        conn.rowcount = 1
+        assert journal.add_alert(OWNER, ' m&m ', level=level, last=145.2) is True
+        sql, params = conn.calls[-1]
+        assert 'INSERT INTO equity_operations.price_alerts' in sql and 'ON CONFLICT DO NOTHING' in sql and params == (OWNER, 'M&M', above, Decimal(str(level))) and conn.commits == 1 and backend.closed
+    journal, conn, _ = repo((3,))
+    conn.rowcount = 0
+    assert journal.add_alert(OWNER, 'TCS', level=150, last=145) is False
+    for bad in (dict(level=145, last=145), dict(level=10, last=145), dict(level=1450, last=145), dict(level=150.001, last=145), dict(level=0, last=145), dict(level=float('nan'), last=145)):
+        journal, conn, _ = repo((3,))
+        with pytest.raises(PositionError):
+            journal.add_alert(OWNER, 'TCS', **bad)
+        assert conn.calls == []
+    journal, conn, _ = repo((100,))
+    with pytest.raises(PositionError, match='remove one first'):
+        journal.add_alert(OWNER, 'TCS', level=150, last=145)
+    with pytest.raises(PositionError):
+        repo()[0].add_alert(OWNER, "ABC';--", level=150, last=145)
+
+
+def test_price_alerts_are_read_and_removed_inside_the_owners_transaction():
+    """The columns by name; a removal names the owner."""
+    journal, conn, backend = repo()
+    conn.fetchall_values = [[('id', 'TCS', True, Decimal('150'), None, None, None)]]
+    assert journal.alerts(OWNER)[0]['ticker'] == 'TCS' and backend.closed
+    journal, conn, _ = repo()
+    journal.remove_alert(OWNER, 'id')
+    assert conn.calls[-1] == ('DELETE FROM equity_operations.price_alerts WHERE owner_id=%s AND alert_id=%s', (OWNER, 'id')) and conn.commits == 1
