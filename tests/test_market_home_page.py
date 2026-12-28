@@ -124,7 +124,7 @@ def test_signed_out_stops_at_the_gate(monkeypatch):
 def test_no_database_no_token_says_so(monkeypatch):
     """Test no database no token says so."""
     out = run_page(monkeypatch, url="")
-    assert not out.exception and out.title[0].value == "Market today" and len(out.tabs) == 5
+    assert not out.exception and out.title[0].value == "Market today" and len(out.tabs) == 6
     assert any("No Upstox token" in w.value for w in out.warning) and FakeRepo.made_with == []
     assert sum("database is not configured" in i.value for i in out.info) >= 2
 
@@ -385,9 +385,11 @@ def intraday(monkeypatch, *, answer=None, stored=None, minutes=None, ready=True,
     """The page with an invented F&O list and quotes of today's session; returns it and the names used."""
     import datetime as dt
     import intraday_view as iv
+    import movers
     import nse_industry
     import opening_range as orb
     import scan_guard
+    monkeypatch.setattr(movers, "quotes", lambda fetch, keys: {"read_at": 1.0, "quotes": {}})          # that tab has its own tests
     names = sorted(nse_industry.members())[:stocks]
     ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
     at = str(int(dt.datetime.combine(dt.datetime.now(ist).date(), dt.time(10), ist).timestamp() * 1000))
