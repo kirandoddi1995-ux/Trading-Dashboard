@@ -63,7 +63,8 @@ PAGES = {
     "pages/Price_Alerts.py": "alerts: a message on the phone (Telegram) when a stock reaches a level the owner types in",
     "pages/ETF_IPO_Currency.py": "exchange traded funds, new issues and currencies", "pages/Mutual_Fund_Analytics.py": "mutual funds: return, risk, overlap", "pages/Index_Analytics.py": "the indices",
     "pages/My_Practice.py": "my own practice trades with pretend money at real prices: shares, futures and options, and what they earned after costs",
-    "pages/Paper_Trading.py": "what the day-trading models would have earned with pretend money", "pages/Reasons.py": "guesses why stocks move, and whether they were right", "pages/AI_Reader.py": "every morning an AI reads the companies' filings and guesses, stored before the open and counted",
+    "pages/Live_Trades.py": "the pretend trades the program makes by itself while the market is open, each model's result today, and the account that moves its money by itself to what works",
+    "pages/Paper_Trading.py": "what the day-trading models would have earned with pretend money, traded after the close", "pages/Reasons.py": "guesses why stocks move, and whether they were right", "pages/AI_Reader.py": "every morning an AI reads the companies' filings and guesses, stored before the open and counted",
 }
 TERMS = {
     "short term gain": "a gain on shares held up to 12 months: 20.8% tax; gains of the same day, of futures and of options are taxed like income", "option greeks": "delta, gamma, theta and vega: how an option's price changes with the stock, the days and the expected movement",

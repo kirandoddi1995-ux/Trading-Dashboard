@@ -36,6 +36,7 @@ DOORS = (
     ("Strong companies", "domain", "Filter by profit, debt and growth from the filings.", COMPANIES, {"fundamentals_tab": "Screen"}),
     ("Phone alerts", "notifications", "A message when a stock reaches the price I type.", "pages/Price_Alerts.py", {}),
     ("Practise", "sports_score", "Trade with pretend money at real prices, with all costs.", "pages/My_Practice.py", {}),
+    ("The program trades live", "bolt", "See what the models buy and sell with pretend money right now.", "pages/Live_Trades.py", {}),
 )
 MORE = (
     ("Options", "Today's Picks", "Options & Derivatives Chain"), ("Futures", "Today's Picks", "Futures & Derivatives"), ("Equity screener", "Today's Picks", "Equities Screener & Risk"),
