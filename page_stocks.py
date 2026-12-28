@@ -13,6 +13,7 @@ import share_codes
 
 LOGGER = logging.getLogger("page_stocks")
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+OPEN, DONE, LATE = dt.time(9, 16), dt.time(15, 31), dt.time(15, 15)          # the first finished minute, the end of a session, and the minute a whole session reaches
 HISTORY_DAYS = 1500                      # about four years of daily bars: enough for 20 monthly bars, the 200-day average and a three-year return
 
 
@@ -48,4 +49,51 @@ def bars(key: str, today_iso: str, _token_value: str, _url: str) -> pd.DataFrame
     import momentum_paper as paper
     import scan_guard as guard
     import technical_view as tv
-    return tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1, client=candle_relay.client(_url)), key))
+    history = tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1, client=candle_relay.client(_url)), key))
+    return newest(history, lambda day: minutes(key, day, _token_value, _url), dt.datetime.now(IST))
+
+
+def minutes(key: str, day: dt.date, token: str, url: str) -> pd.DataFrame:
+    """One instrument's minute bars of one session, read within the share of `scan_guard`."""
+    import candle_relay
+    import opening_range as orb
+    import scan_guard as guard
+    return guard.guarded(lambda k: orb.fetch_minutes(candle_relay.client(url), token, k, day, now=dt.datetime.now(IST)), key)
+
+
+def day_candle(found: pd.DataFrame, like: pd.DataFrame) -> pd.DataFrame:
+    """The minutes of one session as one daily bar with the columns and the kind of dates of `like`."""
+    row = {"Open": found["Open"].iloc[0], "High": found["High"].max(), "Low": found["Low"].min(), "Close": found["Close"].iloc[-1], "Volume": found["Volume"].sum()}
+    when = pd.Timestamp(found.index[0].date(), tz=like.index.tz)
+    return pd.DataFrame([row], index=pd.DatetimeIndex([when], name=like.index.name), dtype=float).reindex(columns=like.columns)
+
+
+def with_today(history: pd.DataFrame, read, now: dt.datetime) -> tuple[pd.DataFrame, pd.Timestamp | None]:
+    """During a session: the finished days and today's unfinished bar, and the minute it reaches. Otherwise the history and None."""
+    if now.weekday() > 4 or not OPEN <= now.time() < DONE or history.empty or pd.Timestamp(history.index[-1]).date() >= now.date():
+        return history, None
+    found = read()
+    return (history, None) if found.empty else (pd.concat([history, day_candle(found, history)]), found.index[-1])
+
+
+def last_session(now: dt.datetime) -> dt.date:
+    """The last weekday whose session is over (it may have been a holiday)."""
+    day = now.date() if now.time() >= DONE else now.date() - dt.timedelta(days=1)
+    while day.weekday() > 4:
+        day -= dt.timedelta(days=1)
+    return day
+
+
+def newest(history: pd.DataFrame, read, now: dt.datetime) -> pd.DataFrame:
+    """The provider puts a session into its daily history only the next morning. Until then the bar is made from that session's minutes. Without them (a holiday, a failed read, a session that broke off) the history stays as it is; the bar date on the page says so."""
+    day = last_session(now)
+    if history.empty or pd.Timestamp(history.index[-1]).date() >= day:
+        return history
+    try:
+        found = read(day)
+    except Exception as exc:          # an extra: the older days are still right
+        LOGGER.warning("the newest session could not be read (%s)", type(exc).__name__)
+        return history
+    if found.empty or found.index[-1].time() < LATE:
+        return history
+    return pd.concat([history, day_candle(found, history)])
