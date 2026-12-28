@@ -27,9 +27,11 @@ import shortlist_alerts as alerts  # noqa: E402
 import intraday_view as iv  # noqa: E402
 import market_home as mh  # noqa: E402
 import month_lists  # noqa: E402
+import movers  # noqa: E402
 import nse_industry  # noqa: E402
 from nifty_session_calendar import cash_session  # noqa: E402
 import opening_range as orb  # noqa: E402
+import page_charts  # noqa: E402
 import page_stocks  # noqa: E402
 import ranked_lists as ranked  # noqa: E402
 import safety_filter as safety  # noqa: E402
@@ -127,9 +129,18 @@ def _alerts(_repo: ProductionRepository, identity: str, today_iso: str) -> tuple
     return alerts.read_page(_repo, dt.date.fromisoformat(today_iso))
 
 
-@st.cache_data(ttl=600, show_spinner=False, max_entries=3)
+@st.cache_data(ttl=900, show_spinner=False)
+def _for_moves(_repo: ProductionRepository, identity: str, today_iso: str, since_iso: str) -> dict:
+    """What the list of moves needs from the store: usual turnover, usual daily moves, and what is on file."""
+    today, since = dt.date.fromisoformat(today_iso), dt.date.fromisoformat(since_iso)
+    week = today - dt.timedelta(days=7)
+    read = fop._read(_repo, {"filed": (movers.FILED_SQL, (since,)), "dates": (movers.DATES_SQL, (week,)), "sizes": (movers.SIZES_SQL, (movers.stock_ranges.LANE, movers.stock_ranges.VERSION, week))})
+    return {"normal": iv.read_stored(_repo, today)["normal"], "sizes": {r["symbol"]: r["size"] for r in read["sizes"]}, "known": movers.on_file(read["filed"], {r["kind"]: r["detail"] or {} for r in read["dates"]}, since, today)}
+
+
+@st.cache_data(ttl=600, show_spinner=False, max_entries=6)
 def _quotes(keys: tuple, slot: str, _token_value: str) -> dict:
-    """One full-quote read of the F&O stocks for every viewer in this `slot` of the clock (failures too)."""
+    """One full-quote read of these stocks for every viewer in this `slot` of the clock (failures too)."""
     return iv.fetch(_token_value, dict(keys))
 
 
@@ -137,6 +148,14 @@ def _quotes(keys: tuple, slot: str, _token_value: str) -> dict:
 def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
     """One stock's minute bars of today, kept a minute for every viewer; read only outside the live scans."""
     return guard.guarded(lambda k: orb.fetch_minutes(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key, attempts=1)
+
+
+def _closed(day: dt.date) -> bool:
+    """Whether the exchange has no session that day; a year without a reviewed calendar knows its weekends only."""
+    try:
+        return cash_session(day)["kind"] == "CLOSED"
+    except ValueError:
+        return day.weekday() >= 5
 
 
 def _with_notes(rows: list, today: dt.date) -> list:
@@ -208,7 +227,64 @@ for note in (safety.expiry_note(dt.datetime.now(IST).date()), safety.index_note(
     if note:
         st.info(note)
 
-today_tab, intraday_tab, lists_tab, fo_tab, filings_tab = st.tabs(["Today's stocks", "Intraday", "Lists", "F&O", "Filings and deals"])
+moves_tab, today_tab, intraday_tab, lists_tab, fo_tab, filings_tab = st.tabs(["What moves now", "Today's stocks", "Intraday", "Lists", "F&O", "Filings and deals"])
+
+
+
+@st.fragment(run_every=60)
+def _moves() -> None:
+    """The biggest rises and falls of the NIFTY 500, read again each minute of the session."""
+    now = dt.datetime.now(IST)
+    today, clock = now.date(), now.strftime("%H:%M")
+    members = page_stocks.members(url)
+    if not token or not members:
+        st.info("No Upstox token on this server: there are no live prices." if not token else "The list of NIFTY 500 stocks could not be read.")
+        return
+    slot = clock if fv.in_nse_session(now) else f"{clock[:-1]}x"
+    live = movers.quotes(lambda part: _quotes(tuple(sorted(part.items())), slot, token), {s: f"NSE_EQ|{row['isin']}" for s, row in members.items()})
+    if "error" in live:
+        st.error(f"Prices could not be read ({live['error']}).")
+        return
+    stored: dict = {"normal": {}, "sizes": {}, "known": {}}
+    unread = not db_ok
+    if db_ok:
+        since = next((d for d in (today - dt.timedelta(days=n) for n in range(1, 15)) if not _closed(d)), today - dt.timedelta(days=1))
+        try:
+            stored = _for_moves(_repository(url), identity, today.isoformat(), since.isoformat())
+        except Exception as exc:
+            LOGGER.exception("facts for the moves not read")
+            unread = True
+            st.warning(f"The stored filings and usual moves could not be read ({type(exc).__name__}): only prices are shown.")
+    rows, left_out = movers.table(live["quotes"], list(members), stored["normal"], stored["sizes"], stored["known"], today)
+    if rows.empty:
+        if _closed(today):
+            st.info("The market is closed today.")
+        elif set(left_out) == {"not traded"} or now.time() < orb.OPEN:
+            st.info("No stock has traded yet today: this fills from 9:15 IST.")
+        else:
+            st.warning(f"No usable price came back ({'; '.join(f'{why}: {n}' for why, n in left_out.items())}). It is asked again in a minute.")
+        return
+    st.markdown(movers.words(rows) + f" Read at {dt.datetime.fromtimestamp(live['read_at'], IST):%H:%M} IST" + ("." if now.time() < orb.CLOSE else ": the session is over."))
+    drawn = {"change %": st.column_config.NumberColumn(format="%+.2f"), "price": st.column_config.NumberColumn(format="localized"), "busy": st.column_config.NumberColumn(format="%.1f")}
+    hidden = rows.columns[rows.isin([None, ""]).all() | rows.isna().all()]
+    shown = rows.drop(columns=hidden)
+    for title, part in (("Biggest rises", shown[shown["change %"] > 0].head(movers.SHOWN)), ("Biggest falls", shown[shown["change %"] < 0].tail(movers.SHOWN).iloc[::-1])):
+        st.subheader(title)
+        if part.empty:
+            st.info("None.")
+        else:
+            st.dataframe(part, hide_index=True, width="stretch", column_config=drawn)
+    st.caption("This says what has happened, not what comes next: no rule here that follows or fights a big move has passed a test. 'busy' 2 = twice as much traded for this time of day as the middle stock, each against its own normal day. "
+               "'beyond its usual day' = the price is outside the range that holds 4 days of 5 for this stock. The last column names filings loaded a few times a day; an empty box does not mean there is no news."
+               + (" Filings and usual moves are missing now." if unread else "") + (f" Left out: {'; '.join(f'{why} {n}' for why, n in left_out.items())}." if left_out else ""))
+    st.subheader("Sectors: the middle stock of each, change in %")
+    page_charts.bars(st, movers.sectors(rows, {s: row["industry"] for s, row in members.items()}))
+    with st.expander(f"All {len(shown)} stocks"):
+        st.dataframe(shown, hide_index=True, width="stretch", column_config=drawn)
+
+
+with moves_tab:
+    _moves()
 
 with today_tab:
     st.caption("The five best stocks of the scanner's newest run, by its own score. " + UNVALIDATED)
@@ -289,14 +365,6 @@ def _intraday() -> None:
     if missing := sorted(s for s in stored["stocks"] if s not in known and not s.startswith(("NIFTY", *fop.INDICES))):
         st.caption("Not covered (no share code on file): " + ", ".join(missing) + ".")
     _opening_ranges(list(shown["stock"]), keys, stored["normal"], now)
-
-
-def _closed(day: dt.date) -> bool:
-    """Whether the exchange has no session that day; a year without a reviewed calendar knows its weekends only."""
-    try:
-        return cash_session(day)["kind"] == "CLOSED"
-    except ValueError:
-        return day.weekday() >= 5
 
 
 def _todays_list(now: dt.datetime) -> dict:

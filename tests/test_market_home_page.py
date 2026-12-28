@@ -78,9 +78,12 @@ class FakeRepo:
         return cm()
 
 
-def run_page(monkeypatch, auth=True, url=FAKE_URL, token="", rows=(), fail=None, strip=None, filings=(), extra=None, choose=None):
-    """Run page."""
+def run_page(monkeypatch, auth=True, url=FAKE_URL, token="", rows=(), fail=None, strip=None, filings=(), extra=None, choose=None, moves=False):
+    """Run page. `moves`: let the tab What moves now ask for its prices; it has its own tests, and no other test may reach the network through it."""
+    import movers
     import streamlit as st
+    if not moves:
+        monkeypatch.setattr(movers, "quotes", lambda fetch, keys: {"read_at": 1.0, "quotes": {}})
     from streamlit.testing.v1 import AppTest
     import production_repository
     st.cache_data.clear()
@@ -124,7 +127,7 @@ def test_signed_out_stops_at_the_gate(monkeypatch):
 def test_no_database_no_token_says_so(monkeypatch):
     """Test no database no token says so."""
     out = run_page(monkeypatch, url="")
-    assert not out.exception and out.title[0].value == "Market today" and len(out.tabs) == 5
+    assert not out.exception and out.title[0].value == "Market today" and len(out.tabs) == 6
     assert any("No Upstox token" in w.value for w in out.warning) and FakeRepo.made_with == []
     assert sum("database is not configured" in i.value for i in out.info) >= 2
 
