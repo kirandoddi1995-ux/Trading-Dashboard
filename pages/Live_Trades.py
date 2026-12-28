@@ -99,10 +99,10 @@ def _day() -> None:
         quotes = answer.get("quotes", {})
     rows = view.standing(trades, quotes)
     st.markdown(view.words(rows, "today" if today else f"on {day:%d %B}"))
-    figures = {"result %": st.column_config.NumberColumn(format="%+.2f"), "average result %": st.column_config.NumberColumn(format="%+.2f"), "rupees": st.column_config.NumberColumn(format="localized"), "price in": st.column_config.NumberColumn(format="localized"), "price out or now": st.column_config.NumberColumn(format="localized")}
+    figures = {"result %": st.column_config.NumberColumn(format="%+.2f"), "average result %": st.column_config.NumberColumn(format="%+.2f"), "rupees": st.column_config.NumberColumn(format="localized"), "price in": st.column_config.NumberColumn(format="%.2f"), "price out or now": st.column_config.NumberColumn(format="%.2f")}
     st.subheader("Each model today" if today else f"Each model on {day:%d %B}")
     st.dataframe(view.models(rows).round({"rupees": 0}), hide_index=True, width="stretch", column_config=figures)
-    st.caption("After all costs; open trades as if left now. Somebody is always first on one day: compare with the coin toss in the last row.")
+    st.caption("After all costs; open trades as if left now. A trade begins a little below zero, because its costs are paid first. Somebody is always first on one day: compare with the coin toss in the last row.")
     st.subheader("Each trade, the newest first")
     if rows.empty:
         st.info("None yet.")

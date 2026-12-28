@@ -44,7 +44,7 @@ def standing(trades: Mapping[str, Sequence[Mapping[str, Any]]], quotes: Mapping[
             pct = None if leave is None else lp.result(t, leave)
             rows.append({"in": _clock(t["in"]), "stock": t["s"], "model": NAMES[model][0], "way": "bought" if t["side"] > 0 else "sold first", "shares": t["shares"], "price in": t["entry"],
                          "price out or now": leave, "left": "open" if is_open else f"{_clock(t['out'])}, {WHY.get(t['why'], t['why'])}", "result %": pct, "rupees": None if pct is None else pct / 100.0 * t["entry"] * t["shares"], "_model": model, "_open": is_open})
-    columns = ["in", "stock", "model", "way", "shares", "price in", "price out or now", "left", "result %", "rupees", "_model", "_open"]
+    columns = ["in", "stock", "model", "way", "result %", "rupees", "left", "price in", "price out or now", "shares", "_model", "_open"]          # what matters stands first: a small screen cuts the right side off
     return pd.DataFrame(rows, columns=columns).sort_values(["in", "stock"], ascending=[False, True], kind="stable").reset_index(drop=True)
 
 
