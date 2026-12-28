@@ -23,7 +23,7 @@ PASSED needs all four, on both sides:
 1. **It happens as often as it says**: all cases and distances sorted by the chance said, in tenths around 10%, 20%, ... 90% (5 to 15%, ..., 85 to 95%). In each of the nine, touched less said is within 4 points. A group with fewer than 1,000 cases is not judged; at least six must be.
 2. **In most years**: over the cases with a chance said between 5 and 95%, touched less said is within 6 points in at least 7 of the 9 full years 2016 to 2024.
 3. **For calm and wild stocks**: the same within 4 points in each fifth of the day's stocks by expected size.
-4. **Better than both**: the mean squared error of the chance (Brier), both sides and all distances together, is lower than that of `own_year` and of `textbook`. By month (110): `ranked_lists.interval` of the other's less the forecast's, blocks 3, 6 and 12 months, 10,000 draws, seed 20261229, points 0.05% and 99.95%, above 0, and above 0 in both halves (to July 2020, from August 2020).
+4. **Better than both**: the mean squared error of the chance (Brier), both sides and all distances together, is lower than that of `own_year` and of `textbook`. By month (110; 109 for 20 sessions, because no such window begun in February 2025 is over by the last day read): `ranked_lists.interval` of the other's less the forecast's, blocks 3, 6 and 12 months, 10,000 draws, seed 20261229, points 0.05% and 99.95%, above 0, and above 0 in both halves (to July 2020, from August 2020).
 
 This is batch 5 of the test lab: wrong in at most 0.15625% of cases, three horizons at 0.05% each.
 

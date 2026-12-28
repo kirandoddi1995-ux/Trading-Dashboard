@@ -33,6 +33,7 @@ START, LAST = dt.date(2011, 9, 1), dt.date(2025, 2, 28)
 DISTANCES, SIDES = (0.01, 0.02, 0.03, 0.05, 0.08, 0.12, 0.20), ("up", "down")
 EDGES, LEAST_CASES, LEAST_GROUPS = np.arange(0.05, 1.0, 0.1), 1000, 6
 NEAR, NEAR_YEAR, NEAR_FIFTH = 4.0, 6.0, 4.0
+MONTHS = {1: rm.MONTHS, 5: rm.MONTHS, 20: rm.MONTHS - 1}          # no window of 20 sessions begun in February 2025 is over by the 28th
 BLOCKS, SEED, POINTS = (3, 6, 12), 20261229, (0.05, 99.95)
 SESSIONS, MIN_SHARE, WAYS = (244, 252), 0.95, ("forecast", "own_year", "textbook")
 TABLE = np.linspace(0.0, 1.0, 101)          # the points of the live table
@@ -134,7 +135,7 @@ def one_horizon(m: Mapping[str, Frame], sessions: int) -> tuple[dict[str, pd.Dat
             {"live": live, "left_out": left, "cases": int(everything["n"].sum() / len(both))})
 
 
-def judge(s: Mapping[str, Frame]) -> dict[str, Any]:
+def judge(s: Mapping[str, Frame], months: int = rm.MONTHS) -> dict[str, Any]:
     """The four registered demands on one horizon."""
     off = lambda t: (t["hit"] - t["said"]) / t["n"] * 100.0
     groups = s["groups"][s["groups"]["n"] >= LEAST_CASES]
@@ -142,8 +143,8 @@ def judge(s: Mapping[str, Frame]) -> dict[str, Any]:
     years = off(s["years"]).unstack("side").reindex(rm.FULL_YEARS)
     fifths = off(s["fifths"]).unstack("side")
     lost = s["months"][list(WAYS)].div(s["months"]["n"], axis=0).sort_index()
-    if len(lost) != rm.MONTHS:
-        raise RuntimeError(f"{len(lost)} months to judge, not {rm.MONTHS}")
+    if len(lost) != months:
+        raise RuntimeError(f"{len(lost)} months to judge, not {months}")
     better, beats = {}, []
     for way in WAYS[1:]:
         gain = lost[way] - lost["forecast"]
@@ -172,7 +173,7 @@ def study(m: Mapping[str, Frame]) -> dict[str, Any]:
     out: dict[str, Any] = {"version": VERSION}
     for sessions in rm.HORIZONS:
         sums, beside = one_horizon(m, sessions)
-        out[str(sessions)] = judge(sums) | beside
+        out[str(sessions)] = judge(sums, MONTHS[sessions]) | beside
     return out
 
 
