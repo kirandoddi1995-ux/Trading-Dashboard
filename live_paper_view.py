@@ -3,6 +3,7 @@
 Failure model (written before the code):
 - An open trade without a price now is not counted as nothing won: it is left out of the sums and counted.
 - The result of an open trade is what leaving now would give at the waiting orders, after all charges, not the last price.
+- The observation in words is of one finished day. It says "earned" or "lost" that day, never "works" or "failed": that is judged once, after many days. A model with a few trades gets no word at all.
 - Nothing here sorts the models by result: the best of fourteen on one day is luck, and a ranking would hide it. They stand in the order of the rules, the coin last.
 """
 from __future__ import annotations
@@ -19,8 +20,9 @@ import paper_models as pm
 from paper_models_view import NAMES
 
 LIVE_SQL = "SELECT model, trades, updated_at FROM quant_app.live_paper WHERE trade_date = %s"
-NEWEST_SQL = "SELECT max(trade_date) FROM quant_app.live_paper"
+DAYS_SQL = "SELECT DISTINCT trade_date FROM quant_app.live_paper ORDER BY trade_date DESC"
 WAYS = {"stop|all": "leaves at stop or target", "hold|all": "holds to 15:10", "stop|with": "leaves at stop or target, only with the market", "hold|with": "holds to 15:10, only with the market"}
+HIDDEN = ["_model", "_open", "_with", "_why", "_held"]          # for the sums, not for the screen
 WHY = {"stop": "stop", "target": "target", "15:10": "end of day"}
 
 
@@ -43,8 +45,8 @@ def standing(trades: Mapping[str, Sequence[Mapping[str, Any]]], quotes: Mapping[
             leave = lp.fill(quotes.get(t["s"]), t["shares"], t["side"] < 0) if is_open else t["exit"]
             pct = None if leave is None else lp.result(t, leave)
             rows.append({"in": _clock(t["in"]), "stock": t["s"], "model": NAMES[model][0], "way": "bought" if t["side"] > 0 else "sold first", "shares": t["shares"], "price in": t["entry"],
-                         "price out or now": leave, "left": "open" if is_open else f"{_clock(t['out'])}, {WHY.get(t['why'], t['why'])}", "result %": pct, "rupees": None if pct is None else pct / 100.0 * t["entry"] * t["shares"], "_model": model, "_open": is_open})
-    columns = ["in", "stock", "model", "way", "result %", "rupees", "left", "price in", "price out or now", "shares", "_model", "_open"]          # what matters stands first: a small screen cuts the right side off
+                         "price out or now": leave, "left": "open" if is_open else f"{_clock(t['out'])}, {WHY.get(t['why'], t['why'])}", "result %": pct, "rupees": None if pct is None else pct / 100.0 * t["entry"] * t["shares"], "_model": model, "_open": is_open, "_with": t["with"], "_why": None if is_open else t["why"], "_held": lp.result(t, t["last"]) if "last" in t else None})
+    columns = ["in", "stock", "model", "way", "result %", "rupees", "left", "price in", "price out or now", "shares", *HIDDEN]          # what matters stands first: a small screen cuts the right side off
     return pd.DataFrame(rows, columns=columns).sort_values(["in", "stock"], ascending=[False, True], kind="stable").reset_index(drop=True)
 
 
@@ -75,6 +77,61 @@ def words(rows: pd.DataFrame, when: str = "today") -> str:
     return text
 
 
+def _mean(x: pd.Series) -> float | None:
+    """The mean of enough known results, else None."""
+    known = x.astype(float).dropna()
+    return float(known.mean()) if len(known) >= pm.MIN_TRADES else None
+
+
+def market_words(seen: Mapping[str, Any] | None) -> str:
+    """How the market moved that day; nothing when it was not stored."""
+    marks = (seen or {}).get("at") or []
+    if not marks or marks[-1][0] != lp.OUT:
+        return ""
+    _, end, up, of = marks[-1]
+    text = f"**The market:** the middle one of {of} stocks moved {end:+.2f}% from the open to 15:10. {up} stood higher than at the open, {of - up} did not."
+    steps = [(b[1] - a[1], a[0], b[0]) for a, b in zip([[0, 0.0]] + marks[:-1], marks, strict=True)]
+    move, begun, ended = max(steps, key=lambda x: abs(x[0]))
+    if abs(move) >= 0.05:
+        text += f" The largest move came from {_clock(begun)} to {_clock(ended)}: {move:+.2f}%."
+    if seen.get("range"):          # type: ignore[union-attr]
+        text += f" A usual stock went {seen['range']:.1f}% from its low to its high."          # type: ignore[index]
+    return text
+
+
+def observation(rows: pd.DataFrame, seen: Mapping[str, Any] | None = None) -> list[str]:
+    """What the program saw on a finished day, one point each. Empty while a trade is open."""
+    if rows.empty or rows["_open"].astype(bool).any():
+        return []
+    out = [said] if (said := market_words(seen)) else []
+    results = {m: _mean(rows[rows["_model"] == m]["result %"]) for m in pm.MODELS}
+    coin, said_of = results.pop("coin"), lambda some: ", ".join(f"{NAMES[m][0]} ({results[m]:+.2f}%)" for m in some)
+    judged = [m for m, r in results.items() if r is not None]
+    earned, lost, few = [m for m in judged if results[m] > 0], [m for m in judged if results[m] <= 0], [m for m in results if results[m] is None]          # type: ignore[operator]
+    out.append(f"**Earned that day, after costs:** {said_of(earned)}." if earned else "**Earned that day, after costs:** no model.")
+    if lost:
+        out.append(f"**Lost that day:** {said_of(lost)}.")
+    if coin is not None and judged:
+        better = sum(results[m] > coin for m in judged)          # type: ignore[operator]
+        out.append(f"**Against luck:** the coin toss made {coin:+.2f}% a trade. {better} of {len(judged)} models did better than it.")
+    if few:
+        out.append(f"**Too few trades to say anything** (under {pm.MIN_TRADES}): {', '.join(NAMES[m][0] for m in few)}.")
+    real = rows[rows["_model"] != "coin"]
+    if (n := len(real)) < pm.MIN_TRADES:
+        return out
+    for title, one, other, a, b in (("Buying or selling first", real["way"] == "bought", real["way"] == "sold first", "purchases", "sales"),
+                                    ("With or against the market", real["_with"].astype(bool), ~real["_with"].astype(bool), "trades in the market's direction", "the others")):
+        left, right = _mean(real[one]["result %"]), _mean(real[other]["result %"])
+        if left is not None and right is not None:
+            out.append(f"**{title}:** {a} made {left:+.2f}% each ({int(one.sum())}), {b} {right:+.2f}% ({int(other.sum())}).")
+    ends = real["_why"].value_counts()
+    text = f"**How they ended:** {int(ends.get('stop', 0))} of {n} at the stop, {int(ends.get('target', 0))} at the target, {int(ends.get('15:10', 0))} at the end of the day."
+    now, held = _mean(real["result %"]), _mean(real["_held"])
+    if now is not None and held is not None:
+        text += f" All {n} made {now:+.2f}% each; held to 15:10 without stop and target they would have made {held:+.2f}%."
+    return [*out, text]
+
+
 def name_of(variant: str) -> str:
     """A variant in words."""
     if variant == "cash":
@@ -99,7 +156,7 @@ def past_days(stored: Sequence[tuple[dt.date, Sequence[Mapping[str, Any]], Seque
         found = {m["v"]: m for m in members}
         real = [m["result"] for v, m in found.items() if v.endswith("|stop|all") and not v.startswith("coin") and m["result"] is not None]
         rows.append({"day": day, "counts": "yes" if stats[0]["counts"] else "trial" if day < lp.START else "no, not whole", "trades": sum(m["trades"] for v, m in found.items() if v.endswith("|stop|all") and not v.startswith("coin")),
-                     "average of the models %": float(np.mean(real)) if real else None, "coin toss %": found["coin|stop|all"]["result"], "changing account %": stats[0]["learner"]})
+                     "average of the models %": float(np.mean(real)) if real else None, "coin toss %": found["coin|stop|all"]["result"], "changing account %": stats[0]["learner"], "middle stock %": next((x[1] for x in (stats[0].get("market") or {}).get("at", []) if x[0] == lp.OUT), None)})
     return pd.DataFrame(rows).iloc[::-1].reset_index(drop=True) if rows else pd.DataFrame()
 
 

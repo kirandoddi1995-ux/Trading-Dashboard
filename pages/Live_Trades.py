@@ -39,15 +39,16 @@ url, token = _secret("DATABASE_URL"), _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_
 
 
 @st.cache_data(ttl=50, show_spinner=False)
-def _stored(day_iso: str, _url: str) -> tuple:
-    """(the newest day with trades up to `day_iso`, its {model: trades}, when it was last written, every finished day). Kept for less than a minute."""
+def _stored(day_iso: str, chosen_iso: str, _url: str) -> tuple:
+    """(the days with trades, the newest first; the chosen day or else the newest; its {model: trades}; when it was last written; every finished day). `day_iso` is today. Kept for less than a minute."""
     repo = ProductionRepository(_url, schema_mode="validate", enforce_restricted_role=True)
     with repo.connect() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
-        newest = tuple(conn.execute(view.NEWEST_SQL).fetchall()[0])[0]
-        rows = [tuple(r) for r in conn.execute(view.LIVE_SQL, (newest,)).fetchall()] if newest else []
+        traded = [tuple(r)[0] for r in conn.execute(view.DAYS_SQL).fetchall()]
+        day = next((d for d in traded if d.isoformat() == chosen_iso), traded[0] if traded else None)
+        rows = [tuple(r) for r in conn.execute(view.LIVE_SQL, (day,)).fetchall()] if day else []
         days = [tuple(r) for r in conn.execute(pm.PAGE_SQL, (lp.LANE, lp.VERSION)).fetchall()]
-    return newest, {m: t for m, t, _ in rows}, max((at for _, _, at in rows), default=None), days
+    return traded, day, {m: t for m, t, _ in rows}, max((at for _, _, at in rows), default=None), days
 
 
 @st.cache_data(ttl=55, show_spinner=False)
@@ -73,7 +74,7 @@ def _day() -> None:
         st.info("The database is not configured: the trades cannot be shown.")
         return
     try:
-        day, trades, written, finished = _stored(now.date().isoformat(), url)
+        traded, day, trades, written, finished = _stored(now.date().isoformat(), str(st.session_state.get("live_day") or ""), url)
     except Exception as exc:
         LOGGER.warning("live trades not read (%s)", type(exc).__name__)
         st.error(f"The trades could not be read ({type(exc).__name__}). It is tried again in a minute.")
@@ -82,8 +83,12 @@ def _day() -> None:
         st.info("No live trade has been made yet. The program begins at 9:15 on trading days; the first trades can come at 9:46.")
         return
     minute, today = lp.minute_of(now), day == now.date()
-    if not today:
+    if len(traded) > 1:
+        st.selectbox("Day", ["", *(d.isoformat() for d in traded)], key="live_day", format_func=lambda d: f"{dt.date.fromisoformat(d):%A %d %B %Y}" if d else "the newest")
+    if not today and traded[0] != now.date():
         st.info(f"Today has no trades yet. These are of {day:%A %d %B}.")
+    elif not today:
+        st.info(f"These are the trades of {day:%A %d %B}.")
     elif minute < lp.LAST_SIGNAL and now - written > dt.timedelta(minutes=12):
         st.warning(f"The program last wrote at {written.astimezone(IST):%H:%M}. It may be starting again; open trades are taken over when it does.")
     else:
@@ -99,6 +104,14 @@ def _day() -> None:
         quotes = answer.get("quotes", {})
     rows = view.standing(trades, quotes)
     st.markdown(view.words(rows, "today" if today else f"on {day:%d %B}"))
+    over = not today or minute >= lp.OUT
+    if over and (seen := view.observation(rows, next((stats[0].get("market") for d, _, stats in finished if d == day and stats), None))):
+        with st.container(border=True):
+            st.subheader("What the program saw " + ("today" if today else f"on {day:%d %B}"))
+            st.markdown("\n".join(f"- {point}" for point in seen))
+            st.caption("This is one day, and on one day some model always wins by luck. Whether anything really works is judged once, after 120 days.")
+    elif today and not over:
+        st.caption("After 15:10 the program writes here what it saw: how the market moved, which models earned or lost, and what worked.")
     figures = {"result %": st.column_config.NumberColumn(format="%+.2f"), "average result %": st.column_config.NumberColumn(format="%+.2f"), "rupees": st.column_config.NumberColumn(format="localized"), "price in": st.column_config.NumberColumn(format="%.2f"), "price out or now": st.column_config.NumberColumn(format="%.2f")}
     st.subheader("Each model today" if today else f"Each model on {day:%d %B}")
     st.dataframe(view.models(rows).round({"rupees": 0}), hide_index=True, width="stretch", column_config=figures)
@@ -109,7 +122,7 @@ def _day() -> None:
     else:
         only = st.selectbox("Show", ["all models", *view.models(rows).query("trades > 0")["model"]], key="live_model")
         shown = rows if only == "all models" else rows[rows["model"] == only]
-        st.dataframe(shown.drop(columns=["_model", "_open"]).round({"price out or now": 2, "rupees": 0}), hide_index=True, width="stretch", column_config=figures)
+        st.dataframe(shown.drop(columns=view.HIDDEN).round({"price out or now": 2, "rupees": 0}), hide_index=True, width="stretch", column_config=figures)
     st.subheader("The account that changes itself")
     share, learnt = view.tomorrow(finished, now.date() + dt.timedelta(days=1) if finished and finished[-1][0] == now.date() else now.date())
     if learnt:
