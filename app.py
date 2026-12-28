@@ -1363,6 +1363,14 @@ def get_sector_bucket(ticker):
 # ==========================================
 # PORTFOLIO POSITIONS & SECTOR EXPOSURE
 # ==========================================
+def practise_box(choices, key):
+    """The box that begins a practice trade with pretend money; the trades stand on the page My practice trades."""
+    import intraday_view
+    import practice
+    practice.offer(st, choices=choices, fetch=lambda wanted: intraday_view.fetch(access_token, wanted), book=PositionRepository(DURABLE_REPOSITORY), owner=persistent_position_owner,
+                   now=datetime.datetime.now(IST), open_now=bool(MARKET_OPEN), capital=float(investment_capital), key=key)
+
+
 def persistent_position_owner():
     """Stable single-user journal namespace; not an authentication mechanism."""
     try:
@@ -7238,7 +7246,7 @@ elif selected_tab == "Options & Derivatives Chain":
 
     if using_live_chain and not using_stale_price:
         import option_lots
-        option_lots.show(st, live_chain_data, selected_opt_asset, float(underlying_ltp), lot_size, selected_expiry, datetime.datetime.now(IST).date(), investment_capital, max_risk_pct, is_stock_mode)
+        option_lots.show(st, live_chain_data, selected_opt_asset, float(underlying_ltp), lot_size, selected_expiry, datetime.datetime.now(IST).date(), investment_capital, max_risk_pct, is_stock_mode, behind=live_key, practise=lambda choices: practise_box(choices, "opt"))
 
     st.markdown("### What the rules find now (unproven)")
     if is_stock_mode:
@@ -7578,7 +7586,7 @@ elif selected_tab == "Options & Derivatives Chain":
 # ==========================================
 elif selected_tab == "Futures & Derivatives" and st.radio("Futures on", ["Stocks", "Index"], horizontal=True, key="fut_kind") == "Stocks":
     import stock_futures
-    stock_futures.show(get_futures_instruments(), access_token, DURABLE_REPOSITORY, datetime.datetime.now(IST), investment_capital, max_risk_pct)
+    stock_futures.show(get_futures_instruments(), access_token, DURABLE_REPOSITORY, datetime.datetime.now(IST), investment_capital, max_risk_pct, practise=lambda choices: practise_box(choices, "fut"))
 
 elif selected_tab == "Futures & Derivatives":
     st.subheader("Index futures")
@@ -7627,6 +7635,8 @@ elif selected_tab == "Futures & Derivatives":
             fc2.metric(f"Futures LTP ({fut_symbol})", f"₹{fut_ltp:,.2f}" if fut_ltp else "N/A")
             fc3.metric("Synchronized buy basis (ask − spot)", f"₹{basis:+,.2f}" if basis is not None else "N/A")
             fc4.metric("Lot Size", f"{lot_size}" if lot_size else "N/A", help=f"Expiry: {fut_expiry}")
+            if lot_size and fut_instrument_key and hasattr(fut_expiry, "date"):
+                practise_box({fut_symbol: stock_futures.future(fut_symbol, fut_instrument_key, lot_size, spot_key, fut_expiry.date())}, "ifut")
 
             def determine_futures_bias():
                 try:

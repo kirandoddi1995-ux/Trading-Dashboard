@@ -13,6 +13,7 @@ WORDS = (
     ("strict multi-timeframe confirmation is enabled but unavailable", "you asked that all trends agree, and they cannot be read now"),
     ("the 15-minute or 1-hour trend conflicts with the directional bias", "the 15-minute or hourly trend points the other way"),
     ("dated intraday futures tariff/deadline evidence unavailable; no fee default", "the fees of the day are not stored, and none is guessed"),
+    ("directional evidence did not pass the options bias gate", "the signs do not agree on a direction"), ("directional evidence did not pass the futures bias gate", "the signs do not agree on a direction"),
     ("directional evidence is neutral", "the signs do not agree on a direction"), ("atr evidence is unavailable", "the usual daily move cannot be worked out"),
     ("current spot quote is unavailable", "there is no live index price"), ("current futures quote is unavailable", "there is no live futures price"), ("exchange lot size is unavailable", "the lot size is not known"),
     ("net reward/risk is below the 1:2 production minimum", "after costs it could win less than twice what it could lose"),

@@ -62,6 +62,7 @@ PAGES = {
     "pages/Momentum_List.py": "the thirty strongest large stocks by NSE's published method, with a pretend portfolio", "pages/Risk_Management.py": "how many shares, how much one can lose, open risk, portfolio risk, exit rules, option strategies with margin, and a check of one's own backtest",
     "pages/Price_Alerts.py": "alerts: a message on the phone (Telegram) when a stock reaches a level the owner types in",
     "pages/ETF_IPO_Currency.py": "exchange traded funds, new issues and currencies", "pages/Mutual_Fund_Analytics.py": "mutual funds: return, risk, overlap", "pages/Index_Analytics.py": "the indices",
+    "pages/My_Practice.py": "my own practice trades with pretend money at real prices: shares, futures and options, and what they earned after costs",
     "pages/Paper_Trading.py": "what the day-trading models would have earned with pretend money", "pages/Reasons.py": "guesses why stocks move, and whether they were right", "pages/AI_Reader.py": "every morning an AI reads the companies' filings and guesses, stored before the open and counted",
 }
 TERMS = {

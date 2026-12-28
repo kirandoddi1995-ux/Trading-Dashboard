@@ -142,4 +142,4 @@ def test_the_page_offers_stocks_first():
     """app.py asks for stocks or an index and hands over the owner's money."""
     from pathlib import Path
     text = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
-    assert 'st.radio("Futures on", ["Stocks", "Index"], horizontal=True, key="fut_kind") == "Stocks":' in text and "stock_futures.show(get_futures_instruments(), access_token, DURABLE_REPOSITORY, datetime.datetime.now(IST), investment_capital, max_risk_pct)" in text
+    assert 'st.radio("Futures on", ["Stocks", "Index"], horizontal=True, key="fut_kind") == "Stocks":' in text and "stock_futures.show(get_futures_instruments(), access_token, DURABLE_REPOSITORY, datetime.datetime.now(IST), investment_capital, max_risk_pct, practise=lambda choices: practise_box(choices, \"fut\"))" in text

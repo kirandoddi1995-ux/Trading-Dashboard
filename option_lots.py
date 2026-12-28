@@ -82,8 +82,8 @@ def expected(chain: Sequence[Mapping[str, Any]], price: float) -> float | None:
     return None if call is None or put is None else (call + put) / price * 100.0
 
 
-def show(st: Any, chain: Sequence[Mapping[str, Any]], name: str, price: float, lot: int | None, expiry: str, today: dt.date, capital: float, risk_pct: float, shares: bool) -> None:
-    """This part of the page."""
+def show(st: Any, chain: Sequence[Mapping[str, Any]], name: str, price: float, lot: int | None, expiry: str, today: dt.date, capital: float, risk_pct: float, shares: bool, behind: str = "", practise: Any = None) -> None:
+    """This part of the page. `behind`: the key of the stock or index; `practise`: draws the box for a pretend trade from {name: its fields}."""
     st.markdown("### What one lot costs")
     side = SIDES[st.radio("Look at", list(SIDES), horizontal=True, key="opt_lot_side", label_visibility="collapsed") or next(iter(SIDES))]
     limit = capital * risk_pct / 100.0
@@ -98,7 +98,12 @@ def show(st: Any, chain: Sequence[Mapping[str, Any]], name: str, price: float, l
     st.markdown(f"{name} is at **₹{price:,.2f}**" + (f", one lot is **{lot}** shares" if lot else "") + f"; these options end **{left}**."
                 + (f" Buyers pay for a move of about **{move:.1f}%** either way until then." if move else "")
                 + (f" Of the {len(rows)} strikes below, **{fit}** can lose no more than your limit of ₹{limit:,.0f} a trade." if lot and limit > 0 else ""))
-    st.dataframe(rows, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="%+.2f" if c == "must move, %" else "localized") for c in COLUMNS[:5]})
+    st.dataframe(rows.astype(dict.fromkeys(COLUMNS[:5], float)).round({"one lot costs, ₹": 0, "comes out even at": 2}), hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="%+.2f" if c == "must move, %" else "localized") for c in COLUMNS[:5]})
     st.caption("For someone who buys one lot now and holds it to the end, " + ("with the charges in" if lot else "without the charges, since the shares in a lot are not known") + ". If the price does not get past the strike by then, the whole amount is lost; it can lose most of it much earlier, since an option is worth a little less every day. "
                "'Must move' is counted from the price now. No strike is recommended, and no rule here that picks options has passed a test. Selling options is not shown: that loss has no such limit."
                + (" Stock options that end in the money are settled in real shares: whoever does not want them sells before the last day." if shares else ""))
+    if practise is not None and lot:
+        call, end = side == "call_options", dt.date.fromisoformat(str(expiry)[:10])
+        practise({f"{name} {float(r['strike_price']):g} {'call' if call else 'put'}": {"kind": "option", "label": f"{name} {float(r['strike_price']):g} {'call' if call else 'put'} {end:%d %b %Y}", "instrument_key": r[side]["instrument_key"], "lot": int(lot),
+                                                                                      "behind_key": behind, "expiry": end, "strike": float(r["strike_price"]), "is_call": call}
+                  for r in near(chain, price) if (r.get(side) or {}).get("instrument_key")})

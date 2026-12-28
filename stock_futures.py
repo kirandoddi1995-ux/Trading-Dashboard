@@ -40,8 +40,8 @@ COLUMNS = ["stock", "shares in a lot", "price", "one lot is worth, ₹", "margin
 def contracts(master: pd.DataFrame, today: dt.date) -> pd.DataFrame:
     """The stock futures of the instrument list: symbol, expiry (a day), lot, key; expired ones and indices left out."""
     if master.empty or not {"underlying_symbol", "underlying_key", "expiry", "lot_size", "instrument_key"} <= set(master.columns):
-        return pd.DataFrame(columns=["symbol", "expiry", "lot", "key"])
-    rows = pd.DataFrame({"symbol": master["underlying_symbol"].astype(str), "expiry": pd.to_datetime(master["expiry"], errors="coerce").dt.date, "lot": pd.to_numeric(master["lot_size"], errors="coerce"), "key": master["instrument_key"].astype(str)})
+        return pd.DataFrame(columns=["symbol", "expiry", "lot", "key", "behind"])
+    rows = pd.DataFrame({"symbol": master["underlying_symbol"].astype(str), "expiry": pd.to_datetime(master["expiry"], errors="coerce").dt.date, "lot": pd.to_numeric(master["lot_size"], errors="coerce"), "key": master["instrument_key"].astype(str), "behind": master["underlying_key"].astype(str)})
     rows = rows[master["underlying_key"].astype(str).str.startswith("NSE_EQ|") & rows["expiry"].notna() & (rows["lot"] > 0)]
     return rows[rows["expiry"] >= today].astype({"lot": int}).drop_duplicates(["symbol", "expiry"]).sort_values(["expiry", "symbol"]).reset_index(drop=True)
 
@@ -152,8 +152,8 @@ def _stored(day_iso: str, repo: Any) -> dict[str, Any]:
     return out
 
 
-def show(master: pd.DataFrame, token: str, repo: Any, now: dt.datetime, capital: float, risk_pct: float) -> None:
-    """The whole part of the page."""
+def show(master: pd.DataFrame, token: str, repo: Any, now: dt.datetime, capital: float, risk_pct: float, practise: Any = None) -> None:
+    """The whole part of the page. `practise`: draws the box for a pretend trade from {name: its fields}."""
     st.subheader("Stock futures")
     st.caption("What one lot is and what it needs. Facts only: nothing here says which one will rise or fall, and nothing is bought or sold.")
     rows = contracts(master, now.date())
@@ -184,8 +184,16 @@ def show(master: pd.DataFrame, token: str, repo: Any, now: dt.datetime, capital:
         st.info(said)
     if st.toggle("Only those whose margin my money can pay", key="stock_fut_fit"):
         shown = shown[enough]
-    st.dataframe(shown, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in COLUMNS[1:6]})
+    whole = {c: 0 for c in COLUMNS[3:6]}
+    st.dataframe(shown.astype(dict.fromkeys(COLUMNS[2:6], float)).round(whole), hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in COLUMNS[1:6]})
     gaps = [words for words, empty in (("the margins", not known["rates"]), ("the usual daily moves", not known["sizes"]), ("the ban list", known["banned"] is None)) if empty]
     st.caption(said + (f" Could not be read just now: {', '.join(gaps)}." if gaps else "") + (f" Of these {len(rows)} stocks: {', '.join(lacking)}." if lacking and prices else "")
                + f" Margin: the exchange's own rates{' of ' + format(known['rates']['scan_day'], '%d %b') if known['rates'].get('scan_day') else ''}; your broker may ask for more, and it changes every day."
                + " A bad day: 1 day in 10 ends with a larger loss for someone who bought one lot (our tested range); for someone who sold it, 1 in 10 costs a little more than that. You can lose more than the margin. Your money and limit come from Settings.")
+    if practise is not None:
+        practise({f"{s} {month:%b %Y}": future(f"{s} future {month:%d %b %Y}", key, lot, behind, month) for s, key, lot, behind in zip(rows["symbol"], rows["key"], rows["lot"], rows["behind"], strict=True)})
+
+
+def future(label: str, key: str, lot: int, behind: str, expiry: dt.date) -> dict[str, Any]:
+    """The fields of a practice trade in a future."""
+    return {"kind": "future", "label": label, "instrument_key": key, "lot": int(lot), "behind_key": behind, "expiry": expiry, "strike": None, "is_call": None}
