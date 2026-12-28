@@ -200,7 +200,7 @@ def test_home_shows_prices_and_that_nothing_waits(monkeypatch):
     monkeypatch.setattr("safety_filter.index_note", lambda day: "")
     out = home(monkeypatch)
     assert not out.exception and out.title[0].value.startswith("Good ") and {m.label: m.value for m in out.metric} == {"NIFTY 50": "25,000.00", "SENSEX": "n/a"}
-    assert "Nothing waits for you" in words(out) and any("has passed its test" in c.value for c in out.caption)
+    assert "Nothing waits for you" in words(out) and any("have passed their tests" in c.value for c in out.caption)
 
 
 def test_home_lists_what_waits(monkeypatch):

@@ -194,4 +194,4 @@ for label, section, view in MORE:
     if segments.button(label, key=f"more_{label}"):
         app_menu.go(st, app_menu.TERMINAL, **{"primary_section": section, f"subpage_{section}": view})
 
-st.caption(":material/info: One forecast here has passed its test: how far a stock moves (on each company's page). No list or signal that says which way has passed. Use it to study and to protect your money, not as advice to buy or sell.")
+st.caption(":material/info: Two forecasts here have passed their tests: how far a stock moves, and how often a price is touched within a week (both on each company's page). No list or signal that says which way has passed. Use it to study and to protect your money, not as advice to buy or sell.")

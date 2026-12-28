@@ -29,6 +29,7 @@ import scan_guard as guard  # noqa: E402
 import equity_positions  # noqa: E402
 import my_settings  # noqa: E402
 import span_margin as margin  # noqa: E402
+import touch_chance  # noqa: E402
 import trade_cost as costs  # noqa: E402
 import stock_ranges  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
@@ -183,6 +184,8 @@ def _beside_range(symbol: str, entry: float, stop: float, target: float) -> None
         return
     table = rv.beside_range(found, entry, stop, target)
     st.dataframe(table, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="%.2f") for c in ("usually ends from", "to")})
+    if touched := touch_chance.said(found, entry, stop, target):
+        st.markdown(touched)
     if (dt.date.fromisoformat(today) - found["day"]).days > STALE_DAYS:
         st.warning(f"This range is old: it was made from the close of {found['day']:%d %b %Y}. The stock may move more or less by now.")
     if table["your stop is"].iloc[0] == "inside":

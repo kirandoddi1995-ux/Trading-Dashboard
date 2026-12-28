@@ -33,6 +33,7 @@ import page_stocks  # noqa: E402
 import safety_filter as safety  # noqa: E402
 import scan_guard as guard  # noqa: E402
 import stock_ranges  # noqa: E402
+import touch_chance  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
 from production_repository import ProductionRepository, RepositoryUnavailable  # noqa: E402
 
@@ -394,6 +395,9 @@ def _show_range(symbol: str, last: dt.date | None) -> None:
                + (f"Live so far, next session: right {good:,} of {known:,} ({good / known * 100:.0f}%)." if known else "Live count: begins with the second morning.")
                + (" That is outside what the test promised: take the ranges with care." if days >= 60 and not 0.74 <= good / known <= 0.86 else "")
                + " A stop inside the next-session range can be hit by an ordinary day.")
+    st.markdown("**How often is a price touched on the way?**")
+    st.dataframe(touch_chance.ladder(now), hide_index=True, width="stretch")
+    st.caption(touch_chance.ABOUT)
     try:
         beside = oc.options_beside(now, _options(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], symbol, now["day"]), dt.datetime.now(IST).date())
     except Exception as exc:

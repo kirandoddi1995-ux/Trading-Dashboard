@@ -262,6 +262,26 @@ def test_the_cost_ban_and_trading_cards(monkeypatch):
     assert "**3.0 times**" in said and "₹300 crore" in said and "**60%**" in said and "usually 40%" in said and "Too few stored days" in words(cards.make({"card": "busy", "stock": "INFY"}, desk(monkeypatch, rows=rows[:5])))
 
 
+@pytest.mark.parametrize("question,move", [
+    ("how likely is reliance to fall 5% this week", {"percent": -5.0}), ("chance that INFY rises 3 percent", {"percent": 3.0}), ("will tcs touch 2600", {"level": 2600.0}), ("can itc reach ₹450", {"level": 450.0}), ("probability of 4% move in infy", {"percent": 4.0, "both": 1.0}), ("how likely is it that infy will fall 5% or rise 5%", {"percent": 5.0, "both": 1.0}), ("chance of -3% in tcs", {"percent": -3.0})])
+def test_a_question_for_a_chance(question, move):
+    """A percent with or without a direction, or a price; the AI's figures are not used."""
+    got = h.route(question, NAMES)[0]
+    assert got["card"] == "touch" and move.items() <= got.items() and len(got) == 2 + len(move)
+    raw = json.dumps({"say": "", "cards": [{"card": "touch", "stock": got["stock"]}]})
+    assert h.parse(raw, question, NAMES)[1] == [got] and h.parse(raw, "tell me about it", NAMES)[1] == []
+
+
+def test_the_chance_card(monkeypatch):
+    """Both ways without a direction; a price of another world is refused; no range, no answer."""
+    at = desk(monkeypatch)
+    card = cards.make({"card": "touch", "stock": "INFY", "percent": 4.0, "both": 1.0}, at)
+    assert card.table["that is"].tolist() == ["-4.0%", "+4.0%"] and all("in 100" in x for x in card.table["touched within one week"]) and "not which way" in words(card)
+    begin = RANGE["price"]
+    assert cards.make({"card": "touch", "stock": "INFY", "level": round(begin * 1.05, 2)}, at).table["that is"].tolist() == ["+5.0%"] and "too far" in words(cards.make({"card": "touch", "stock": "INFY", "level": begin * 5}, at))
+    assert "No range is stored" in words(cards.make({"card": "touch", "stock": "INFY", "percent": 4.0}, desk(monkeypatch, found=None)))
+
+
 def test_one_stock_with_a_word_beside_it_is_no_comparison():
     """"ITC and its news" is about ITC; Tata Motors fits two and is asked back; words in capitals are no symbols in a shouted sentence."""
     assert h.several("itc and its news", NAMES) == [] and h.several("tata motors or itc", NAMES) == [] and h.several("price of itc", NAMES) == []
@@ -326,7 +346,7 @@ def test_the_guide_knows_every_page_and_every_card_has_its_maker():
     """A page added later needs its line; every card can be drawn; the schema offers exactly these."""
     import app_menu
     assert set(h.PAGES) == {page for _, links in app_menu.GROUPS for page, _, _ in links} and set(cards.MAKE) == set(h.CARDS) and h.STOCK_CARDS <= set(h.CARDS)
-    assert "One forecast has passed" in h.guide() and tuple(cards.KIND_OF.values()) == tuple(trade_cost.KINDS)
+    assert "Two forecasts have passed" in h.guide() and tuple(cards.KIND_OF.values()) == tuple(trade_cost.KINDS)
 
 
 def test_the_quota():
@@ -391,7 +411,7 @@ def test_the_smaller_cards(monkeypatch):
     assert "Right 8 times in 10" in make("range") and "bonus ex-date" in make("careful") and "Google does not get it" in make("note") and "cheap" in make("note") and "no note" in make("note", "TCS")
     assert "strength 4 of 5" in make("ai") and "large order" in make("ai") and "has no view" in make("ai", "TCS") and "it filed nothing" in make("ai", "WIPRO")
     assert "1 with a clear view" in make("today") and "INFY: better" in make("today") and "look at again: INFY" in make("today")
-    assert "One forecast has passed" in make("proven") and "Mutual funds" in make("page", page="pages/Mutual_Fund_Analytics.py")
+    assert "Two forecasts have passed" in make("proven") and "Mutual funds" in make("page", page="pages/Mutual_Fund_Analytics.py")
     assert cards.make({"card": "counting"}, at).table.shape[1] == 2
     assert "Nothing on the exchange's lists" in words(cards.make({"card": "careful", "stock": "INFY"}, desk(monkeypatch, reasons=([], []))))
 
@@ -473,7 +493,7 @@ def test_a_question_brings_words_and_cards(monkeypatch):
     out = page(monkeypatch, ("The tests are below.", [{"card": "proven"}]))
     assert not out.exception and out.title[0].value == "Ask the app" and out.sent == [] and "never a price, a note" in out.caption[0].value
     next(b for b in out.button if b.label == "What has passed its test here?").click().run()
-    assert not out.exception and any(m.value == "The tests are below." for m in out.markdown) and any("One forecast has passed" in m.value for m in out.markdown) and any("Gemini" in c.value for c in out.caption[1:])
+    assert not out.exception and any(m.value == "The tests are below." for m in out.markdown) and any("Two forecasts have passed" in m.value for m in out.markdown) and any("Gemini" in c.value for c in out.caption[1:])
     out.chat_input(key="helper_question").set_value("and RSI?").run()
     key, question, names, talk, last = out.sent[1]
     assert question == "and RSI?" and talk == [("What has passed its test here?", "The tests are below.")] and last is None and names["INFY"].startswith("Infosys")
