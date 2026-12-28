@@ -12,6 +12,7 @@ from deployment_security import require_streamlit_auth  # noqa: E402
 require_streamlit_auth(st)
 
 import datetime as dt  # noqa: E402
+import logging  # noqa: E402
 import hashlib  # noqa: E402
 import math  # noqa: E402
 import os  # noqa: E402
@@ -22,6 +23,7 @@ import intraday_view as live  # noqa: E402
 import opening_range as orb  # noqa: E402
 import option_strategy as strategy  # noqa: E402
 import page_stocks  # noqa: E402
+import factor_view  # noqa: E402
 import risk_lab as lab  # noqa: E402
 import risk_view as rv  # noqa: E402
 import candle_relay  # noqa: E402
@@ -37,6 +39,7 @@ from daily_candles import NIFTY_KEY  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+LOGGER = logging.getLogger("risk_page")
 HISTORY_DAYS = 900                      # about 3.5 years of sessions for the volatility, VaR and drawdown
 MAX_STOCKS = 15
 STALE_DAYS = 10
@@ -296,6 +299,33 @@ def _ready(token: str, now: dt.datetime) -> bool:
     return True
 
 
+@st.cache_data(ttl=1800, show_spinner=False)
+def _styles(today_iso: str, _url: str) -> pd.DataFrame:
+    """The daily returns of the exchange's style indices from the stored closes, kept half an hour."""
+    return factor_view.read(_repository(_url), dt.date.fromisoformat(today_iso) - dt.timedelta(days=HISTORY_DAYS))
+
+
+def _factors(rets: pd.DataFrame, held: dict) -> None:
+    """What moves this portfolio: the factor model, or the reason why it is not shown."""
+    st.subheader("What moves this portfolio")
+    try:
+        found = factor_view.fit(rets, held, _styles(today, _secret("DATABASE_URL")))
+    except ValueError as exc:
+        st.info(f"Not shown: {exc}.")
+        return
+    except Exception as exc:
+        LOGGER.warning("style indices not read (%s)", type(exc).__name__)
+        st.info(f"Not shown: the stored index closes could not be read ({type(exc).__name__}).")
+        return
+    st.markdown("\n".join(f"- {point}" for point in factor_view.words(found, rets.shape[1])))
+    st.dataframe(factor_view.shown(found), hide_index=True, width="stretch", column_config={"lean": st.column_config.NumberColumn(format="%+.2f"), "share of the ups and downs %": st.column_config.NumberColumn(format="%.0f")})
+    if rets.shape[1] > 1:
+        with st.expander("Each stock"):
+            st.dataframe(found["stocks"].round(2), width="stretch")
+            st.caption("The portfolio's lean is the average of these, weighted by money.")
+    st.caption(f"A factor model on {found['sessions']} sessions, {found['first']:%d %B %Y} to {found['last']:%d %B %Y}, with the exchange's own indices for each style. It explains what happened; it does not say what comes next. \"Not clear\" means chance could explain it.")
+
+
 def _extras(closes: dict, rets: pd.DataFrame, held: dict, horizon: int, max_loss: float, view: tuple | None) -> None:
     """Stress, forward range and alternative weights under the main portfolio numbers. Each part fails on its own, with the reason shown."""
     st.subheader("If the market falls")
@@ -317,6 +347,7 @@ def _extras(closes: dict, rets: pd.DataFrame, held: dict, horizon: int, max_loss
             st.warning(f"{hit} of {len(table)} scenarios lose more than your {max_loss:g}% limit.")
         st.dataframe(table.round({"change_pct": 1, "change_inr": 0}), hide_index=True, width="stretch")
         st.caption("Round-number assumptions, not forecasts: each stock moves by its own beta to NIFTY 50 over this history. Shares only; option losses are not linear and are not covered.")
+    _factors(rets, held)
     st.subheader(f"Range over the next {horizon} sessions")
     ahead = lab.forward_range(lab.book_returns(rets, held), horizon)
     if ahead["status"] != "OK":

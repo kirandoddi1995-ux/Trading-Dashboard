@@ -815,3 +815,25 @@ def test_the_calculator_shows_the_range_of_the_chosen_stock(monkeypatch, found, 
     assert not out.exception and any(words in s for s in said) and not any("secret" in s for s in said) and asked[-2:] == ["SET TRANSACTION READ ONLY", stock]
     assert any("This range is old" in s for s in said) is (words == "This range is old")
     assert any("usually ends from" in d.value.columns and len(d.value) == rows for d in out.dataframe) is (rows is not None)
+
+
+def test_the_portfolio_part_says_what_moves_it(monkeypatch):
+    """The factor model beside the other figures: its sentences and tables; index closes that cannot be read are said and the rest stays."""
+    import numpy as np
+    import factor_view
+    bars = {n: stock_bars(returns=list(np.random.default_rng(n).normal(0, 0.01, 200))) for n in range(2)}
+    index = pd.to_datetime(bars[0].index).tz_localize(None).normalize()
+    styles = pd.DataFrame(np.random.default_rng(9).normal(0, 1, (len(index), 6)), index=index, columns=list(factor_view.STYLES))
+    seen = {}
+    monkeypatch.setattr(factor_view, "read", lambda repo, since: styles)
+    monkeypatch.setattr("production_repository.ProductionRepository", lambda *a, **k: None)
+    out = run_page(monkeypatch, loader=lambda k: bars[seen.setdefault(k, len(seen)) % 2])
+    pick_two(out)
+    text = " ".join(m.value for m in out.markdown)
+    assert not out.exception and "stocks' own news" in text and any("What moves this portfolio" in x.value for x in out.subheader) and any("A factor model on" in c.value for c in out.caption)
+    monkeypatch.setattr(factor_view, "read", lambda repo, since: (_ for _ in ()).throw(RuntimeError("postgres://secret")))
+    seen.clear()
+    out = run_page(monkeypatch, loader=lambda k: bars[seen.setdefault(k, len(seen)) % 2])
+    pick_two(out)
+    said = " ".join(i.value for i in out.info)
+    assert not out.exception and "could not be read (RuntimeError)" in said and "secret" not in said and any(m.label == "Volatility (annual)" for m in out.metric)
