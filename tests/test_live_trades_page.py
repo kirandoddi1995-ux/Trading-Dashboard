@@ -36,7 +36,7 @@ def test_a_trade_stands_at_what_leaving_now_gives():
     assert one["left"] == "open" and one["result %"] == pytest.approx(lp.result(OPEN, 101.0)) and one["rupees"] == pytest.approx(one["result %"] * 2000)
     other = rows[(rows["stock"] == "BBB") & (rows["_model"] == "hammer")].iloc[0]
     assert other["left"] == "10:10, target" and other["way"] == "sold first" and 1.8 < other["result %"] < 2.0
-    assert view.needed(TRADES) == ["AAA"]
+    assert view.needed(TRADES) == ["AAA"] and list(rows.columns[:7]) == ["in", "stock", "model", "way", "result %", "rupees", "left"]
 
 
 def test_an_open_trade_without_a_price_is_said_and_not_counted():

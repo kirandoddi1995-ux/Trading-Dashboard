@@ -244,11 +244,19 @@ class _Repo:
 def test_only_a_whole_day_after_the_trial_counts():
     """Only a whole day after the trial counts."""
     good = {"candles": 58, "usable": 58 * 9}
+    stuck = {"s": "A", "side": 1, "in": 40, "entry": 100.0, "shares": 10, "stop": 99.0, "target": 102.0, "with": True}
+    for others, counts in ((98, False), (99, True)):          # one trade nobody took at the end: at most 1%
+        repo = _Repo()
+        session = lp.Session(DAY, {}, {}, {lp.DAY: [good], "hammer": [stuck] + [stuck | {"s": f"B{i}", "out": 50, "exit": 99.0, "why": "stop", "last": 99.0} for i in range(others)]})
+        lp.close_day(repo, session, dt.datetime(2026, 12, 29, 15, 15, tzinfo=IST), 10)
+        stats = json.loads(next(w[1] for w in repo.wrote if w != "commit" and w[0] == lp.rl.INSERT_SQL)[4])[0]
+        assert stats["counts"] is counts and stats["left_open"] == 1 and stats["trades"] == others + 1
     for day, count, counts in ((DAY, good, True), (dt.date(2026, 12, 28), good, False), (DAY, {"candles": 30, "usable": 300}, False), (DAY, {"candles": 58, "usable": 58 * 5}, False)):
         repo = _Repo([(dt.date(2026, 12, 28), [{"v": lp.variants()[0], "result": 50.0}], [{"counts": True}]), (dt.date(2026, 12, 29), [{"v": lp.variants()[0], "result": 50.0}], [{"counts": False}])])
         session = lp.Session(day, {}, {}, {lp.DAY: [count]})
         assert lp.close_day(repo, session, dt.datetime(2026, 12, 29, 15, 11, tzinfo=IST), 10) == "STORED"
-        values = next(v for q, v in (w for w in repo.wrote if w != "commit") if "INSERT" in q)
+        values = next(v for q, v in (w for w in repo.wrote if w != "commit") if q == lp.rl.INSERT_SQL)
+        assert repo.wrote.count("commit") == 1 and [w[1][1] for w in repo.wrote if w != "commit" and w[0] == lp.KEEP_SQL] == [*pm.MODELS, lp.DAY]          # all in one step
         stats = json.loads(values[4])[0]
         assert values[:3] == ("models", lp.VERSION, day) and stats["counts"] is counts and len(json.loads(values[3])) == 56
         assert stats["weights"]["cash"] == pytest.approx(1 / 53, abs=1e-4)          # neither the trial day nor a day that did not count taught it anything
@@ -332,9 +340,44 @@ def test_a_trade_that_could_not_be_written_is_tried_again_before_the_run_makes_r
         assert any("hammer" in k for k in kept) is heals and clock() - begun <= lp.LONGEST + lp.LAST_TRIES + dt.timedelta(minutes=2)
 
 
+def test_the_end_is_written_before_the_day_is_stored():
+    """Writing fails at 15:10: the run tries again and only then says that it is over; when it never works it ends at 15:15, and `close_day` writes the trades with the day or fails."""
+    for fails, end in ((2, dt.time(15, 12)), (999, dt.time(15, 15))):
+        clock, sleep = _clocked(dt.datetime(2026, 12, 29, 15, 8, 30, tzinfo=IST))
+        kept, tries = [], [0]
+
+        def save(models, kept=kept, tries=tries, fails=fails, clock=clock):
+            """Fails so many times from 15:10 on."""
+            if clock().time() >= dt.time(15, 10):
+                tries[0] += 1
+                if tries[0] <= fails:
+                    raise OSError("no")
+            kept.append(set(models))
+        session = lp.Session(DAY, {"A": "A"}, {}, {"hammer": [{"s": "A", "side": 1, "in": 40, "entry": 100.0, "shares": 10, "stop": 90.0, "target": 130.0, "with": True}]})
+        assert lp.run(session, minutes=lambda _: {}, books=lambda: {"quotes": {"A": _quote(101.0)}}, catch_up=lambda: None, save=save, clock=clock, sleep=sleep) is True
+        assert clock().time().replace(second=0, microsecond=0) == end and any("hammer" in k for k in kept) is (fails == 2) and session.trades["hammer"][0]["why"] == "15:10"
+
+
+def test_an_answer_that_takes_too_long_fills_nothing():
+    """An order for 10:00 whose prices arrive at 10:01 is dropped."""
+    clock, sleep = _clocked(dt.datetime(2026, 12, 29, 9, 59, 30, tzinfo=IST))
+
+    def books():
+        """The first answer takes a minute, then the run is broken off."""
+        if clock().minute != 0:
+            raise PermissionError("stop")
+        sleep(56)
+        return {"quotes": {"A": _quote(101.0)}}
+    session = lp.Session(DAY, {"A": "A"}, {})
+    session.orders = [{"model": "hammer", "s": "A", "side": 1, "risk": 0.01, "for": 45}]
+    with pytest.raises(lp.NoTrading):
+        lp.run(session, minutes=lambda _: {}, books=books, catch_up=lambda: None, save=lambda _: None, clock=clock, sleep=sleep)
+    assert not session.trades["hammer"] and session.count["no_fill"] == 1
+
+
 def test_the_calendar_decides():
     """The calendar decides."""
-    assert lp.open_today(dt.datetime(2026, 12, 29, 9, 5, tzinfo=IST)) and not lp.open_today(dt.datetime(2026, 12, 29, 15, 10, tzinfo=IST)) and not lp.open_today(dt.datetime(2026, 12, 27, 11, 0, tzinfo=IST))
+    assert lp.open_today(dt.datetime(2026, 12, 29, 9, 5, tzinfo=IST)) and lp.open_today(dt.datetime(2026, 12, 29, 15, 11, tzinfo=IST)) and not lp.open_today(dt.datetime(2026, 12, 29, 15, 12, tzinfo=IST)) and not lp.open_today(dt.datetime(2026, 12, 27, 11, 0, tzinfo=IST))
     with pytest.raises(lp.NoTrading):
         lp.open_today(dt.datetime(2030, 1, 2, 11, 0, tzinfo=IST))
 
@@ -399,7 +442,7 @@ def test_the_whole_run_reads_the_day_so_far_goes_on_and_stores_the_day(monkeypat
     session = seen["session"]
     assert session.bars == {"AAA": {m: (100.0, 101.0, 99.5, 100.5, 7.0) for m in range(3)}, "BBB": {}} and session.trades["hammer"] == [opened] and session.count["candles"] == 20 and session.yesterday["AAA"] is pm.UNKNOWN
     asked = [w[0] for w in db.wrote if w != "commit"]
-    assert lp.rl.INSERT_SQL in asked and asked.count(lp.KEEP_SQL) == 2 and "STORED" in caplog.text
+    assert lp.rl.INSERT_SQL in asked and asked.count(lp.KEEP_SQL) == 2 + len(pm.MODELS) + 1 and "STORED" in caplog.text
     db.wrote, seen["over"] = [], False
     assert lp.main([]) == 0 and "making room" in caplog.text and lp.rl.INSERT_SQL not in [w[0] for w in db.wrote]
     Db.stored = True
