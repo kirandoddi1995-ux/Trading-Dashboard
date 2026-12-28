@@ -318,7 +318,7 @@ def _company_bars(symbol: str) -> tuple:
     try:
         bars = page_stocks.bars("NSE_EQ|" + listed[symbol]["isin"], today, token, url)
     except guard.ScanWindowOpen:
-        return pd.DataFrame(), None, "The live scan (10:07 / 14:37 IST) shares the Upstox quota: prices are read again after it ends."
+        return pd.DataFrame(), None, guard.SAID
     except Exception as exc:
         LOGGER.warning("daily prices of one company not read (%s)", type(exc).__name__)
         return pd.DataFrame(), None, "Upstox rejected the server's token: prices are unavailable until it is renewed." if isinstance(exc, PermissionError) else f"Daily prices could not be read ({guard.reason(exc)})."

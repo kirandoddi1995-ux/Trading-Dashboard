@@ -65,7 +65,7 @@ def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
 
 @st.cache_data(ttl=900, show_spinner=False)
 def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
-    """One stock's minute bars of one past day; read only outside the live scans."""
+    """One stock's minute bars of one past day; read within the share of `scan_guard`."""
     return guard.guarded(lambda k: orb.fetch_minutes(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key, attempts=1)
 
 
@@ -78,7 +78,7 @@ def _gap_days(gaps: list, key: str, short: bool) -> None:
                 raise ValueError(f"minute prices begin in {orb.FIRST_DAY:%B %Y}")
             rows.append({"rules": name, "day": day.isoformat(), "stop": stop, "out at the open": opened, **orb.gap_wait(_minutes(key, day.isoformat(), token), stop, opened, short=short)})
         except guard.ScanWindowOpen:
-            failed.append("the live scan is about to start or running")
+            failed.append("the live scan needs Upstox for the next ten minutes")
         except ValueError as exc:
             failed.append(f"{day}: {exc}")
         except Exception as exc:
@@ -146,7 +146,7 @@ def _measure(symbol: str, key: str, entry: float, units: int) -> None:
     if not token:
         return say("The Upstox token is not configured on the server.")
     if guard.blocked(at):
-        return say("The live scan (10:07 / 14:37 IST) uses Upstox now. Try again when it has ended.")
+        return say(guard.SAID)
     found = live.fetch(token, {symbol: key})
     quote = found.get("quotes", {}).get(symbol)
     if quote is None:
@@ -265,7 +265,7 @@ def _ready(token: str, now: dt.datetime) -> bool:
         st.warning("The Upstox token is not configured on the server: prices are unavailable.")
         return False
     if guard.blocked(now):
-        st.info("The live scan (10:07 / 14:37 IST) shares the Upstox quota, so prices are not read from 15 minutes before it starts until it ends: try again after it.")
+        st.info(guard.SAID)
         return False
     return True
 

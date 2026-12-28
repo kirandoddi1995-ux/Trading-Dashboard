@@ -385,6 +385,7 @@ def test_the_atr_stop_comes_from_the_bars_and_resets_when_the_entry_changes(monk
 
 def test_the_atr_stop_needs_a_token_and_survives_a_rejected_one_and_a_broken_read(monkeypatch):
     """No token: a warning and no read; PermissionError: the token message; any other failure: its type name; a short history: the bars message. No traceback in any."""
+    monkeypatch.setattr("scan_guard.MOST", 0)          # the pages have had their share
     def deny(key):
         """Refuse."""
         raise PermissionError("no")

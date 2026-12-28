@@ -60,7 +60,7 @@ def _read_prices(wanted: list) -> dict:
     if not token:
         st.warning("No Upstox token on this server: there is no price, so no new alert can be set.")
     elif guard.blocked(dt.datetime.now(IST)):
-        st.info("The live scan uses Upstox now: prices come again when it has ended.")
+        st.info(guard.SAID)
     else:
         try:
             return _prices(tuple(sorted(wanted)), token)

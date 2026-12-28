@@ -85,7 +85,7 @@ def _price(stock: str) -> dict:
     if not token:
         raise ValueError("No Upstox token on this server: there is no price")
     if guard.blocked(dt.datetime.now(IST)):
-        raise ValueError("The live scan uses Upstox now: ask for prices again when it has ended")
+        raise ValueError(guard.SAID.rstrip("."))
     found = live.fetch(token, {stock: "NSE_EQ|" + members[stock]["isin"]})
     if stock not in found.get("quotes", {}):
         raise ValueError(f"The price could not be read ({found.get('error', 'no answer for this stock')})")

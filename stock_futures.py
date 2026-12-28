@@ -6,7 +6,7 @@ Failure model (written before the code):
 - A price of an earlier day (before the open, a holiday, a contract nobody trades) looks like one of now: the page counts them.
 - No ban file is not "nobody is banned": the column stays blank and the page says so.
 - No price, margin or range for a stock: blank, never a guess; how many is said. A stock without a margin never "fits".
-- The live scan uses the provider: no prices are read then.
+- The live scan needs the provider: beyond the share of `scan_guard` no prices are read then.
 - "Fits" read as "good to buy": it compares two sums of money, and the text says so.
 """
 from __future__ import annotations
@@ -157,7 +157,7 @@ def show(master: pd.DataFrame, token: str, repo: Any, now: dt.datetime, capital:
         st.warning("This contract is about to expire. Whoever holds it at the end must take or deliver the real shares, and the margin rises before it.")
     rows, limit = rows[rows["expiry"] == month], capital * risk_pct / 100.0
     if guard.blocked(now):
-        prices, said = {}, "The live scan uses Upstox now: prices come again when it has ended."
+        prices, said = {}, guard.SAID
     elif not token:
         prices, said = {}, "No Upstox token on this server: there are no prices."
     else:

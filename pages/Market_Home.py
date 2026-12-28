@@ -146,7 +146,7 @@ def _quotes(keys: tuple, slot: str, _token_value: str) -> dict:
 
 @st.cache_data(ttl=60, show_spinner=False)
 def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
-    """One stock's minute bars of today, kept a minute for every viewer; read only outside the live scans."""
+    """One stock's minute bars of today, kept a minute for every viewer; read within the share of `scan_guard`."""
     return guard.guarded(lambda k: orb.fetch_minutes(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key, attempts=1)
 
 
@@ -415,7 +415,7 @@ def _opening_ranges(picked: list, keys: dict, normal: dict, now: dt.datetime) ->
             try:
                 bars = _minutes(keys[name], now.date().isoformat(), token)
             except guard.ScanWindowOpen:
-                st.info("The live scan is about to start or running and shares the Upstox quota: try again after it.")
+                st.info(guard.SAID)
                 return
             except PermissionError:
                 st.error("Upstox rejected the token: renew it.")

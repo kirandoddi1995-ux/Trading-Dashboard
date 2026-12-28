@@ -5,7 +5,7 @@ Failure model (written before the code):
 - An old figure passes for a new one: every card names the day or minute of its figures.
 - The size of a trade without a stop: no stop is made up; the lower end of the usual week stands there as an example, called one.
 - A list, a guess or a range is taken for advice: each card says whether its content has passed a test.
-- The live scan holds the Upstox quota: no price is read then.
+- The live scan needs Upstox: beyond the share of `scan_guard` no price is read then.
 Reads only, no orders."""
 from __future__ import annotations
 
