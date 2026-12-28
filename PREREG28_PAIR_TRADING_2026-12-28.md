@@ -1,0 +1,49 @@
+# PREREG28: does pair trading earn after costs on the largest Indian stocks? (v1, 28 Dec 2026, 19:20 IST, before any result; the last month of pairs and the wait for an open made exact at 19:55, also before any result; batch 8 of the test lab)
+
+## Why
+Kiran asked on 28 December which classic models the app has. Pair trading, the best known bet on a return to the middle, was missing. He said yes to this test.
+Two shares that moved together drift apart; the dearer one is sold, the cheaper one bought, both are left when they are together again. It needs no opinion on the market's way.
+
+## What is known already
+- Gatev, Goetzmann and Rouwenhorst (2006): it earned in the USA, less in later years. Later studies found most of it gone after costs.
+- India, stock futures 2011 to 2017 (Asia-Pacific Financial Markets, 2021): "significantly profitable", up to 34% a year after costs.
+- India 2010 to 2025 (Dani, SSRN 7607942, October 2026): good before costs, clearly negative after taxes, fees and slippage, in all variants.
+- PREREG20 tested falls and rises that turn back, stock by stock, on the same prices from 2013 on: nothing shown. No pair was ever computed here.
+So the honest expectation is: something before costs, little or nothing after.
+
+## Data
+The files kept for PREREG12 and PREREG19 (12 September 2011 to 7 March 2025). Nothing later is read. At each month's end from October 2012 to December 2024 (the option figures end there): the 100 most traded stocks (`test_lab.groups`, "large") that traded on at least 250 of the last 252 sessions and had an option figure in the last 21 (they have a future, so they can be held short overnight).
+
+## Pairs, each month's last evening
+From all pairs of these stocks the best 20 in which no stock stands twice, by one of two rules:
+1. **closest**: the smallest summed squared gap of the two prices over the last 252 sessions, both begun at 1.
+2. **returns most surely**: the gap of the two log prices went back towards its middle most strongly from evening to evening (lowest t of its slope, a Dickey-Fuller regression).
+No other rule or setting is tried.
+
+## Trades, the 126 sessions after it
+- Gap = difference of the log prices less its mean of the 252 sessions, over its standard deviation of the 252 sessions.
+- In: the gap is 2 or more away from 0 at a close. At the next open the dearer stock is sold and the cheaper one bought for the same money. A stock that does not open or opens 4.5% or more away is not entered; tried again the next day.
+- Out: the gap has reached or passed 0 at a close, at the next open at which both open, whatever the gap does until then; or the 126 sessions are over, in the same way. A pair of which one stock never opens again is valued at its last price. No stop. The same pair may be entered again.
+- Cost, for each stock: **0.10% a side**, and 0.10% for each 21 sessions held (the next month's contract). Taxes on futures sold, stamp, fees and half of the spread are about 0.06 to 0.08% a side today; the rest is for slipping. PREREG20 took 0.20% a side; the result at that cost is described beside it.
+
+## Result
+Six months' pairs run side by side. By month: what all of them made after cost, in % of the money set aside for all 120 pairs (both stocks of each), also for those that do not trade. Futures bind less money than that, but carry the same loss.
+
+## Judged, once: April 2013 to January 2025 (142 months)
+**SHOWN** needs both, for a rule:
+1. the chance that the better of two rules worth nothing looks this good is at most **0.0195%** (`test_lab.chance_of_luck`: circular block bootstrap of the months, both rules drawn together, blocks of 3, 6 and 12, the largest of the three, 200,000 draws);
+2. above 0 in both halves (to December 2018, from January 2019).
+**NOT SHOWN**: anything else. It is then closed on these years: no other window, distance or group is tried on them.
+
+## Described only
+Result before cost and at 0.20% a side; the cost a side at which nothing is left; number of trades, share that came back, sessions held, share with a gain; the years; the deepest fall; and 200 runs of 20 pairs drawn by chance from the same stocks each month, traded by the same rules.
+
+## What follows
+Shown: it goes to the sealed months (March 2025 to November 2026) once, under rules written before, then forward with pretend money. Not shown: said in the app under what was tested. No real money in any case.
+
+## Limits
+- Prices are those of the shares, not of the futures: the gap between them and dividends' timing are left out.
+- One lot of a stock future is worth several lakh rupees, and a pair needs two of about the same size. With ₹50,000 it cannot be traded, whatever the result.
+
+## Before the look
+`--check`, no result: months, stocks and pairs a month. The look is taken only with at least 60 stocks and 20 pairs in every month and 142 judged months.

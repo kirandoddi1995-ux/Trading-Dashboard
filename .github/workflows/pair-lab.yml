@@ -1,0 +1,56 @@
+name: Pair trading test (PREREG28 unproven)
+
+# pair_lab.py: two rules that choose 20 pairs of large stocks a month, traded for half a year, judged once on April 2013 to January 2025. Reads the price files month-model.yml and the option figures option-range.yml have kept, and the exchange's list of ex-dates.
+# MANUAL ONLY. No secret, no database, no order, no schedule; the log gets counts, shares and means, never a price or a stock's name.
+# `check` = what the data is like, no result: as often as needed. `study` = the registered look, ONCE.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check (no result) or study (the registered look, once)
+        required: true
+        default: check
+        type: choice
+        options: [check, study]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pair-lab
+  cancel-in-progress: false
+
+jobs:
+  pairs:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Price files read by the month model
+        uses: actions/cache/restore@v5
+        with:
+          path: old_days
+          key: old-days-only-restored
+          restore-keys: old-days-
+          fail-on-cache-miss: true
+      - name: Option figures read by option-range.yml
+        uses: actions/cache/restore@v5
+        with:
+          path: old_options
+          key: old-options-only-restored
+          restore-keys: old-options-
+          fail-on-cache-miss: true
+      - name: Check or look
+        run: python pair_lab.py "--$MODE"
