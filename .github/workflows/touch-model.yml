@@ -1,0 +1,45 @@
+name: The chance of a touch (PREREG25)
+
+# touch_model.py: how likely is it that a distance is touched within 1, 5 and 20 sessions? Upstox's daily bars of the NIFTY 500, September 2011 to February 2025 (about 1,000 requests, half an hour).
+# MANUAL ONLY, outside market hours (the live jobs share the provider's limit). Reads the database only for changed share codes; bars are neither stored nor printed.
+# `check` = what the data is like: no result. `study` = the registered look, ONCE.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check (no result) or study (the registered look, once)
+        required: true
+        default: check
+        type: choice
+        options: [check, study]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: touch-model
+  cancel-in-progress: false
+
+jobs:
+  touch:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Check or look
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python touch_model.py "--$MODE"

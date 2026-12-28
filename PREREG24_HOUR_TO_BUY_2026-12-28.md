@@ -27,3 +27,7 @@ Shown or not, it is said in "What is proven". If later is cheaper, the position 
 
 ## Before the look
 `--check`: how many of the stocks have both bars in November 2024 to January 2025. No price, no result.
+
+## Result, 28 December 2026, 05:23 IST (one look, run 52180783451; the check before it, run 52179806284: 62 of 62 days with 98.9 stocks)
+**NOT SHOWN.** 760 sessions, 73,427 purchases. From 09:20 to 15:15 the average stock moved -0.0615%, interval -0.1488% to +0.0207%. Cheaper later: 47 of 100 sessions, 53.3 of 100 single purchases. By year: 2022 -0.118, 2023 +0.003, 2024 -0.049, January 2025 -0.273. From 09:16, 09:30 and 10:00: -0.058, -0.046, -0.026. Opened higher or lower than 15:15 of the day before: -0.078, -0.047.
+Reading: the day's loss between the opening auction and the close is real as a description, but at prices anybody can have it is too small and too unsteady to use. The app says so in "What is proven" and advises no hour.
