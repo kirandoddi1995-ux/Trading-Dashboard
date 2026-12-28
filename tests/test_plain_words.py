@@ -44,3 +44,10 @@ def test_a_part_that_is_switched_off_does_not_look_like_one_that_waits():
     assert said == "**Direction: up.**\n\n" + plain_words.OFF and "No idea now" not in said
     assert plain_words.no_idea(app_runtime.no_trade_message("futures contract", blocking_reasons="Current master/reviewed exchange rules unavailable")) == plain_words.OFF
     assert plain_words.SWITCHED_OFF in (ROOT / "app.py").read_text(encoding="utf-8").casefold()
+
+
+def test_the_long_list_of_the_programs_own_checks_becomes_one_sentence():
+    """What a person can use stays (the price is not worth the risk); codes and key names go."""
+    frozen = ["Calibration evidence is unavailable", "Promoted model prediction evidence is unavailable", "{'code': 'PIT_COVERAGE', 'detail': 'coverage=0.000'}", "Provision a >=32-byte model-artifact key in the managed secret store", "Net reward/risk is below the 1:2 production minimum"]
+    said = plain_words.no_idea(app_runtime.no_trade_message("MCX contract", bias="Bearish", bias_passed=True, blocking_reasons=frozen, context="1:1.89 found"))
+    assert said.split("\n\n") == ["**Direction: down.**", "**No idea now.**", "**Why:** " + plain_words.UNTESTED + "; after costs it could win less than twice what it could lose."]

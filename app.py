@@ -9936,7 +9936,7 @@ elif selected_tab == "Evidence Readiness":
 # ==========================================
 elif selected_tab == "Commodities (MCX)":
     st.subheader("Commodities")
-    st.caption("Futures on the MCX exchange: price, usual daily move and the trend of the last weeks. No order size and no margin is worked out.")
+    st.caption("Futures on the MCX exchange: what one lot is worth, price, usual daily move and the trend of the last weeks.")
 
     mcx_fut_df = get_mcx_futures_instruments()
     mcx_dict = get_mcx_instrument_dictionary()
@@ -9946,6 +9946,9 @@ elif selected_tab == "Commodities (MCX)":
     if not all_mcx_tickers or mcx_fut_df.empty:
         st.warning("The list of commodity futures could not be read now. Try again in a few minutes.")
     else:
+        import commodity_lots
+        import intraday_view
+        commodity_lots.show(st, mcx_fut_df[mcx_fut_df['tradingsymbol'].isin(all_mcx_tickers)], lambda wanted: intraday_view.fetch(access_token, wanted), datetime.datetime.now(IST), investment_capital * max_risk_pct / 100.0)
         selected_commodity = st.selectbox("Commodity", all_mcx_tickers, key="mcx_ticker_select")
         mcx_key = mcx_dict.get(selected_commodity)
 

@@ -27,6 +27,10 @@ SWITCHED_OFF = "current master/reviewed exchange rules unavailable"          # t
 OFF = "**Ideas for options and futures are switched off in this app.** They need contract rules of the exchange that are not loaded, and they have passed no test. This does not change during the day. What one lot costs and what it can lose is shown without them."
 
 
+GOVERNED = "promoted model prediction evidence is unavailable"          # one of some forty frozen reasons that always come together: they all say that no model has passed
+UNTESTED = "Nothing that picks trades of this kind has passed a test in this app, so nothing is offered"
+
+
 def _direction(match: re.Match[str]) -> str:
     """One line on the direction, with the score when there is one."""
     name = BIAS.get(match["bias"].casefold(), match["bias"])
@@ -41,6 +45,9 @@ def no_idea(message: str) -> str:
     text = re.sub(r"\*\*NO TRADE:\*\* no .+? passed all execution and production-evidence gates\.", "**No idea now.**", text)
     if SWITCHED_OFF in text.casefold():
         return "\n\n".join([line for line in text.split("\n\n") if line.startswith("**Direction:")] + [OFF])
+    if GOVERNED in text.casefold():
+        kept = [plain for theirs, plain in WORDS if theirs in text.casefold()]
+        return "\n\n".join([line for line in text.split("\n\n") if line.startswith("**Direction:")] + ["**No idea now.**", "**Why:** " + "; ".join([UNTESTED, *kept]) + "."])
     text = text.replace("**Blocking reasons:**", "**Why:**").replace("**Decision context:**", "**What was looked at:**")
     for theirs, plain in WORDS:
         text = re.sub(re.escape(theirs), plain, text, flags=re.IGNORECASE)
