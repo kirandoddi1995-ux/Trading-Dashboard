@@ -192,7 +192,8 @@ test("the fixed targets are exactly archive-nightly, three watchdog slots, five 
   assert.deepEqual(Object.keys(FIXED_TARGETS),
     ["archive-nightly", "run-watchdog-1130", "run-watchdog-1600", "run-watchdog-0400",
      "option-capture-1015", "option-capture-1145", "option-capture-1345", "option-capture-1500", "option-capture-audit",
-     "intraday-ltp", "exchange-daily", "intraday-list", "shortlist-alerts", "price-alerts"]);
+     "intraday-ltp", "exchange-daily", "intraday-list", "shortlist-alerts", "price-alerts", "live-paper"]);
+  assert.deepEqual(FIXED_TARGETS["live-paper"], { workflow: "live-paper.yml", inputs: {} });
   assert.deepEqual(FIXED_TARGETS["price-alerts"], { workflow: "price-alerts.yml", inputs: {} });
   assert.deepEqual(FIXED_TARGETS["shortlist-alerts"], { workflow: "shortlist-alerts.yml", inputs: {} });
   assert.deepEqual(FIXED_TARGETS["intraday-list"], { workflow: "intraday-list.yml", inputs: {} });
