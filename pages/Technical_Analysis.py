@@ -160,7 +160,14 @@ right.metric("Daily bars read", f"{len(bars):,}")
 chart, read, level, frames, extras, opening_tab, volume_tab, regime_tab, actions_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Opening range", "Volume by price", "Calm or stress", "Corporate actions"])
 with chart:
     span = st.radio("One candle is", ["a day", "a week"], horizontal=True)
-    candles = (bars if span == "a day" else tv.resample(bars, "W-FRI")).tail(price_picture.MOST_BARS)
+    try:
+        known, until = page_stocks.with_today(bars, lambda: _minutes(key, today, token), now)
+    except Exception as exc:          # an extra: the finished days are drawn without it
+        known, until = bars, None
+        st.caption(f"Today's candle could not be read ({guard.reason(exc)}).")
+    candles = (known if span == "a day" else tv.resample(known, "W-FRI")).tail(price_picture.MOST_BARS)
+    if until:
+        st.caption(f"The last candle is today's until {until:%H:%M}: it is not finished, and neither is what it seems to break. The other tabs use finished days only.")
     if len(candles) >= price_picture.LEAST_BARS:
         st.iframe(price_picture.page(candles), height=price_picture.HEIGHT, alt=f"Price chart of {choice} with gaps, order blocks and breaks")
         for sentence in price_picture.words(candles, price_picture.zones(candles)):
