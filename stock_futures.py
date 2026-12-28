@@ -115,6 +115,7 @@ def _traded_on(quote: Mapping[str, Any]) -> dt.date | None:
 @st.cache_data(ttl=60, show_spinner=False)
 def _prices(keys: tuple[tuple[str, str], ...], _token: str) -> tuple[dict[str, float], str]:
     """({stock: last price of its contract}, the time read or what went wrong). Kept a minute."""
+    guard.note(dt.datetime.now(IST))
     found = live.fetch(_token, dict(keys))
     if "error" in found:
         return {}, f"The prices could not be read ({found['error']})."

@@ -47,6 +47,7 @@ names = {s: name for s, (name, _) in INDICES.items()} | {s: f"{s}: {row['name']}
 @st.cache_data(ttl=60, show_spinner=False)
 def _prices(wanted: tuple, _token_value: str) -> dict:
     """{stock: last price}, kept a minute; raises in plain words, so a failure is not kept."""
+    guard.note(dt.datetime.now(IST))
     found = live.fetch(_token_value, {s: keys[s] for s in wanted})
     if "error" in found:
         raise ValueError(f"The price could not be read ({found['error']})")

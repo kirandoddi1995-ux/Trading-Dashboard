@@ -34,6 +34,11 @@ def blocked(now: dt.datetime) -> bool:
     return setups.in_scan_window(now) or setups.in_scan_window(now + dt.timedelta(minutes=LEAD_MINUTES))
 
 
+def note(now: dt.datetime) -> None:
+    """A read of quotes beside `guarded`: it takes from the same share."""
+    _reads.append(now)
+
+
 def reason(exc: Exception) -> str:
     """Why a price read failed, safe to show: our own fixed text with the provider's HTTP status, else only the error's name (its message could carry an address)."""
     if not isinstance(exc, HistoryUnavailable):

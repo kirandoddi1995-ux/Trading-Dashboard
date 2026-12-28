@@ -113,7 +113,7 @@ except PermissionError:
     st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
     st.stop()
 except guard.ScanWindowOpen:
-    st.info("The live scan is about to start or running, so the read was stopped. Try again after it ends.")
+    st.info(guard.SAID)
     st.stop()
 except Exception as exc:
     st.error(f"Daily prices could not be read for {choice} ({guard.reason(exc)}).")
@@ -215,7 +215,7 @@ with opening_tab:
             except PermissionError:
                 st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
             except guard.ScanWindowOpen:
-                st.info("The live scan is about to start or running: try again after it ends.")
+                st.info(guard.SAID)
             except Exception as exc:
                 LOGGER.exception("minute bars failed")
                 st.error(f"Minute prices could not be read ({guard.reason(exc)}).")
@@ -254,7 +254,7 @@ with opening_tab:
             except PermissionError:
                 st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
             except guard.ScanWindowOpen:
-                st.info("The live scan is about to start or running: try again after it ends.")
+                st.info(guard.SAID)
             except Exception as exc:
                 LOGGER.exception("minute bars failed")
                 st.error(f"Minute prices could not be read ({guard.reason(exc)}).")
@@ -274,7 +274,7 @@ with volume_tab:
             except PermissionError:
                 st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
             except guard.ScanWindowOpen:
-                st.info("The live scan is about to start or running: try again after it ends.")
+                st.info(guard.SAID)
             except Exception as exc:
                 LOGGER.exception("volume by price failed")
                 st.error(f"Minute prices could not be read ({guard.reason(exc)}).")

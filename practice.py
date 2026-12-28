@@ -85,19 +85,32 @@ def summary(trades: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "win": sum(won) / len(won) if won else None, "loss": sum(lost) / len(lost) if lost else None}
 
 
+def rupees(amount: float) -> str:
+    """+₹1,250 or -₹48."""
+    return f"{'-' if round(amount) < 0 else '+'}₹{abs(round(amount)):,}"
+
+
 def in_words(found: Mapping[str, Any]) -> str:
     """The summary as a sentence, with a word on luck."""
     if not found["trades"]:
         return "No practice trade has ended yet."
-    text = f"**{found['trades']}** ended, **{found['won']}** of them with a gain. All together **₹{found['after']:+,.0f}** after ₹{found['costs']:,.0f} of costs."
+    text = f"**{found['trades']}** ended, **{found['won']}** of them with a gain. All together **{rupees(found['after'])}** after ₹{found['costs']:,.0f} of costs."
     if found["win"] is not None and found["loss"] is not None:
         text += f" The average gain is ₹{found['win']:,.0f}, the average loss ₹{-found['loss']:,.0f}."
     return text + (f" Fewer than {ENOUGH} trades: that is still mostly luck." if found["trades"] < ENOUGH else "")
 
 
-def offer(st: Any, *, choices: Mapping[str, Mapping[str, Any]], fetch: Any, book: Any, owner: Any, now: dt.datetime, open_now: bool, capital: float, key: str) -> None:
+def told(st: Any, *keys: str) -> None:
+    """Say what the last press did. The pages say it first of all: the box itself may not be drawn when the prices fail just then."""
+    for key in keys:
+        for kind, words in st.session_state.pop(f"{key}_said", ()):
+            getattr(st, kind)(words)
+
+
+def offer(st: Any, *, choices: Mapping[str, Mapping[str, Any]], fetch: Any, book: Any, owner: Any, now: dt.datetime, open_now: bool, capital: float, key: str, expanded: bool = False) -> None:
     """A box to begin one. `choices`: {name on the page: the trade's fields, with "lot"}; `fetch`: {name: key} -> `intraday_view.fetch` answer; `owner`: gives the owner's id."""
-    with st.expander("Practise with pretend money"):
+    told(st, key)
+    with st.expander("Practise with pretend money", expanded=expanded):
         st.caption("At the prices of the order book now, with all costs. No order is sent. Your practice trades stand on the page My practice trades.")
         if not choices:
             st.info("Nothing can be chosen here now.")
@@ -128,6 +141,8 @@ def offer(st: Any, *, choices: Mapping[str, Mapping[str, Any]], fetch: Any, book
         except Exception as exc:
             st.error(f"It could not be kept ({type(exc).__name__}).")
             return
-        st.success(f"{'Bought' if buying else 'Sold'} {units} {one['label']} at ₹{price:,.2f} with pretend money." + ("" if enough else " The visible orders were fewer than that: a real order would get a worse price."))
+        said = [("success", f"{'Bought' if buying else 'Sold'} {units} {one['label']} at ₹{price:,.2f} with pretend money." + ("" if enough else " The visible orders were fewer than that: a real order would get a worse price."))]
         if one["kind"] != "future" and price * units > capital > 0:
-            st.warning(f"That is ₹{price * units:,.0f}, more than your real ₹{capital:,.0f}: with your own account you could not do it.")
+            said.append(("warning", f"That is ₹{price * units:,.0f}, more than your real ₹{capital:,.0f}: with your own account you could not do it."))
+        st.session_state[f"{key}_said"] = said          # shown after the page is drawn anew: the list of open trades was read before this one was begun
+        st.rerun()

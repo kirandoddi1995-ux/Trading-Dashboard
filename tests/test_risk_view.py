@@ -302,6 +302,51 @@ def test_the_default_trade_is_sized_with_its_costs(monkeypatch):
     assert not out.exception and out.selectbox(key="size_kind_short").value == "Same day (intraday)" and 1_868 < int({m.label: m.value for m in out.metric}["Shares"].replace(",", "")) < 2_000
 
 
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """No price is asked from a test that does not bring one."""
+    monkeypatch.setattr("intraday_view.fetch", lambda token, keys: {"error": "OFF"})
+
+
+def test_choosing_a_stock_fills_in_its_price_and_a_first_stop(monkeypatch):
+    """The price now and 5% away on the right side; a failed read changes nothing and says why; the fields stay free to type in."""
+    import intraday_view
+    name, answer = lab_name(), {"last_price": 1087.1}
+    monkeypatch.setattr(intraday_view, "fetch", lambda token, keys: {"quotes": {name: answer}} if answer else {"error": "HTTP_500"})
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    out.selectbox(key="size_symbol").select(name).run()
+    assert not out.exception and out.number_input(key="size_entry").value == 1087.1 and out.number_input(key="size_stop").value == pytest.approx(1032.74, abs=0.011) and any("only set 5% away" in c.value and "traded a time not given (the market is closed or it has not traded today)" in c.value for c in out.caption)
+    out.number_input(key="size_stop").set_value(1060.0).run()
+    assert out.number_input(key="size_stop").value == 1060.0 and out.number_input(key="size_entry").value == 1087.1
+    answer.clear()
+    out.selectbox(key="size_symbol").select(two_symbols()[1]).run()
+    assert not out.exception and out.number_input(key="size_entry").value == 1087.1 and any("could not be read (HTTP_500)" in c.value for c in out.caption)
+    answer |= {"last_price": 200.0, "last_trade_time": "1798176600000"}          # 25 Dec 2026, 11:00
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    out.radio(key="size_dir").set_value("short").run()
+    out.selectbox(key="size_symbol").select(name).run()
+    assert out.number_input(key="size_stop").value == 210.0 and any("traded 25 Dec, 11:00 (the market is closed" in c.value for c in out.caption)
+
+
+def test_a_stock_handed_over_from_its_own_page_arrives_with_its_price(monkeypatch):
+    """Sent here with a stock only: the price is asked once. With a plan of the helper's: its figures stay."""
+    import intraday_view
+    from streamlit.testing.v1 import AppTest
+    name, asked = lab_name(), []
+    monkeypatch.setattr("scan_guard._reads", __import__("collections").deque(maxlen=60))
+    monkeypatch.setattr(intraday_view, "fetch", lambda token, keys: asked.append(1) or {"quotes": {name: {"last_price": 1087.1}}})
+    kept = AppTest.from_file
+    monkeypatch.setattr(AppTest, "from_file", staticmethod(lambda *a, **kw: _with(kept(*a, **kw), {"size_symbol": name})))
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    assert not out.exception and out.number_input(key="size_entry").value == 1087.1 and asked == [1]
+    out.run()
+    assert asked == [1]
+    import scan_guard
+    assert len(scan_guard._reads) == 1          # it takes from the share the pages have around a scan
+    monkeypatch.setattr(AppTest, "from_file", staticmethod(lambda *a, **kw: _with(kept(*a, **kw), {"size_symbol": name, "size_entry": 1500.0, "size_stop": 1450.0})))
+    assert run_page(monkeypatch, loader=lambda k: stock_bars()).number_input(key="size_entry").value == 1500.0 and asked == [1]
+
+
 def test_the_order_book_fills_the_slippage_field(monkeypatch):
     """One press: the measured figure stands in the field and the size follows it. A closed market, an entry far from the price, a scan and a failed answer each leave the field alone and say why."""
     import intraday_view
@@ -330,7 +375,7 @@ def test_the_order_book_fills_the_slippage_field(monkeypatch):
     assert any("HTTP_500" in c.value for c in out.caption)
     monkeypatch.setattr(scan_guard, "blocked", lambda at: True)
     out.button(key="size_measure").click().run()
-    assert any("live scan" in c.value for c in out.caption) and len(asked) == 5
+    assert any("live scan" in c.value for c in out.caption) and len(asked) == 6          # the first one filled in the price
 
 
 def lab_name():
@@ -526,7 +571,7 @@ def test_a_scan_window_that_opens_after_the_atr_button_check_stops_the_stop_read
     answers = itertools.chain([False, False], itertools.repeat(True))
     monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: next(answers))
     out.button[0].click().run()
-    assert not out.exception and not out.error and out.calls == [] and any("about to start or running" in i.value for i in out.info)
+    assert not out.exception and not out.error and out.calls == [] and any("their share of prices" in i.value for i in out.info)
     assert "atr_stop" not in out.session_state
 
 
