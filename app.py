@@ -6231,15 +6231,15 @@ elif selected_tab == "Options & Derivatives Chain":
 
     instrument_mode = st.radio(
         "Options on", ["Index", "Stock (F&O)"], horizontal=True, key="opt_instrument_mode",
-        help="Index options (NIFTY/BANKNIFTY/FINNIFTY/SENSEX) or individual F&O stock options (e.g. SBIN)."
+        help="Options on an index or individual F&O stock options (e.g. SBIN)."
     )
 
     is_stock_mode = instrument_mode == "Stock (F&O)"
 
     if not is_stock_mode:
-        selected_opt_asset = st.selectbox("Index", ["NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX"], key="opt_asset_select")
-        opt_mapping = {"NIFTY 50": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank",
-                       "FINNIFTY": "NSE_INDEX|Nifty Fin Service", "SENSEX": "BSE_INDEX|SENSEX"}
+        import stock_futures
+        opt_mapping = {name: key for name, (key, _) in stock_futures.indices(get_futures_instruments()).items()} | {"SENSEX": "BSE_INDEX|SENSEX"}
+        selected_opt_asset = st.selectbox("Index", list(opt_mapping), key="opt_asset_select")
         live_key, lot_size = opt_mapping[selected_opt_asset], None
     else:
         fo_symbols = get_fo_stock_symbols()
@@ -7585,13 +7585,10 @@ elif selected_tab == "Futures & Derivatives":
     if fut_df.empty:
         st.warning("Couldn't load the futures instrument list right now.")
     else:
-        fut_index_mapping = {
-            "NIFTY 50": ("NSE_INDEX|Nifty 50", "NIFTY", 65),
-            "BANKNIFTY": ("NSE_INDEX|Nifty Bank", "BANKNIFTY", 30),
-            "FINNIFTY": ("NSE_INDEX|Nifty Fin Service", "FINNIFTY", 60),
-        }
-        selected_fut_index = st.selectbox("Select Index:", list(fut_index_mapping.keys()), key="fut_index_select")
-        spot_key, symbol_regex, lot_fallback = fut_index_mapping[selected_fut_index]
+        import stock_futures
+        fut_index_mapping = stock_futures.indices(fut_df)
+        selected_fut_index = st.selectbox("Index", list(fut_index_mapping.keys()), key="fut_index_select")
+        spot_key, symbol_regex = fut_index_mapping[selected_fut_index]
 
         spot_quotes = get_live_market_quotes([spot_key], access_token)
         spot_ltp = spot_quotes.get(spot_key, {}).get('last_price', 0.0) if spot_quotes else 0.0

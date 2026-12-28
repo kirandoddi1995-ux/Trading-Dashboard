@@ -26,6 +26,13 @@ def test_only_living_stock_contracts_are_listed():
     assert sf.contracts(pd.DataFrame(), TODAY).empty and sf.contracts(master().drop(columns="underlying_key"), TODAY).empty
 
 
+def test_every_index_with_a_future_is_offered():
+    """The known three keep their names, a new index of the list comes by itself, a stock never; without a list the three stay."""
+    listed = pd.DataFrame({"underlying_symbol": ["NIFTY", "MIDCPNIFTY", "MIDCPNIFTY", "AAA"], "underlying_key": ["NSE_INDEX|Nifty 50", "NSE_INDEX|Mid", "NSE_INDEX|Mid", "NSE_EQ|INE1"]})
+    assert sf.indices(listed) == {"NIFTY 50": ("NSE_INDEX|Nifty 50", "NIFTY"), "BANKNIFTY": ("NSE_INDEX|Nifty Bank", "BANKNIFTY"), "FINNIFTY": ("NSE_INDEX|Nifty Fin Service", "FINNIFTY"), "MIDCPNIFTY": ("NSE_INDEX|Mid", "MIDCPNIFTY")}
+    assert list(sf.indices(pd.DataFrame())) == ["NIFTY 50", "BANKNIFTY", "FINNIFTY"]
+
+
 def test_a_contract_about_to_be_settled_is_not_the_first_choice():
     """One day before the expiry the next month comes first; four days before, the near one."""
     days = [dt.date(2026, 12, 29), dt.date(2027, 1, 25)]

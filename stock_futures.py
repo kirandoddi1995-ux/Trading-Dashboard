@@ -29,6 +29,7 @@ RANGES_SQL = """SELECT m ->> 's' AS symbol, (m -> 'e' ->> 0)::float8 AS size FRO
 LATERAL jsonb_array_elements(members) m"""
 BAN_SQL = """SELECT symbol FROM quant_app.exchange_daily_facts WHERE kind = 'fo_ban' AND trade_date = (SELECT max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind = 'fo_ban_file' AND trade_date >= %s)"""
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+KNOWN_INDICES = {"NIFTY": ("NIFTY 50", "NSE_INDEX|Nifty 50"), "BANKNIFTY": ("BANKNIFTY", "NSE_INDEX|Nifty Bank"), "FINNIFTY": ("FINNIFTY", "NSE_INDEX|Nifty Fin Service")}
 COLUMNS = ["stock", "shares in a lot", "price", "one lot is worth, ₹", "margin needed, ₹", "a bad day costs, ₹", "with my money", "F&O ban"]
 
 
@@ -39,6 +40,16 @@ def contracts(master: pd.DataFrame, today: dt.date) -> pd.DataFrame:
     rows = pd.DataFrame({"symbol": master["underlying_symbol"].astype(str), "expiry": pd.to_datetime(master["expiry"], errors="coerce").dt.date, "lot": pd.to_numeric(master["lot_size"], errors="coerce"), "key": master["instrument_key"].astype(str)})
     rows = rows[master["underlying_key"].astype(str).str.startswith("NSE_EQ|") & rows["expiry"].notna() & (rows["lot"] > 0)]
     return rows[rows["expiry"] >= today].astype({"lot": int}).drop_duplicates(["symbol", "expiry"]).sort_values(["expiry", "symbol"]).reset_index(drop=True)
+
+
+def indices(master: pd.DataFrame) -> dict[str, tuple[str, str]]:
+    """{name on the page: (key of the index, symbol of its contracts)} of every index with a living NSE future; the three oldest when the list cannot be read."""
+    found = {name: (key, symbol) for symbol, (name, key) in KNOWN_INDICES.items()}
+    if not master.empty and {"underlying_symbol", "underlying_key"} <= set(master.columns):
+        for symbol, key in zip(master["underlying_symbol"].astype(str), master["underlying_key"].astype(str), strict=True):
+            if key.startswith("NSE_INDEX|") and symbol not in KNOWN_INDICES:
+                found.setdefault(symbol, (key, symbol))
+    return found
 
 
 def first_month(expiries: list[dt.date], today: dt.date) -> int:
