@@ -35,3 +35,27 @@ The library joshyattridge/smart-money-concepts marks a turning point at the cand
 `--check` counts the trades of November 2024 to January 2025, without a result. Nothing is changed after it but a plain mistake of the program, and that is written here.
 
 Before the first run the program was brought into line with these rules in nine places a reviewer had found (29 December, PR 355), among them the start of the stop and the close above the zone; the sentences on dips, on a break without a zone and on signals that are not traded were added then.
+
+---
+# The look, 29 December 2026, 01:45 IST
+Run 52363108942, once; the check before it: run 52361836894. 99 stocks, 72,149 stock days, no month unread.
+
+**Picture 1, 9/15 averages and sweep: NOT SHOWN.** 8,605 trades. Before cost +0.015% a trade, after 0.20% cost **-0.185%** in the mean month (t -19.9; to June 2023 -0.198, later -0.172). The same moments with the side drawn by lot made +0.024%, one candle later +0.016%. 30.6% of the trades gained after cost. Bought +0.005%, sold +0.026%. Years before cost: 2022 +0.030, 2023 -0.009, 2024 +0.027, January 2025 -0.012.
+
+**Picture 2, 4 hours, 1 hour, 15 minutes: TOO FEW.** 1,317 trades, in one month only 12; 20 were asked for each. Not judged, and no result was printed.
+
+**The hours, described (all stock days):**
+
+| window | mean size of the move | share of volume | went on in the direction so far | by |
+|---|---|---|---|---|
+| 09:15-09:45 | 0.82% | 16.5% | 44.3% (of the night's gap) | -0.089% |
+| 09:45-11:00 | 0.61% | 19.0% | 49.7% | +0.004% |
+| 11:00-12:00 | 0.41% | 11.6% | 50.0% | +0.012% |
+| 12:00-13:00 | 0.38% | 10.8% | 50.2% | +0.006% |
+| 13:00-14:00 | 0.37% | 10.9% | 50.3% | +0.005% |
+| 14:00-15:00 | 0.42% | 14.1% | 51.3% | +0.025% |
+| 15:00-15:30 | 0.36% | 17.2% | 49.3% | +0.003% |
+
+The shares that went on leave out windows without a move and days that stood exactly at their start; the first window also leaves out the first day of each stretch, whose night is not known.
+
+The third picture is right on size and volume: fast at the open, quiet from 11 to 2, busy at the end. It is wrong on direction: no window "goes on" noticeably more often than half of the time. The night's gap is given back a little in the first half hour, by less than half of what a trade costs, and counted from an opening price nobody can be sure to get.

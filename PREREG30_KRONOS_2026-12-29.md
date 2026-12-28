@@ -25,3 +25,20 @@ Candidate: the ten first and last of every evening, counted forward from then on
 
 ## Before the look
 `--check`, no result: sessions, stocks, the largest difference between our quick way of asking (the long part of the work once for ten samples) and the authors' own program when both give their likeliest answer (under 0.01 points of %), and the time. The borrowed program runs in a step without any key.
+
+---
+# The look, 29 December 2026: NOT SHOWN
+Run 52363310557, once, 168 sessions; the check before it (run 52361950602): 98 stocks at least, our quick way differs from the authors' program by 0.00001 points of %.
+
+| | |
+|---|---|
+| **rank correlation, open to close** | **-0.0054** |
+| chance of luck (asked: at most 0.0049%) | 67% |
+| to October 2024 / from November 2024 | -0.0017 / -0.0092 |
+| simple: what fell yesterday / in five sessions | +0.0113 / -0.0026 |
+| described: close to close, as the paper measures | +0.0063 |
+| ten first, against the average stock | -0.035%; rose 42.1% (all: 43.5%) |
+| ten last, against the average stock | -0.051%; fell 56.5% (all: 56.2%) |
+| ten first bought every day, after 0.20% | -0.46% a day |
+
+Its first ten were 0.016 points a day better than its last ten, before any cost: far too little to trade, and nothing the ranking as a whole supports. The paper's 0.054 for India is not seen here: other stocks, other lengths of candles, and it does not say what it costs. Not to be asked again on these sessions, neither with other settings nor with the larger version.
