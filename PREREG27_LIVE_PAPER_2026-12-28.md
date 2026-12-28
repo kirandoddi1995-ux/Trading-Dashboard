@@ -1,4 +1,4 @@
-# PREREG27: can an account that moves its pretend money by itself to what works earn after costs, trading while the market is open? (v1, 28 Dec 2026, 12:45 IST, before any result)
+# PREREG27: can an account that moves its pretend money by itself to what works earn after costs, trading while the market is open? (v1, 28 Dec 2026, 12:45 IST, before any result; the 1% for trades that cannot be left was added at 13:20 the same day, before any result was read)
 
 ## Why
 Kiran wants paper trades while the market is open, with many models side by side and changes that happen by themselves. PREREG8 trades the same models after the close, on the day's finished prices and with an assumed cost of 0.20%. Here the program asks once a minute, enters at the price that somebody offers in that minute and pays the real charges.
@@ -22,7 +22,7 @@ Its money is split over the 52 and cash. On the first day all 53 parts are equal
 Only this account, not the 52: its daily results, `ranked_lists.interval` with blocks of 5, 10 and 21 days, 10,000 draws, seed 20261229, points 0.0195% and 99.9805%. This is batch 7 of the test lab: wrong in at most 0.039% of cases, both directions together.
 - **SHOWN**: the interval lies above 0. **NOT SHOWN**: anything else.
 The look is on the first evening with 120 counted days, or on 30 June 2027 with at least 100; with fewer there is no verdict.
-A day counts from 29 December 2026 on, when at least 90% of its 58 candles were looked at and on average 80% of the stocks had a usable day. 28 December is a trial: stored, shown, never counted, and it teaches the account nothing.
+A day counts from 29 December 2026 on, when at least 90% of its 58 candles were looked at on average 80% of the stocks had a usable day, and at most 1% of the trades found nobody to be left to by 15:15 (such a trade has no result). 28 December is a trial: stored, shown, never counted, and it teaches the account nothing.
 
 ## Shown meanwhile, never judged
 Today's trades as they happen, each day's results of all 56 rows (the coin's four included), and where the account's money is. With 52 tried side by side the best one looks good by luck alone; the page says so.

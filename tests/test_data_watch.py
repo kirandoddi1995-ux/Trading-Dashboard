@@ -10,6 +10,7 @@ import ai_news
 import book_open
 import data_watch as dw
 import intraday_list
+import live_paper
 import paper_models
 import ranked_lists
 import reason_guesses
@@ -127,7 +128,7 @@ def test_the_exit_code_is_red_only_when_the_alert_was_not_delivered(monkeypatch,
 def test_the_watched_lists_are_the_ones_the_programs_store():
     """A new version of a list must change this file too, or it alerts every day (or watches nothing)."""
     assert dw.EVENING.keys() == {("swing", ranked_lists.VERSION), ("sectors", ranked_lists.VERSION), (paper_models.LANE, paper_models.VERSION), (reason_guesses.LANE, reason_guesses.VERSION),
-                                 (stock_ranges.LANE, stock_ranges.VERSION), (weak_live.LANE, weak_live.VERSION)}
+                                 (stock_ranges.LANE, stock_ranges.VERSION), (weak_live.LANE, weak_live.VERSION), (live_paper.LANE, live_paper.VERSION)}
     assert dw.BEFORE_OPEN.keys() == {(ai_news.LANE, ai_news.VERSION)}
     assert dw.MORNING.keys() == {(intraday_list.LANE, intraday_list.VERSION), (book_open.LANE, book_open.VERSION)}
 
