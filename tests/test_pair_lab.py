@@ -34,6 +34,7 @@ def panel(tied=0, seed=1, days=DAYS):
 def small(monkeypatch):
     """Forty large stocks, ten pairs, few draws."""
     monkeypatch.setattr(tl, "LARGE", 40)
+    monkeypatch.setattr(pl.tm, "SESSIONS", (255, 262))          # invented days have no holidays
     for name, value in (("PAIRS", 10), ("LEAST_STOCKS", 30), ("DRAWS", 3000), ("RANDOM_RUNS", 4)):
         monkeypatch.setattr(pl, name, value)
     monkeypatch.setattr(pl.once_each, "__defaults__", (10,))
@@ -124,6 +125,13 @@ def test_an_exit_once_decided_is_kept_while_a_stock_is_shut(monkeypatch):
     shut[4, 0] = False
     ended = pl.trade(_Flat(a, b, shut), (0, 1, 0.0, 0.04), 0, np.zeros(11), np.zeros((2, 11)))
     assert ended[0][0] == 3 and ended[0][2] is True
+
+
+def test_a_year_with_lost_sessions_is_not_ready():
+    """Twenty sessions of 2019 are missing for all stocks."""
+    lost = (DAYS >= "2019-05-06") & (DAYS < "2019-06-03")
+    seen = pl.check(pl.Market(*panel(days=DAYS[~lost])))
+    assert seen["sessions_by_year"][2019] < 245 and seen["months"] == 142 and not seen["ready"]
 
 
 def test_pairs_are_chosen_from_october_2012_to_december_2024():

@@ -195,10 +195,12 @@ def check(market: Market) -> dict[str, Any]:
     stocks = [len(market.stocks(e)) for e in market.evenings]
     pairs = {name: min(len(market.pairs(e, order)) for e in market.evenings) for name, order in RULES.items()}
     month = market.index.to_period("M")
+    sessions = pd.Series(1, index=market.index.year).groupby(level=0).sum().loc[2012:2024]
+    whole = len(sessions) == 13 and bool(sessions.between(*tm.SESSIONS).all())          # a year with lost days would stretch every window
     months = int(month[(month >= pd.Period(JUDGED[0])) & (month <= pd.Period(JUDGED[1]))].nunique())
     kept = [len({frozenset(p[:2]) for p in market.pairs(a, closeness)} & {frozenset(p[:2]) for p in market.pairs(b, closeness)}) for a, b in zip(market.evenings, market.evenings[1:], strict=False)]
-    return {"evenings": len(market.evenings), "months": months, "stocks": {"fewest": min(stocks), "middle": float(np.median(stocks))}, "pairs_fewest": pairs, "same_pairs_next_month": round(float(np.mean(kept)) / PAIRS, 3),
-            "ready": bool(min(stocks) >= LEAST_STOCKS and min(pairs.values()) == PAIRS and months == 142)}
+    return {"evenings": len(market.evenings), "months": months, "stocks": {"fewest": min(stocks), "middle": float(np.median(stocks))}, "pairs_fewest": pairs, "same_pairs_next_month": round(float(np.mean(kept)) / PAIRS, 3), "sessions_by_year": {int(y): int(n) for y, n in sessions.items()},
+            "ready": bool(min(stocks) >= LEAST_STOCKS and min(pairs.values()) == PAIRS and months == 142 and whole)}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

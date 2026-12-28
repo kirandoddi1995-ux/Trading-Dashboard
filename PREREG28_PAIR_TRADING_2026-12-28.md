@@ -1,4 +1,4 @@
-# PREREG28: does pair trading earn after costs on the largest Indian stocks? (v1.1, 28 Dec 2026, 20:50 IST, before any result; v1 of 19:20 had another source of prices, see Data; batch 8 of the test lab)
+# PREREG28: does pair trading earn after costs on the largest Indian stocks? (v1.1, 28 Dec 2026, 20:30 IST, before any result; v1 of 19:20 had another source of prices, see Data; batch 8 of the test lab)
 
 ## Why
 Kiran asked on 28 December which classic models the app has. Pair trading, the best known bet on a return to the middle, was missing. He said yes to this test.
@@ -50,4 +50,4 @@ Candidate: first the same rules once more on data that holds the companies that 
 - One lot of a stock future is worth several lakh rupees, and a pair needs two of about the same size. With ₹50,000 it cannot be traded, whatever the result.
 
 ## Before the look
-`--check`, no result: months, stocks and pairs a month. The look is taken only with at least 60 stocks and 20 pairs in every month and 142 judged months.
+`--check`, no result: months, stocks and pairs a month. The look is taken only with at least 60 stocks and 20 pairs in every month, 142 judged months, and 244 to 252 sessions in each year from 2012 to 2024 (as PREREG25).
