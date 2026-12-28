@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-28 (#339): my practice trades with pretend money
+# deploy-restart 2026-12-28 (#341): position size takes the price, a practice trade shows at once, doors from a company
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

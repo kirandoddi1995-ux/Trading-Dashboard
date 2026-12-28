@@ -91,7 +91,7 @@ for words, view in (("Practise with futures", "Futures & Derivatives"), ("Practi
     if doors.button(words, key=f"practice_{view[:3]}"):
         app_menu.go(st, app_menu.TERMINAL, **{"primary_section": "Today's Picks", "subpage_Today's Picks": view})
 practice.offer(st, choices={f"{s}: {row['name']}": {"kind": "share", "label": s, "instrument_key": f"NSE_EQ|{row['isin']}", "lot": 1} for s, row in sorted(members.items())}, fetch=_fetch, book=book, owner=_owner,
-               now=now, open_now=session, capital=capital, key="share")
+               now=now, open_now=session, capital=capital, key="share", expanded=True)
 
 going = [t for t in trades if t["left_at"] is None]
 st.subheader(f"Open ({len(going)})")
@@ -122,7 +122,7 @@ else:
             left.markdown(begun + " · no price now")
             continue
         found = practice.result(t, price, now.date())
-        left.markdown(begun + f" · {said} ₹{price:,.2f}: **₹{found['after']:+,.0f}** after ₹{found['costs']:,.0f} of costs")
+        left.markdown(begun + f" · {said} ₹{price:,.2f}: **{practice.rupees(found['after'])}** after ₹{found['costs']:,.0f} of costs")
         if right.button("Leave", key=f"practice_off_{t['trade_id']}", disabled=not session, help=None if session else practice.CLOSED):
             try:
                 price, enough = practice.fill(quote, t["units"], not t["bought_first"])

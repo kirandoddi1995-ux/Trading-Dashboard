@@ -64,6 +64,7 @@ def test_the_summary_and_its_words():
     found = pr.summary([trade(leave=150), trade(leave=80), trade()])
     assert found["trades"] == 2 and found["won"] == 1 and found["win"] > 0 > found["loss"]
     assert "**2** ended, **1** of them with a gain" in pr.in_words(found) and "mostly luck" in pr.in_words(found) and "mostly luck" not in pr.in_words(found | {"trades": 30})
+    assert [pr.rupees(x) for x in (1250.4, -48.2, -0.3)] == ["+₹1,250", "-₹48", "+₹0"]
     assert pr.in_words(pr.summary([trade()])) == "No practice trade has ended yet." and pr.tied_up([trade(), trade("future"), trade(leave=5)]) == 1000.0
 
 
@@ -89,6 +90,7 @@ class Book:
         if Book.fail:
             raise OSError("secret")
         Book.done.append(fields)
+        Book.rows = [*Book.rows, trade(entry=fields["entry"], units=fields["units"], label=fields["label"])]
 
     def end_practice(self, owner, trade_id, *, leave):
         """End it."""
@@ -142,6 +144,8 @@ def test_a_trade_is_begun_at_the_asked_price(page):
     out.number_input(key="share_lots").set_value(5).run()
     out.button(key="share_go").click().run()
     assert not out.exception and Book.done[0]["entry"] == 101.0 and Book.done[0]["units"] == 5 and Book.done[0]["bought_first"] is True and "Bought 5 AAA at ₹101.00 with pretend money." in out.success[0].value
+    assert "Open (1)" in [s.value for s in out.subheader] and any("**AAA** · bought 5 at ₹101.00" in m.value for m in out.markdown)
+    Book.rows = []
     out.number_input(key="share_lots").set_value(1000).run()
     out.button(key="share_go").click().run()
     assert "a real order would get a worse price" in out.success[0].value and "more than your real ₹50,000" in out.warning[0].value

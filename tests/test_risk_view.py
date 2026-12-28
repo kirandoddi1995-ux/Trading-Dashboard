@@ -328,6 +328,22 @@ def test_choosing_a_stock_fills_in_its_price_and_a_first_stop(monkeypatch):
     assert out.number_input(key="size_stop").value == 210.0
 
 
+def test_a_stock_handed_over_from_its_own_page_arrives_with_its_price(monkeypatch):
+    """Sent here with a stock only: the price is asked once. With a plan of the helper's: its figures stay."""
+    import intraday_view
+    from streamlit.testing.v1 import AppTest
+    name, asked = lab_name(), []
+    monkeypatch.setattr(intraday_view, "fetch", lambda token, keys: asked.append(1) or {"quotes": {name: {"last_price": 1087.1}}})
+    kept = AppTest.from_file
+    monkeypatch.setattr(AppTest, "from_file", staticmethod(lambda *a, **kw: _with(kept(*a, **kw), {"size_symbol": name})))
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    assert not out.exception and out.number_input(key="size_entry").value == 1087.1 and asked == [1]
+    out.run()
+    assert asked == [1]
+    monkeypatch.setattr(AppTest, "from_file", staticmethod(lambda *a, **kw: _with(kept(*a, **kw), {"size_symbol": name, "size_entry": 1500.0, "size_stop": 1450.0})))
+    assert run_page(monkeypatch, loader=lambda k: stock_bars()).number_input(key="size_entry").value == 1500.0 and asked == [1]
+
+
 def test_the_order_book_fills_the_slippage_field(monkeypatch):
     """One press: the measured figure stands in the field and the size follows it. A closed market, an entry far from the price, a scan and a failed answer each leave the field alone and say why."""
     import intraday_view
@@ -552,7 +568,7 @@ def test_a_scan_window_that_opens_after_the_atr_button_check_stops_the_stop_read
     answers = itertools.chain([False, False], itertools.repeat(True))
     monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: next(answers))
     out.button[0].click().run()
-    assert not out.exception and not out.error and out.calls == [] and any("about to start or running" in i.value for i in out.info)
+    assert not out.exception and not out.error and out.calls == [] and any("their share of prices" in i.value for i in out.info)
     assert "atr_stop" not in out.session_state
 
 

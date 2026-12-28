@@ -26,6 +26,7 @@ import risk_lab as lab  # noqa: E402
 import risk_view as rv  # noqa: E402
 import candle_relay  # noqa: E402
 import scan_guard as guard  # noqa: E402
+import app_menu  # noqa: E402
 import equity_positions  # noqa: E402
 import my_settings  # noqa: E402
 import span_margin as margin  # noqa: E402
@@ -347,6 +348,9 @@ with sizing:
     capital = c1.number_input("Capital (INR)", min_value=1.0, value=max(1.0, mine["sb_investment_capital"]), step=50_000.0, key="size_capital")
     risk_pct = c2.number_input("Risk per trade (% of capital)", min_value=0.01, max_value=100.0, value=mine["sb_max_risk_pct"], step=0.25, key="size_risk")
     cap_pct = c3.number_input("Largest position (% of capital)", min_value=0.1, max_value=100.0, value=mine["sb_max_position_pct"], step=1.0, key="size_cap")
+    app_menu.arrive(st, "size_symbol", list(names))
+    if st.session_state.get("size_symbol") and "size_entry" not in st.session_state:          # sent here from the stock's own page, without a plan of its own
+        _take_price()
     chosen = st.selectbox("Stock (its price now is filled in)", list(names), index=None, format_func=names.get, placeholder="Type a name, for example Tata Steel", key="size_symbol", on_change=_take_price)
     if said := st.session_state.get("size_taken"):
         st.caption(said)
@@ -378,7 +382,7 @@ with sizing:
                 found = rv.atr_stop(bars, float(entry), direction, float(multiple))
                 st.session_state["atr_stop"] = (symbol, float(entry), direction, float(multiple), found["atr"], found["stop"], pd.Timestamp(bars.index[-1]).date().isoformat())
             except guard.ScanWindowOpen:
-                st.info("The live scan is about to start or running, so the read was stopped. Try again after it ends.")
+                st.info(guard.SAID)
             except PermissionError:
                 st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
             except ValueError as exc:
@@ -533,7 +537,7 @@ with exits:
             else:
                 replay = lab.exit_replay(history, entry_day, multiple, short=trade == "Short the stock", band_pct=band, cost_pct=float(trip_cost), time_stop_bars=flat_bars, announced=(told := _results_days(chosen))[0])
         except guard.ScanWindowOpen:
-            st.info("The live scan is about to start or running, so the read was stopped. Try again after it ends.")
+            st.info(guard.SAID)
         except PermissionError:
             st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
         except ValueError as exc:
