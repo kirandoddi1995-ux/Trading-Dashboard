@@ -263,7 +263,7 @@ def test_the_cost_ban_and_trading_cards(monkeypatch):
 
 
 @pytest.mark.parametrize("question,move", [
-    ("how likely is reliance to fall 5% this week", {"percent": -5.0}), ("chance that INFY rises 3 percent", {"percent": 3.0}), ("will tcs touch 2600", {"level": 2600.0}), ("can itc reach ₹450", {"level": 450.0}), ("probability of 4% move in infy", {"percent": 4.0, "both": 1.0})])
+    ("how likely is reliance to fall 5% this week", {"percent": -5.0}), ("chance that INFY rises 3 percent", {"percent": 3.0}), ("will tcs touch 2600", {"level": 2600.0}), ("can itc reach ₹450", {"level": 450.0}), ("probability of 4% move in infy", {"percent": 4.0, "both": 1.0}), ("how likely is it that infy will fall 5% or rise 5%", {"percent": 5.0, "both": 1.0}), ("chance of -3% in tcs", {"percent": -3.0})])
 def test_a_question_for_a_chance(question, move):
     """A percent with or without a direction, or a price; the AI's figures are not used."""
     got = h.route(question, NAMES)[0]

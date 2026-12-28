@@ -31,8 +31,10 @@ def expected(found: Mapping[str, Any], sessions: int) -> float:
 
 def chance(found: Mapping[str, Any], sessions: int, begin: float, price: float) -> float | None:
     """The share of such cases, 0 to 1, in which `price` was touched within `sessions` when it stood at `begin`; None for a horizon that is not shown or prices that are none."""
+    if sessions not in TABLE or not (begin > 0 and price > 0):
+        return None
     size = expected(found, sessions)
-    if sessions not in TABLE or not (begin > 0 and price > 0 and size > 0):
+    if not size > 0:
         return None
     way = math.log(price / begin)
     points = TABLE[sessions]["up" if way >= 0 else "down"]

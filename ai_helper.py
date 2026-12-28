@@ -286,7 +286,8 @@ def _touch(text: str) -> dict[str, float]:
     if got := re.search(r"(?<![\d.,])(-?\d{1,2}(?:\.\d{1,2})?) ?(?:%|percent|per cent)", text):
         size, falls = float(got.group(1)), bool(re.search(r"\b(?:fall|falls|falling|drop|drops|down|lose|loses|crash|below|decline)\b", text))
         rises = bool(re.search(r"\b(?:rise|rises|rising|up|gain|gains|jump|above|climb)\b", text))
-        return {} if size == 0 else {"percent": -abs(size) if falls and not rises else size} | ({} if falls or rises or size < 0 else {"both": 1.0})
+        one_way = size < 0 or falls != rises          # both words or none: both ways
+        return {} if size == 0 else {"percent": -abs(size) if falls and one_way else size} | ({} if one_way else {"both": 1.0})
     got = re.search(r"\b(?:touch|touches|reach|reaches|hit|hits|cross|crosses|go to|get to|goes to|come to|fall to|rise to|drop to|see) (?:rs\.? ?|₹ ?)?(\d[\d,]{0,9}(?:\.\d{1,2})?)(?![\d,.]*\d)", text)
     return {"level": max(numbers(got.group(1)))} if got else {}
 

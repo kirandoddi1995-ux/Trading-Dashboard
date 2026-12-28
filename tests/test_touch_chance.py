@@ -27,7 +27,7 @@ def test_a_chance_by_hand(even):
     """A rise of one expected size: three quarters of the cases went that far. The price where it stands is always touched, one far away never; other horizons are not known."""
     assert tc.chance(FOUND, 5, 200.0, 200.0 * math.exp(0.025)) == pytest.approx(0.75) and tc.chance(FOUND, 5, 500.0, 500.0 * math.exp(-0.025)) == pytest.approx(0.5)
     assert tc.chance(FOUND, 5, 200.0, 200.0) == 1.0 and tc.chance(FOUND, 5, 200.0, 400.0) == 0.0
-    assert tc.chance(FOUND, 1, 200.0, 210.0) is None and tc.chance(FOUND, 20, 200.0, 210.0) is None and tc.chance(FOUND, 5, 0.0, 210.0) is None
+    assert tc.chance(FOUND, 10, 200.0, 210.0) is None and tc.chance(FOUND, 1, 200.0, 210.0) is None and tc.chance(FOUND, 20, 200.0, 210.0) is None and tc.chance(FOUND, 5, 0.0, 210.0) is None
     assert [tc.in_words(x) for x in (0.004, 0.274, 0.995)] == ["under 1 in 100", "27 in 100", "over 99 in 100"]
 
 
