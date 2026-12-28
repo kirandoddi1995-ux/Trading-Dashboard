@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-28 (#358): the newest day in every chart the same evening
+# deploy-restart 2026-12-28 (#360): Kronos and the trading pictures among the finished tests
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.
