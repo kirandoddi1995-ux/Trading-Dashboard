@@ -23,6 +23,10 @@ WORDS = (
 )
 
 
+SWITCHED_OFF = "current master/reviewed exchange rules unavailable"          # the frozen reason of a check whose data nobody loads: it does not pass by waiting
+OFF = "**Ideas for options and futures are switched off in this app.** They need contract rules of the exchange that are not loaded, and they have passed no test. This does not change during the day. What one lot costs and what it can lose is shown without them."
+
+
 def _direction(match: re.Match[str]) -> str:
     """One line on the direction, with the score when there is one."""
     name = BIAS.get(match["bias"].casefold(), match["bias"])
@@ -35,6 +39,8 @@ def no_idea(message: str) -> str:
     """The same message, said plainly. A reason that is not in the list stays as it is: nothing is left out."""
     text = re.sub(r"\*\*(?P<bias>[A-Za-z ]+?) directional (?:bias passed:\*\* net (?P<net>\S+) versus required (?P<need>[-+0-9.]+)\.|evidence (?:passed|(?P<few>did not pass))\.\*\*)", _direction, message)
     text = re.sub(r"\*\*NO TRADE:\*\* no .+? passed all execution and production-evidence gates\.", "**No idea now.**", text)
+    if SWITCHED_OFF in text.casefold():
+        return "\n\n".join([line for line in text.split("\n\n") if line.startswith("**Direction:")] + [OFF])
     text = text.replace("**Blocking reasons:**", "**Why:**").replace("**Decision context:**", "**What was looked at:**")
     for theirs, plain in WORDS:
         text = re.sub(re.escape(theirs), plain, text, flags=re.IGNORECASE)

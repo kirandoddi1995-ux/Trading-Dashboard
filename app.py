@@ -7236,6 +7236,10 @@ elif selected_tab == "Options & Derivatives Chain":
     else:
         had_previous_signal = False
 
+    if using_live_chain and not using_stale_price:
+        import option_lots
+        option_lots.show(st, live_chain_data, selected_opt_asset, float(underlying_ltp), lot_size, selected_expiry, datetime.datetime.now(IST).date(), investment_capital, max_risk_pct, is_stock_mode)
+
     st.markdown("### What the rules find now (unproven)")
     if is_stock_mode:
         sector_warning = check_sector_exposure_warning(

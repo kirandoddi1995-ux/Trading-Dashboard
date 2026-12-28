@@ -36,3 +36,11 @@ def test_every_message_of_the_app_goes_through_it():
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) == "runtime.no_trade_message"]
     wrapped = [n.args[0] for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) == "plain_words.no_idea"]
     assert len(calls) == 11 and all(c in wrapped for c in calls)
+
+
+def test_a_part_that_is_switched_off_does_not_look_like_one_that_waits():
+    """The reason that never passes by itself is said as such, with the direction kept; it is the frozen reason of app.py, letter for letter."""
+    said = plain_words.no_idea(app_runtime.no_trade_message("options contract", bias="Bullish", bias_passed=True, blocking_reasons=["Current master/reviewed exchange rules unavailable", "Something new"]))
+    assert said == "**Direction: up.**\n\n" + plain_words.OFF and "No idea now" not in said
+    assert plain_words.no_idea(app_runtime.no_trade_message("futures contract", blocking_reasons="Current master/reviewed exchange rules unavailable")) == plain_words.OFF
+    assert plain_words.SWITCHED_OFF in (ROOT / "app.py").read_text(encoding="utf-8").casefold()
