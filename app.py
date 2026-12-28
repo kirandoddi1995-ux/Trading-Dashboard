@@ -7634,10 +7634,10 @@ elif selected_tab == "Futures & Derivatives":
                      if basis_foundation.eligible else None)
 
             fc1, fc2, fc3, fc4 = st.columns(4)
-            fc1.metric("Spot snapshot" if spot_quote_available else "Historical spot (not live)", f"₹{spot_ltp:,.2f}" if spot_ltp else "N/A")
-            fc2.metric(f"Futures LTP ({fut_symbol})", f"₹{fut_ltp:,.2f}" if fut_ltp else "N/A")
-            fc3.metric("Synchronized buy basis (ask − spot)", f"₹{basis:+,.2f}" if basis is not None else "N/A")
-            fc4.metric("Lot Size", f"{lot_size}" if lot_size else "N/A", help=f"Expiry: {fut_expiry}")
+            fc1.metric("The index now" if spot_quote_available else "The index, last close (not live)", f"₹{spot_ltp:,.2f}" if spot_ltp else "N/A")
+            fc2.metric(f"The future now ({fut_symbol})", f"₹{fut_ltp:,.2f}" if fut_ltp else "N/A")
+            fc3.metric("The future costs more than the index by", f"₹{basis:+,.2f}" if basis is not None else "not known now", help="Price at which the future can be bought now, less the index at the same moment. It shrinks to zero by the last day.")
+            fc4.metric("Pieces in one lot", f"{lot_size}" if lot_size else "N/A", help=f"Expiry: {fut_expiry}")
             if lot_size and fut_instrument_key and hasattr(fut_expiry, "date"):
                 practise_box({fut_symbol: stock_futures.future(fut_symbol, fut_instrument_key, lot_size, spot_key, fut_expiry.date())}, "ifut")
 
