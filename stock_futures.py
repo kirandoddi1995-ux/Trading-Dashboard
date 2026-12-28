@@ -3,6 +3,8 @@
 Failure model (written before the code):
 - An index, an expired contract or a line without a lot in the instrument list: left out.
 - A contract about to expire is settled in shares: from SETTLED days before its expiry the next month is shown first, and the page says why.
+- A price of an earlier day (before the open, a holiday, a contract nobody trades) looks like one of now: the page counts them.
+- No ban file is not "nobody is banned": the column stays blank and the page says so.
 - No price, margin or range for a stock: blank, never a guess; how many is said. A stock without a margin never "fits".
 - The live scan uses the provider: no prices are read then.
 - "Fits" read as "good to buy": it compares two sums of money, and the text says so.
@@ -27,7 +29,8 @@ LOGGER = logging.getLogger("stock_futures")
 SETTLED = 4          # calendar days before the expiry: the last days bring higher margins and delivery in shares
 RANGES_SQL = """SELECT m ->> 's' AS symbol, (m -> 'e' ->> 0)::float8 AS size FROM (SELECT members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s AND list_date >= %s ORDER BY list_date DESC LIMIT 1) newest,
 LATERAL jsonb_array_elements(members) m"""
-BAN_SQL = """SELECT symbol FROM quant_app.exchange_daily_facts WHERE kind = 'fo_ban' AND trade_date = (SELECT max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind = 'fo_ban_file' AND trade_date >= %s)"""
+BAN_SQL = """SELECT f.trade_date, b.symbol FROM (SELECT max(trade_date) AS trade_date FROM quant_app.exchange_daily_facts WHERE kind = 'fo_ban_file' AND trade_date >= %s) f
+LEFT JOIN quant_app.exchange_daily_facts b ON b.kind = 'fo_ban' AND b.trade_date = f.trade_date"""          # always a row: without a file its day is empty
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 KNOWN_INDICES = {"NIFTY": ("NIFTY 50", "NSE_INDEX|Nifty 50"), "BANKNIFTY": ("BANKNIFTY", "NSE_INDEX|Nifty Bank"), "FINNIFTY": ("FINNIFTY", "NSE_INDEX|Nifty Fin Service")}
 COLUMNS = ["stock", "shares in a lot", "price", "one lot is worth, ₹", "margin needed, ₹", "a bad day costs, ₹", "with my money", "F&O ban"]
@@ -91,6 +94,14 @@ def table(rows: pd.DataFrame, prices: Mapping[str, float], rates: Mapping[str, A
     return pd.DataFrame(out, columns=COLUMNS).sort_values(["margin needed, ₹", "stock"], na_position="last", kind="stable").reset_index(drop=True)
 
 
+def _traded_on(quote: Mapping[str, Any]) -> dt.date | None:
+    """The day of a quote's last trade; None when it does not say."""
+    try:
+        return dt.datetime.fromtimestamp(int(quote["last_trade_time"]) / 1000.0, IST).date()
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
 @st.cache_data(ttl=60, show_spinner=False)
 def _prices(keys: tuple[tuple[str, str], ...], _token: str) -> tuple[dict[str, float], str]:
     """({stock: last price of its contract}, the time read or what went wrong). Kept a minute."""
@@ -98,7 +109,9 @@ def _prices(keys: tuple[tuple[str, str], ...], _token: str) -> tuple[dict[str, f
     if "error" in found:
         return {}, f"The prices could not be read ({found['error']})."
     prices = {s: float(q["last_price"]) for s, q in found["quotes"].items() if isinstance(q.get("last_price"), (int, float)) and q["last_price"] > 0}
-    return prices, f"Prices read at {dt.datetime.fromtimestamp(found['read_at'], IST):%H:%M}."
+    today = dt.datetime.fromtimestamp(found["read_at"], IST).date()
+    old = sum(_traded_on(found["quotes"][s]) != today for s in prices)
+    return prices, (f"{'All' if old == len(prices) else old} prices are of an earlier day: those contracts have not traded today. " if old else "") + f"Prices read at {dt.datetime.fromtimestamp(found['read_at'], IST):%H:%M}."
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -111,7 +124,11 @@ def _read(name: str, day_iso: str, _repo: Any) -> Any:
         return span_margin.read(_repo, day)
     sql, params = (RANGES_SQL, (stock_ranges.LANE, stock_ranges.VERSION, since)) if name == "sizes" else (BAN_SQL, (since,))
     rows = fop._read(_repo, {"r": (sql, params)})["r"]
-    return {r["symbol"]: r["size"] for r in rows} if name == "sizes" else {r["symbol"] for r in rows}
+    if name == "sizes":
+        return {r["symbol"]: r["size"] for r in rows}
+    if not rows or rows[0]["trade_date"] is None:
+        raise LookupError("no ban file of the last week")
+    return {r["symbol"] for r in rows if r["symbol"]}
 
 
 def _stored(day_iso: str, repo: Any) -> dict[str, Any]:
@@ -148,7 +165,7 @@ def show(master: pd.DataFrame, token: str, repo: Any, now: dt.datetime, capital:
     known = _stored(now.date().isoformat(), repo)
     shown = table(rows, prices, known["rates"], known["sizes"], known["banned"], capital, limit)
     enough = shown["margin needed, ₹"] <= capital
-    if prices and known["rates"]:
+    if shown["margin needed, ₹"].notna().any():
         cheapest = shown.iloc[0]
         st.markdown(f"With your **₹{capital:,.0f}** the margin of **{int(enough.sum())} of {len(shown)}** stocks can be paid, and **{int((shown['with my money'] == 'fits both limits').sum())}** also keep a bad day within your limit of ₹{limit:,.0f} a trade."
                     + ("" if enough.any() else f" The smallest margin is {cheapest['stock']} with ₹{cheapest['margin needed, ₹']:,.0f}. Shares of the same companies can be bought one by one."))

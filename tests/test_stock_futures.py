@@ -61,6 +61,24 @@ def test_the_table():
     assert sf.table(rows, {}, RATES, {}, None, 1.0, 1.0)["F&O ban"].tolist() == [""] * 3
 
 
+def test_a_missing_ban_file_is_not_an_empty_ban_list(monkeypatch):
+    """No file of the week: a failure, so the column stays blank. A file without names: nobody is banned."""
+    import fo_positioning
+    answers = iter([[{"trade_date": None, "symbol": None}], [{"trade_date": TODAY, "symbol": None}], [{"trade_date": TODAY, "symbol": "AAA"}]])
+    monkeypatch.setattr(fo_positioning, "_read", lambda repo, asked: {"r": next(answers)})
+    sf.st.cache_data.clear()
+    with pytest.raises(LookupError):
+        sf._read("banned", TODAY.isoformat(), None)
+    assert sf._read("banned", TODAY.isoformat(), None) == set()
+    sf.st.cache_data.clear()
+    assert sf._read("banned", TODAY.isoformat(), None) == {"AAA"}
+
+
+def quote(price, day=TODAY):
+    """A quote of a contract last traded on `day`."""
+    return {"last_price": price, "last_trade_time": str(int(dt.datetime.combine(day, dt.time(10), sf.IST).timestamp() * 1000))}
+
+
 def page(monkeypatch, *, quotes=None, stored=None, scanning=False, capital=50_000.0, listed=None):
     """The part of the page alone; `stored`: {name: value or exception}."""
     import streamlit as st
@@ -75,7 +93,7 @@ def page(monkeypatch, *, quotes=None, stored=None, scanning=False, capital=50_00
         return stored[name]
     monkeypatch.setattr(sf, "_read", read)
     monkeypatch.setattr(sf.guard, "blocked", lambda now: scanning)
-    monkeypatch.setattr(sf.live, "fetch", lambda token, keys: quotes or {"read_at": NOW.timestamp(), "quotes": {"AAA": {"last_price": 100.0}, "BBB": {"last_price": 1000.0}, "DDD": {"last_price": 0}}})
+    monkeypatch.setattr(sf.live, "fetch", lambda token, keys: quotes or {"read_at": NOW.timestamp(), "quotes": {"AAA": quote(100.0), "BBB": quote(1000.0), "DDD": {"last_price": 0}}})
     monkeypatch.setattr(sf, "MASTER", master() if listed is None else listed, raising=False)
     monkeypatch.setattr(sf, "MONEY", capital, raising=False)
 
@@ -91,7 +109,7 @@ def test_the_page_says_what_the_money_can_do(monkeypatch):
     """The next month first; how many margins can be paid; the near month with its warning; the filter; too little money names the smallest margin."""
     out = page(monkeypatch)
     assert not out.exception and out.radio[0].value == dt.date(2027, 1, 25) and "margin of **2 of 3** stocks can be paid" in out.markdown[0].value and "limit of ₹500 a trade" in out.markdown[0].value and not out.warning
-    assert out.dataframe[0].value["stock"].tolist() == ["AAA", "BBB", "DDD"] and "Prices read at 11:00" in out.caption[-1].value and "of 24 Dec" in out.caption[-1].value
+    assert out.dataframe[0].value["stock"].tolist() == ["AAA", "BBB", "DDD"] and out.caption[-1].value.startswith("Prices read at 11:00") and "of 24 Dec" in out.caption[-1].value
     out.toggle[0].set_value(True).run()
     assert out.dataframe[0].value["stock"].tolist() == ["AAA", "BBB"]
     out.radio[0].set_value(dt.date(2026, 12, 29)).run()
@@ -106,6 +124,11 @@ def test_what_cannot_be_read_is_said(monkeypatch):
     assert not out.exception and not out.markdown and "could not be read (DOWN)" in out.caption[-1].value and set(out.dataframe[0].value["with my money"]) == {"no price"}
     out = page(monkeypatch, stored={"rates": OSError("secret"), "banned": OSError("secret"), "sizes": OSError("secret")})
     assert not out.exception and not out.markdown and "the margins, the usual daily moves, the ban list" in out.caption[-1].value and "secret" not in out.caption[-1].value and "margin not known" in set(out.dataframe[0].value["with my money"])
+    out = page(monkeypatch, stored={"rates": {"scan": {}, "elm": {}}})          # a file that names none of these stocks
+    assert not out.exception and not out.markdown and "nan" not in " ".join(c.value for c in out.caption)
+    old = {"AAA": quote(100.0, dt.date(2026, 12, 24)), "BBB": quote(1000.0)}
+    assert "1 prices are of an earlier day" in page(monkeypatch, quotes={"read_at": NOW.timestamp(), "quotes": old}).caption[-1].value
+    assert "All prices are of an earlier day" in page(monkeypatch, quotes={"read_at": NOW.timestamp(), "quotes": {"AAA": {"last_price": 5.0}}}).caption[-1].value
     assert "live scan uses Upstox" in page(monkeypatch, scanning=True).caption[-1].value
     assert "could not be read just now" in page(monkeypatch, listed=pd.DataFrame()).warning[0].value
 
