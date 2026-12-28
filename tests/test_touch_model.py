@@ -134,8 +134,11 @@ def test_only_the_registered_days_are_asked_for():
             """An error."""
             raise OSError("down")
         return one
-    with pytest.raises(RuntimeError, match="only 0 of 2 requests"):
+    with pytest.raises(RuntimeError, match="only 0 of 1 requests"):
         tm.read({"S": "A"}, broken)
+    names = {f"S{i}": str(i) for i in range(20)}
+    with pytest.raises(RuntimeError, match="only 18 of 20 requests up to 2018"):          # two missing in one period are too many, however good the other is
+        tm.read(names, lambda last, days: lambda key: load(last, days)(key) if last == tm.LAST or int(key) > 1 else 1 / 0)
     with pytest.raises(RuntimeError, match="after the last allowed"):
         tm.read({"S": "A"}, lambda last, days: lambda key: pd.DataFrame({"Close": [1.0]}, index=[pd.Timestamp("2025-03-03")]))
 
