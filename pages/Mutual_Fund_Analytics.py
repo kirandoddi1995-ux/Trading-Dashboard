@@ -12,6 +12,7 @@ require_streamlit_auth(st)
 
 import pandas as pd  # noqa: E402
 
+import app_menu  # noqa: E402
 import fund_costs as fc  # noqa: E402
 import fund_nav  # noqa: E402
 import mf_metrics as mf  # noqa: E402
@@ -79,6 +80,8 @@ def _overlap() -> None:
 
 st.title("Mutual fund analytics")
 st.caption("Descriptive only. Find funds by name, or upload NAV histories. Use the growth option and compare funds of one SEBI category only. Nothing is stored or ranked; a hypothesis must be pre-registered before any of this is read as a signal.")
+if st.button("Which funds of a kind did best? Open the ranked list", icon=":material/leaderboard:", key="funds_ranked"):
+    app_menu.go(st, app_menu.TERMINAL, primary_section="Research", subpage_Research="Mutual Funds")
 found = _find()
 with st.expander("Use files instead"):
     st.caption("One file per fund: CSV with Date and NAV columns, or the mfapi.in JSON.")

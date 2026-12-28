@@ -6,7 +6,7 @@ Failure model (written before the code):
 - A price of an earlier day (before the open, a holiday, a contract nobody trades) looks like one of now: the page counts them.
 - No ban file of today is not "nobody is banned": the column stays blank and the page says so.
 - No price, margin or range for a stock: blank, never a guess; how many is said. A stock without a margin never "fits".
-- The live scan uses the provider: no prices are read then.
+- The live scan needs the provider: beyond the share of `scan_guard` no prices are read then.
 - "Fits" read as "good to buy": it compares two sums of money, and the text says so.
 """
 from __future__ import annotations
@@ -167,7 +167,7 @@ def show(master: pd.DataFrame, token: str, repo: Any, now: dt.datetime, capital:
         st.warning("This contract is about to expire. Whoever holds it at the end must take or deliver the real shares, and the margin rises before it.")
     rows, limit = rows[rows["expiry"] == month], capital * risk_pct / 100.0
     if guard.blocked(now):
-        prices, said = {}, "The live scan uses Upstox now: prices come again when it has ended."
+        prices, said = {}, guard.SAID
     elif not token:
         prices, said = {}, "No Upstox token on this server: there are no prices."
     else:
@@ -180,6 +180,8 @@ def show(master: pd.DataFrame, token: str, repo: Any, now: dt.datetime, capital:
         st.markdown(f"With your **₹{capital:,.0f}** the margin of **{int(enough.sum())} of {len(shown)}** stocks can be paid, and **{int((shown['with my money'] == 'fits both limits').sum())}** also keep a bad day within your limit of ₹{limit:,.0f} a trade."
                     + ("" if enough.any() else f" The smallest margin is {cheapest['stock']} with ₹{cheapest['margin needed, ₹']:,.0f}. Shares of the same companies can be bought one by one."))
     lacking = [f"{n} without {what}" for what, n in (("a price", int(shown["price"].isna().sum())), ("a margin", int((shown["price"].notna() & shown["margin needed, ₹"].isna()).sum())), ("a usual daily move", int((shown["price"].notna() & shown["a bad day costs, ₹"].isna()).sum()))) if n]
+    if not prices:
+        st.info(said)
     if st.toggle("Only those whose margin my money can pay", key="stock_fut_fit"):
         shown = shown[enough]
     st.dataframe(shown, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in COLUMNS[1:6]})

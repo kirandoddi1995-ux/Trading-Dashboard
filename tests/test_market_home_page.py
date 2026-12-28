@@ -613,7 +613,7 @@ def test_opening_ranges_wait_for_the_time_a_short_list_and_a_good_token(monkeypa
     import scan_guard
     monkeypatch.setattr(scan_guard, "blocked", lambda now: True)
     click_opening(out)
-    assert not out.exception and any("shares the Upstox quota: try again after it" in i.value for i in out.info)
+    assert not out.exception and any("their share of prices" in i.value for i in out.info)
 
 
 def test_the_intraday_tab_needs_a_token(monkeypatch):

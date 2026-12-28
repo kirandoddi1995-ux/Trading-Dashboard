@@ -7236,6 +7236,10 @@ elif selected_tab == "Options & Derivatives Chain":
     else:
         had_previous_signal = False
 
+    if using_live_chain and not using_stale_price:
+        import option_lots
+        option_lots.show(st, live_chain_data, selected_opt_asset, float(underlying_ltp), lot_size, selected_expiry, datetime.datetime.now(IST).date(), investment_capital, max_risk_pct, is_stock_mode)
+
     st.markdown("### What the rules find now (unproven)")
     if is_stock_mode:
         sector_warning = check_sector_exposure_warning(
@@ -7871,7 +7875,9 @@ elif selected_tab == "Futures & Derivatives":
 # ==========================================
 elif selected_tab == "Equities Screener & Risk":
     st.subheader("Stock screener")
-    st.caption("Press Run Quick Scan below. A stock that passes the rules is something to study, not advice.")
+    st.caption("Press Run Quick Scan below (a few minutes). A stock that passes the rules is something to study, not advice.")
+    if st.button("See what the scan of 10:07 or 14:37 found (no wait)", key="screener_stored"):
+        st.switch_page("pages/Market_Home.py")
     with st.expander("My holdings and closed trades (typed in by hand)"):
         render_portfolio_heat_panel()
         render_pnl_journal_panel()
@@ -9932,7 +9938,7 @@ elif selected_tab == "Evidence Readiness":
 # ==========================================
 elif selected_tab == "Commodities (MCX)":
     st.subheader("Commodities")
-    st.caption("Futures on the MCX exchange: price, usual daily move and the trend of the last weeks. No order size and no margin is worked out.")
+    st.caption("Futures on the MCX exchange: what one lot is worth, price, usual daily move and the trend of the last weeks.")
 
     mcx_fut_df = get_mcx_futures_instruments()
     mcx_dict = get_mcx_instrument_dictionary()
@@ -9942,6 +9948,9 @@ elif selected_tab == "Commodities (MCX)":
     if not all_mcx_tickers or mcx_fut_df.empty:
         st.warning("The list of commodity futures could not be read now. Try again in a few minutes.")
     else:
+        import commodity_lots
+        import intraday_view
+        commodity_lots.show(st, mcx_fut_df[mcx_fut_df['tradingsymbol'].isin(all_mcx_tickers)], lambda wanted: intraday_view.fetch(access_token, wanted), datetime.datetime.now(IST), investment_capital * max_risk_pct / 100.0)
         selected_commodity = st.selectbox("Commodity", all_mcx_tickers, key="mcx_ticker_select")
         mcx_key = mcx_dict.get(selected_commodity)
 

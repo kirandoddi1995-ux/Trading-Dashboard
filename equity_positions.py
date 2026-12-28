@@ -101,6 +101,9 @@ def owner_of(key):
     return hashlib.sha256(key.strip().encode('utf-8')).hexdigest()
 
 
+MOST_ALERTS = 100
+
+
 class PositionRepository:
     def __init__(self, repository):
         self.repository = repository
@@ -241,6 +244,40 @@ class PositionRepository:
             with conn.cursor() as cur:
                 cur.execute('INSERT INTO equity_operations.watchlist(owner_id,ticker) VALUES (%s,%s) ON CONFLICT DO NOTHING' if wanted
                             else 'DELETE FROM equity_operations.watchlist WHERE owner_id=%s AND ticker=%s', (owner, ticker))
+
+    def alerts(self, owner):
+        """The owner's price alerts, the waiting ones first, then the newest told."""
+        columns = ('alert_id', 'ticker', 'above', 'level', 'made_at', 'told_at', 'told_price')
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"SELECT {','.join(columns)} FROM equity_operations.price_alerts WHERE owner_id=%s ORDER BY told_at DESC NULLS FIRST,ticker,level LIMIT 200", (owner,))
+                return [dict(zip(columns, row, strict=True)) for row in cur.fetchall()]
+
+    def add_alert(self, owner, ticker, *, level, last):
+        """Store "tell me when it reaches `level`"; the side follows from the price now. False when the same one waits already."""
+        ticker = str(ticker or '').strip().upper()
+        if not re.fullmatch(r'[A-Z0-9&.\-]{1,32}', ticker):
+            raise PositionError('Enter a valid equity trading symbol')
+        level, last = money(level, 'Price'), money(last, 'Price now')
+        if level != level.quantize(Decimal('.01')):
+            raise PositionError('A price has at most two decimals')
+        if level == last:
+            raise PositionError('It stands at that price now: choose a higher or a lower one')
+        if not Decimal('0.5') <= level / last <= 2:
+            raise PositionError('That is less than half or more than twice the price now: is it a slip?')
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('SELECT count(*) FROM equity_operations.price_alerts WHERE owner_id=%s AND told_at IS NULL', (owner,))
+                if cur.fetchone()[0] >= MOST_ALERTS:
+                    raise PositionError(f'{MOST_ALERTS} alerts wait already: remove one first')
+                cur.execute('INSERT INTO equity_operations.price_alerts(owner_id,ticker,above,level) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING', (owner, ticker, level > last, level))
+                return cur.rowcount > 0
+
+    def remove_alert(self, owner, alert_id):
+        """Take one off, told or not; doing it twice changes nothing."""
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('DELETE FROM equity_operations.price_alerts WHERE owner_id=%s AND alert_id=%s', (owner, str(alert_id)))
 
     def choices(self, owner):
         """The owner's stored money and limits; {} when none are stored."""

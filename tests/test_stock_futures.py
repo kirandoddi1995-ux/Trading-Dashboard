@@ -134,7 +134,7 @@ def test_what_cannot_be_read_is_said(monkeypatch):
     old = {"AAA": quote(100.0, dt.date(2026, 12, 24)), "BBB": quote(1000.0)}
     assert "1 prices are of an earlier day" in page(monkeypatch, quotes={"read_at": NOW.timestamp(), "quotes": old}).caption[-1].value
     assert "All prices are of an earlier day" in page(monkeypatch, quotes={"read_at": NOW.timestamp(), "quotes": {"AAA": {"last_price": 5.0}}}).caption[-1].value
-    assert "live scan uses Upstox" in page(monkeypatch, scanning=True).caption[-1].value
+    assert "their share of prices" in page(monkeypatch, scanning=True).caption[-1].value
     assert "could not be read just now" in page(monkeypatch, listed=pd.DataFrame()).warning[0].value
 
 

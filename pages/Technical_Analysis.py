@@ -80,13 +80,13 @@ def _regime(close: pd.Series) -> dict:
 
 @st.cache_data(ttl=60, show_spinner=False)
 def _minutes(key: str, day_iso: str, _token_value: str) -> pd.DataFrame:
-    """One stock's minute bars of one day, kept a minute; read only outside the live scans."""
+    """One stock's minute bars of one day, kept a minute; read within the share of `scan_guard`."""
     return guard.guarded(lambda k: orb.fetch_minutes(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, dt.date.fromisoformat(day_iso), now=dt.datetime.now(IST)), key)
 
 
 @st.cache_data(ttl=300, show_spinner=False)
 def _profile(key: str, sessions: int, day_iso: str, _token_value: str) -> dict:
-    """The volume by price of a stock's last sessions, kept five minutes; read only outside the live scans."""
+    """The volume by price of a stock's last sessions, kept five minutes; read within the share of `scan_guard`."""
     return vp.profile(guard.guarded(lambda k: vp.read(candle_relay.client(_secret("DATABASE_URL")), _token_value, k, sessions, now=dt.datetime.now(IST)), key))
 
 
@@ -101,7 +101,7 @@ if not token:
     st.warning("The Upstox token is not configured on the server: prices are unavailable.")
     st.stop()
 if guard.blocked(now):
-    st.info("The live scan (10:07 / 14:37 IST) shares the Upstox quota, so prices are not read from 15 minutes before it starts until it ends: try again after it.")
+    st.info(guard.SAID)
     st.stop()
 names = {s: f"{s}: {row['name']}" for s, row in sorted(members.items())}
 app_menu.arrive(st, "chart_stock", [INDEX_LABEL, *names])

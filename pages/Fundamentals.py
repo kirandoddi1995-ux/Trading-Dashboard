@@ -318,7 +318,7 @@ def _company_bars(symbol: str) -> tuple:
     try:
         bars = page_stocks.bars("NSE_EQ|" + listed[symbol]["isin"], today, token, url)
     except guard.ScanWindowOpen:
-        return pd.DataFrame(), None, "The live scan (10:07 / 14:37 IST) shares the Upstox quota: prices are read again after it ends."
+        return pd.DataFrame(), None, guard.SAID
     except Exception as exc:
         LOGGER.warning("daily prices of one company not read (%s)", type(exc).__name__)
         return pd.DataFrame(), None, "Upstox rejected the server's token: prices are unavailable until it is renewed." if isinstance(exc, PermissionError) else f"Daily prices could not be read ({guard.reason(exc)})."
@@ -473,6 +473,8 @@ def _show_company(symbol: str) -> None:
         doors = b.container(horizontal=True)
         if doors.button("Open its chart", icon=":material/show_chart:"):
             app_menu.go(st, "pages/Technical_Analysis.py", chart_stock=symbol)
+        if doors.button("Tell me at a price", icon=":material/notifications:", key="company_alert"):
+            app_menu.go(st, "pages/Price_Alerts.py", alert_stock=symbol)
         if doors.button("Ask the app about it", icon=":material/forum:", key="company_ask"):
             app_menu.go(st, app_menu.HELPER, **{app_menu.ASKED: f"What should I know about {symbol}?"})
     else:

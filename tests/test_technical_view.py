@@ -239,12 +239,13 @@ def test_the_page_signs_in_first_and_has_no_order_or_database_write_code():
 
 def test_signed_out_no_token_and_a_running_scan_each_stop_before_any_price_is_read(monkeypatch):
     """Signed out: authentication error. Signed in without a token: a warning. During the live scan: an info note. None of them reads a price."""
+    monkeypatch.setattr("scan_guard.MOST", 0)          # the pages have had their share
     out = run_page(monkeypatch, auth=False, loader=lambda k: fresh_bars())
     assert not out.exception and any("Authentication is not configured" in e.value for e in out.error) and not out.title and out.calls == []
     out = run_page(monkeypatch, token="", loader=lambda k: fresh_bars())
     assert any("token is not configured" in w.value for w in out.warning) and out.calls == []
     out = run_page(monkeypatch, in_window=True, loader=lambda k: fresh_bars())
-    assert any("shares the Upstox quota" in i.value for i in out.info) and out.calls == []
+    assert any("their share of prices" in i.value for i in out.info) and out.calls == []
 
 
 def test_a_stock_shows_nine_tabs_the_chart_and_the_readings(monkeypatch):
@@ -301,6 +302,7 @@ def test_stale_bars_raise_a_warning_but_still_show(monkeypatch):
 
 def test_a_scan_window_that_opens_before_the_benchmark_read_skips_only_the_benchmark(monkeypatch):
     """Window closed at the page's first check, open before the NIFTY request: the stock still shows, NIFTY is not requested and a caption says relative strength is missing."""
+    monkeypatch.setattr("scan_guard.MOST", 0)          # the pages have had their share
     import itertools
     import swing_setups
     first = sorted(nse_industry.members())[0]
@@ -392,6 +394,7 @@ def test_the_reason_names_the_http_status_and_never_another_errors_message():
 
 def test_scan_guard_blocks_inside_the_lead_and_the_window_and_checks_before_every_attempt(monkeypatch):
     """blocked() asks now and now plus 15 minutes; guarded() checks before each attempt, retries a failure once after a pause, never retries a rejected token, and stops when the window opens between attempts."""
+    monkeypatch.setattr("scan_guard.MOST", 0)          # the pages have had their share
     import datetime as dt
     import scan_guard as sg
     import swing_setups
@@ -431,8 +434,26 @@ def test_scan_guard_blocks_inside_the_lead_and_the_window_and_checks_before_ever
         sg.guarded(broken, "K", attempts=2, clock=lambda: t0)
 
 
+def test_around_a_scan_the_pages_have_a_share_and_no_more(monkeypatch):
+    """Fifty-nine reads in ten minutes leave room, the sixtieth fills the share; ten minutes later there is room again. Outside a scan nothing is refused, however much was read."""
+    import datetime as dt
+    import scan_guard as sg
+    import swing_setups
+    t0 = dt.datetime(2026, 12, 21, 10, 7, tzinfo=sg.IST)
+    monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: True)
+    monkeypatch.setattr(sg, "_reads", type(sg._reads)(maxlen=sg.MOST))
+    for n in range(sg.MOST):
+        assert not sg.blocked(t0) and sg.guarded(str, "K", clock=lambda: t0) == "K", n
+    assert sg.blocked(t0) and not sg.blocked(t0 + sg.SPAN)
+    with pytest.raises(sg.ScanWindowOpen):
+        sg.guarded(str, "K", clock=lambda: t0)
+    monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: False)
+    assert not sg.blocked(t0)
+
+
 def test_the_page_builds_its_loader_with_one_attempt_and_stops_when_a_window_opens_within_the_lead(monkeypatch):
     """The loader must not retry on its own (the guarded retry does); a scan window opening 10 minutes from now already blocks the page, though in_scan_window(now) itself is False."""
+    monkeypatch.setattr("scan_guard.MOST", 0)          # the pages have had their share
     import datetime as dt
     import swing_setups
     out = run_page(monkeypatch, loader=lambda k: fresh_bars())
@@ -443,7 +464,7 @@ def test_the_page_builds_its_loader_with_one_attempt_and_stops_when_a_window_ope
     st_clear()
     out.calls.clear()
     out = out.run()
-    assert any("15 minutes before" in i.value for i in out.info) and out.calls == []
+    assert any("their share of prices" in i.value for i in out.info) and out.calls == []
 
 
 def test_equal_values_are_described_as_equal_not_as_below_or_negative():
