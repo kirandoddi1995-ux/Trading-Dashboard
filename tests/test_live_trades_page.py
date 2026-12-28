@@ -74,6 +74,7 @@ def run(monkeypatch, rows=(), days=(), newest=None, fails=None, url="postgresql:
     import streamlit as st
     from streamlit.testing.v1 import AppTest
     st.cache_data.clear()
+    asked = run.asked = []
 
     class Repo:
         """Answers the page's three reads."""
@@ -89,7 +90,8 @@ def run(monkeypatch, rows=(), days=(), newest=None, fails=None, url="postgresql:
                 """By statement."""
                 if fails:
                     raise fails
-                found = {view.NEWEST_SQL: [(newest,)], view.LIVE_SQL: list(rows), pm.PAGE_SQL: list(days)}.get(sql, [])
+                asked.append((sql, args))
+                found = {view.DAYS_SQL: [(d,) for d in (newest if isinstance(newest, list) else [newest]) if d], view.LIVE_SQL: list(rows), pm.PAGE_SQL: list(days)}.get(sql, [])
                 return SimpleNamespace(fetchall=lambda: found)
             yield SimpleNamespace(execute=execute)
     monkeypatch.setattr(production_repository, "ProductionRepository", Repo)
@@ -124,6 +126,58 @@ def test_the_page_says_what_is_missing(monkeypatch):
     assert "database is not configured" in run(monkeypatch, url="")[1]
     text = run(monkeypatch, fails=RuntimeError("postgres://secret"))[1]
     assert "could not be read (RuntimeError)" in text and "secret" not in text
+
+
+def finished(model, pct, n, side=1, why="target", with_market=True):
+    """n ended trades of a model, each about `pct` before costs and flat when held."""
+    return [{"s": f"{model}{i}", "side": side, "in": 40, "entry": 100.0, "shares": 2000, "stop": 99.0, "target": 102.0, "with": with_market, "out": 60, "exit": 100.0 * (1 + side * pct / 100), "why": why, "last": 100.0} for i in range(n)]
+
+
+SEEN = {"at": [[60, 0.4, 150, 217], [120, 0.3, 140, 217], [180, -0.6, 60, 217], [240, -0.5, 70, 217], [300, -0.5, 70, 217], [lp.OUT, -0.45, 80, 217]], "range": 1.62}
+
+
+def test_the_observation_says_what_happened_that_day():
+    """The market, who earned and lost beside the coin, sides, the market's direction and the exits; a few trades get no word."""
+    trades = {"hammer": finished("hammer", 1.0, 6), "gap_go": finished("gap_go", -0.5, 5, side=-1, why="stop", with_market=False), "engulfing": finished("engulfing", 3.0, 4), "coin": finished("coin", 0.0, 5, why="15:10")}
+    said = view.observation(view.standing(trades, {}), SEEN)
+    text = "\n".join(said)
+    assert "middle one of 217 stocks moved -0.45% from the open to 15:10. 80 stood higher than at the open, 137 did not" in text and "from 11:15 to 12:15: -0.90%" in text and "1.6% from its low" in text
+    assert "Earned that day, after costs:** Candle: hammer (+0.9" in text and "Lost that day:** Gap that holds (-0.5" in text and "1 of 2 models did better" in text and "(under 5): " in text
+    few = next(x for x in said if "Too few" in x)
+    assert "Candle: engulfing" in few and "hammer" not in few and "Coin" not in few
+    assert "purchases made" in text and "(10), sales -0.5" in text and "5 of 15 at the stop, 10 at the target, 0 at the end" in text and "without stop and target they would have made -0.0" in text
+    assert not any(word in text for word in ("passed", "failed", "works"))
+
+
+def test_the_observation_waits_for_the_end_and_stands_without_the_market():
+    """An open trade: nothing yet. No stored market: the rest is said. Only losers: said too."""
+    assert view.observation(view.standing(TRADES, {"AAA": book(101.0)}), SEEN) == [] and view.observation(view.standing({}, {}), SEEN) == []
+    said = view.observation(view.standing({"hammer": finished("hammer", -1.0, 6)}, {}))
+    assert "no model with enough" in said[0] and "Lost that day" in said[1] and not any("luck" in x or "market:**" in x for x in said)
+    same = view.observation(view.standing({"hammer": finished("hammer", 1.0, 6) + finished("h", -1.0, 6, side=-1, with_market=False)}, {}))
+    assert sum("purchases made" in x for x in same) == 1 and not any("With or against" in x for x in same)
+    mixed = view.observation(view.standing({"hammer": finished("hammer", 1.0, 6) + finished("h", -1.0, 6, side=-1), "engulfing": finished("e", 1.0, 6, with_market=False)}, {}))
+    assert any("With or against" in x for x in mixed) and any("purchases made" in x for x in mixed)
+    thin = view.observation(view.standing({"hammer": finished("hammer", 1.0, 4), "engulfing": finished("engulfing", 1.0, 4)}, {}))
+    assert not any("Earned" in x or "Lost" in x for x in thin) and "Too few" in thin[0]
+    part = finished("hammer", 1.0, 7)
+    del part[0]["last"]
+    text = view.observation(view.standing({"hammer": part}, {}))[-1]
+    assert "of 7 at the stop" in text and "The 6 whose price at 15:10 is known made" in text
+    assert view.market_words({"at": SEEN["at"][:3], "range": None}) == "" == view.market_words(None) == view.market_words({"at": []})
+    calm = view.market_words({"at": [[60, 0.01, 110, 217], [lp.OUT, 0.02, 111, 217]], "range": None})
+    assert "+0.02%" in calm and "largest move" not in calm and "usual stock" not in calm
+
+
+def test_the_page_tells_what_was_seen_and_opens_an_older_day(monkeypatch):
+    """The box of the finished day; with two days a choice, and the chosen day is the one that is read."""
+    first, second = dt.date(2026, 12, 23), dt.date(2026, 12, 24)
+    rows = [("hammer", finished("hammer", 1.0, 6), dt.datetime(2026, 12, 24, 15, 10, tzinfo=IST))]
+    when, members, stats = day(second, True)
+    page, text = run(monkeypatch, rows=rows, newest=[second, first], days=[(when, members, [stats[0] | {"market": SEEN}])])
+    assert "middle one of 217 stocks" in text and any("What the program saw on 24 December" in x.value for x in page.subheader) and "judged once" in text
+    page.selectbox(key="live_day").select(first.isoformat()).run()
+    assert not page.exception and (view.LIVE_SQL, (first,)) in run.asked and any("on 23 December" in x.value for x in page.subheader)
 
 
 def test_the_page_signs_in_first_and_cannot_write():

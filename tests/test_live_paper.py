@@ -202,6 +202,19 @@ def test_the_account_that_changes_itself_uses_finished_days_only_and_moves_to_wh
     assert lp.learner({"a": 0.5, "cash": 0.5}, {"a": 1.0}) == 0.5 and lp.learner({"a": 1.0}, {"a": None}) == 0.0
 
 
+def test_the_market_is_described_hour_by_hour():
+    """Sixty stocks rise 1% until 12:15 and give half back, twenty fall: the middle, the counts and the range; without enough stocks nothing is said."""
+    rising = {m: (100.0, 101.0, 100.0, 100.0 + min(m + 1, 180) / 180 - max(0, m - 179) / 350, 1.0) for m in range(lp.OUT + 9)}
+    falling = {m: (200.0, 200.0, 198.0, 199.0, 1.0) for m in range(lp.OUT)}
+    late = {m: (5.0, 5.0, 5.0, 9.0, 1.0) for m in range(3, 20)}          # its open is not known
+    found = lp.market({**{f"U{i}": rising for i in range(60)}, **{f"D{i}": falling for i in range(20)}, "X": late})
+    assert [x[0] for x in found["at"]] == list(lp.MARKS) and all(x[2:] == [60, 80] for x in found["at"])
+    assert found["at"][0][1] == pytest.approx(0.333, abs=0.001) and found["at"][2][1] == pytest.approx(1.0) and found["at"][-1][1] == pytest.approx(0.5, abs=0.001) and found["range"] == pytest.approx(1.0)
+    assert lp.market({"U": rising}) == {"at": [], "range": None} == lp.market({})
+    short = {f"U{i}": {m: b for m, b in rising.items() if m < 130} for i in range(60)}
+    assert [x[0] for x in lp.market(short)["at"]] == [60, 120] and lp.market(short)["range"] is None
+
+
 def test_the_days_rows():
     """The days rows."""
     trade = {"s": "A", "side": 1, "in": 40, "entry": 100.0, "shares": 2000, "stop": 99, "target": 102, "out": 50, "exit": 102.0, "why": "target", "last": 99.0}
@@ -259,6 +272,7 @@ def test_only_a_whole_day_after_the_trial_counts():
         assert repo.wrote.count("commit") == 1 and [w[1][1] for w in repo.wrote if w != "commit" and w[0] == lp.KEEP_SQL] == [*pm.MODELS, lp.DAY]          # all in one step
         stats = json.loads(values[4])[0]
         assert values[:3] == ("models", lp.VERSION, day) and stats["counts"] is counts and len(json.loads(values[3])) == 56
+        assert stats["market"] == {"at": [], "range": None}
         assert stats["weights"]["cash"] == pytest.approx(1 / 53, abs=1e-4)          # neither the trial day nor a day that did not count taught it anything
 
 

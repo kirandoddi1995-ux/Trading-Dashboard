@@ -55,6 +55,7 @@ FAST = 0.25                                                               # seco
 EXITS, SIDES = ("stop", "hold"), ("all", "with")
 COUNTS, WHOLE, LEFT = 0.8, 0.9, 0.01                                      # of the stocks with a usable day; of the day's five-minute candles that were looked at; at most this part of the trades found nobody at the end
 DAY = "day"                                                               # the row of the day's counts beside the models' rows
+MARKS = (60, 120, 180, 240, 300, OUT)                                     # 10:15, then every hour, and the end: where the market is described
 ETA = 0.5                                                                 # how fast the account follows, per percent
 Bar = tuple[float, float, float, float, float]
 LIVE_SQL = "SELECT model, trades FROM quant_app.live_paper WHERE trade_date = %s"
@@ -253,6 +254,20 @@ class Session:
         return sum("last" not in t for ts in self.trades.values() for t in ts)
 
 
+def market(bars: Mapping[str, Mapping[int, Bar]]) -> dict[str, Any]:
+    """How the market moved, for the day's observation in words; describes, decides nothing. "at": [minute, the middle stock's move since the open in %, how many stand above it, of how many] at every MARK; "range": the middle stock's way from its low to its high in %."""
+    whole = {s: b for s, b in bars.items() if 0 in b}
+    out: dict[str, Any] = {"at": [], "range": None}
+    for mark in MARKS:
+        seen = [(b[0][0], next((b[m][3] for m in range(mark - 1, mark - 1 - pm.FIVE, -1) if m in b), None)) for b in whole.values()]
+        moved = [(last / first - 1.0) * 100.0 for first, last in seen if last is not None]
+        if len(moved) >= 50:
+            out["at"].append([mark, round(float(np.median(moved)), 3), sum(x > 0 for x in moved), len(moved)])
+    if out["at"] and out["at"][-1][0] == OUT:
+        out["range"] = round(float(np.median([(max(x[1] for m, x in b.items() if m < OUT) - min(x[2] for m, x in b.items() if m < OUT)) / b[0][0] * 100.0 for b in whole.values()])), 3)
+    return out
+
+
 def variants() -> list[str]:
     """What is compared every day: each model with two exits, on all its signals or only on those that go with the market."""
     return [f"{m}|{e}|{f}" for m in pm.RULES for e in EXITS for f in SIDES]
@@ -315,7 +330,7 @@ def close_day(repo: Any, session: Session, now: dt.datetime, stocks: int) -> str
     whole = session.count["candles"] >= WHOLE * (pm.UNTIL - pm.FROM + 1)
     made, left = sum(len(t) for t in session.trades.values()), session.open_at_the_end()
     stats = {"counts": bool(session.day >= START and whole and usable >= COUNTS * stocks and left <= LEFT * made), "stocks": stocks, "usable": round(usable, 1), "candles": session.count["candles"], "no_fill": session.count["no_fill"], "trades": made, "left_open": left,
-             "learner": round(learner(share, today), 4), "weights": {n: round(w, 5) for n, w in share.items()}}
+             "learner": round(learner(share, today), 4), "weights": {n: round(w, 5) for n, w in share.items()}, "market": market(session.bars)}
     with repo.connect() as conn:
         with conn.cursor() as cur:
             _write(cur, session, pm.MODELS)

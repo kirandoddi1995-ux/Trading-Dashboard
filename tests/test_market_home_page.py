@@ -1,4 +1,5 @@
 import ast
+import time
 from pathlib import Path
 
 import pytest
@@ -391,6 +392,8 @@ def intraday(monkeypatch, *, answer=None, stored=None, minutes=None, ready=True,
     import nse_industry
     import opening_range as orb
     import scan_guard
+    if (second := dt.datetime.now().second) > 40:          # the page asks once a minute: a test that runs over the turn of the minute sees two requests
+        time.sleep(60 - second)
     names = sorted(nse_industry.members())[:stocks]
     ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
     at = str(int(dt.datetime.combine(dt.datetime.now(ist).date(), dt.time(10), ist).timestamp() * 1000))
