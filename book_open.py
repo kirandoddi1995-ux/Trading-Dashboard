@@ -1,6 +1,6 @@
 """The order book of every F&O stock once a day, about five minutes after the open: who waits to buy and to sell, stored for a later test. No signal, no score, no order.
 
-A test of it (does a side with more waiting orders win the rest of the day?) needs about 125 days and its own rules, written before any result of these days is looked at.
+A test of it (does a side with more waiting orders win the rest of the day?) needs about 125 days and its own rules: PREREG26_ORDER_BOOK_AT_THE_OPEN_2026-12-28.md, written before any result of these days was looked at.
 Runs as a step of intraday-ltp.yml, which Supabase starts every five minutes; it works once, between FROM and UNTIL, and does nothing in every other run.
 Failure model (written before the code):
 - Another time of the day is another book: outside the window nothing is read, and the time of the answer is stored. A day that was missed stays a gap.
