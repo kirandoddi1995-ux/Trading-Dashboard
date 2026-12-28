@@ -387,6 +387,96 @@ def _compare(desk: Desk, _stock: str | None, asked: Mapping[str, Any]) -> Card:
     return Card(" beside ".join(stocks), lines, table, go=_company(stocks[0]))
 
 
+def _dates(desk: Desk, stock: str | None, _: Mapping[str, Any]) -> Card:
+    """Open or closed, holidays, expiry days, and when results or an ex-date are due."""
+    import event_calendar
+    import safety_filter as safety
+    from nifty_session_calendar import cash_session
+    today = desk.now.date()
+    try:
+        stored = {r["kind"]: r["detail"] or {} for r in _rows(desk, safety.LISTS_SQL, (today - dt.timedelta(days=10),)) if r["kind"] in ("results_date", "ex_date")}
+    except Exception as exc:          # hours, holidays and expiry days need no database
+        LOGGER.warning("results dates not read (%s)", type(exc).__name__)
+        stored = {}
+    ahead = lambda days: sorted(d for d in (dt.date.fromisoformat(x) for x in days) if d >= today)
+    if stock:
+        results = ahead(stored.get("results_date", {}).get(stock, ()))
+        ex = [(d, w) for d, w in sorted((dt.date.fromisoformat(day), str(words)) for day, words in stored.get("ex_date", {}).get(stock, ())) if d >= today]
+        lines = [f"Results: the board meets on **{results[0]:%a %d %b %Y}**." if results else "No results date is on file. Companies tell the exchange a week or two before."] if "results_date" in stored else ["The results dates could not be read."]
+        lines.append("A dividend, bonus or split goes only to those who bought before the ex-date." if ex else "No ex-date is on file." if "ex_date" in stored else "The ex-dates could not be read.")
+        return Card(f"{stock}: dates", lines, text=[f"{d:%d %b}: {w}" for d, w in ex[:4]], go=_company(stock))
+    kind = lambda day: cash_session(day)["kind"]
+    after = [today + dt.timedelta(days=n) for n in range(1, 200) if (today + dt.timedelta(days=n)).year <= event_calendar.LAST_SUPPORTED_DAY.year]
+    now = desk.now.time()
+    if kind(today) == "REGULAR":
+        first = "**The market is open** until 15:30." if dt.time(9, 15) <= now < dt.time(15, 30) else "**The market opens today at 9:15** and closes at 15:30." if now < dt.time(9, 15) else "**The market has closed for today** (9:15 to 15:30)."
+    else:
+        first = "**The market is closed today.**" if kind(today) == "CLOSED" else "**Today has a session with special hours:** see the exchange's notice."
+    opens = next((d for d in after if kind(d) != "CLOSED"), None)
+    holidays = [d for d in after if d.weekday() < 5 and kind(d) == "CLOSED"][:3]
+    expiries = [e for e in event_calendar.nifty_expiry_events() if e.event_at > desk.now]
+    month = next((e for e in expiries if "MONTHLY" in e.event_id), None)
+    lines = [first + (f" The next session after today is {opens:%a %d %b}" + (", with special hours: see the exchange's notice." if kind(opens) == "SPECIAL" else ".") if opens else " The holiday list of the next year is not loaded here yet.")]
+    if holidays:
+        lines.append("Next holidays: " + ", ".join(f"{d:%a %d %b %Y}" for d in holidays) + ".")
+    if expiries:
+        lines.append(f"NIFTY expires next on {expiries[0].event_at:%a %d %b}" + (f"; futures and options of stocks on {month.event_at:%a %d %b}." if month else "."))
+    soon = sorted((days[0], s) for s, found in stored.get("results_date", {}).items() if s in desk.names and (days := ahead(found)))
+    table = pd.DataFrame([{"results on": d, "stock": s, "company": desk.names[s].get("name", "")} for d, s in soon[:15]]) if soon else None
+    if "results_date" not in stored:
+        lines.append("The results dates of the companies could not be read just now.")
+    if table is not None:
+        lines.append(f"The next results of NIFTY 500 companies ({len(soon)} dates on file):")
+    return Card("Dates", lines, table)
+
+
+def _cost(desk: Desk, stock: str | None, asked: Mapping[str, Any]) -> Card:
+    """What buying and selling at the same price costs, for shares held and for the same day."""
+    if stock is None:
+        raise ValueError("Name a stock: the charges grow with its price")
+    units = asked.get("units")
+    if units is not None and (units < 1 or units != int(units)):
+        raise ValueError("Type a whole number of shares, for example 100")
+    price, at = _last(desk, stock)
+    units = int(units or max(1, round(100_000 / price)))
+    rows = []
+    for kind in costs.KINDS_OF_SHARES:
+        parts = costs.round_trip(kind, price, price, units, 0.0)
+        paid = parts["all"] - parts["slippage"]
+        rows.append({"kind": kind, "taxes and stamp duty": parts["tax (STT)"] + parts["stamp duty"], "broker, GST and demat": parts["broker"] + parts["GST"] + parts["demat charge"], "exchange": parts["exchange and SEBI"], "all, ₹": paid, "of the purchase, %": paid / (price * units) * 100})
+    lines = [f"{units:,} shares at ₹{price:,.2f} ({at:%d %b %H:%M}), bought and sold again: ₹{price * units:,.0f} each way." + ("" if asked.get("units") else " You typed no number: this is about one lakh.")]
+    lines.append(f"The broker is taken as ₹{costs.BROKER:,.0f} an order; many take less. Not in it: slippage (the difference between buying and selling price) and the tax on a gain.")
+    return Card(f"{stock}: what it costs", lines, pd.DataFrame(rows).round(2), go=("Open the calculator", "pages/Risk_Management.py", {}))
+
+
+BAN_SQL = """SELECT kind, symbol, trade_date FROM quant_app.exchange_daily_facts WHERE kind IN ('fo_ban', 'fo_ban_file')
+AND trade_date = (SELECT max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind = 'fo_ban_file' AND trade_date >= %s) ORDER BY symbol"""
+BUSY_SQL = """SELECT trade_date, value::float8 AS delivered, (detail->>'turnover_lacs')::float8 AS lacs FROM quant_app.exchange_daily_facts
+WHERE kind = 'delivery' AND symbol = %s AND trade_date >= %s ORDER BY trade_date DESC LIMIT 21"""
+
+
+def _ban(desk: Desk, _stock: str | None, _: Mapping[str, Any]) -> Card:
+    """The newest ban list with its day."""
+    rows = _rows(desk, BAN_SQL, (desk.now.date() - dt.timedelta(days=6),))
+    if not rows:
+        raise ValueError("No ban list of the last days is stored")
+    names = [r["symbol"] for r in rows if r["kind"] == "fo_ban"]
+    return Card("F&O ban", [f"List of {rows[0]['trade_date']:%a %d %b}: " + (f"**{', '.join(names)}**." if names else "nobody is banned."),
+                            "Too many futures and options are open in these. New positions are not allowed until that has gone down; old ones may be closed. The shares themselves can be traded."])
+
+
+def _busy(desk: Desk, stock: str, _: Mapping[str, Any]) -> Card:
+    """The last day's trading and delivery against the 20 days before."""
+    rows = [r for r in _rows(desk, BUSY_SQL, (stock, desk.now.date() - dt.timedelta(days=45))) if r["lacs"]]
+    if len(rows) < 11:
+        raise ValueError("Too few stored days to say what is usual")
+    last, before = rows[0], rows[1:]
+    usual, delivered = sum(r["lacs"] for r in before) / len(before), sum(r["delivered"] for r in before) / len(before)
+    return Card(f"{stock}: how much was traded", [f"On {last['trade_date']:%a %d %b} shares for ₹{last['lacs'] / 100:,.0f} crore changed hands, **{last['lacs'] / usual:.1f} times** its usual day (₹{usual / 100:,.0f} crore, the {len(before)} days before).",
+                                                   f"**{last['delivered']:.0f}%** of them were taken home (delivery); usually {delivered:.0f}%.",
+                                                   "A busy day says that something happened, not what comes next: heavy volume did not help any signal tested here."], go=_company(stock))
+
+
 def _page(_desk: Desk, _stock: str | None, asked: Mapping[str, Any]) -> Card:
     """The door to a page."""
     page = asked["page"]
@@ -394,7 +484,7 @@ def _page(_desk: Desk, _stock: str | None, asked: Mapping[str, Any]) -> Card:
 
 
 MAKE: dict[str, Callable[[Desk, Any, Mapping[str, Any]], Card]] = {"price": _price, "range": _range, "size": _size, "check": _check, "careful": _careful, "lists": _lists, "news": _news, "owners": _owners, "ai": _ai, "note": _note,
-                                                                   "today": _today, "weak": _weak, "proven": _proven, "counting": _counting, "page": _page, "market": _market, "screen": _screen, "compare": _compare}
+                                                                   "today": _today, "weak": _weak, "proven": _proven, "counting": _counting, "page": _page, "market": _market, "screen": _screen, "compare": _compare, "dates": _dates, "cost": _cost, "ban": _ban, "busy": _busy}
 
 
 def make(asked: Mapping[str, Any], desk: Desk) -> Card:

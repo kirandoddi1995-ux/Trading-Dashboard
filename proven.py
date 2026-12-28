@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-UPDATED = "27 December 2026"
+UPDATED = "28 December 2026"
 ANSWER = "One forecast has passed its test: how FAR a stock moves. No idea that says WHICH WAY has passed. Use the app to study and to protect your money; do not put real money behind a list or signal."
 TESTED = (
     ("How far a stock moves in a day, a week and a month: a range that should hold 8 times in 10", "500 stocks a day, 2016 to February 2025, 1.1 million cases each", "Yes. It held 80% of the time, for calm and for wild stocks. It does not say up or down, and in a crash it is wrong half of the time. On each company's page."),
@@ -15,6 +15,8 @@ TESTED = (
     ("Stocks whose profit surprised upwards, held month by month", "500 stocks, 110 months, 2016 to February 2025", "Not shown, by a hair. It led by 0.33% a month after costs, but luck can just explain it, and since 2022 nothing is left of it."),
     ("Stocks whose own promoters bought them in the market in the last half year", "500 stocks, 110 months, 2016 to February 2025", "Not shown, but the steadiest trace so far. They led by 0.37% a month after costs, the same in both halves and above 0 in 8 of 9 years. Luck is not ruled out as strictly as was asked, and fewer than half of the stocks (48%) beat the average: a few big winners made the lead."),
     ("Stocks whose own promoters sold them in the market in the last half year", "the same 110 months", "No. They did as well as the average stock: a promoter's sale is no warning by itself."),
+    ("Waiting with a purchase until 15:15 instead of buying at 09:20 of the same day", "the 100 most traded stocks, 760 days, January 2022 to January 2025", "Not shown. The price was lower by 0.06% on average, but luck can explain that: in 2023 there was nothing, and on 53 of 100 days the average stock was dearer later. Buy at the hour that suits you."),
+    ("Shares gain overnight and lose a little during the day", "NIFTY 500 stocks, 2018 to 2026, from the opening auction to the close", "Yes, as a description and no signal: every year the average stock lost 0.09% to 0.26% a day during the hours and gained overnight. Charges are larger than that, and at prices anybody can get after the open it was not shown (the line above)."),
     ("Thirteen day-trading models: breakouts, VWAP, gaps, candles", "every F&O stock, 2024 and 2025", "No. Every one lost after costs, like the coin toss."),
     ("A cross of VWAP or of the first 15 minutes, also on heavy volume", "306,915 crosses, 2024 and 2025", "No. About 0.24% lost a trade after costs; heavy volume did not help."),
     ("A gap without news comes back the same day", "2022 and 2023", "No. A day's average was -0.14% after costs. The search for day-trading signals ended here."),
