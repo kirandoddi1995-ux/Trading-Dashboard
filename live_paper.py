@@ -291,18 +291,23 @@ def finished(repo: Any, before: dt.date) -> list[dict[str, float | None]]:
     return [{m["v"]: m["result"] for m in members if "v" in m} for day, members, stats in rows if day >= START and stats and stats[0].get("counts")]
 
 
-def keep(repo: Any, day: dt.date, session: Session, models: Sequence[str]) -> None:
+def _write(cur: Any, session: Session, models: Sequence[str]) -> None:
+    """The rows of these models and of the day's counts."""
+    for model in models:
+        cur.execute(KEEP_SQL, (session.day, model, json.dumps(session.trades[model])))
+    cur.execute(KEEP_SQL, (session.day, DAY, json.dumps([dict(session.count)])))
+
+
+def keep(repo: Any, session: Session, models: Sequence[str]) -> None:
     """Write the changed models' trades, and how the day goes, for the page and for a run that takes over."""
     with repo.connect() as conn:
         with conn.cursor() as cur:
-            for model in sorted(models):
-                cur.execute(KEEP_SQL, (day, model, json.dumps(session.trades[model])))
-            cur.execute(KEEP_SQL, (day, DAY, json.dumps([dict(session.count)])))
+            _write(cur, session, sorted(models))
         conn.commit()
 
 
 def close_day(repo: Any, session: Session, now: dt.datetime, stocks: int) -> str:
-    """Store the day's figures once: every variant, the account that changes itself, and whether the day counts."""
+    """Store the day's figures once, together with every trade as it ended, so that a trade that could not be written before is never missing beside a stored day: every variant, the account that changes itself, and whether the day counts."""
     rows = day_rows(session.trades)
     today = {r["v"]: r["result"] for r in rows}
     share = weights(finished(repo, session.day))
@@ -313,6 +318,7 @@ def close_day(repo: Any, session: Session, now: dt.datetime, stocks: int) -> str
              "learner": round(learner(share, today), 4), "weights": {n: round(w, 5) for n, w in share.items()}}
     with repo.connect() as conn:
         with conn.cursor() as cur:
+            _write(cur, session, pm.MODELS)
             cur.execute(rl.INSERT_SQL, (LANE, VERSION, session.day, json.dumps(rows), json.dumps([stats]), now))
             stored = cur.rowcount
         conn.commit()
@@ -332,7 +338,7 @@ def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, 
         here = minute_of(now)
         if here < 1:
             continue
-        if here >= END + (10 if unsaved else 0):          # ten more tries to write, then `close_day` fails aloud
+        if here >= END:
             return True
         if now - begun >= LONGEST + (LAST_TRIES if unsaved else dt.timedelta()):
             return False
@@ -374,7 +380,7 @@ def open_today(now: dt.datetime) -> bool:
         kind = cash_session(now.date())["kind"]
     except ValueError as exc:
         raise NoTrading(f"the holiday calendar does not cover {now.year}") from exc
-    return kind == "REGULAR" and minute_of(now) < END
+    return kind == "REGULAR" and minute_of(now) < END - 3          # reading the day takes two minutes, and one round must follow
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -408,7 +414,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return out
     try:
         if not open_today(clock()):
-            log.info("nothing to trade: no regular session, or it is past 15:15")
+            log.info("nothing to trade: no regular session, or it is past 15:12")
             return 0
         repo, day = fl.Db(url), clock().date()
         with repo.connect() as conn:
@@ -427,7 +433,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 session.bars[stock] |= {(at.hour * 60 + at.minute - 555): tuple(map(float, row)) for at, row in zip(bars.index, bars[["Open", "High", "Low", "Close", "Volume"]].to_numpy(), strict=True)}          # type: ignore[misc]
         if minute_of(clock()) > 0:
             catch_up()
-        over = run(session, minutes=lambda before: last_minutes(token, keys, day, before), books=lambda: iv.fetch(token, keys), catch_up=catch_up, save=lambda models: keep(repo, day, session, sorted(models)), clock=clock, sleep=time.sleep)
+        over = run(session, minutes=lambda before: last_minutes(token, keys, day, before), books=lambda: iv.fetch(token, keys), catch_up=catch_up, save=lambda models: keep(repo, session, sorted(models)), clock=clock, sleep=time.sleep)
         if not over:
             log.info("making room for the next run")
             return 0
