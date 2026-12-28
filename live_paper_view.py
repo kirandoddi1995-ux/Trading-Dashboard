@@ -22,7 +22,7 @@ from paper_models_view import NAMES
 LIVE_SQL = "SELECT model, trades, updated_at FROM quant_app.live_paper WHERE trade_date = %s"
 DAYS_SQL = "SELECT DISTINCT trade_date FROM quant_app.live_paper ORDER BY trade_date DESC"
 WAYS = {"stop|all": "leaves at stop or target", "hold|all": "holds to 15:10", "stop|with": "leaves at stop or target, only with the market", "hold|with": "holds to 15:10, only with the market"}
-HIDDEN = ["_model", "_open", "_with", "_why", "_held"]          # for the sums, not for the screen
+HIDDEN = ["_model", "_open", "_with", "_why", "_held", "_price"]          # for the sums, not for the screen
 WHY = {"stop": "stop", "target": "target", "15:10": "end of day"}
 
 
@@ -45,7 +45,8 @@ def standing(trades: Mapping[str, Sequence[Mapping[str, Any]]], quotes: Mapping[
             leave = lp.fill(quotes.get(t["s"]), t["shares"], t["side"] < 0) if is_open else t["exit"]
             pct = None if leave is None else lp.result(t, leave)
             rows.append({"in": _clock(t["in"]), "stock": t["s"], "model": NAMES[model][0], "way": "bought" if t["side"] > 0 else "sold first", "shares": t["shares"], "price in": t["entry"],
-                         "price out or now": leave, "left": "open" if is_open else f"{_clock(t['out'])}, {WHY.get(t['why'], t['why'])}", "result %": pct, "rupees": None if pct is None else pct / 100.0 * t["entry"] * t["shares"], "_model": model, "_open": is_open, "_with": t["with"], "_why": None if is_open else t["why"], "_held": lp.result(t, t["last"]) if "last" in t else None})
+                         "price out or now": leave, "left": "open" if is_open else f"{_clock(t['out'])}, {WHY.get(t['why'], t['why'])}", "result %": pct, "rupees": None if pct is None else pct / 100.0 * t["entry"] * t["shares"], "_model": model, "_open": is_open, "_with": t["with"], "_why": None if is_open else t["why"], "_held": lp.result(t, t["last"]) if "last" in t else None,
+                         "_price": None if leave is None else (leave / t["entry"] - 1.0) * t["side"] * 100.0})
     columns = ["in", "stock", "model", "way", "result %", "rupees", "left", "price in", "price out or now", "shares", *HIDDEN]          # what matters stands first: a small screen cuts the right side off
     return pd.DataFrame(rows, columns=columns).sort_values(["in", "stock"], ascending=[False, True], kind="stable").reset_index(drop=True)
 
@@ -120,6 +121,15 @@ def observation(rows: pd.DataFrame, seen: Mapping[str, Any] | None = None) -> li
     real = rows[rows["_model"] != "coin"]
     if (n := len(real)) < pm.MIN_TRADES:
         return out
+    price, net = _mean(real["_price"]), _mean(real["result %"])
+    if price is not None and net is not None:
+        text = f"**Price and costs:** the prices alone gave {price:+.2f}% a trade, the costs took {price - net:.2f}%."
+        if eaten := int(((real["_price"].astype(float) > 0) & (real["result %"].astype(float) <= 0)).sum()):
+            text += f" {eaten} {'trade was' if eaten == 1 else 'trades were'} up on the price and lost through the costs."
+        out.append(text)
+    different = len(real.drop_duplicates(["in", "stock", "way"]))
+    if different < n:
+        out.append(f"**The same trade twice:** the {n} trades are {different} different ones; the others were chosen by more than one model in the same minute. Each model has an account of its own, so both count.")
     told: list[pd.Series] = []
     for title, one, other, a, b in (("Buying or selling first", real["way"] == "bought", real["way"] == "sold first", "purchases", "sales"),
                                     ("With or against the market", real["_with"].astype(bool), ~real["_with"].astype(bool), "trades in the market's direction", "the others")):
