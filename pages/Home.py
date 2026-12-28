@@ -29,7 +29,7 @@ NAMED = 8          # stocks named on this page; the others stand on the AI's own
 COMPANIES, CHARTS, RISK, TODAY = "pages/Fundamentals.py", "pages/Technical_Analysis.py", "pages/Risk_Management.py", "pages/Market_Home.py"
 # (label, icon, what it answers, page, choices made there)
 DOORS = (
-    ("Market today", "today", "The scanner's stocks, lists by how long you hold, F&O figures, big deals.", TODAY, {}),
+    ("Market today", "today", "What rises and falls now, the scanner's stocks, lists by how long you hold, F&O figures.", TODAY, {}),
     ("My stocks", "edit_note", "Why I hold a stock, and what would make me sell.", COMPANIES, {"fundamentals_tab": "My stocks and reasons"}),
     ("How many shares?", "shield", "Position size from the money I am ready to lose.", RISK, {}),
     ("Swing setups", "radar", "Stocks that calm down before a possible move.", "pages/Swing_Radar.py", {}),
