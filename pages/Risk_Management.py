@@ -141,7 +141,7 @@ def _charges(r: dict, kind: str, direction: str, entry: float, lot: int, slip: f
 
 
 def _take_price() -> None:
-    """The stock was chosen: put its price now into the entry field and a stop 5% away into the stop field. Why nothing was filled in stands under the stock."""
+    """The stock was chosen: put its last price into the entry field and a stop 5% away into the stop field. Why nothing was filled in stands under the stock."""
     symbol, say = st.session_state.get("size_symbol"), lambda text: st.session_state.__setitem__("size_taken", text)
     if not symbol:
         return say(None)
@@ -152,7 +152,12 @@ def _take_price() -> None:
         return say(f"Its price could not be read ({found.get('error', 'no answer for this stock')}): type the entry and the stop yourself.")
     away = 0.95 if st.session_state.get("size_dir", "long") == "long" else 1.05
     st.session_state["size_entry"], st.session_state["size_stop"], st.session_state["atr_symbol"] = round(float(last), 2), round(float(last) * away, 2), symbol
-    say(f"{symbol} at ₹{last:,.2f}, read at {at:%H:%M}. The stop is only set 5% away to begin with: change it to where you would really get out.")
+    quote = found["quotes"][symbol]
+    try:
+        traded = f"{dt.datetime.fromtimestamp(int(quote['last_trade_time']) / 1000.0, IST):%d %b, %H:%M}"
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        traded = "a time not given"
+    say(f"{symbol}: last price ₹{last:,.2f}, traded {traded}" + ("" if live.trading_now(quote, at) else " (the market is closed or it has not traded today)") + ". The stop is only set 5% away to begin with: change it to where you would really get out.")
 
 
 def _measure(symbol: str, key: str, entry: float, units: int) -> None:
@@ -351,7 +356,7 @@ with sizing:
     app_menu.arrive(st, "size_symbol", list(names))
     if st.session_state.get("size_symbol") and "size_entry" not in st.session_state:          # sent here from the stock's own page, without a plan of its own
         _take_price()
-    chosen = st.selectbox("Stock (its price now is filled in)", list(names), index=None, format_func=names.get, placeholder="Type a name, for example Tata Steel", key="size_symbol", on_change=_take_price)
+    chosen = st.selectbox("Stock (its last price is filled in)", list(names), index=None, format_func=names.get, placeholder="Type a name, for example Tata Steel", key="size_symbol", on_change=_take_price)
     if said := st.session_state.get("size_taken"):
         st.caption(said)
     d1, d2, d3, d4 = st.columns(4)

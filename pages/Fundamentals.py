@@ -474,6 +474,8 @@ def _show_company(symbol: str) -> None:
         if doors.button("Open its chart", icon=":material/show_chart:"):
             app_menu.go(st, "pages/Technical_Analysis.py", chart_stock=symbol)
         if doors.button("How many shares?", icon=":material/shield:", key="company_size"):
+            for old in ("size_entry", "size_stop"):          # figures of an earlier stock must not stand beside this one
+                st.session_state.pop(old, None)
             app_menu.go(st, "pages/Risk_Management.py", size_symbol=symbol)
         if any(r["kind"] == "fo_chain" and r["symbol"] == symbol for r in facts["facts"] or ()) and doors.button("Its options", icon=":material/candlestick_chart:", key="company_options"):
             app_menu.go(st, app_menu.TERMINAL, **{"primary_section": "Today's Picks", "subpage_Today's Picks": "Options & Derivatives Chain", "opt_instrument_mode": "Stock (F&O)", "opt_stock_select": symbol})

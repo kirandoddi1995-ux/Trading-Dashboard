@@ -315,17 +315,17 @@ def test_choosing_a_stock_fills_in_its_price_and_a_first_stop(monkeypatch):
     monkeypatch.setattr(intraday_view, "fetch", lambda token, keys: {"quotes": {name: answer}} if answer else {"error": "HTTP_500"})
     out = run_page(monkeypatch, loader=lambda k: stock_bars())
     out.selectbox(key="size_symbol").select(name).run()
-    assert not out.exception and out.number_input(key="size_entry").value == 1087.1 and out.number_input(key="size_stop").value == pytest.approx(1032.74, abs=0.011) and any("only set 5% away" in c.value for c in out.caption)
+    assert not out.exception and out.number_input(key="size_entry").value == 1087.1 and out.number_input(key="size_stop").value == pytest.approx(1032.74, abs=0.011) and any("only set 5% away" in c.value and "traded a time not given (the market is closed or it has not traded today)" in c.value for c in out.caption)
     out.number_input(key="size_stop").set_value(1060.0).run()
     assert out.number_input(key="size_stop").value == 1060.0 and out.number_input(key="size_entry").value == 1087.1
     answer.clear()
     out.selectbox(key="size_symbol").select(two_symbols()[1]).run()
     assert not out.exception and out.number_input(key="size_entry").value == 1087.1 and any("could not be read (HTTP_500)" in c.value for c in out.caption)
-    answer["last_price"] = 200.0
+    answer |= {"last_price": 200.0, "last_trade_time": "1798176600000"}          # 25 Dec 2026, 11:00
     out = run_page(monkeypatch, loader=lambda k: stock_bars())
     out.radio(key="size_dir").set_value("short").run()
     out.selectbox(key="size_symbol").select(name).run()
-    assert out.number_input(key="size_stop").value == 210.0
+    assert out.number_input(key="size_stop").value == 210.0 and any("traded 25 Dec, 11:00 (the market is closed" in c.value for c in out.caption)
 
 
 def test_a_stock_handed_over_from_its_own_page_arrives_with_its_price(monkeypatch):
