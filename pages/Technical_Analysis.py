@@ -23,6 +23,7 @@ import candle_relay  # noqa: E402
 import nse_industry  # noqa: E402
 import opening_range as orb  # noqa: E402
 import page_stocks  # noqa: E402
+import price_picture  # noqa: E402
 import research_labels as rl  # noqa: E402
 import scan_guard as guard  # noqa: E402
 import swing_setups as setups  # noqa: E402
@@ -158,9 +159,20 @@ right.metric("Daily bars read", f"{len(bars):,}")
 
 chart, read, level, frames, extras, opening_tab, volume_tab, regime_tab, actions_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Opening range", "Volume by price", "Calm or stress", "Corporate actions"])
 with chart:
-    top = min(len(wide), 750)
-    shown = st.slider("Bars shown", 60, top, min(250, top)) if top > 60 else top     # a slider needs min < max
-    st.plotly_chart(tv.figure(wide, shown), width="stretch")
+    span = st.radio("One candle is", ["a day", "a week"], horizontal=True)
+    candles = (bars if span == "a day" else tv.resample(bars, "W-FRI")).tail(price_picture.MOST_BARS)
+    if len(candles) >= price_picture.LEAST_BARS:
+        st.iframe(price_picture.page(candles), height=price_picture.HEIGHT, alt=f"Price chart of {choice} with gaps, order blocks and breaks")
+        for sentence in price_picture.words(candles, price_picture.zones(candles)):
+            st.write(sentence)
+        st.caption("Drag to move, pinch or scroll to zoom, press a button to show or hide a layer. A gap, order block, break or sweep is a description of past prices and no signal: "
+                   "none has passed a test here. A turning point counts from two candles after it, when it could be known. Chart: [TradingView](https://www.tradingview.com/) Lightweight Charts.")
+    else:
+        st.write("Too few candles for this chart.")
+    with st.expander("The older chart, with Bollinger bands"):
+        top = min(len(wide), 750)
+        shown = st.slider("Bars shown", 60, top, min(250, top)) if top > 60 else top     # a slider needs min < max
+        st.plotly_chart(tv.figure(wide, shown), width="stretch")
 with read:
     table = tv.readings(wide)
     pick = st.multiselect("Groups", list(dict.fromkeys(table["group"])), default=list(dict.fromkeys(table["group"])))
