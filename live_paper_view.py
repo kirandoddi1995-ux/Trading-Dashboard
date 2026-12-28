@@ -58,13 +58,13 @@ def models(rows: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
-def words(rows: pd.DataFrame) -> str:
-    """The day in a line: without the coin's trades."""
+def words(rows: pd.DataFrame, when: str = "today") -> str:
+    """The day in a line, `when` in words: without the coin's trades."""
     real = rows[rows["_model"] != "coin"]
     known = real["result %"].astype(float).dropna()
     if not len(real):
-        return "No trade yet today. The first can come at 9:46."
-    text = f"**{len(real)}** trades today, **{int(real['_open'].astype(bool).sum())}** of them open. **{int((known > 0).sum())}** stand or ended with a gain after costs, **{int((known <= 0).sum())}** with a loss."
+        return "No trade yet today. The first can come at 9:46." if when == "today" else f"No trade {when}."
+    text = f"**{len(real)}** trades {when}, **{int(real['_open'].astype(bool).sum())}** of them open. **{int((known > 0).sum())}** stand or ended with a gain after costs, **{int((known <= 0).sum())}** with a loss."
     if len(known):
         text += f" The average trade: **{known.mean():+.2f}%**."
     coin = rows[rows["_model"] == "coin"]["result %"].astype(float).dropna()
@@ -84,9 +84,12 @@ def name_of(variant: str) -> str:
 
 
 def money(share: Mapping[str, float], at_most: int = 12) -> pd.DataFrame:
-    """Where the changing account's money is, the largest parts first."""
-    parts = sorted(share.items(), key=lambda x: (-x[1], x[0]))[:at_most]
-    return pd.DataFrame([{"part": name_of(n), "share of the money %": 100.0 * w} for n, w in parts])
+    """Where the changing account's money is, the largest parts first; the others stand together in the last row, so that it adds up to all of it."""
+    parts = sorted(share.items(), key=lambda x: (-x[1], x[0]))
+    rows = [{"part": name_of(n), "share of the money %": 100.0 * w} for n, w in parts[:at_most]]
+    if rest := parts[at_most:]:
+        rows.append({"part": f"The other {len(rest)} parts together", "share of the money %": 100.0 * sum(w for _, w in rest)})
+    return pd.DataFrame(rows)
 
 
 def past_days(stored: Sequence[tuple[dt.date, Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]]]) -> pd.DataFrame:

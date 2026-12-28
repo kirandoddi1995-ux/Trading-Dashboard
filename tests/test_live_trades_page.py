@@ -58,6 +58,8 @@ def test_the_account_learns_from_whole_days_before_today_only():
     assert learnt == 1 and share == lp.weights([{v: 0.5 for v in lp.variants()}]) and share["cash"] < 1 / 53
     shown = view.money(share, 60)
     assert len(shown) == 53 and shown["share of the money %"].sum() == pytest.approx(100) and shown["part"].iloc[-1] == "Cash (at rest)"
+    short = view.money(share)
+    assert len(short) == 13 and short["part"].iloc[-1] == "The other 41 parts together" and short["share of the money %"].sum() == pytest.approx(100)
     past = view.past_days(stored)
     assert list(past["counts"]) == ["yes", "no, not whole", "yes", "yes"] and past["trades"].iloc[0] == 13 * 6 and view.past_days([]).empty
     assert view.past_days([day(first - dt.timedelta(days=1), False)])["counts"].iloc[0] == "trial"
@@ -114,8 +116,9 @@ def test_the_page_shows_the_trades_of_today(monkeypatch):
 def test_the_page_says_what_is_missing(monkeypatch):
     """No trade ever, an older day, no price, no database, a failed read: words each time."""
     assert "No live trade has been made yet" in run(monkeypatch)[1]
-    old = dt.date(2026, 12, 28)
-    assert "Today has no trades yet" in run(monkeypatch, rows=[("hammer", [DONE], dt.datetime(2026, 12, 28, 15, 10, tzinfo=IST))], newest=old)[1] or dt.datetime.now(IST).date() == old
+    old = dt.date(2026, 12, 24)
+    text = run(monkeypatch, rows=[("hammer", [DONE], dt.datetime(2026, 12, 24, 15, 10, tzinfo=IST))], newest=old)[1]
+    assert "Today has no trades yet" in text and "trades on 24 December" in text and "trades today" not in text
     now = dt.datetime.now(IST)
     assert "could not be read (HTTP_500)" in run(monkeypatch, rows=[("hammer", [OPEN], now)], newest=now.date(), answer={"error": "HTTP_500"})[1]
     assert "database is not configured" in run(monkeypatch, url="")[1]
