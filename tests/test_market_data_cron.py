@@ -8,6 +8,7 @@ import intraday_ltp as il
 ROOT = Path(__file__).resolve().parents[1]
 SQL = (ROOT / "supabase/market-data-cron.sql").read_text(encoding="utf-8")
 JOBS = {"intraday-ltp-open-ist": ("45-55/5 3 * * 1-5", "intraday-ltp"), "intraday-ltp-day-ist": ("*/5 4-9 * * 1-5", "intraday-ltp"), "intraday-ltp-close-ist": ("0 10 * * 1-5", "intraday-ltp"), "intraday-list-1001-ist": ("31 4 * * 1-5", "intraday-list"), "shortlist-alerts-ist": ("50,55 3 * * 1-5", "shortlist-alerts"), "shortlist-alerts-day-ist": ("*/15 4-8 * * 1-5", "shortlist-alerts"), "price-alerts-ist": ("10-55/15 3-9 * * 1-5", "price-alerts"),
+        "live-paper-open-ist": ("35,50 3 * * 1-5", "live-paper"), "live-paper-day-ist": ("5-50/15 4-8 * * 1-5", "live-paper"),
         "exchange-daily-0717-ist": ("47 1 * * 1-5", "exchange-daily"), "exchange-daily-1913-ist": ("43 13 * * 1-5", "exchange-daily"), "exchange-daily-2117-ist": ("47 15 * * 1-5", "exchange-daily")}
 
 
@@ -19,9 +20,9 @@ def _field(text, top):
 
 
 def test_jobs_have_the_exact_schedule_and_target_and_send_nothing_else():
-    """Ten jobs; each body carries only a target and a label, never a workflow, an input or a secret value."""
+    """Twelve jobs; each body carries only a target and a label, never a workflow, an input or a secret value."""
     blocks = re.findall(r"select cron\.schedule\(\s*'([^']+)',\s*'([^']+)',\s*\$job\$(.*?)\$job\$", SQL, re.S)
-    assert {name: (cron, re.search(r'"target":"([^"]+)"', body).group(1)) for name, cron, body in blocks} == JOBS and len(blocks) == 10
+    assert {name: (cron, re.search(r'"target":"([^"]+)"', body).group(1)) for name, cron, body in blocks} == JOBS and len(blocks) == 12
     for _, _, body in blocks:
         assert re.findall(r'"(\w+)":', body) == ["target", "schedule"] and "collector_dispatch_shared_secret" in body and "timeout_milliseconds := 10000" in body
 
@@ -66,6 +67,19 @@ def test_the_price_alerts_are_watched_from_the_open_to_the_close():
     assert starts == [*range(520, 926, 15)] and starts[1] + 10 <= pa.FROM.hour * 60 + pa.FROM.minute and starts[-1] < pa.UNTIL.hour * 60 + pa.UNTIL.minute and starts[0] + 2 * pa.LONGEST.total_seconds() / 60 > 930 and pa.LONGEST.total_seconds() / 60 + 15 < limit <= 360
     assert "group: price-alerts\n  cancel-in-progress: false" in text and "schedule:" not in text and "inputs:" not in text and "if: ${{ github.ref == 'refs/heads/main' }}" in text
     assert text.index("collector_storage_preflight.py --check") < text.index("run: python price_alerts.py")
+
+
+def test_the_live_paper_trades_run_from_before_the_open_to_the_end():
+    """Starts at 09:05 and 09:20, then every 15 minutes to 14:20 IST. The first run lasts past the last entry; the one waiting since 14:20 then leaves the open trades; one at a time, never cancelled."""
+    import live_paper as lp
+    early = [int(m) + 3 * 60 + 330 for m in JOBS["live-paper-open-ist"][0].split()[0].split(",")]
+    minutes, hours = JOBS["live-paper-day-ist"][0].split()[:2]
+    starts = early + [h * 60 + m + 330 for h in _field(hours, 23) for m in _field(minutes, 59)]
+    text = (ROOT / ".github/workflows/live-paper.yml").read_text(encoding="utf-8")
+    limit, longest = int(re.search(r"timeout-minutes: (\d+)", text).group(1)), lp.LONGEST.total_seconds() / 60
+    assert starts == [*range(545, 861, 15)] and starts[0] + longest > 555 + lp.LAST_SIGNAL and starts[-1] < starts[0] + longest < 555 + lp.OUT and longest + 15 < limit <= 360
+    assert "group: live-paper\n  cancel-in-progress: false" in text and "schedule:" not in text and "inputs:" not in text and "if: ${{ github.ref == 'refs/heads/main' }}" in text
+    assert text.index("collector_storage_preflight.py --check") < text.index("run: python live_paper.py")
 
 
 def test_every_workflow_that_reports_its_failure_by_phone_has_a_name_and_a_label_the_sender_takes():
