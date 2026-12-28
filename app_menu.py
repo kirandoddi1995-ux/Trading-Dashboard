@@ -104,6 +104,6 @@ def go(st: Any, page: str, **places: Any) -> None:
 
 def arrive(st: Any, key: str, options: Sequence[Any]) -> None:
     """Forget a handed-over choice this page does not offer (a stock without figures, for example); the page's own first one is shown then."""
-    if key in st.session_state and st.session_state[key] not in options:
+    if st.session_state.get(key) is not None and st.session_state[key] not in options:          # None: a box where nothing is chosen yet
         st.session_state.pop(key)
         st.info("That stock has no figures here. Another one is shown.")

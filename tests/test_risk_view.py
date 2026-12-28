@@ -333,6 +333,7 @@ def test_a_stock_handed_over_from_its_own_page_arrives_with_its_price(monkeypatc
     import intraday_view
     from streamlit.testing.v1 import AppTest
     name, asked = lab_name(), []
+    monkeypatch.setattr("scan_guard._reads", __import__("collections").deque(maxlen=60))
     monkeypatch.setattr(intraday_view, "fetch", lambda token, keys: asked.append(1) or {"quotes": {name: {"last_price": 1087.1}}})
     kept = AppTest.from_file
     monkeypatch.setattr(AppTest, "from_file", staticmethod(lambda *a, **kw: _with(kept(*a, **kw), {"size_symbol": name})))
@@ -340,6 +341,8 @@ def test_a_stock_handed_over_from_its_own_page_arrives_with_its_price(monkeypatc
     assert not out.exception and out.number_input(key="size_entry").value == 1087.1 and asked == [1]
     out.run()
     assert asked == [1]
+    import scan_guard
+    assert len(scan_guard._reads) == 1          # it takes from the share the pages have around a scan
     monkeypatch.setattr(AppTest, "from_file", staticmethod(lambda *a, **kw: _with(kept(*a, **kw), {"size_symbol": name, "size_entry": 1500.0, "size_stop": 1450.0})))
     assert run_page(monkeypatch, loader=lambda k: stock_bars()).number_input(key="size_entry").value == 1500.0 and asked == [1]
 

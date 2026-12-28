@@ -478,7 +478,7 @@ def _show_company(symbol: str) -> None:
                 st.session_state.pop(old, None)
             app_menu.go(st, "pages/Risk_Management.py", size_symbol=symbol)
         if any(r["kind"] == "fo_chain" and r["symbol"] == symbol for r in facts["facts"] or ()) and doors.button("Its options", icon=":material/candlestick_chart:", key="company_options"):
-            app_menu.go(st, app_menu.TERMINAL, **{"primary_section": "Today's Picks", "subpage_Today's Picks": "Options & Derivatives Chain", "opt_instrument_mode": "Stock (F&O)", "opt_stock_select": symbol})
+            app_menu.go(st, app_menu.TERMINAL, **{"primary_section": "Today's Picks", "subpage_Today's Picks": "Options & Derivatives Chain", "opt_instrument_mode": "Stock (F&O)", "opt_stock_select": symbol, "opt_stock_auto_scan": False})          # the scan for movers would put its own stock in this one's place
         if doors.button("Tell me at a price", icon=":material/notifications:", key="company_alert"):
             app_menu.go(st, "pages/Price_Alerts.py", alert_stock=symbol)
         if doors.button("Ask the app about it", icon=":material/forum:", key="company_ask"):

@@ -2550,6 +2550,9 @@ MARKET_OPEN = False  # resolved after the shared provider guards are initialized
 # ==========================================
 st.title("Options, futures, screener")
 st.caption("For study: nothing is bought or sold here, and no idea on this page has passed a test yet.")
+if any(f"{_box}_said" in st.session_state for _box in ("fut", "ifut", "opt")):
+    import practice
+    practice.told(st, "fut", "ifut", "opt")
 
 _primary_options = ["Today's Picks", "Research", "Settings"]
 _PLAIN_NAMES = {          # what the visitor reads; the names in the code, the links and the timing records stay

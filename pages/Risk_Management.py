@@ -146,7 +146,11 @@ def _take_price() -> None:
     if not symbol:
         return say(None)
     at = dt.datetime.now(IST)
-    found = {"error": "no Upstox token on this server"} if not token else {"error": "the live scan needs Upstox for the next ten minutes"} if guard.blocked(at) else live.fetch(token, {symbol: "NSE_EQ|" + members[symbol]["isin"]})
+    if not token or guard.blocked(at):
+        found = {"error": "the live scan needs Upstox for the next ten minutes" if token else "no Upstox token on this server"}
+    else:
+        guard.note(at)
+        found = live.fetch(token, {symbol: "NSE_EQ|" + members[symbol]["isin"]})
     last = found.get("quotes", {}).get(symbol, {}).get("last_price")
     if isinstance(last, bool) or not isinstance(last, (int, float)) or not math.isfinite(last) or last <= 0:
         return say(f"Its price could not be read ({found.get('error', 'no answer for this stock')}): type the entry and the stop yourself.")
@@ -168,6 +172,7 @@ def _measure(symbol: str, key: str, entry: float, units: int) -> None:
         return say("The Upstox token is not configured on the server.")
     if guard.blocked(at):
         return say(guard.SAID)
+    guard.note(at)
     found = live.fetch(token, {symbol: key})
     quote = found.get("quotes", {}).get(symbol)
     if quote is None:

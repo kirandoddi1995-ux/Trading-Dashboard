@@ -194,6 +194,16 @@ def test_futures_and_options_hand_over_what_a_practice_trade_needs(monkeypatch):
     assert not out.radio
 
 
+def test_what_was_done_is_said_even_when_the_box_is_not_drawn():
+    """Once, from any place on the page."""
+    said = []
+    st = type("St", (), {"session_state": {"opt_said": [("success", "Bought"), ("warning", "Too much")]}, "success": staticmethod(said.append), "warning": staticmethod(said.append)})
+    pr.told(st, "fut", "opt")
+    pr.told(st, "fut", "opt")
+    assert said == ["Bought", "Too much"] and st.session_state == {}
+    assert 'practice.told(st, "fut", "ifut", "opt")' in (ROOT / "app.py").read_text(encoding="utf-8")
+
+
 def test_nothing_is_traded_when_the_market_is_closed(page):
     """No button to begin, and the one to leave is locked."""
     out = page([trade()], now=dt.datetime(2026, 12, 28, 18, 0, tzinfo=pr.IST))

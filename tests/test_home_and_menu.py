@@ -270,3 +270,12 @@ def test_home_names_the_stocks_that_may_be_weak(monkeypatch):
     out = home(monkeypatch, fail=True)
     assert not out.exception and any("Could not be read just now (RuntimeError)" in c.value for c in out.caption) and "secret detail" not in str([c.value for c in out.caption])
     assert not any("may be weak" in s.value for s in home(monkeypatch, url="").subheader)
+
+
+def test_a_box_where_nothing_is_chosen_yet_is_no_unknown_stock():
+    """None is left alone without a word; a stock that is not offered is dropped with one."""
+    said = []
+    st = type("St", (), {"session_state": {"a": None, "b": "OLD", "c": "AAA"}, "info": staticmethod(said.append)})
+    for key in ("a", "b", "c", "d"):
+        app_menu.arrive(st, key, ["AAA"])
+    assert st.session_state == {"a": None, "c": "AAA"} and len(said) == 1

@@ -100,10 +100,16 @@ def in_words(found: Mapping[str, Any]) -> str:
     return text + (f" Fewer than {ENOUGH} trades: that is still mostly luck." if found["trades"] < ENOUGH else "")
 
 
+def told(st: Any, *keys: str) -> None:
+    """Say what the last press did. The pages say it first of all: the box itself may not be drawn when the prices fail just then."""
+    for key in keys:
+        for kind, words in st.session_state.pop(f"{key}_said", ()):
+            getattr(st, kind)(words)
+
+
 def offer(st: Any, *, choices: Mapping[str, Mapping[str, Any]], fetch: Any, book: Any, owner: Any, now: dt.datetime, open_now: bool, capital: float, key: str, expanded: bool = False) -> None:
     """A box to begin one. `choices`: {name on the page: the trade's fields, with "lot"}; `fetch`: {name: key} -> `intraday_view.fetch` answer; `owner`: gives the owner's id."""
-    for kind, words in st.session_state.pop(f"{key}_said", ()):
-        getattr(st, kind)(words)
+    told(st, key)
     with st.expander("Practise with pretend money", expanded=expanded):
         st.caption("At the prices of the order book now, with all costs. No order is sent. Your practice trades stand on the page My practice trades.")
         if not choices:
