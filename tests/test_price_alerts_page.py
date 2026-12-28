@@ -107,7 +107,7 @@ def test_what_is_missing_is_said(page):
     assert not broken.exception and "(OSError)" in broken.error[0].value and "secret" not in broken.error[0].value
     waiting = [alert("1", "AAA", True, 110)]
     assert "No Upstox token" in page(waiting, token="").warning[0].value and "could not be read (DOWN)" in page(waiting, prices={"error": "DOWN"}).warning[0].value
-    assert "live scan uses Upstox" in page(waiting, scanning=True).info[0].value
+    assert "their share of prices" in page(waiting, scanning=True).info[0].value
 
 
 def test_the_page_signs_in_first_and_has_no_order_or_write_code():

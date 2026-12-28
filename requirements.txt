@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-28 (#338): what one option lot costs, phone alerts at a price
+# deploy-restart 2026-12-28 (#338): one option lot, commodity lots, phone alerts at a price, charts during a scan
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

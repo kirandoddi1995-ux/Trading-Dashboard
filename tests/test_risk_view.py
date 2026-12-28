@@ -245,6 +245,7 @@ def run_page(monkeypatch, auth=True, token="TOK", loader=None, in_window=False):
         monkeypatch.delenv(name, raising=False)
     if token:
         monkeypatch.setenv("UPSTOX_TOKEN", token)
+    monkeypatch.setattr("scan_guard.MOST", 0)          # the pages have had their share: what happens then is tested here
     monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: in_window)
     calls, built = [], []
     monkeypatch.setattr(momentum_paper, "upstox_loader", lambda t, today, days, attempts=2, client=None: (built.append(attempts), lambda key: (calls.append(key), loader(key))[1])[1])
@@ -385,7 +386,6 @@ def test_the_atr_stop_comes_from_the_bars_and_resets_when_the_entry_changes(monk
 
 def test_the_atr_stop_needs_a_token_and_survives_a_rejected_one_and_a_broken_read(monkeypatch):
     """No token: a warning and no read; PermissionError: the token message; any other failure: its type name; a short history: the bars message. No traceback in any."""
-    monkeypatch.setattr("scan_guard.MOST", 0)          # the pages have had their share
     def deny(key):
         """Refuse."""
         raise PermissionError("no")
@@ -407,7 +407,7 @@ def test_the_atr_stop_needs_a_token_and_survives_a_rejected_one_and_a_broken_rea
     assert any("ConnectionError" in e.value for e in out.error) and not out.exception
     out = attempt(loader=lambda k: stock_bars([0.01] * 5))
     assert any("at least 15 bars" in e.value for e in out.error) and not out.exception
-    assert any("shares the Upstox quota" in i.value for i in attempt(in_window=True, loader=lambda k: stock_bars()).info)
+    assert any("their share of prices" in i.value for i in attempt(in_window=True, loader=lambda k: stock_bars()).info)
 
 
 def test_open_risk_starts_empty_and_asks_for_a_row(monkeypatch):
@@ -514,7 +514,7 @@ def test_the_risk_page_builds_its_loader_with_one_attempt_and_a_window_opening_i
     monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: now >= ref + dt.timedelta(minutes=10))
     out.calls.clear()
     pick_two(out)
-    assert any("15 minutes before" in i.value for i in out.info) and out.calls == []
+    assert any("their share of prices" in i.value for i in out.info) and out.calls == []
 
 
 def test_a_scan_window_that_opens_after_the_atr_button_check_stops_the_stop_read(monkeypatch):

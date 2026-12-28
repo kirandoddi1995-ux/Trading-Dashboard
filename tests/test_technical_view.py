@@ -245,7 +245,7 @@ def test_signed_out_no_token_and_a_running_scan_each_stop_before_any_price_is_re
     out = run_page(monkeypatch, token="", loader=lambda k: fresh_bars())
     assert any("token is not configured" in w.value for w in out.warning) and out.calls == []
     out = run_page(monkeypatch, in_window=True, loader=lambda k: fresh_bars())
-    assert any("shares the Upstox quota" in i.value for i in out.info) and out.calls == []
+    assert any("their share of prices" in i.value for i in out.info) and out.calls == []
 
 
 def test_a_stock_shows_nine_tabs_the_chart_and_the_readings(monkeypatch):
@@ -464,7 +464,7 @@ def test_the_page_builds_its_loader_with_one_attempt_and_stops_when_a_window_ope
     st_clear()
     out.calls.clear()
     out = out.run()
-    assert any("15 minutes before" in i.value for i in out.info) and out.calls == []
+    assert any("their share of prices" in i.value for i in out.info) and out.calls == []
 
 
 def test_equal_values_are_described_as_equal_not_as_below_or_negative():
