@@ -50,4 +50,6 @@ Candidate: first the same rules once more on data that holds the companies that 
 - One lot of a stock future is worth several lakh rupees, and a pair needs two of about the same size. With ₹50,000 it cannot be traded, whatever the result.
 
 ## Before the look
-`--check`, no result: months, stocks and pairs a month. The look is taken only with at least 60 stocks and 20 pairs in every month, 142 judged months, and 244 to 252 sessions in each year from 2012 to 2024 (as PREREG25).
+`--check`, no result: months, stocks and pairs a month. The look is taken only with at least 60 stocks and 20 pairs in every month, 142 judged months, and 235 to 252 sessions in each year from 2012 to 2024 (the guard PREREG12 and PREREG20 used for these years).
+
+**The check, 28 December 2026, 21:20 IST (run 52327922504), before the look:** 467 stocks with bars, 147 months of pairs, at least 99 stocks and 20 pairs in each, 142 months judged, 22% of the pairs the same as a month before. Sessions a year 243 to 252. It said "not ready" because of a lower limit of 244 taken over from PREREG25, which began in 2016: 2014 has 243. 2014 had 261 weekdays and about 18 holidays (polling days among them), so 243 is what one expects; the limit is put right here, before any result.
