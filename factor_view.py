@@ -72,7 +72,10 @@ def fit(returns: pd.DataFrame, amounts: Mapping[str, float], styles: pd.DataFram
 def words(found: Mapping[str, Any], stocks: int) -> list[str]:
     """What the model says, one point each, in plain words."""
     table, market = found["table"], found["table"].loc[MARKET]
-    out = [f"**Market:** when the whole market moves 1%, this portfolio moved about **{market['lean']:.1f}%** the same way." if market["lean"] > 0 else "**Market:** this portfolio did not move with the market."]
+    if abs(market["t"]) < CLEAR:
+        out = ["**Market:** no clear tie to the whole market in these sessions."]
+    else:
+        out = [f"**Market:** when the whole market moved 1%, this portfolio moved about **{abs(market['lean']):.1f}%** {'the same' if market['lean'] > 0 else 'the other'} way."]
     clear = [(name, row) for name, row in table.drop(index=MARKET).iterrows() if abs(row["t"]) >= CLEAR]
     for name, row in sorted(clear, key=lambda x: -abs(x[1]["t"])):
         _, _, plus, minus = STYLES[name]

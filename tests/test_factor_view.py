@@ -43,6 +43,14 @@ def test_planted_leans_are_found_and_the_rest_is_not_clear():
     assert table["clear?"].tolist() == ["yes", "yes", "yes", "not clear", "not clear", "not clear", ""] and table.iloc[-1, 0] == "The stocks' own news"
 
 
+def test_the_market_sentence_follows_what_is_clear():
+    """Chance: no clear tie. Clearly against it: said so."""
+    styles = fv.style_returns(rows())
+    for leans, noise, words in (([0.05, 0, 0, 0, 0, 0], 2.0, "no clear tie to the whole market"), ([-0.7, 0, 0, 0, 0, 0], 0.4, "moved about **0.7%** the other way")):
+        found = fv.fit(pd.DataFrame({"AAA": book(styles, leans, noise=noise)}, index=styles.index), {"AAA": 1.0}, styles)
+        assert words in fv.words(found, 1)[0]
+
+
 def test_the_books_lean_is_the_average_of_its_stocks():
     """Weighted by money; the same figures as an ordinary regression."""
     styles = fv.style_returns(rows())
