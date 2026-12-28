@@ -6,11 +6,15 @@ from pathlib import Path
 
 import pytest
 
+import ai_news
+import book_open
 import data_watch as dw
 import intraday_list
 import paper_models
 import ranked_lists
 import reason_guesses
+import stock_ranges
+import weak_live
 
 WORKFLOW = (Path(__file__).resolve().parents[1] / ".github/workflows/run-watchdog.yml").read_text(encoding="utf-8")
 NOW = dt.datetime(2026, 12, 24, 6, 0, tzinfo=dt.timezone.utc)          # Thursday 11:30 IST
@@ -20,7 +24,7 @@ ENV = {"DATABASE_URL": "postgresql://runtime@db.example/postgres", "GITHUB_REPOS
 
 def full(last=LAST, today=TODAY, **changes):
     """Everything stored as it should be, unless changed."""
-    lists = [(*key, last) for key in dw.EVENING] + [(*key, today) for key in dw.MORNING]
+    lists = [(*key, last) for key in (*dw.EVENING, *dw.BEFORE_OPEN)] + [(*key, today) for key in dw.MORNING]
     return {"facts": list(dw.FACTS.items()), "short_sale": [(1,)], "lists": lists, "alerts": [(1,)], "snapshots": [(27,)], "weekly": [(NOW - dt.timedelta(days=2),)]} | changes
 
 
@@ -57,6 +61,8 @@ def test_a_complete_session_says_ok_and_sends_nothing():
     ({"short_sale": [(0,)]}, "short_sale 0 of 1"),
     ({"lists": [x for x in full()["lists"] if x[0] != "swing"]}, "evening swing list"),
     ({"lists": [x for x in full()["lists"] if x[1] != "prereg9-v1"]}, "reason guesses"),
+    ({"lists": [x for x in full()["lists"] if x[1] != "prereg18-v1"]}, "today: the AI's morning (or no company filed anything that counts)"),
+    ({"lists": [x for x in full()["lists"] if x[1] != "book-open-v1"]}, "today's order book after the open"),
     ({"lists": [(a, b, BEFORE if a == "sectors" else c) for a, b, c in full()["lists"]]}, "evening sector list"),
     ({"lists": [x for x in full()["lists"] if x[0] != "intraday"]}, "today's ten o'clock list"),
     ({"alerts": [(0,)]}, "today's phone alert watch"),
@@ -120,8 +126,10 @@ def test_the_exit_code_is_red_only_when_the_alert_was_not_delivered(monkeypatch,
 
 def test_the_watched_lists_are_the_ones_the_programs_store():
     """A new version of a list must change this file too, or it alerts every day (or watches nothing)."""
-    assert dw.EVENING.keys() == {("swing", ranked_lists.VERSION), ("sectors", ranked_lists.VERSION), (paper_models.LANE, paper_models.VERSION), (reason_guesses.LANE, reason_guesses.VERSION)}
-    assert dw.MORNING.keys() == {(intraday_list.LANE, intraday_list.VERSION)}
+    assert dw.EVENING.keys() == {("swing", ranked_lists.VERSION), ("sectors", ranked_lists.VERSION), (paper_models.LANE, paper_models.VERSION), (reason_guesses.LANE, reason_guesses.VERSION),
+                                 (stock_ranges.LANE, stock_ranges.VERSION), (weak_live.LANE, weak_live.VERSION)}
+    assert dw.BEFORE_OPEN.keys() == {(ai_news.LANE, ai_news.VERSION)}
+    assert dw.MORNING.keys() == {(intraday_list.LANE, intraday_list.VERSION), (book_open.LANE, book_open.VERSION)}
 
 
 def test_the_questions_only_read_and_name_every_value():
