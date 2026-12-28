@@ -35,7 +35,7 @@ DOORS = (
     ("Swing setups", "radar", "Stocks that calm down before a possible move.", "pages/Swing_Radar.py", {}),
     ("Strong companies", "domain", "Filter by profit, debt and growth from the filings.", COMPANIES, {"fundamentals_tab": "Screen"}),
     ("Phone alerts", "notifications", "A message when a stock reaches the price I type.", "pages/Price_Alerts.py", {}),
-    ("Practice trades", "science", "What the models would have earned, with pretend money.", "pages/Paper_Trading.py", {}),
+    ("Practise", "sports_score", "Trade with pretend money at real prices, with all costs.", "pages/My_Practice.py", {}),
 )
 MORE = (
     ("Options", "Today's Picks", "Options & Derivatives Chain"), ("Futures", "Today's Picks", "Futures & Derivatives"), ("Equity screener", "Today's Picks", "Equities Screener & Risk"),

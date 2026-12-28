@@ -102,6 +102,7 @@ def owner_of(key):
 
 
 MOST_ALERTS = 100
+PRACTICE = ('trade_id', 'kind', 'label', 'instrument_key', 'bought_first', 'units', 'entry', 'entered_at', 'behind_key', 'expiry', 'strike', 'is_call', 'leave', 'left_at')
 
 
 class PositionRepository:
@@ -278,6 +279,29 @@ class PositionRepository:
         with self._connection(owner) as conn:
             with conn.cursor() as cur:
                 cur.execute('DELETE FROM equity_operations.price_alerts WHERE owner_id=%s AND alert_id=%s', (owner, str(alert_id)))
+
+    def practice(self, owner):
+        """The owner's practice trades, the open ones first, then the newest ended."""
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"SELECT {','.join(PRACTICE)} FROM equity_operations.practice_trades WHERE owner_id=%s ORDER BY left_at DESC NULLS FIRST,entered_at DESC LIMIT 2000", (owner,))
+                return [dict(zip(PRACTICE, row, strict=True)) for row in cur.fetchall()]
+
+    def begin_practice(self, owner, **trade):
+        """Store the beginning of one; the database checks that its fields fit its kind."""
+        fields = ('kind', 'label', 'instrument_key', 'bought_first', 'units', 'entry', 'behind_key', 'expiry', 'strike', 'is_call')
+        if set(trade) != set(fields):
+            raise PositionError('The practice trade is not complete')
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"INSERT INTO equity_operations.practice_trades(owner_id,{','.join(fields)}) VALUES (%s{',%s' * len(fields)})", (owner, *(trade[f] for f in fields)))
+
+    def end_practice(self, owner, trade_id, *, leave):
+        """End an open one at a price; False when it has ended already."""
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('UPDATE equity_operations.practice_trades SET leave=%s,left_at=clock_timestamp() WHERE owner_id=%s AND trade_id=%s AND left_at IS NULL', (leave, owner, str(trade_id)))
+                return cur.rowcount > 0
 
     def choices(self, owner):
         """The owner's stored money and limits; {} when none are stored."""
