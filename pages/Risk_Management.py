@@ -139,6 +139,21 @@ def _charges(r: dict, kind: str, direction: str, entry: float, lot: int, slip: f
         st.caption(f"Rates since {costs.SINCE}. Broker taken as ₹{costs.BROKER:.0f} an order; yours may take less. Slippage is what stands in the field above. Income tax is worked out on the whole year's gains and losses, without surcharge; one trade is only a part of it. Not tax advice; other rules hold for someone who is not resident in India.")
 
 
+def _take_price() -> None:
+    """The stock was chosen: put its price now into the entry field and a stop 5% away into the stop field. Why nothing was filled in stands under the stock."""
+    symbol, say = st.session_state.get("size_symbol"), lambda text: st.session_state.__setitem__("size_taken", text)
+    if not symbol:
+        return say(None)
+    at = dt.datetime.now(IST)
+    found = {"error": "no Upstox token on this server"} if not token else {"error": "the live scan needs Upstox for the next ten minutes"} if guard.blocked(at) else live.fetch(token, {symbol: "NSE_EQ|" + members[symbol]["isin"]})
+    last = found.get("quotes", {}).get(symbol, {}).get("last_price")
+    if isinstance(last, bool) or not isinstance(last, (int, float)) or not math.isfinite(last) or last <= 0:
+        return say(f"Its price could not be read ({found.get('error', 'no answer for this stock')}): type the entry and the stop yourself.")
+    away = 0.95 if st.session_state.get("size_dir", "long") == "long" else 1.05
+    st.session_state["size_entry"], st.session_state["size_stop"], st.session_state["atr_symbol"] = round(float(last), 2), round(float(last) * away, 2), symbol
+    say(f"{symbol} at ₹{last:,.2f}, read at {at:%H:%M}. The stop is only set 5% away to begin with: change it to where you would really get out.")
+
+
 def _measure(symbol: str, key: str, entry: float, units: int) -> None:
     """Button: read the stock's order book now and put what this many shares would pay into the slippage field. The reason stands on the page when it cannot be read."""
     say = lambda text: st.session_state.__setitem__("size_book", (symbol, entry, units, text))
@@ -332,6 +347,9 @@ with sizing:
     capital = c1.number_input("Capital (INR)", min_value=1.0, value=max(1.0, mine["sb_investment_capital"]), step=50_000.0, key="size_capital")
     risk_pct = c2.number_input("Risk per trade (% of capital)", min_value=0.01, max_value=100.0, value=mine["sb_max_risk_pct"], step=0.25, key="size_risk")
     cap_pct = c3.number_input("Largest position (% of capital)", min_value=0.1, max_value=100.0, value=mine["sb_max_position_pct"], step=1.0, key="size_cap")
+    chosen = st.selectbox("Stock (its price now is filled in)", list(names), index=None, format_func=names.get, placeholder="Type a name, for example Tata Steel", key="size_symbol", on_change=_take_price)
+    if said := st.session_state.get("size_taken"):
+        st.caption(said)
     d1, d2, d3, d4 = st.columns(4)
     direction = d1.radio("Direction", ["long", "short"], horizontal=True, key="size_dir", on_change=lambda: st.session_state.pop("size_stop", None))
     st.session_state.setdefault("size_entry", 100.0)          # not `value=`: the helper hands over an entry and a stop
@@ -394,7 +412,9 @@ with sizing:
             st.caption(f"With a {r['risk_reward']:.1f} reward-to-risk, a strategy breaks even at a {r['breakeven_win_rate_pct']:.0f}% win rate before costs. Quantity is the smaller of what the risk budget and the position limit allow.")
             _charges(r, kind, direction, float(entry), int(lot), float(slip))
             st.markdown("**Is the stop outside the stock's ordinary moves?**")
-            against = symbol if mode != "Type it" else st.selectbox("Stock", list(names), index=None, format_func=names.get, placeholder="Choose the stock of this trade", key="size_symbol")
+            against = symbol if mode != "Type it" else chosen
+            if not against:
+                st.caption("Choose the stock at the top to see how often such a stop is hit, and what its order book costs.")
             if against:
                 if kind in costs.KINDS_OF_SHARES and r["qty"]:
                     st.button("Measure the slippage in the order book now", on_click=_measure, args=(against, "NSE_EQ|" + members[against]["isin"], float(entry), r["qty"] * int(lot)), key="size_measure")

@@ -302,6 +302,32 @@ def test_the_default_trade_is_sized_with_its_costs(monkeypatch):
     assert not out.exception and out.selectbox(key="size_kind_short").value == "Same day (intraday)" and 1_868 < int({m.label: m.value for m in out.metric}["Shares"].replace(",", "")) < 2_000
 
 
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """No price is asked from a test that does not bring one."""
+    monkeypatch.setattr("intraday_view.fetch", lambda token, keys: {"error": "OFF"})
+
+
+def test_choosing_a_stock_fills_in_its_price_and_a_first_stop(monkeypatch):
+    """The price now and 5% away on the right side; a failed read changes nothing and says why; the fields stay free to type in."""
+    import intraday_view
+    name, answer = lab_name(), {"last_price": 1087.1}
+    monkeypatch.setattr(intraday_view, "fetch", lambda token, keys: {"quotes": {name: answer}} if answer else {"error": "HTTP_500"})
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    out.selectbox(key="size_symbol").select(name).run()
+    assert not out.exception and out.number_input(key="size_entry").value == 1087.1 and out.number_input(key="size_stop").value == pytest.approx(1032.74, abs=0.011) and any("only set 5% away" in c.value for c in out.caption)
+    out.number_input(key="size_stop").set_value(1060.0).run()
+    assert out.number_input(key="size_stop").value == 1060.0 and out.number_input(key="size_entry").value == 1087.1
+    answer.clear()
+    out.selectbox(key="size_symbol").select(two_symbols()[1]).run()
+    assert not out.exception and out.number_input(key="size_entry").value == 1087.1 and any("could not be read (HTTP_500)" in c.value for c in out.caption)
+    answer["last_price"] = 200.0
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    out.radio(key="size_dir").set_value("short").run()
+    out.selectbox(key="size_symbol").select(name).run()
+    assert out.number_input(key="size_stop").value == 210.0
+
+
 def test_the_order_book_fills_the_slippage_field(monkeypatch):
     """One press: the measured figure stands in the field and the size follows it. A closed market, an entry far from the price, a scan and a failed answer each leave the field alone and say why."""
     import intraday_view
@@ -330,7 +356,7 @@ def test_the_order_book_fills_the_slippage_field(monkeypatch):
     assert any("HTTP_500" in c.value for c in out.caption)
     monkeypatch.setattr(scan_guard, "blocked", lambda at: True)
     out.button(key="size_measure").click().run()
-    assert any("live scan" in c.value for c in out.caption) and len(asked) == 5
+    assert any("live scan" in c.value for c in out.caption) and len(asked) == 6          # the first one filled in the price
 
 
 def lab_name():
