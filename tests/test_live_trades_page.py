@@ -146,6 +146,9 @@ def test_the_observation_says_what_happened_that_day():
     few = next(x for x in said if "Too few" in x)
     assert "Candle: engulfing" in few and "hammer" not in few and "Coin" not in few
     assert "purchases made" in text and "(10), sales -0.5" in text and "5 of 15 at the stop, 10 at the target, 0 at the end" in text and "without stop and target they would have made -0.0" in text
+    assert "the prices alone gave +1.03% a trade" in text and "trades were up" not in text and "same trade twice" not in text
+    twice = view.observation(view.standing({"hammer": finished("x", 0.03, 5), "engulfing": finished("x", 0.03, 2)}, {}))
+    assert any("the 7 trades are 5 different ones" in x for x in twice) and any("the prices alone gave +0.03%" in x and "7 trades were up on the price and lost" in x for x in twice)
     assert not any(word in text for word in ("passed", "failed", "works"))
 
 
