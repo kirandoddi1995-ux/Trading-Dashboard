@@ -7572,6 +7572,10 @@ elif selected_tab == "Options & Derivatives Chain":
 # ==========================================
 # TAB: FUTURES & DERIVATIVES (Upgraded Margin API Integration)
 # ==========================================
+elif selected_tab == "Futures & Derivatives" and st.radio("Futures on", ["Stocks", "Index"], horizontal=True, key="fut_kind") == "Stocks":
+    import stock_futures
+    stock_futures.show(get_futures_instruments(), access_token, DURABLE_REPOSITORY, datetime.datetime.now(IST), investment_capital, max_risk_pct)
+
 elif selected_tab == "Futures & Derivatives":
     st.subheader("Index futures")
     st.caption("Levels come from the contract's price and the usual daily move (ATR) of the index behind it. No margin and no order size is worked out.")

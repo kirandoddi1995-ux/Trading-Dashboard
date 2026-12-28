@@ -56,7 +56,7 @@ KINDS = ("delivery", "same day", "futures", "option")
 PAGES = {
     "pages/Home.py": "the start page: the indices, one stock looked up, notes that wait, ten large stocks that may be weak", "pages/AI_Helper.py": "this helper",
     "pages/Market_Home.py": "the scanner's stocks of today, gainers and losers, what foreign and Indian funds (FII, DII) bought, the intraday table, all lists by how long one holds, futures and options figures of each stock, big deals and filings",
-    "app.py": "option chains with the greeks, futures, the equity screener, commodities (gold, silver, crude oil), what is proven, and the settings (capital, risk for one trade)",
+    "app.py": "option chains with the greeks, futures of stocks (shares in a lot, margin needed) and of indices, the equity screener, commodities (gold, silver, crude oil), what is proven, and the settings (capital, risk for one trade)",
     "pages/Fundamentals.py": "companies: one company on one page, a screen by profit, debt and growth, banks, quarterly results, owners, pledges, and the owner's notes on why he holds a stock",
     "pages/Technical_Analysis.py": "charts with the usual indicators", "pages/Swing_Radar.py": "stocks that calm down before a possible move (tested: no money in it)",
     "pages/Momentum_List.py": "the thirty strongest large stocks by NSE's published method, with a pretend portfolio", "pages/Risk_Management.py": "how many shares, how much one can lose, open risk, portfolio risk, exit rules, option strategies with margin, and a check of one's own backtest",
