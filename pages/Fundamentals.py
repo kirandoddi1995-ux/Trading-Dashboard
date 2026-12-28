@@ -473,6 +473,8 @@ def _show_company(symbol: str) -> None:
         doors = b.container(horizontal=True)
         if doors.button("Open its chart", icon=":material/show_chart:"):
             app_menu.go(st, "pages/Technical_Analysis.py", chart_stock=symbol)
+        if doors.button("Tell me at a price", icon=":material/notifications:", key="company_alert"):
+            app_menu.go(st, "pages/Price_Alerts.py", alert_stock=symbol)
         if doors.button("Ask the app about it", icon=":material/forum:", key="company_ask"):
             app_menu.go(st, app_menu.HELPER, **{app_menu.ASKED: f"What should I know about {symbol}?"})
     else:

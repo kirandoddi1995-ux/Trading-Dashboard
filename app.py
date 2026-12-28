@@ -7875,7 +7875,9 @@ elif selected_tab == "Futures & Derivatives":
 # ==========================================
 elif selected_tab == "Equities Screener & Risk":
     st.subheader("Stock screener")
-    st.caption("Press Run Quick Scan below. A stock that passes the rules is something to study, not advice.")
+    st.caption("Press Run Quick Scan below (a few minutes). A stock that passes the rules is something to study, not advice.")
+    if st.button("See what the scan of 10:07 or 14:37 found (no wait)", key="screener_stored"):
+        st.switch_page("pages/Market_Home.py")
     with st.expander("My holdings and closed trades (typed in by hand)"):
         render_portfolio_heat_panel()
         render_pnl_journal_panel()
