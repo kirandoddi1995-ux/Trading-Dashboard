@@ -108,7 +108,8 @@ def observation(rows: pd.DataFrame, seen: Mapping[str, Any] | None = None) -> li
     coin, said_of = results.pop("coin"), lambda some: ", ".join(f"{NAMES[m][0]} ({results[m]:+.2f}%)" for m in some)
     judged = [m for m, r in results.items() if r is not None]
     earned, lost, few = [m for m in judged if results[m] > 0], [m for m in judged if results[m] <= 0], [m for m in results if results[m] is None]          # type: ignore[operator]
-    out.append(f"**Earned that day, after costs:** {said_of(earned)}." if earned else "**Earned that day, after costs:** no model.")
+    if judged:
+        out.append(f"**Earned that day, after costs:** {said_of(earned)}." if earned else "**Earned that day, after costs:** no model with enough trades.")
     if lost:
         out.append(f"**Lost that day:** {said_of(lost)}.")
     if coin is not None and judged:
@@ -126,9 +127,10 @@ def observation(rows: pd.DataFrame, seen: Mapping[str, Any] | None = None) -> li
             out.append(f"**{title}:** {a} made {left:+.2f}% each ({int(one.sum())}), {b} {right:+.2f}% ({int(other.sum())}).")
     ends = real["_why"].value_counts()
     text = f"**How they ended:** {int(ends.get('stop', 0))} of {n} at the stop, {int(ends.get('target', 0))} at the target, {int(ends.get('15:10', 0))} at the end of the day."
-    now, held = _mean(real["result %"]), _mean(real["_held"])
+    both = real[real["_held"].astype(float).notna()]          # the same trades on both sides
+    now, held = _mean(both["result %"]), _mean(both["_held"])
     if now is not None and held is not None:
-        text += f" All {n} made {now:+.2f}% each; held to 15:10 without stop and target they would have made {held:+.2f}%."
+        text += f" {'All' if len(both) == n else 'The'} {len(both)}{'' if len(both) == n else ' whose price at 15:10 is known'} made {now:+.2f}% each; held to 15:10 without stop and target they would have made {held:+.2f}%."
     return [*out, text]
 
 

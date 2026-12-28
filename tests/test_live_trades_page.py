@@ -153,7 +153,13 @@ def test_the_observation_waits_for_the_end_and_stands_without_the_market():
     """An open trade: nothing yet. No stored market: the rest is said. Only losers: said too."""
     assert view.observation(view.standing(TRADES, {"AAA": book(101.0)}), SEEN) == [] and view.observation(view.standing({}, {}), SEEN) == []
     said = view.observation(view.standing({"hammer": finished("hammer", -1.0, 6)}, {}))
-    assert "no model" in said[0] and "Lost that day" in said[1] and not any("luck" in x or "market:**" in x for x in said)
+    assert "no model with enough" in said[0] and "Lost that day" in said[1] and not any("luck" in x or "market:**" in x for x in said)
+    thin = view.observation(view.standing({"hammer": finished("hammer", 1.0, 4), "engulfing": finished("engulfing", 1.0, 4)}, {}))
+    assert not any("Earned" in x or "Lost" in x for x in thin) and "Too few" in thin[0]
+    part = finished("hammer", 1.0, 7)
+    del part[0]["last"]
+    text = view.observation(view.standing({"hammer": part}, {}))[-1]
+    assert "of 7 at the stop" in text and "The 6 whose price at 15:10 is known made" in text
     assert view.market_words({"at": SEEN["at"][:3], "range": None}) == "" == view.market_words(None) == view.market_words({"at": []})
     calm = view.market_words({"at": [[60, 0.01, 110, 217], [lp.OUT, 0.02, 111, 217]], "range": None})
     assert "+0.02%" in calm and "largest move" not in calm and "usual stock" not in calm
