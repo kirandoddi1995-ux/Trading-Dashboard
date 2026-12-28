@@ -75,6 +75,7 @@ def test_the_page_part(monkeypatch):
     assert "real shares" not in shown(monkeypatch, chain(), shares=False).caption[0].value
     assert "has a seller now" in shown(monkeypatch, [{"strike_price": 100, "call_options": leg(0)}]).info[0].value
     bare = shown(monkeypatch, chain(), lot=None)
+    assert "without the charges" in bare.caption[0].value and "with the charges in" in out.caption[0].value
     assert not bare.exception and "one lot is" not in bare.markdown[1].value and "limit of" not in bare.markdown[1].value
 
 

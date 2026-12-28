@@ -227,7 +227,7 @@ def _page_for(text: str) -> str:
     return max(PAGES, key=lambda p: 3 * len(asked & words(title_of(p))) + len(asked & words(PAGES[p])))
 
 
-ALERT = re.compile(r"\b(?:set|price|phone|add|new|my|an?) alerts?\b|\balert me\b|\b(?:tell|notify|message|inform|warn) me (?:when|if|once)\b|\bon my phone\b")
+ALERT = re.compile(r"\b(?:set|price|phone|add|new|my|an?) alerts?\b|\balert me\b|\b(?:tell|notify|message|inform|warn) me (?:when|if|once)\b.{0,60}\b(?:reach|cross|hit|touch|go|goes|come|comes|fall|falls|drop|drops|rise|rises|trade|trades|is|above|below|at)\w{0,3} (?:to |at |above |below |rs\.? ?|₹ ?){0,2}₹?\d|\bon my phone\b")
 
 
 def route(question: str, names: Mapping[str, str], last: str | None = None) -> list[dict[str, Any]]:
@@ -296,7 +296,7 @@ def _touch(text: str) -> dict[str, float]:
         rises = bool(re.search(r"\b(?:rise|rises|rising|up|gain|gains|jump|above|climb)\b", text))
         one_way = size < 0 or falls != rises          # both words or none: both ways
         return {} if size == 0 else {"percent": -abs(size) if falls and one_way else size} | ({} if one_way else {"both": 1.0})
-    got = re.search(r"\b(?:touch|touches|reach|reaches|hit|hits|cross|crosses|go to|get to|goes to|come to|fall to|rise to|drop to|see) (?:rs\.? ?|₹ ?)?(\d[\d,]{0,9}(?:\.\d{1,2})?)(?![\d,.]*\d)", text)
+    got = re.search(r"\b(?:touch|touches|reach|reaches|hit|hits|cross|crosses|go to|get to|goes to|come to|falls? to|rises? to|drops? to|comes to|see) (?:rs\.? ?|₹ ?)?(\d[\d,]{0,9}(?:\.\d{1,2})?)(?![\d,.]*\d)", text)
     return {"level": max(numbers(got.group(1)))} if got else {}
 
 

@@ -99,6 +99,6 @@ def show(st: Any, chain: Sequence[Mapping[str, Any]], name: str, price: float, l
                 + (f" Buyers pay for a move of about **{move:.1f}%** either way until then." if move else "")
                 + (f" Of the {len(rows)} strikes below, **{fit}** can lose no more than your limit of ₹{limit:,.0f} a trade." if lot and limit > 0 else ""))
     st.dataframe(rows, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="%+.2f" if c == "must move, %" else "localized") for c in COLUMNS[:5]})
-    st.caption("For someone who buys one lot now and holds it to the end, with the charges in. If the price does not get past the strike by then, the whole amount is lost; it can lose most of it much earlier, since an option is worth a little less every day. "
+    st.caption("For someone who buys one lot now and holds it to the end, " + ("with the charges in" if lot else "without the charges, since the shares in a lot are not known") + ". If the price does not get past the strike by then, the whole amount is lost; it can lose most of it much earlier, since an option is worth a little less every day. "
                "'Must move' is counted from the price now. No strike is recommended, and no rule here that picks options has passed a test. Selling options is not shown: that loss has no such limit."
                + (" Stock options that end in the money are settled in real shares: whoever does not want them sells before the last day." if shares else ""))
