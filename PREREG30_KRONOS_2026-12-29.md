@@ -41,4 +41,4 @@ Run 52363310557, once, 168 sessions; the check before it (run 52361950602): 98 s
 | ten last, against the average stock | -0.051%; fell 56.5% (all: 56.2%) |
 | ten first bought every day, after 0.20% | -0.46% a day |
 
-Its first ten did no better than its last ten. The paper's 0.054 for India is not seen here: other stocks, other lengths of candles, and it does not say what it costs. Not to be asked again on these sessions, neither with other settings nor with the larger version.
+Its first ten were 0.016 points a day better than its last ten, before any cost: far too little to trade, and nothing the ranking as a whole supports. The paper's 0.054 for India is not seen here: other stocks, other lengths of candles, and it does not say what it costs. Not to be asked again on these sessions, neither with other settings nor with the larger version.

@@ -56,4 +56,6 @@ Run 52363108942, once; the check before it: run 52361836894. 99 stocks, 72,149 s
 | 14:00-15:00 | 0.42% | 14.1% | 51.3% | +0.025% |
 | 15:00-15:30 | 0.36% | 17.2% | 49.3% | +0.003% |
 
+The shares that went on leave out windows without a move and days that stood exactly at their start; the first window also leaves out the first day of each stretch, whose night is not known.
+
 The third picture is right on size and volume: fast at the open, quiet from 11 to 2, busy at the end. It is wrong on direction: no window "goes on" noticeably more often than half of the time. The night's gap is given back a little in the first half hour, by less than half of what a trade costs, and counted from an opening price nobody can be sure to get.
