@@ -257,7 +257,12 @@ def _moves() -> None:
             st.warning(f"The stored filings and usual moves could not be read ({type(exc).__name__}): only prices are shown.")
     rows, left_out = movers.table(live["quotes"], list(members), stored["normal"], stored["sizes"], stored["known"], today)
     if rows.empty:
-        st.info("The market is closed today." if _closed(today) else "No stock has traded yet today: this fills from 9:15 IST.")
+        if _closed(today):
+            st.info("The market is closed today.")
+        elif set(left_out) == {"not traded"} or now.time() < orb.OPEN:
+            st.info("No stock has traded yet today: this fills from 9:15 IST.")
+        else:
+            st.warning(f"No usable price came back ({'; '.join(f'{why}: {n}' for why, n in left_out.items())}). It is asked again in a minute.")
         return
     st.markdown(movers.words(rows) + f" Read at {dt.datetime.fromtimestamp(live['read_at'], IST):%H:%M} IST" + ("." if now.time() < orb.CLOSE else ": the session is over."))
     drawn = {"change %": st.column_config.NumberColumn(format="%+.2f"), "price": st.column_config.NumberColumn(format="localized"), "busy": st.column_config.NumberColumn(format="%.1f")}
@@ -271,7 +276,7 @@ def _moves() -> None:
             st.dataframe(part, hide_index=True, width="stretch", column_config=drawn)
     st.caption("This says what has happened, not what comes next: no rule here that follows or fights a big move has passed a test. 'busy' 2 = twice as much traded for this time of day as the middle stock, each against its own normal day. "
                "'beyond its usual day' = the price is outside the range that holds 4 days of 5 for this stock. The last column names filings loaded a few times a day; an empty box does not mean there is no news."
-               + (" Filings and usual moves are missing now." if unread else "") + (f" {left_out} stocks without a usable price are left out." if left_out else ""))
+               + (" Filings and usual moves are missing now." if unread else "") + (f" Left out: {'; '.join(f'{why} {n}' for why, n in left_out.items())}." if left_out else ""))
     st.subheader("Sectors: the middle stock of each, change in %")
     page_charts.bars(st, movers.sectors(rows, {s: row["industry"] for s, row in members.items()}))
     with st.expander(f"All {len(shown)} stocks"):

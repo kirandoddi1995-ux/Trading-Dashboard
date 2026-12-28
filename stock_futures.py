@@ -4,7 +4,7 @@ Failure model (written before the code):
 - An index, an expired contract or a line without a lot in the instrument list: left out.
 - A contract about to expire is settled in shares: from SETTLED days before its expiry the next month is shown first, and the page says why.
 - A price of an earlier day (before the open, a holiday, a contract nobody trades) looks like one of now: the page counts them.
-- No ban file is not "nobody is banned": the column stays blank and the page says so.
+- No ban file of today is not "nobody is banned": the column stays blank and the page says so.
 - No price, margin or range for a stock: blank, never a guess; how many is said. A stock without a margin never "fits".
 - The live scan needs the provider: beyond the share of `scan_guard` no prices are read then.
 - "Fits" read as "good to buy": it compares two sums of money, and the text says so.
@@ -24,6 +24,7 @@ import intraday_view as live
 import scan_guard as guard
 import span_margin
 import stock_ranges
+from nifty_session_calendar import cash_session
 
 LOGGER = logging.getLogger("stock_futures")
 SETTLED = 4          # calendar days before the expiry: the last days bring higher margins and delivery in shares
@@ -45,10 +46,11 @@ def contracts(master: pd.DataFrame, today: dt.date) -> pd.DataFrame:
     return rows[rows["expiry"] >= today].astype({"lot": int}).drop_duplicates(["symbol", "expiry"]).sort_values(["expiry", "symbol"]).reset_index(drop=True)
 
 
-def indices(master: pd.DataFrame) -> dict[str, tuple[str, str]]:
+def indices(master: pd.DataFrame, today: dt.date) -> dict[str, tuple[str, str]]:
     """{name on the page: (key of the index, symbol of its contracts)} of every index with a living NSE future; the three oldest when the list cannot be read."""
     found = {name: (key, symbol) for symbol, (name, key) in KNOWN_INDICES.items()}
-    if not master.empty and {"underlying_symbol", "underlying_key"} <= set(master.columns):
+    if not master.empty and {"underlying_symbol", "underlying_key", "expiry"} <= set(master.columns):
+        master = master[pd.to_datetime(master["expiry"], errors="coerce").dt.date >= today]
         for symbol, key in zip(master["underlying_symbol"].astype(str), master["underlying_key"].astype(str), strict=True):
             if key.startswith("NSE_INDEX|") and symbol not in KNOWN_INDICES:
                 found.setdefault(symbol, (key, symbol))
@@ -94,6 +96,14 @@ def table(rows: pd.DataFrame, prices: Mapping[str, float], rates: Mapping[str, A
     return pd.DataFrame(out, columns=COLUMNS).sort_values(["margin needed, ₹", "stock"], na_position="last", kind="stable").reset_index(drop=True)
 
 
+def _session(day: dt.date) -> bool:
+    """Whether the exchange trades that day; a year without a reviewed calendar knows its weekends only."""
+    try:
+        return cash_session(day)["kind"] != "CLOSED"
+    except ValueError:
+        return day.weekday() < 5
+
+
 def _traded_on(quote: Mapping[str, Any]) -> dt.date | None:
     """The day of a quote's last trade; None when it does not say."""
     try:
@@ -108,7 +118,7 @@ def _prices(keys: tuple[tuple[str, str], ...], _token: str) -> tuple[dict[str, f
     found = live.fetch(_token, dict(keys))
     if "error" in found:
         return {}, f"The prices could not be read ({found['error']})."
-    prices = {s: float(q["last_price"]) for s, q in found["quotes"].items() if isinstance(q.get("last_price"), (int, float)) and q["last_price"] > 0}
+    prices = {s: float(last) for s, q in found["quotes"].items() if isinstance(last := q.get("last_price"), (int, float)) and not isinstance(last, bool) and math.isfinite(last) and last > 0}
     today = dt.datetime.fromtimestamp(found["read_at"], IST).date()
     old = sum(_traded_on(found["quotes"][s]) != today for s in prices)
     return prices, (f"{'All' if old == len(prices) else old} prices are of an earlier day: those contracts have not traded today. " if old else "") + f"Prices read at {dt.datetime.fromtimestamp(found['read_at'], IST):%H:%M}."
@@ -126,8 +136,8 @@ def _read(name: str, day_iso: str, _repo: Any) -> Any:
     rows = fop._read(_repo, {"r": (sql, params)})["r"]
     if name == "sizes":
         return {r["symbol"]: r["size"] for r in rows}
-    if not rows or rows[0]["trade_date"] is None:
-        raise LookupError("no ban file of the last week")
+    if not rows or rows[0]["trade_date"] is None or (rows[0]["trade_date"] < day and _session(day)):
+        raise LookupError("no ban file for this session")
     return {r["symbol"] for r in rows if r["symbol"]}
 
 
@@ -169,10 +179,11 @@ def show(master: pd.DataFrame, token: str, repo: Any, now: dt.datetime, capital:
         cheapest = shown.iloc[0]
         st.markdown(f"With your **₹{capital:,.0f}** the margin of **{int(enough.sum())} of {len(shown)}** stocks can be paid, and **{int((shown['with my money'] == 'fits both limits').sum())}** also keep a bad day within your limit of ₹{limit:,.0f} a trade."
                     + ("" if enough.any() else f" The smallest margin is {cheapest['stock']} with ₹{cheapest['margin needed, ₹']:,.0f}. Shares of the same companies can be bought one by one."))
+    lacking = [f"{n} without {what}" for what, n in (("a price", int(shown["price"].isna().sum())), ("a margin", int((shown["price"].notna() & shown["margin needed, ₹"].isna()).sum())), ("a usual daily move", int((shown["price"].notna() & shown["a bad day costs, ₹"].isna()).sum()))) if n]
     if st.toggle("Only those whose margin my money can pay", key="stock_fut_fit"):
         shown = shown[enough]
     st.dataframe(shown, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in COLUMNS[1:6]})
     gaps = [words for words, empty in (("the margins", not known["rates"]), ("the usual daily moves", not known["sizes"]), ("the ban list", known["banned"] is None)) if empty]
-    st.caption(said + (f" Could not be read just now: {', '.join(gaps)}." if gaps else "")
+    st.caption(said + (f" Could not be read just now: {', '.join(gaps)}." if gaps else "") + (f" Of these {len(rows)} stocks: {', '.join(lacking)}." if lacking and prices else "")
                + f" Margin: the exchange's own rates{' of ' + format(known['rates']['scan_day'], '%d %b') if known['rates'].get('scan_day') else ''}; your broker may ask for more, and it changes every day."
                + " A bad day: 1 day in 10 ends with a larger loss for someone who bought one lot (our tested range); for someone who sold it, 1 in 10 costs a little more than that. You can lose more than the margin. Your money and limit come from Settings.")

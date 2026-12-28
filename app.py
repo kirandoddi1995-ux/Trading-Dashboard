@@ -6238,7 +6238,7 @@ elif selected_tab == "Options & Derivatives Chain":
 
     if not is_stock_mode:
         import stock_futures
-        opt_mapping = {name: key for name, (key, _) in stock_futures.indices(get_futures_instruments()).items()} | {"SENSEX": "BSE_INDEX|SENSEX"}
+        opt_mapping = {name: key for name, (key, _) in stock_futures.indices(get_futures_instruments(), datetime.datetime.now(IST).date()).items()} | {"SENSEX": "BSE_INDEX|SENSEX"}
         selected_opt_asset = st.selectbox("Index", list(opt_mapping), key="opt_asset_select")
         live_key, lot_size = opt_mapping[selected_opt_asset], None
     else:
@@ -7590,7 +7590,7 @@ elif selected_tab == "Futures & Derivatives":
         st.warning("Couldn't load the futures instrument list right now.")
     else:
         import stock_futures
-        fut_index_mapping = stock_futures.indices(fut_df)
+        fut_index_mapping = stock_futures.indices(fut_df, datetime.datetime.now(IST).date())
         selected_fut_index = st.selectbox("Index", list(fut_index_mapping.keys()), key="fut_index_select")
         spot_key, symbol_regex = fut_index_mapping[selected_fut_index]
 
