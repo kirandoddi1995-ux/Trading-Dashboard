@@ -1,4 +1,4 @@
-# PREREG28: does pair trading earn after costs on the largest Indian stocks? (v1, 28 Dec 2026, 19:20 IST, before any result; batch 8 of the test lab)
+# PREREG28: does pair trading earn after costs on the largest Indian stocks? (v1, 28 Dec 2026, 19:20 IST, before any result; the last month of pairs and the wait for an open made exact at 19:55, also before any result; batch 8 of the test lab)
 
 ## Why
 Kiran asked on 28 December which classic models the app has. Pair trading, the best known bet on a return to the middle, was missing. He said yes to this test.
@@ -12,7 +12,7 @@ Two shares that moved together drift apart; the dearer one is sold, the cheaper 
 So the honest expectation is: something before costs, little or nothing after.
 
 ## Data
-The files kept for PREREG12 and PREREG19 (12 September 2011 to 7 March 2025). Nothing later is read. At each month's end from October 2012: the 100 most traded stocks (`test_lab.groups`, "large") that traded on at least 250 of the last 252 sessions and had an option figure in the last 21 (they have a future, so they can be held short overnight).
+The files kept for PREREG12 and PREREG19 (12 September 2011 to 7 March 2025). Nothing later is read. At each month's end from October 2012 to December 2024 (the option figures end there): the 100 most traded stocks (`test_lab.groups`, "large") that traded on at least 250 of the last 252 sessions and had an option figure in the last 21 (they have a future, so they can be held short overnight).
 
 ## Pairs, each month's last evening
 From all pairs of these stocks the best 20 in which no stock stands twice, by one of two rules:
@@ -23,7 +23,7 @@ No other rule or setting is tried.
 ## Trades, the 126 sessions after it
 - Gap = difference of the log prices less its mean of the 252 sessions, over its standard deviation of the 252 sessions.
 - In: the gap is 2 or more away from 0 at a close. At the next open the dearer stock is sold and the cheaper one bought for the same money. A stock that does not open or opens 4.5% or more away is not entered; tried again the next day.
-- Out: the gap has reached or passed 0 at a close, at the next open at which both open; or the 126 sessions are over. No stop. The same pair may be entered again.
+- Out: the gap has reached or passed 0 at a close, at the next open at which both open, whatever the gap does until then; or the 126 sessions are over, in the same way. A pair of which one stock never opens again is valued at its last price. No stop. The same pair may be entered again.
 - Cost, for each stock: **0.10% a side**, and 0.10% for each 21 sessions held (the next month's contract). Taxes on futures sold, stamp, fees and half of the spread are about 0.06 to 0.08% a side today; the rest is for slipping. PREREG20 took 0.20% a side; the result at that cost is described beside it.
 
 ## Result

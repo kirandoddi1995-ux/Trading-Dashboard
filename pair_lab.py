@@ -36,7 +36,7 @@ VERSION = "prereg28-v1"
 PAIRS, YEAR, TRADED, HALF_YEAR, AWAY = 20, 252, 250, 126, 2.0
 OPTION_SEEN, LEAST_STOCKS = 21, 60
 SIDE, ROLL = 0.0010, 0.0010 / 21          # of a stock's value: every purchase or sale; every session held (a new contract each month)
-FIRST_PAIRS, JUDGED, HALF = "2012-10", ("2013-04", "2025-01"), "2018-12"
+FIRST_PAIRS, LAST_PAIRS, JUDGED, HALF = "2012-10", "2024-12", ("2013-04", "2025-01"), "2018-12"
 LEVEL, DRAWS, SEED, RANDOM_RUNS = 0.05 / 2**8, 200_000, 20281228, 200
 Frame = pd.DataFrame
 
@@ -86,7 +86,7 @@ class Market:
         self.opened = t["open"].notna().to_numpy()
         self.option = iv.reindex(index=step.index, columns=step.columns).notna().to_numpy()
         self.log_close = np.log(self.moves.level * (1.0 + self.moves.day))
-        self.evenings = [int(n) for n in step.index.get_indexer(mm.rankings(step.index)) if step.index[n].to_period("M") >= pd.Period(FIRST_PAIRS)]
+        self.evenings = [int(n) for n in step.index.get_indexer(mm.rankings(step.index)) if pd.Period(FIRST_PAIRS) <= step.index[n].to_period("M") <= pd.Period(LAST_PAIRS)]
 
     def stocks(self, evening: int) -> np.ndarray:
         """The stocks a pair of this evening may hold."""
@@ -107,19 +107,23 @@ class Market:
 def trade(market: Market, pair: tuple[int, int, float, float], evening: int, gross: np.ndarray, cost: np.ndarray) -> list[tuple[int, float, bool]]:
     """Trade one pair for the half year after `evening`; adds what it made, and what it cost (line 0: purchases and sales, line 1: new contracts), per rupee in both stocks together, to the sessions. [(sessions held, result after cost, did it come back?)]."""
     a, b, middle, spread = pair
-    level, ended = market.moves.level, []
-    last = min(evening + HALF_YEAR, len(level) - 2)
-    place = (market.log_close[evening:last + 1, a] - market.log_close[evening:last + 1, b] - middle) / spread
+    level, ended, end = market.moves.level, [], len(market.moves.level) - 2          # the last close after which something can still be done
+    last = min(evening + HALF_YEAR, end)
+    place = (market.log_close[evening:, a] - market.log_close[evening:, b] - middle) / spread
     held: tuple[int, int] | None = None          # (entered at this open, 1: the first stock is bought)
-    for n, z in enumerate(place):
-        now = evening + n
+    leaving = back = False          # what was once decided is done at the first open of both, whatever the gap does meanwhile
+    for now in range(evening, end + 1):
+        z, both_open = place[now - evening], bool(market.opened[now + 1, a] and market.opened[now + 1, b])
         if held is None:
-            if abs(z) >= AWAY and now < last and market.moves.open[now + 1, a] and market.moves.open[now + 1, b]:
-                held = (now + 1, -1 if z > 0 else 1)
+            if now >= last:
+                break
+            if abs(z) >= AWAY and market.moves.open[now + 1, a] and market.moves.open[now + 1, b]:
+                held, leaving = (now + 1, -1 if z > 0 else 1), False
             continue
         begun, side = held
-        back = z * side >= 0
-        if now < begun or not (back or now >= last) or (now < last and not (market.opened[now + 1, a] and market.opened[now + 1, b])):
+        if not leaving and (z * side >= 0 or now >= last):
+            leaving, back = True, bool(z * side >= 0)
+        if not leaving or not (both_open or now == end):
             continue
         out = now + 1
         one, two = level[begun:out + 1, a] / level[begun, a], level[begun:out + 1, b] / level[begun, b]
@@ -129,7 +133,7 @@ def trade(market: Market, pair: tuple[int, int, float, float], evening: int, gro
         paid[0, -1] += SIDE * (one[-1] + two[-1]) / 2.0
         gross[begun:out] += made
         cost[:, begun:out] += paid
-        ended.append((out - begun, float(made.sum() - paid.sum()), bool(back)))
+        ended.append((out - begun, float(made.sum() - paid.sum()), back))
         held = None
     return ended
 

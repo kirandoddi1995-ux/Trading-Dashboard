@@ -109,7 +109,30 @@ def test_a_gap_that_never_closes_is_held_to_the_end_and_a_shut_stock_is_waited_f
     shut[2:4, 0] = False
     later = pl.trade(_Flat(a, b, shut), (0, 1, 0.0, 0.04), 0, np.zeros(9), np.zeros((2, 9)))
     assert later[0][0] == 3
+    shut = np.ones((9, 2), dtype=bool)
+    shut[7, 1] = False          # the open after the half year is missing: one session later
+    assert pl.trade(_Flat(a, b, shut), (0, 1, 0.0, 0.04), 0, np.zeros(9), np.zeros((2, 9)))[0][0] == 6
+    shut[7:, 1] = False          # never opens again: valued at the last price
+    assert pl.trade(_Flat(a, b, shut), (0, 1, 0.0, 0.04), 0, np.zeros(9), np.zeros((2, 9)))[0][::2] == (6, False)
     assert pl.trade(_Flat(b, b), (0, 1, 0.0, 0.04), 0, np.zeros(9), np.zeros((2, 9))) == []
+
+
+def test_an_exit_once_decided_is_kept_while_a_stock_is_shut(monkeypatch):
+    """Back in the middle at a close, no open the next day, away again meanwhile: left at the next open of both all the same."""
+    monkeypatch.setattr(pl, "HALF_YEAR", 8)
+    a = ([100, 100, 110, 104, 100, 106, 112, 112, 112, 112, 112], [100, 110, 105, 100, 106, 112, 112, 112, 112, 112, 112])
+    b = ([100] * 11, [100] * 11)
+    shut = np.ones((11, 2), dtype=bool)
+    shut[4, 0] = False
+    ended = pl.trade(_Flat(a, b, shut), (0, 1, 0.0, 0.04), 0, np.zeros(11), np.zeros((2, 11)))
+    assert ended[0][0] == 3 and ended[0][2] is True
+
+
+def test_the_last_pairs_are_those_the_option_figures_reach():
+    """Prices to March 2025, option figures to December 2024: ready all the same, and nothing is chosen later."""
+    step, t, inside, iv = panel()
+    market = pl.Market(step, t, inside, iv.loc[:"2024-12-31"])
+    assert pl.check(market)["ready"] and market.index[market.evenings[-1]].to_period("M") == pd.Period("2024-12") and market.index[market.evenings[0]].to_period("M") == pd.Period("2012-10")
 
 
 def test_pull_back_is_the_t_of_the_slope():
