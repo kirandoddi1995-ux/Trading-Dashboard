@@ -1,0 +1,72 @@
+name: Kronos asked (PREREG30)
+
+# kronos_lab.py: does the AI model Kronos rank the next day's large stocks? Reads daily bars of the NIFTY 500 from Upstox (about 500 requests) to a file on this machine, then runs the borrowed model in a step that has no key.
+# MANUAL ONLY, outside market hours. The bars are neither kept nor printed.
+# `check` = data, versions, comparison with the authors' program, time: no result. `study` = the registered look, ONCE, with the versions the check has named.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check (no result) or study (the registered look, once)
+        required: true
+        default: check
+        type: choice
+        options: [check, study]
+      model_version:
+        description: "study only: version of Kronos-small"
+        default: ''
+      tokens_version:
+        description: "study only: version of the tokenizer"
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kronos-lab
+  cancel-in-progress: false
+
+jobs:
+  ask:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: shiyu-coder/Kronos
+          ref: 67b630e67f6a18c9e9be918d9b4337c960db1e9a
+          path: borrowed
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read the bars
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python kronos_lab.py --read --bars "$RUNNER_TEMP/bars.parquet"
+      - name: Install what the model needs
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install einops==0.8.1 huggingface_hub==0.33.1 safetensors==0.6.2 tqdm==4.67.1
+      - name: Check or look
+        env:
+          MODE: ${{ inputs.mode }}
+          MODEL_VERSION: ${{ inputs.model_version }}
+          TOKENS_VERSION: ${{ inputs.tokens_version }}
+          PYTHONPATH: borrowed
+        run: |
+          if [ "$MODE" = study ]; then
+            python kronos_lab.py --study --bars "$RUNNER_TEMP/bars.parquet" --revisions "$MODEL_VERSION" "$TOKENS_VERSION"
+          else
+            python kronos_lab.py --check --bars "$RUNNER_TEMP/bars.parquet"
+          fi
