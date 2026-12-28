@@ -193,7 +193,7 @@ def test_futures_and_options_hand_over_what_a_practice_trade_needs(monkeypatch):
 def test_nothing_is_traded_when_the_market_is_closed(page):
     """No button to begin, and the one to leave is locked."""
     out = page([trade()], now=dt.datetime(2026, 12, 28, 18, 0, tzinfo=pr.IST))
-    assert not out.exception and any(pr.CLOSED in i.value for i in out.info) and not [b for b in out.button if b.key == "share_go"] and out.button(key="practice_off_t1").disabled
+    assert not out.exception and any(pr.CLOSED in i.value for i in out.info) and any("cannot be left now; at the last price of ₹100.00" in m.value for m in out.markdown) and not [b for b in out.button if b.key == "share_go"] and out.button(key="practice_off_t1").disabled
 
 
 def test_an_open_trade_shows_its_result_and_can_be_left(page):
@@ -202,6 +202,8 @@ def test_an_open_trade_shows_its_result_and_can_be_left(page):
     assert any("if left now at ₹99.00" in m.value for m in out.markdown)
     out.button(key="practice_off_t1").click().run()
     assert not out.exception and Book.done == [("t1", 99.0)] and "left at ₹99.00" in out.success[0].value and out.dataframe[0].value["out at"].tolist() == [99.0]
+    empty = page([trade()], answer={"quotes": {"t1": {"last_price": 100.0, "depth": {"buy": [], "sell": []}}}})
+    assert not empty.exception and any("cannot be left now; at the last price of ₹100.00" in m.value for m in empty.markdown) and not any("if left now" in m.value for m in empty.markdown)
     dark = page([trade()], answer={"error": "DOWN"})
     assert not dark.exception and "could not be read (DOWN)" in dark.warning[0].value and any("no price now" in m.value for m in dark.markdown)
 

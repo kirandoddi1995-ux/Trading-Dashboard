@@ -113,14 +113,16 @@ else:
         quote = answer.get("quotes", {}).get(str(t["trade_id"]), {})
         last = quote.get("last_price")
         try:
-            price, _ = practice.fill(quote, t["units"], not t["bought_first"])
-        except ValueError:
-            price = float(last) if isinstance(last, (int, float)) and last > 0 else None
+            if not session:
+                raise ValueError
+            (price, _), said = practice.fill(quote, t["units"], not t["bought_first"]), "if left now at"
+        except ValueError:          # nobody to trade with: the last price says about where it stands, not what one would get
+            price, said = float(last) if isinstance(last, (int, float)) and last > 0 else None, "cannot be left now; at the last price of"
         if price is None:
             left.markdown(begun + " · no price now")
             continue
         found = practice.result(t, price, now.date())
-        left.markdown(begun + f" · if left now at ₹{price:,.2f}: **₹{found['after']:+,.0f}** after ₹{found['costs']:,.0f} of costs")
+        left.markdown(begun + f" · {said} ₹{price:,.2f}: **₹{found['after']:+,.0f}** after ₹{found['costs']:,.0f} of costs")
         if right.button("Leave", key=f"practice_off_{t['trade_id']}", disabled=not session, help=None if session else practice.CLOSED):
             try:
                 price, enough = practice.fill(quote, t["units"], not t["bought_first"])

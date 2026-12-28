@@ -184,7 +184,8 @@ def show(master: pd.DataFrame, token: str, repo: Any, now: dt.datetime, capital:
         st.info(said)
     if st.toggle("Only those whose margin my money can pay", key="stock_fut_fit"):
         shown = shown[enough]
-    st.dataframe(shown, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in COLUMNS[1:6]})
+    whole = {c: 0 for c in COLUMNS[3:6]}
+    st.dataframe(shown.astype(dict.fromkeys(COLUMNS[2:6], float)).round(whole), hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in COLUMNS[1:6]})
     gaps = [words for words, empty in (("the margins", not known["rates"]), ("the usual daily moves", not known["sizes"]), ("the ban list", known["banned"] is None)) if empty]
     st.caption(said + (f" Could not be read just now: {', '.join(gaps)}." if gaps else "") + (f" Of these {len(rows)} stocks: {', '.join(lacking)}." if lacking and prices else "")
                + f" Margin: the exchange's own rates{' of ' + format(known['rates']['scan_day'], '%d %b') if known['rates'].get('scan_day') else ''}; your broker may ask for more, and it changes every day."

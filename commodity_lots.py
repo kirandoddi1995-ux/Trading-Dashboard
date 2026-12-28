@@ -78,7 +78,7 @@ def show(st: Any, contracts: pd.DataFrame, fetch: Any, now: dt.datetime, limit: 
         st.info("No commodity has a price of the last days.")
         return
     st.markdown("**What one lot is worth, the smallest first**" + (f" (your limit: ₹{limit:,.0f} a trade)" if limit > 0 else ""))
-    st.dataframe(rows, hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in COLUMNS[2:5]})
+    st.dataframe(rows.round({"one lot is worth, ₹": 0, "a move of 1%, ₹": 0}), hide_index=True, width="stretch", column_config={c: st.column_config.NumberColumn(format="localized") for c in COLUMNS[2:5]})
     st.caption(f"The price on the screen is for a small unit; a lot holds many of them (checked on {CHECKED:%d %b %Y}: look at the contract before an order). A commodity often moves 1% or more in a day, both ways. "
                "The margin is only a part of what a lot is worth, changes every day and is not in this app: ask your broker's margin page. You can lose more than the margin."
                + (f" Not shown, because the lot is not known here: {', '.join(unknown)}." if unknown else ""))
