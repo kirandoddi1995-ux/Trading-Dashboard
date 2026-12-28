@@ -5,7 +5,7 @@ PREREG17's range passed: the app knows how far a stock usually ENDS from tonight
 
 ## Data
 Upstox's daily bars (opening, highest, lowest, closing price; splits and bonuses worked in) of the NIFTY 500 of the day of the run, 1 September 2011 to 28 February 2025. March 2025 onwards stays closed: the last day asked for is 28 February 2025. The exchange's website is not read.
-Limits known beforehand: these are the companies that are in the index today. Those that failed are missing, so great falls are a little too rare here. Ordinary dividends are not worked in. The live ranges have the same source and the same stocks.
+Limits known beforehand: these are the companies that are in the index today. Those that failed are missing, so great falls are a little too rare here. Ordinary dividends are not worked in. The live ranges have the same source and the same stocks. Companies listed after February 2025 have no bars here (the first check, run 52197087457, stopped at 467 of 500 stocks for that reason; nothing but that number was seen).
 A session: at least half of the stocks listed by then have a close (`reason_guesses.frames`). A stock's session without a bar counts as no move. A step from close to close outside `ranked_lists.JUMP` blanks every window it touches. A highest or lowest price further from that day's close than `JUMP` is a wrong figure: the higher or lower one of opening and closing price is taken.
 
 ## The forecast
