@@ -25,7 +25,7 @@ The look is on the first evening with 120 counted days, or on 30 June 2027 with 
 A day counts from 29 December 2026 on, when at least 90% of its 58 candles were looked at on average 80% of the stocks had a usable day, and at most 1% of the trades found nobody to be left to by 15:15 (such a trade has no result). 28 December is a trial: stored, shown, never counted, and it teaches the account nothing.
 
 ## Shown meanwhile, never judged
-Today's trades as they happen, each day's results of all 56 rows (the coin's four included), and where the account's money is. With 52 tried side by side the best one looks good by luck alone; the page says so.
+Today's trades as they happen, each day's results of all 56 rows (the coin's four included), and where the account's money is. After the close also an observation in words: how the middle stock moved through the day, which models earned or lost that day beside the coin, and how purchases, sales, stops and targets did. It describes one day; no rule is changed because of it. With 52 tried side by side the best one looks good by luck alone; the page says so.
 
 ## What follows
 Shown: it goes on for another 60 days before anything is built on it. Not shown: said on the page. A changed rule is a new version with its own count. No real money and no order in any case.
