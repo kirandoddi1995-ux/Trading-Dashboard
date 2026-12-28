@@ -37,6 +37,7 @@ ALSO = {"break-even": ("break even", "breakeven"), "stop": ("stop loss", "stoplo
 UNKNOWN_WAY = "Nobody here knows whether a stock will rise or fall: no list and no signal of this app has passed its test. What is known stands below."
 # card: what it answers (the AI chooses by these words)
 CARDS = {
+    "touch": "how often one stock touches a price, or a rise or fall of some percent, within a week",
     "market": "the indices now and how far option prices expect NIFTY to move in a day", "screen": "companies that meet conditions on their yearly figures (`conditions`, `industry`): profit, debt, growth, P/E, dividend", "compare": "two to four companies beside each other (`stocks`)",
     "dates": "is the market open, its hours, the next holidays and expiry days, and when results or a dividend, bonus or split are due (of one stock, or the next ones)", "cost": "brokerage, taxes and charges for buying and selling a number of shares",
     "ban": "the stocks in the F&O ban", "busy": "how much one stock was traded and delivered on the last day, against its usual day",
@@ -45,7 +46,7 @@ CARDS = {
     "lists": "on which lists of the app one stock stands, and by what rule", "news": "what one company filed lately, also when he asks why it rose or fell", "owners": "what a company's promoters bought and sold", "ai": "what the news reader (an AI) said about one stock, unproven",
     "note": "the owner's own notes on one stock", "weak": "ten large stocks that may be weak in the next session, unproven", "proven": "what was tested and how it ended", "counting": "what is still being tested and until when", "page": "where in the app to find something",
 }
-STOCK_CARDS = frozenset(("busy", "price", "range", "size", "check", "careful", "lists", "news", "owners", "ai", "note"))
+STOCK_CARDS = frozenset(("touch", "busy", "price", "range", "size", "check", "careful", "lists", "news", "owners", "ai", "note"))
 OF_ONE = re.compile(r"\b(?:its|their|it|this stock|this company)\b")          # "and its results date?": the stock spoken of before
 MAY_NAME = ("dates", "cost")          # these do with a stock and without one
 FOR_ALL = ("screen", "compare")          # these carry what the question is about themselves
@@ -244,6 +245,8 @@ def route(question: str, names: Mapping[str, str], last: str | None = None) -> l
         wanted = [c for c in wanted if c not in ("weak", "proven", "page", "today", "market")] or ["price", "range", "careful", "lists"]
     else:
         door = []
+    if (stock or last) and (move := _touch(text)) and re.search(r"likely|chance|probab|touch|reach|\bhits?\b|cross|how often|\bwill\b|\bcan\b", text):
+        return [{"card": "touch", "stock": stock or last, **move}, {"card": "range", "stock": stock or last}]
     if stock is None and "ban" in wanted:
         wanted = ["ban"]
     named, stock = stock, stock or last
@@ -276,6 +279,16 @@ def _typed(text: str) -> dict[str, float]:
     if "risk" not in out and (got := re.search(r"(\d[\d,]{0,15}(?:\.\d{1,6})?(?: ?(?:k|lakhs?))?)(?: (?:rupees|rs))? (?:at risk|to lose|of risk)", text)):
         out["risk"] = max(numbers(got.group(1)))
     return out
+
+
+def _touch(text: str) -> dict[str, float]:
+    """A move or a price somebody asks the chance of: {"percent": -5.0}, {"percent": 5.0, "both": 1.0} without a direction, or {"level": 1600.0}; {} without one."""
+    if got := re.search(r"(?<![\d.,])(-?\d{1,2}(?:\.\d{1,2})?) ?(?:%|percent|per cent)", text):
+        size, falls = float(got.group(1)), bool(re.search(r"\b(?:fall|falls|falling|drop|drops|down|lose|loses|crash|below|decline)\b", text))
+        rises = bool(re.search(r"\b(?:rise|rises|rising|up|gain|gains|jump|above|climb)\b", text))
+        return {} if size == 0 else {"percent": -abs(size) if falls and not rises else size} | ({} if falls or rises or size < 0 else {"both": 1.0})
+    got = re.search(r"\b(?:touch|touches|reach|reaches|hit|hits|cross|crosses|go to|get to|goes to|come to|fall to|rise to|drop to|see) (?:rs\.? ?|₹ ?)?(\d[\d,]{0,9}(?:\.\d{1,2})?)(?![\d,.]*\d)", text)
+    return {"level": max(numbers(got.group(1)))} if got else {}
 
 
 def _units(text: str) -> float | None:
@@ -325,6 +338,10 @@ def parse(raw: str, question: str, names: Mapping[str, str], last: str | None = 
                 kept["kind"] = one["kind"]
         if card in MAY_NAME and (named := str(one.get("stock") or "").strip().upper()) in names:
             kept["stock"] = named
+        if card == "touch":
+            if not (move := _touch(question.casefold())):
+                continue
+            kept |= move
         if card == "cost":          # the number only as the app reads it: a price is no number of shares
             kept |= ({"units": units} if (units := _units(question.casefold())) is not None else {}) | ({"stock": last} if last and "stock" not in kept else {})
         if card == "screen":

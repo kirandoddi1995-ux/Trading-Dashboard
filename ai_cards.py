@@ -22,6 +22,7 @@ import ai_view
 import company_search as finder
 import proven
 import risk_view as rv
+import touch_chance as touch
 import trade_cost as costs
 
 LOGGER = logging.getLogger("ai_cards")
@@ -112,6 +113,22 @@ def _range(desk: Desk, stock: str, _: Mapping[str, Any]) -> Card:
     return Card(f"{stock}: how far it moves", [f"From the close of {found['day']:%d %b}, ₹{found['price']:,.2f}. Right 8 times in 10 in its test. It does not say up or down."], table, go=_company(stock))
 
 
+def _touch(desk: Desk, stock: str, asked: Mapping[str, Any]) -> Card:
+    """How many of 100 such cases touched the asked price on the way."""
+    found = _found_range(desk, stock)
+    if found is None:
+        return Card(f"{stock}: how often is it touched", ["No range is stored for this stock, so nothing can be said (it is worked out for NIFTY 500 stocks with a long enough history)."])
+    begin = found["price"]
+    if "level" in asked:
+        targets = [asked["level"]]
+        if not 0.5 < targets[0] / begin < 2:
+            raise ValueError(f"₹{targets[0]:,.2f} is too far from its last close of ₹{begin:,.2f}: type a price nearer to it")
+    else:
+        targets = [begin * (1 + sign * asked["percent"] / 100) for sign in ((-1, 1) if asked.get("both") else (1,))]
+    table = pd.DataFrame([{"price": round(p, 2), "that is": f"{(p / begin - 1) * 100:+.1f}%", "touched within one week": touch.in_words(touch.chance(found, touch.WEEK, begin, p) or 0.0)} for p in targets])
+    return Card(f"{stock}: how often is it touched", [f"Counted from the close of {found['day']:%d %b}, ₹{begin:,.2f}: in how many of 100 such cases the price touched it within five sessions. This passed its test.", "How often, not which way: nobody here knows that."], table, go=_company(stock))
+
+
 def _facts(desk: Desk, stock: str, entry: float | None) -> tuple[list[str], list[str]]:
     """(reasons to look twice, what could not be checked)."""
     import safety_filter as safety
@@ -193,6 +210,8 @@ def _check(desk: Desk, stock: str | None, asked: Mapping[str, Any]) -> Card:
         lines.append("No share fits: the costs and the distance to the stop are larger than the money at risk.")
     if stock and (found := _found_range(desk, stock)):
         table = rv.beside_range(found, entry, stop, trade["target"]).round(2)
+        if touched := touch.said(found, entry, stop, trade["target"]):
+            lines.append(touched)
         lines.append("A stop marked 'inside' can be reached by an ordinary move. A target marked 'outside' needs an unusual one.")
     if stock:
         text, missing = _facts(desk, stock, entry)
@@ -484,7 +503,7 @@ def _page(_desk: Desk, _stock: str | None, asked: Mapping[str, Any]) -> Card:
 
 
 MAKE: dict[str, Callable[[Desk, Any, Mapping[str, Any]], Card]] = {"price": _price, "range": _range, "size": _size, "check": _check, "careful": _careful, "lists": _lists, "news": _news, "owners": _owners, "ai": _ai, "note": _note,
-                                                                   "today": _today, "weak": _weak, "proven": _proven, "counting": _counting, "page": _page, "market": _market, "screen": _screen, "compare": _compare, "dates": _dates, "cost": _cost, "ban": _ban, "busy": _busy}
+                                                                   "today": _today, "weak": _weak, "proven": _proven, "counting": _counting, "page": _page, "market": _market, "screen": _screen, "compare": _compare, "dates": _dates, "cost": _cost, "ban": _ban, "busy": _busy, "touch": _touch}
 
 
 def make(asked: Mapping[str, Any], desk: Desk) -> Card:
