@@ -41,7 +41,7 @@ def test_the_picture_of_the_sweep_is_found_where_it_was_drawn():
     assert len(found) == 1 and s < found[0][0] < s + pl.WAIT + pl.RETEST and l[s] < found[0][1] < c[found[0][0]] and found[0][2] == 4.0
 
 
-@pytest.mark.parametrize("cut", [23, 37, 51])
+@pytest.mark.parametrize("cut", [40, 48, 56])
 def test_the_future_changes_no_trade_of_the_past(cut):
     """Sessions after the cut are other ones: what was decided until then stays the same."""
     a, b = walk(3), walk(3)
@@ -49,6 +49,7 @@ def test_the_future_changes_no_trade_of_the_past(cut):
     for k in "OHLC":
         b[k][cut:] = other[k][cut:]
     seen_a, seen_b = pl.cases(a), pl.cases(b)
+    assert all(any(x[0] < cut for x in seen_a[r]) for r in pl.RULES)
     assert all([x for x in seen_a[r] if x[0] < cut] == [x for x in seen_b[r] if x[0] < cut] for r in pl.RULES)
     assert sum(len(v) for v in seen_a.values()) > 5
 
@@ -64,6 +65,37 @@ def test_within_a_session_nothing_later_is_used():
                 b[k][day, minute:] = a["C"][day, minute - 1]
                 b[k][day + 1:] = a["C"][day, minute - 1]
             assert case in pl.cases(b)[r]
+
+
+def test_a_low_must_be_lower_on_both_sides():
+    """Of two equal neighbours neither is a turning point."""
+    assert pl.lows(np.array([3, 2, 1, 1, 2, 3.0])).tolist() == [] and pl.lows(np.array([3, 2, 1, 2, 3.0])).tolist() == [2]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_cutting_the_candles_anywhere_takes_no_signal_away(seed):
+    """The signals of a series are those of every shorter one up to its end: overlapping dips do not wait for each other."""
+    five = pl.candles(walk(seed, 14), 5)
+    whole = pl.sweep_and_cross(five)
+    for end in range(300, len(five["C"]), 37):
+        assert pl.sweep_and_cross({k: x[:end] for k, x in five.items()}) == [s for s in whole if s[0] < end]
+
+
+def test_a_break_on_little_volume_ends_the_zone():
+    """The same hours, once with a heavy and once with a light last break."""
+    k = pl.candles(walk(3), 60)
+    heavy = next(n for n, bottom, _ in pl.zones(k) if bottom == bottom)
+    k["V"][heavy] = 0.0
+    assert [x for x in pl.zones(k) if x[0] == heavy][0][1] != [x for x in pl.zones(k) if x[0] == heavy][0][1]
+
+
+def test_one_trade_a_day_and_a_zone_and_what_is_not_traded_uses_nothing_up():
+    """Three signals of one zone: the first cannot be entered (its stop is too near), the second is traded, the third comes too late; another zone on the same day too."""
+    d = {k: np.vstack([x] * 3) for k, x in flat().items()}
+    case = lambda day, minute, stop, zone: (day, minute, 15, 1, stop, 104.0, zone)
+    found = [case(0, 31, 99.95, 7), case(0, 61, 99.0, 7), case(0, 91, 99.0, 8), case(1, 31, 99.0, 7), case(2, 31, 99.0, 8)]
+    assert [c for c, _ in pl.chosen(d, pl.RULES[1], found)] == [found[1], found[4]]
+    assert pl.aim(d, pl.RULES[0], (0, 61, 5, -1, 101.0, 4.0, None)) == 96.0
 
 
 def test_a_sale_is_a_purchase_upside_down():
@@ -131,6 +163,8 @@ def test_all_together_with_a_split_an_unread_month_and_the_hours():
     table = pl.clock_table(clock)
     assert list(table) == list(pl.WINDOWS) and sum(x["volume_share_pct"] for x in table.values()) == pytest.approx(100, abs=0.01)
     assert all(abs(x["went_on_share_pct"] - 50) < 25 for w, x in table.items() if w != "09:15-09:45") and json.dumps(table)          # these nights have no gap
+    first = pl.hours(walk(8), np.r_[np.nan, np.full(59, 90.0)])
+    assert first[first["window"] == "09:15-09:45"]["went_on"].isna().sum() == 1
     assert all({"when", "side", "made", "later", "lot"} == set(t) for v in found.values() for t in v)
 
 

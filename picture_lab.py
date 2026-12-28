@@ -39,6 +39,8 @@ RULES = ("sweep and cross", "three timeframes")
 LEVEL, DRAWS, LEAST_A_MONTH, MAX_JUMP, SEED = 0.05 / 2**9, 200_000, 20, 0.20, 20281229
 WINDOWS = {"09:15-09:45": (0, 30), "09:45-11:00": (30, 105), "11:00-12:00": (105, 165), "12:00-13:00": (165, 225), "13:00-14:00": (225, 285), "14:00-15:00": (285, 345), "15:00-15:30": (345, 375)}
 Days = dict[str, np.ndarray]          # O, H, L, C, V: one row a session, one column a minute
+Signal = tuple[int, float, float, int | None]          # candle at whose end the purchase is decided, stop, target, the zone it comes from
+Case = tuple[int, int, int, int, float, float, int | None]          # session, minute of the entry, minutes of its candle, side, stop, target, zone
 
 
 # ---------------------------------------------------------------- candles
@@ -55,12 +57,12 @@ def turned(k: Mapping[str, np.ndarray], side: int) -> dict[str, np.ndarray]:
 
 
 def lows(l: np.ndarray) -> np.ndarray:
-    """Where the low is the lowest of itself and TURN candles on each side. Known only TURN candles later."""
+    """Where the low is lower than those of TURN candles on each side. Known only TURN candles later."""
     n = len(l)
     if n < 2 * TURN + 1:
         return np.array([], dtype=int)
-    around = np.lib.stride_tricks.sliding_window_view(l, 2 * TURN + 1)
-    return np.flatnonzero((l[TURN:n - TURN] == around.min(axis=1)) & (l[TURN:n - TURN] < around[:, :TURN].min(axis=1))) + TURN
+    around, middle = np.lib.stride_tricks.sliding_window_view(l, 2 * TURN + 1), l[TURN:n - TURN]
+    return np.flatnonzero((middle < around[:, :TURN].min(axis=1)) & (middle < around[:, TURN + 1:].min(axis=1))) + TURN
 
 
 def average(c: np.ndarray, length: int) -> np.ndarray:
@@ -69,13 +71,13 @@ def average(c: np.ndarray, length: int) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- picture 1: the 9 and 15 averages and the sweep, five-minute candles
-def sweep_and_cross(k: Mapping[str, np.ndarray]) -> list[tuple[int, float, float]]:
-    """[(candle at whose end the purchase is decided, stop, target as a multiple of the risk)] of the first picture."""
+def sweep_and_cross(k: Mapping[str, np.ndarray]) -> list[Signal]:
+    """Every signal of the first picture; the target is a multiple of the risk. Each sweep is followed for itself, so none waits for what another does later; of two that end in the same candle the newer counts."""
     h, l, c = k["H"], k["L"], k["C"]
-    fast, slow, bottoms, tops, out, free = average(c, FAST), average(c, SLOW), lows(l), lows(-h), [], 0
+    fast, slow, bottoms, tops, out = average(c, FAST), average(c, SLOW), lows(l), lows(-h), {}
     for s in range(LOWS, len(c) - 1):
         known = np.searchsorted(bottoms, s - TURN, side="right")
-        if s < free or known < 2:
+        if known < 2:
             continue
         a, b = bottoms[known - 2], bottoms[known - 1]
         level = min(l[a], l[b])
@@ -85,23 +87,22 @@ def sweep_and_cross(k: Mapping[str, np.ndarray]) -> list[tuple[int, float, float
         if not top:
             continue
         shift, begun = h[tops[top - 1]], s + (c[s] <= level)
-        crossed = broken = False
+        crossed, broken = False, 0
         for z in range(begun, min(s + WAIT, len(c) - 1)):
             if z > s and l[z] < l[s]:
                 break
             crossed |= bool(fast[z] > slow[z] and fast[z - 1] <= slow[z - 1])
-            broken |= bool(c[z] > shift)
+            broken = broken or (z if c[z] > shift else 0)
             if not (crossed and broken and fast[z] > slow[z]):
                 continue
             for r in range(z + 1, min(z + 1 + RETEST, len(c))):
                 if fast[r] <= slow[r] or l[r] < l[s]:
                     break
                 if l[r] <= fast[r] and c[r] > slow[r]:
-                    out.append((r, float(l[z + 1:r + 1].min()), REWARD))
-                    free = r
+                    out[r] = (r, float(l[broken:r + 1].min()), REWARD, None)
                     break
             break
-    return out
+    return sorted(out.values())
 
 
 # ---------------------------------------------------------------- picture 2: trend on 4 hours, structure on 1 hour, entry on 15 minutes
@@ -112,7 +113,7 @@ def rising(k: Mapping[str, np.ndarray], n: int) -> bool:
 
 
 def zones(k: Mapping[str, np.ndarray]) -> list[tuple[int, float, float]]:
-    """[(hour whose close broke a known top on heavy volume, bottom, top of the zone it left behind)]: the newest gap between three candles of the way up, or else the last falling candle before it. A break downwards ends all zones: (hour, nan, nan)."""
+    """[(hour whose close broke a known top on heavy volume, bottom, top of the zone it left behind)]: the newest gap between three candles of the way up, or else the last falling candle before it. A break downwards, one on little volume or one that leaves nothing behind ends all zones: (hour, nan, nan)."""
     o, h, l, c, v = (k[x] for x in "OHLCV")
     tops, bottoms, out, broken_top, broken_bottom = lows(-h), lows(l), [], -1, -1
     for n in range(BUSY, len(c)):
@@ -124,6 +125,7 @@ def zones(k: Mapping[str, np.ndarray]) -> list[tuple[int, float, float]]:
             continue
         broken_top = tops[top - 1]
         if v[n] <= v[n - BUSY:n].mean():
+            out.append((n, np.nan, np.nan))
             continue
         start = broken_top + int(np.argmin(l[broken_top:n + 1]))
         gaps = [i for i in range(start + 1, n) if l[i + 1] > h[i - 1] and c[i] > o[i]]
@@ -132,30 +134,31 @@ def zones(k: Mapping[str, np.ndarray]) -> list[tuple[int, float, float]]:
             out.append((n, float(h[gaps[-1] - 1]), float(l[gaps[-1] + 1])))
         elif red:
             out.append((n, float(l[red[-1]]), float(h[red[-1]])))
+        else:
+            out.append((n, np.nan, np.nan))
     return out
 
 
-def three_timeframes(quarter: Mapping[str, np.ndarray], hour: Mapping[str, np.ndarray], four: Mapping[str, np.ndarray]) -> list[tuple[int, float, float]]:
-    """[(15-minute candle at whose end the purchase is decided, stop, target as a price)] of the second picture."""
+def three_timeframes(quarter: Mapping[str, np.ndarray], hour: Mapping[str, np.ndarray], four: Mapping[str, np.ndarray]) -> list[Signal]:
+    """Every signal of the second picture; the target is a price. A zone may signal more than once: `chosen` trades it once."""
     found, out = zones(hour), []
     ends = [n for n, _, _ in found]
-    used = -1
     for q in range(1, len(quarter["C"])):
         day, minute = q // 25, (q % 25 + 1) * 15
         whole_hours, whole_fours = day * 7 + min(minute // 60 + (minute == DAY), 7), day * 2 + (1 if minute >= 240 else 0) + (minute == DAY)
         i = int(np.searchsorted(ends, whole_hours - 1, side="right")) - 1
-        if i < 0 or i == used or np.isnan(found[i][1]):
+        if i < 0 or np.isnan(found[i][1]):
             continue
         n, bottom, top = found[i]
         if whole_hours - 1 - n > ZONE_AGE or (hour["C"][n:whole_hours] < bottom).any():
             continue
         l, c = quarter["L"][q], quarter["C"][q]
-        if not (l <= top and c > bottom and c > quarter["H"][q - 1]) or not rising(four, whole_fours - 1):
+        if not (l <= top and c > top and c > quarter["H"][q - 1]) or not rising(four, whole_fours - 1):
             continue
-        stop, goal = min(bottom, l), float(hour["H"][n:whole_hours].max())
+        begun = day * 25 + (minute // 60 * 4 if minute < DAY else 24)          # the quarters of the hour that is not over yet
+        stop, goal = min(bottom, l), float(max(hour["H"][n:whole_hours].max(), quarter["H"][min(begun, q):q + 1].max()))
         if goal - c >= c - stop > 0:
-            out.append((q, float(stop), goal))
-            used = i
+            out.append((q, float(stop), goal, n))
     return out
 
 
@@ -176,37 +179,51 @@ def follow(days: Days, day: int, begun: int, side: int, stop: float, goal: float
     return float((price / entry - 1.0) * 100.0 * side)
 
 
-def cases(days: Days) -> dict[str, list[tuple[int, int, int, int, float, float]]]:
-    """{rule: [(session, minute of the entry, minutes of its candle, side, stop, goal)]}: the first of a rule on each session."""
+def cases(days: Days) -> dict[str, list[Case]]:
+    """{rule: every signal of the allowed hours, the earliest first}."""
     out: dict[str, list] = {r: [] for r in RULES}
     five, quarter, hour, four = (candles(days, m) for m in (5, 15, 60, 240))
     for side in (1, -1):
-        for n, stop, reward in sweep_and_cross(turned(five, side)):
-            out[RULES[0]].append((n // 75, (n % 75 + 1) * 5 + 1, 5, side, side * stop, reward))
-        for n, stop, goal in three_timeframes(*(turned(k, side) for k in (quarter, hour, four))):
-            out[RULES[1]].append((n // 25, (n % 25 + 1) * 15 + 1, 15, side, side * stop, side * goal))
-    for rule, found in out.items():
-        first: dict[int, tuple] = {}
-        for x in sorted(x for x in found if FROM < x[1] <= UNTIL + 1):
-            first.setdefault(x[0], x)
-        out[rule] = list(first.values())
+        for n, stop, reward, zone in sweep_and_cross(turned(five, side)):
+            out[RULES[0]].append((n // 75, (n % 75 + 1) * 5 + 1, 5, side, side * stop, reward, zone))
+        for n, stop, goal, zone in three_timeframes(*(turned(k, side) for k in (quarter, hour, four))):
+            out[RULES[1]].append((n // 25, (n % 25 + 1) * 15 + 1, 15, side, side * stop, side * goal, zone))
+    return {rule: sorted((x for x in found if FROM < x[1] <= UNTIL + 1), key=lambda x: x[:4]) for rule, found in out.items()}
+
+
+def aim(days: Days, rule: str, case: Case) -> float:
+    """The target as a price: known when the entry price is."""
+    day, begun, _, side, stop, goal, _ = case
+    entry = days["O"][day][begun]
+    return float(entry + side * goal * abs(entry - stop)) if rule == RULES[0] else goal
+
+
+def chosen(days: Days, rule: str, found: Sequence[Case]) -> list[tuple[Case, float]]:
+    """The trades: the first signal of each session that can be entered, and no zone twice. A signal that is not traded uses up neither. [(signal, its result)]."""
+    out, busy, spent = [], set(), set()
+    for case in found:
+        day, begun, _, side, stop, _, zone = case
+        if day in busy or (zone is not None and (side, zone) in spent):
+            continue
+        made = follow(days, day, begun, side, stop, aim(days, rule, case))
+        if made is not None:
+            out.append((case, made))
+            busy.add(day)
+            spent.add((side, zone))
     return out
 
 
 def results(days: Days, dates: Sequence[dt.date], name: str) -> dict[str, list[dict[str, Any]]]:
     """Every trade of one stock with what is described beside it: one candle later, and with a side drawn by lot."""
     out: dict[str, list] = {r: [] for r in RULES}
-    for r, rule in enumerate(RULES):
-        for day, begun, size, side, stop, goal in cases(days)[rule]:
-            entry = days["O"][day][begun]
+    for r, (rule, found) in enumerate(cases(days).items()):
+        for case, made in chosen(days, rule, found):
+            day, begun, size, side, stop, _, _ = case
+            entry, goal = days["O"][day][begun], aim(days, rule, case)
             risk = abs(entry - stop)
-            aim = entry + side * goal * risk if r == 0 else goal
-            made = follow(days, day, begun, side, stop, aim)
-            if made is None:
-                continue
             lot = 1 if np.random.default_rng([SEED, r, day, *name.encode()]).integers(0, 2) else -1
-            out[rule].append({"when": dates[day], "side": side, "made": made, "later": follow(days, day, begun + size, side, stop, aim),
-                              "lot": follow(days, day, begun, lot, entry - lot * risk, entry + lot * abs(aim - entry))})
+            out[rule].append({"when": dates[day], "side": side, "made": made, "later": follow(days, day, begun + size, side, stop, goal),
+                              "lot": follow(days, day, begun, lot, entry - lot * risk, entry + lot * abs(goal - entry))})
     return out
 
 
@@ -217,7 +234,7 @@ def hours(days: Days, before: np.ndarray) -> pd.DataFrame:
     for name, (a, b) in WINDOWS.items():
         move = (c[:, b - 1] / o[:, a] - 1.0) * 100.0
         so_far = o[:, a] / (o[:, 0] if a else before) - 1.0
-        rows.append(pd.DataFrame({"window": name, "size": np.abs(move), "a_minute": np.abs(move) / np.sqrt(b - a), "volume": 100.0 * v[:, a:b].sum(axis=1) / v.sum(axis=1), "on": move * np.sign(so_far), "went_on": np.where((so_far != 0) & (move != 0), 100.0 * (move * so_far > 0), np.nan)}))
+        rows.append(pd.DataFrame({"window": name, "size": np.abs(move), "a_minute": np.abs(move) / np.sqrt(b - a), "volume": 100.0 * v[:, a:b].sum(axis=1) / v.sum(axis=1), "on": move * np.sign(so_far), "went_on": np.where(np.isfinite(so_far) & (so_far != 0) & (move != 0), 100.0 * (move * so_far > 0), np.nan)}))
     return pd.concat(rows)
 
 
