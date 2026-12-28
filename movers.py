@@ -22,7 +22,7 @@ import stock_ranges
 PART, SHOWN, MIN_SECTOR = 500, 10, 5          # instruments a request; names a side; stocks before a sector's middle means anything
 CLOSED = "15:30"
 FILED_SQL = "SELECT symbol, trade_date, detail FROM quant_app.exchange_daily_facts WHERE kind = 'notice' AND trade_date >= %s ORDER BY trade_date DESC, detail ->> 'at' DESC"
-DATES_SQL = "SELECT DISTINCT ON (kind) kind, detail FROM quant_app.exchange_daily_facts WHERE kind IN ('ex_date', 'results_date') AND trade_date >= %s ORDER BY kind, trade_date DESC"
+DATES_SQL = "SELECT DISTINCT ON (kind) kind, detail FROM quant_app.exchange_daily_facts WHERE kind IN ('ex_date', 'results_date') AND trade_date >= %s ORDER BY kind, trade_date DESC, observed_at DESC"
 SIZES_SQL = """SELECT m ->> 's' AS symbol, (m -> 'e' ->> 0)::float8 AS size FROM (SELECT members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s AND list_date >= %s ORDER BY list_date DESC LIMIT 1) newest,
 LATERAL jsonb_array_elements(members) m"""
 
@@ -61,11 +61,11 @@ def beyond(change_pct: float, size: float | None) -> str:
     return "yes" if not low * size <= math.log1p(change_pct / 100.0) <= high * size else "no"
 
 
-def table(found: Mapping[str, Mapping[str, Any]], stocks: Sequence[str], normal: Mapping[str, float], sizes: Mapping[str, float], known: Mapping[str, str], day: dt.date) -> tuple[pd.DataFrame, int]:
-    """(one row a stock, the biggest rise first; how many were left out)."""
+def table(found: Mapping[str, Mapping[str, Any]], stocks: Sequence[str], normal: Mapping[str, float], sizes: Mapping[str, float], known: Mapping[str, str], day: dt.date) -> tuple[pd.DataFrame, dict[str, int]]:
+    """(one row a stock, the biggest rise first; {why: how many were left out})."""
     rows, left_out = iv.table(found, stocks, normal, day)
     rows = rows[["stock", "price", "change %", "busy"]].assign(**{"beyond its usual day": [beyond(c, sizes.get(s)) for s, c in zip(rows["stock"], rows["change %"], strict=True)], "on file since the last close": [known.get(s, "") for s in rows["stock"]]})
-    return rows.sort_values(["change %", "stock"], ascending=[False, True], kind="stable").reset_index(drop=True), sum(map(len, left_out.values()))
+    return rows.sort_values(["change %", "stock"], ascending=[False, True], kind="stable").reset_index(drop=True), {why: len(names) for why, names in left_out.items()}
 
 
 def sectors(rows: pd.DataFrame, industry: Mapping[str, str]) -> pd.Series:

@@ -28,9 +28,9 @@ def test_only_living_stock_contracts_are_listed():
 
 def test_every_index_with_a_future_is_offered():
     """The known three keep their names, a new index of the list comes by itself, a stock never; without a list the three stay."""
-    listed = pd.DataFrame({"underlying_symbol": ["NIFTY", "MIDCPNIFTY", "MIDCPNIFTY", "AAA"], "underlying_key": ["NSE_INDEX|Nifty 50", "NSE_INDEX|Mid", "NSE_INDEX|Mid", "NSE_EQ|INE1"]})
-    assert sf.indices(listed) == {"NIFTY 50": ("NSE_INDEX|Nifty 50", "NIFTY"), "BANKNIFTY": ("NSE_INDEX|Nifty Bank", "BANKNIFTY"), "FINNIFTY": ("NSE_INDEX|Nifty Fin Service", "FINNIFTY"), "MIDCPNIFTY": ("NSE_INDEX|Mid", "MIDCPNIFTY")}
-    assert list(sf.indices(pd.DataFrame())) == ["NIFTY 50", "BANKNIFTY", "FINNIFTY"]
+    listed = pd.DataFrame({"underlying_symbol": ["NIFTY", "MIDCPNIFTY", "MIDCPNIFTY", "AAA", "GONE"], "underlying_key": ["NSE_INDEX|Nifty 50", "NSE_INDEX|Mid", "NSE_INDEX|Mid", "NSE_EQ|INE1", "NSE_INDEX|Gone"], "expiry": [pd.Timestamp("2027-01-25")] * 4 + [pd.Timestamp("2026-11-24")]})
+    assert sf.indices(listed, TODAY) == {"NIFTY 50": ("NSE_INDEX|Nifty 50", "NIFTY"), "BANKNIFTY": ("NSE_INDEX|Nifty Bank", "BANKNIFTY"), "FINNIFTY": ("NSE_INDEX|Nifty Fin Service", "FINNIFTY"), "MIDCPNIFTY": ("NSE_INDEX|Mid", "MIDCPNIFTY")}
+    assert list(sf.indices(pd.DataFrame(), TODAY)) == ["NIFTY 50", "BANKNIFTY", "FINNIFTY"]
 
 
 def test_a_contract_about_to_be_settled_is_not_the_first_choice():
@@ -62,13 +62,16 @@ def test_the_table():
 
 
 def test_a_missing_ban_file_is_not_an_empty_ban_list(monkeypatch):
-    """No file of the week: a failure, so the column stays blank. A file without names: nobody is banned."""
+    """No file of the week, or only one of an earlier session on a trading day: a failure, so the column stays blank. A file without names: nobody is banned. On a Sunday the last file is the newest there can be."""
     import fo_positioning
-    answers = iter([[{"trade_date": None, "symbol": None}], [{"trade_date": TODAY, "symbol": None}], [{"trade_date": TODAY, "symbol": "AAA"}]])
+    before = dt.date(2026, 12, 24)
+    answers = iter([[{"trade_date": None, "symbol": None}], [{"trade_date": before, "symbol": None}], [{"trade_date": before, "symbol": "OLD"}], [{"trade_date": TODAY, "symbol": None}], [{"trade_date": TODAY, "symbol": "AAA"}]])
     monkeypatch.setattr(fo_positioning, "_read", lambda repo, asked: {"r": next(answers)})
     sf.st.cache_data.clear()
-    with pytest.raises(LookupError):
-        sf._read("banned", TODAY.isoformat(), None)
+    for _ in range(2):
+        with pytest.raises(LookupError):
+            sf._read("banned", TODAY.isoformat(), None)
+    assert sf._read("banned", "2026-12-27", None) == {"OLD"}
     assert sf._read("banned", TODAY.isoformat(), None) == set()
     sf.st.cache_data.clear()
     assert sf._read("banned", TODAY.isoformat(), None) == {"AAA"}
@@ -126,6 +129,8 @@ def test_what_cannot_be_read_is_said(monkeypatch):
     assert not out.exception and not out.markdown and "the margins, the usual daily moves, the ban list" in out.caption[-1].value and "secret" not in out.caption[-1].value and "margin not known" in set(out.dataframe[0].value["with my money"])
     out = page(monkeypatch, stored={"rates": {"scan": {}, "elm": {}}})          # a file that names none of these stocks
     assert not out.exception and not out.markdown and "nan" not in " ".join(c.value for c in out.caption)
+    odd = page(monkeypatch, quotes={"read_at": NOW.timestamp(), "quotes": {"AAA": quote(True), "BBB": quote(1000.0), "DDD": quote(float("inf"))}}, stored={"sizes": {"AAA": 0.01}})
+    assert "Of these 3 stocks: 2 without a price, 1 without a usual daily move." in odd.caption[-1].value and odd.dataframe[0].value["with my money"].tolist().count("no price") == 2
     old = {"AAA": quote(100.0, dt.date(2026, 12, 24)), "BBB": quote(1000.0)}
     assert "1 prices are of an earlier day" in page(monkeypatch, quotes={"read_at": NOW.timestamp(), "quotes": old}).caption[-1].value
     assert "All prices are of an earlier day" in page(monkeypatch, quotes={"read_at": NOW.timestamp(), "quotes": {"AAA": {"last_price": 5.0}}}).caption[-1].value

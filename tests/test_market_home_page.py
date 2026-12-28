@@ -78,9 +78,12 @@ class FakeRepo:
         return cm()
 
 
-def run_page(monkeypatch, auth=True, url=FAKE_URL, token="", rows=(), fail=None, strip=None, filings=(), extra=None, choose=None):
-    """Run page."""
+def run_page(monkeypatch, auth=True, url=FAKE_URL, token="", rows=(), fail=None, strip=None, filings=(), extra=None, choose=None, moves=False):
+    """Run page. `moves`: let the tab What moves now ask for its prices; it has its own tests, and no other test may reach the network through it."""
+    import movers
     import streamlit as st
+    if not moves:
+        monkeypatch.setattr(movers, "quotes", lambda fetch, keys: {"read_at": 1.0, "quotes": {}})
     from streamlit.testing.v1 import AppTest
     import production_repository
     st.cache_data.clear()
@@ -385,11 +388,9 @@ def intraday(monkeypatch, *, answer=None, stored=None, minutes=None, ready=True,
     """The page with an invented F&O list and quotes of today's session; returns it and the names used."""
     import datetime as dt
     import intraday_view as iv
-    import movers
     import nse_industry
     import opening_range as orb
     import scan_guard
-    monkeypatch.setattr(movers, "quotes", lambda fetch, keys: {"read_at": 1.0, "quotes": {}})          # that tab has its own tests
     names = sorted(nse_industry.members())[:stocks]
     ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
     at = str(int(dt.datetime.combine(dt.datetime.now(ist).date(), dt.time(10), ist).timestamp() * 1000))

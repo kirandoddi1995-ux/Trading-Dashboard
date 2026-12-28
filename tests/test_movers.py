@@ -53,7 +53,7 @@ def test_the_table_the_words_and_the_sectors():
     """The biggest rise first; a stock that has not traded is counted; the middle stock of a sector of at least five."""
     found = {"AAA": quote(110.0, 10.0), "BBB": quote(95.0, -5.0), "CCC": quote(100.0, 0.0), "OLD": quote(100.0, 1.0, day=BEFORE)}
     rows, left_out = mv.table(found, ["AAA", "BBB", "CCC", "OLD", "NONE"], {}, {"AAA": 0.01}, {"BBB": "auditor left"}, DAY)
-    assert rows["stock"].tolist() == ["AAA", "CCC", "BBB"] and left_out == 2 and rows["change %"].tolist() == pytest.approx([10.0, 0.0, -5.0])
+    assert rows["stock"].tolist() == ["AAA", "CCC", "BBB"] and left_out == {"not traded": 1, "no quote": 1} and rows["change %"].tolist() == pytest.approx([10.0, 0.0, -5.0])
     assert rows["beyond its usual day"].tolist() == ["yes", "", ""] and rows["on file since the last close"].tolist() == ["", "", "auditor left"]
     assert mv.words(rows) == "**1** of 3 stocks are up, **1** are down. The middle stock has moved +0.00% since the last close."
     many = pd.DataFrame({"stock": list("abcdef"), "change %": [1.0, 2.0, 3.0, 4.0, 5.0, 9.0]})
@@ -73,7 +73,7 @@ def moves_page(monkeypatch, *, fetch, at=dt.datetime(2026, 12, 28, 11, 5, tzinfo
     monkeypatch.setattr(dt, "datetime", Clock)
     monkeypatch.setattr(page_stocks, "members", lambda url: {s: {"isin": f"INE{s}", "industry": "Metals", "name": s} for s in ("AAA", "BBB", "CCC", "DDD", "EEE")})
     monkeypatch.setattr(iv, "fetch", fetch)
-    return run_page(monkeypatch, token="T", **kw)
+    return run_page(monkeypatch, token="T", moves=True, **kw)
 
 
 def test_the_page_shows_rises_falls_and_what_is_on_file(monkeypatch):
@@ -88,7 +88,7 @@ def test_the_page_shows_rises_falls_and_what_is_on_file(monkeypatch):
     tab = out.tabs[0]
     assert not out.exception and tab.label == "What moves now" and "**2** of 4 stocks are up, **2** are down" in tab.markdown[0].value and "Read at 11:05 IST." in tab.markdown[0].value
     assert tab.dataframe[0].value["stock"].tolist() == ["AAA", "CCC"] and tab.dataframe[1].value["stock"].tolist() == ["BBB", "DDD"] and tab.dataframe[1].value["on file since the last close"].tolist() == ["auditor left", ""]
-    assert any("1 stocks without a usable price" in c.value for c in tab.caption)
+    assert any("Left out: no quote 1." in c.value for c in tab.caption)
     out = moves_page(monkeypatch, fetch=fetch, extra={mv.FILED_SQL: OSError("secret")})
     assert not out.exception and any("only prices are shown" in w.value and "secret" not in w.value for w in out.tabs[0].warning) and out.tabs[0].dataframe[0].value["stock"].tolist() == ["AAA", "CCC"]
 
@@ -98,6 +98,11 @@ def test_the_page_without_trades_or_prices(monkeypatch):
     def none(token, keys, **kw):
         """No quote."""
         return {"read_at": 1.0, "quotes": {}}
-    assert any("fills from 9:15" in i.value for i in moves_page(monkeypatch, fetch=none).tabs[0].info)
+    def old(token, keys, **kw):
+        """Quotes of the last session."""
+        return {"read_at": 1.0, "quotes": {s: quote(5.0, 1.0, day=BEFORE) for s in keys}}
+    assert any("No usable price came back (no quote: 5)" in w.value for w in moves_page(monkeypatch, fetch=none).tabs[0].warning)
+    assert any("fills from 9:15" in i.value for i in moves_page(monkeypatch, fetch=old).tabs[0].info)
+    assert any("fills from 9:15" in i.value for i in moves_page(monkeypatch, fetch=none, at=dt.datetime(2026, 12, 28, 9, 5, tzinfo=iv.IST)).tabs[0].info)
     assert any("closed today" in i.value for i in moves_page(monkeypatch, fetch=none, at=dt.datetime(2026, 12, 27, 11, 0, tzinfo=iv.IST)).tabs[0].info)
     assert any("could not be read (DOWN)" in e.value for e in moves_page(monkeypatch, fetch=lambda *a, **kw: {"read_at": 1.0, "error": "DOWN"}).tabs[0].error)
