@@ -120,10 +120,12 @@ def observation(rows: pd.DataFrame, seen: Mapping[str, Any] | None = None) -> li
     real = rows[rows["_model"] != "coin"]
     if (n := len(real)) < pm.MIN_TRADES:
         return out
+    told: list[pd.Series] = []
     for title, one, other, a, b in (("Buying or selling first", real["way"] == "bought", real["way"] == "sold first", "purchases", "sales"),
                                     ("With or against the market", real["_with"].astype(bool), ~real["_with"].astype(bool), "trades in the market's direction", "the others")):
         left, right = _mean(real[one]["result %"]), _mean(real[other]["result %"])
-        if left is not None and right is not None:
+        if left is not None and right is not None and not any(one.rename(None).equals(x) for x in told):          # on a day that is up from first to last, all purchases go with the market: said once
+            told.append(one.rename(None))
             out.append(f"**{title}:** {a} made {left:+.2f}% each ({int(one.sum())}), {b} {right:+.2f}% ({int(other.sum())}).")
     ends = real["_why"].value_counts()
     text = f"**How they ended:** {int(ends.get('stop', 0))} of {n} at the stop, {int(ends.get('target', 0))} at the target, {int(ends.get('15:10', 0))} at the end of the day."

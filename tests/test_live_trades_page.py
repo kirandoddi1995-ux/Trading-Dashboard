@@ -154,6 +154,10 @@ def test_the_observation_waits_for_the_end_and_stands_without_the_market():
     assert view.observation(view.standing(TRADES, {"AAA": book(101.0)}), SEEN) == [] and view.observation(view.standing({}, {}), SEEN) == []
     said = view.observation(view.standing({"hammer": finished("hammer", -1.0, 6)}, {}))
     assert "no model with enough" in said[0] and "Lost that day" in said[1] and not any("luck" in x or "market:**" in x for x in said)
+    same = view.observation(view.standing({"hammer": finished("hammer", 1.0, 6) + finished("h", -1.0, 6, side=-1, with_market=False)}, {}))
+    assert sum("purchases made" in x for x in same) == 1 and not any("With or against" in x for x in same)
+    mixed = view.observation(view.standing({"hammer": finished("hammer", 1.0, 6) + finished("h", -1.0, 6, side=-1), "engulfing": finished("e", 1.0, 6, with_market=False)}, {}))
+    assert any("With or against" in x for x in mixed) and any("purchases made" in x for x in mixed)
     thin = view.observation(view.standing({"hammer": finished("hammer", 1.0, 4), "engulfing": finished("engulfing", 1.0, 4)}, {}))
     assert not any("Earned" in x or "Lost" in x for x in thin) and "Too few" in thin[0]
     part = finished("hammer", 1.0, 7)
