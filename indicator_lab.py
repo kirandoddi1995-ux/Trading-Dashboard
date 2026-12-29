@@ -123,7 +123,7 @@ def returns(market: cl.Market) -> tuple[Array, Array]:
 
 
 def money(market: cl.Market, hold: Array, step: Array, average: Array) -> dict[str, Any]:
-    """By month in %: `made` before cost against the average stock, `cost`; by session: `whole`, what the money made after cost. And what each stock gave."""
+    """By month in %: `made` before cost against the average stock, `cost`; by session: `whole`, what the money made after cost. And what each stock gave in the judged months."""
     part = 1.0 / np.maximum(hold.sum(axis=1), LEAST_HELD)
     before = np.vstack([np.zeros((1, hold.shape[1]), dtype=bool), hold[:-1]])
     bought, sold = (hold & ~before).sum(axis=1), (before & ~hold).sum(axis=1)
@@ -131,8 +131,10 @@ def money(market: cl.Market, hold: Array, step: Array, average: Array) -> dict[s
     cost = cl.SIDE * (bought * part + sold * sale)
     own = np.where(hold, step, 0.0)
     over = np.where(hold, step - average[:, None], 0.0) * part[:, None]
+    month = market.index.to_period("M")
+    judged = np.r_[((month >= pd.Period(cl.JUDGED[0])) & (month <= pd.Period(cl.JUDGED[1])))[1:], False]          # by the session on which it is earned
     next_day = lambda x: np.r_[0.0, x[:-1]]          # noqa: E731  what an evening decides is earned on the next session
-    return {"made": market.by_month(next_day(over.sum(axis=1))), "cost": market.by_month(next_day(cost)), "whole": next_day(own.sum(axis=1) * part - cost), "gave": over.sum(axis=0)}
+    return {"made": market.by_month(next_day(over.sum(axis=1))), "cost": market.by_month(next_day(cost)), "whole": next_day(own.sum(axis=1) * part - cost), "gave": over[judged].sum(axis=0)}
 
 
 def trades(market: cl.Market, hold: Array, average: Array) -> pd.DataFrame:

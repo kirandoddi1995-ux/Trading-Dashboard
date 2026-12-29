@@ -90,6 +90,9 @@ def test_the_money_is_counted_by_hand(market, monkeypatch):
     got = il.money(market, hold, step, average)
     assert got["made"].sum() == pytest.approx(100 * (step[400:403, 5] - average[400:403]).sum() / 20) and got["cost"].sum() == pytest.approx(100 * 2 * cl.SIDE / 20)
     assert got["whole"].sum() == pytest.approx(step[400:403, 5].sum() / 20 - 2 * cl.SIDE / 20) and np.argmax(np.abs(got["gave"])) == 5 and np.flatnonzero(got["whole"]).tolist() == [401, 402, 403, 404]
+    monkeypatch.setattr(cl, "JUDGED", ("2024-01", "2024-07"))
+    assert not il.money(market, hold, step, average)["gave"].any()          # another time than the judged one
+    monkeypatch.setattr(cl, "JUDGED", ("2022-01", "2024-07"))
     one = il.trades(market, hold, average).iloc[0]
     gain = level[404, 5] / level[401, 5] - 1
     assert one["sessions"] == 3 and one["result"] == pytest.approx(100 * (gain - 0.004)) and one["against"] == pytest.approx(100 * (gain - 0.004 - (np.prod(1 + average[400:403]) - 1)))
