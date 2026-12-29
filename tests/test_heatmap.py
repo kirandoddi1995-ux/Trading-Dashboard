@@ -48,7 +48,7 @@ def test_the_picture_escapes_names_and_orders_sectors():
     """Words from a file are never page code; the sector with the best middle stock is first, the rest without a sector last; each tile has its signed figure."""
     found = hm.moves(rows(), {"TCS": "IT", "INFY": "IT", "RELIANCE": "<b>Oil"}, {}, {})
     page = hm.draw(found, True)
-    assert "<b>Oil" not in page and "&lt;b&gt;Oil" in page and page.index("&lt;b&gt;Oil") < page.index(">IT<") < page.index(f">{hm.OTHER}<") and "+4.00%" in page and "-2.00%" in page and page.count("title=") == 5
+    assert "<b>Oil" not in page and "&lt;b&gt;Oil" in page and page.index("&lt;b&gt;Oil") < page.index(">IT<") < page.index(f">{hm.OTHER}<") and "+4.00%" in page and "-2.00%" in page and page.count("<i>100.0</i>") == 5 and "title=" not in page
     assert "class='hmt'>" not in hm.draw(found, False) and "M&amp;M" in hm.draw(found.assign(stock="M&M"), False)
 
 

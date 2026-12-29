@@ -2,7 +2,7 @@
 
 Failure model (written before the code):
 - Names and sectors come from files and a provider: every word is escaped before it becomes a part of the page.
-- Colour alone must not carry the message (a tenth of all men cannot tell red from green): each tile has its signed figure.
+- Colour alone must not carry the message (a tenth of all men cannot tell red from green): each tile has its signed figure, and the price stands on it: what shows only under a mouse does not exist on a phone.
 - One stock at +20% must not make all others look grey: the colour is full from FULL % on.
 - "From today's open" needs an opening price: a stock without one is left out of that view, never shown as 0.
 - The futures groups are of the last evening's file, the moves of now: the page says both days. On the day of an expiry there are no groups (`fo_positioning` says why).
@@ -48,13 +48,13 @@ def pick(found: pd.DataFrame, view: str, name: str = "") -> pd.DataFrame:
 
 def _tiles(rows: pd.DataFrame) -> str:
     """The tiles of these rows."""
-    return "<div class='hm'>" + "".join(f"<div style='background:{colour(r.move)}' title='{html.escape(r.stock, quote=True)}: {r.price:,.2f}'><b>{html.escape(r.stock)}</b><span>{r.move:+.2f}%</span></div>" for r in rows.itertuples()) + "</div>"
+    return "<div class='hm'>" + "".join(f"<div style='background:{colour(r.move)}'><b>{html.escape(r.stock)}</b><span>{r.move:+.2f}%</span> <i>{r.price:,.{0 if r.price >= 1000 else 1}f}</i></div>" for r in rows.itertuples()) + "</div>"
 
 
 def draw(rows: pd.DataFrame, by_sector: bool) -> str:
     """The whole map as one piece of page. With sectors: the one with the best middle stock first, each with how many rise and fall."""
-    look = (f"<style>.hm{{display:grid;grid-template-columns:repeat(auto-fill,minmax(6.6rem,1fr));gap:4px;margin:0 0 1rem}}.hm>div{{border-radius:.35rem;padding:.4rem .55rem;color:{INK};min-width:0}}"
-            ".hm b{display:block;font-size:.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hm span{font-size:.82rem;font-variant-numeric:tabular-nums}.hmt{display:flex;gap:.7rem;align-items:baseline;margin:.2rem 0 .35rem}.hmt small{opacity:.75}</style>")
+    look = (f"<style>.hm{{display:grid;grid-template-columns:repeat(auto-fill,minmax(7rem,1fr));gap:4px;margin:0 0 1rem}}.hm>div{{border-radius:.35rem;padding:.4rem .55rem;color:{INK};min-width:0}}"
+            ".hm b{display:block;font-size:.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hm span{font-size:.82rem;font-variant-numeric:tabular-nums}.hm i{font-style:normal;font-size:.72rem;font-variant-numeric:tabular-nums;white-space:nowrap}.hmt{display:flex;gap:.7rem;align-items:baseline;margin:.2rem 0 .35rem}.hmt small{opacity:.75}</style>")
     if not by_sector:
         return look + _tiles(rows)
     parts = sorted(rows.groupby("sector"), key=lambda g: (g[0] == OTHER, -g[1]["move"].median(), g[0]))
