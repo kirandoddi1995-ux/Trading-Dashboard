@@ -36,3 +36,20 @@ Candidate: forward with pretend money first. Not shown: said in the app under wh
 
 ## Before the look
 `--check`, no result: the demands of PREREG31 and at least 500 trades of each rule. Nothing is changed after it but a plain mistake of the program, and that is written here.
+
+## Result (29 December 2026, check run 52557469377, the one look run 52558749537)
+Check: 109 months, at least 99 large stocks with a price, 243 to 252 sessions a year; 5,255 to 10,565 trades of each rule. All four: **NOT SHOWN**, closed on these years.
+
+| % a month against the average stock | averages cross | Supertrend | ADX | engulfing |
+|---|---|---|---|---|
+| after cost | -0.18 | -0.54 | -1.43 | -0.43 |
+| before cost | -0.02 | -0.32 | -0.83 | -0.03 |
+| to June 2020 / from July 2020 | -0.33 / -0.05 | -0.76 / -0.32 | -1.64 / -1.21 | -0.46 / -0.40 |
+| chance of luck | 99.9% | 100% | 100% | 100% |
+| best variant of the critic | -0.13 (short 30) | -0.36 (factor 4.5) | -0.35 (level 38) | -0.22 (30 sessions) |
+
+Every variant of every rule is below zero.
+
+Described: money made a year after cost 21.5%, 18.4%, 5.0% and 19.2%; the average stock 25.5% over the same days, bought and held evenly (too high for both, because companies that failed are missing). Trades with a gain 36%, 41%, 31% and 53%; held 64, 46, 14 and 21 sessions on average.
+
+What it teaches: the rules did make money, because the stocks rose. Beside an index of the largest companies they look good; beside the very stocks they choose from they do not. A backtest needs the second comparison.
