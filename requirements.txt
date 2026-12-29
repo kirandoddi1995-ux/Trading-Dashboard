@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-30 (#384): heatmap, lists of the day, no false futures groups on expiry days, loss of an option after a jump
+# deploy-restart 2026-12-30 (#386): eleven scans tested, what the tests say beside each list
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.
