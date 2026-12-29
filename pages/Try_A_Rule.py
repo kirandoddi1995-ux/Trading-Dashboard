@@ -37,10 +37,7 @@ def _secret(*names: str) -> str:
 @st.cache_data(ttl=3600, show_spinner=False)
 def _long(key: str, today_iso: str, _token_value: str, _url: str) -> pd.DataFrame:
     """Ten years of one stock's finished days, kept an hour; a failure is never kept."""
-    import candle_relay
-    import momentum_paper as paper
-    import technical_view as tv
-    return tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=DAYS, attempts=1, client=candle_relay.client(_url)), key))
+    return page_stocks.daily([key], _token_value, _url, DAYS, dt.date.fromisoformat(today_iso), clean=True)(key)
 
 
 def _map(found: dict, names: tuple[str, str]) -> None:

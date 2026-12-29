@@ -173,15 +173,16 @@ def test_radar_page_states(monkeypatch):
     assert not scanned.exception
     assert scanned.metric[0].value == "Yes" and len(scanned.dataframe) == 3
     assert "FIRE" in scanned.dataframe[0].value.to_string() and "FORM" in scanned.dataframe[1].value.to_string()
-    assert "GONE (RuntimeError)" in scanned.warning[1].value and "NONE" in scanned.warning[0].value
+    assert "could not be read yet" in scanned.warning[0].value          # these prices end in 2021
+    assert "GONE (RuntimeError)" in scanned.warning[2].value and "NONE" in scanned.warning[1].value
     assert any(str(_bars().index[RISE + BASE].date()) in c.value for c in scanned.caption)
     # headlines for the first pick (FIRE): its flag and table; the tables survive the selectbox rerun
     assert scanned.selectbox[0].options == ["FIRE", "FORM"]
-    assert scanned.warning[2].value == "Flags: RECENT_RESULTS" and "Q2 profit up" in scanned.dataframe[2].value.to_string()
+    assert scanned.warning[3].value == "Flags: RECENT_RESULTS" and "Q2 profit up" in scanned.dataframe[2].value.to_string()
     assert any("Headline tone" in c.value and "POSITIVE (+0.50, 1 headlines, few headlines)" in c.value for c in scanned.caption)
     switched = scanned.selectbox[0].select("FORM").run()
     assert not switched.exception and len(switched.dataframe) == 2
-    assert "Headlines are unavailable right now (HTTPError)" in switched.warning[2].value
+    assert "Headlines are unavailable right now (HTTPError)" in switched.warning[3].value
 
 
 
