@@ -20,7 +20,7 @@ from test_private_drive import Drive
 DAY = dt.date(2026, 12, 29)
 STOCKS = {f"S{i:03d}": {"isin": f"INE{i:09d}", "name": f"Company {i} & Sons", "industry": f"Industry {i % 7}"} for i in range(70)}
 FNO = {s: f"NSE_EQ|NEW{i}" for i, s in enumerate(list(STOCKS)[:20])}
-FACTS = [("index_close", "*", 3, {"Nifty 50": [25000.0, -0.5, 20.0, 3.0, 1.2], "Nifty Bank": [55000.0, 0.25, None, None, None], "India VIX": [13.0, 2.0, None, None, None]}),
+FACTS = [("index_close", "*", 3, {"Nifty 50": [25000.0, -0.5, 20.0, 3.0, 1.2], "NIFTY Midcap 100": [60000.0, 0.1, None, None, None], "Nifty Bank": [55000.0, 0.25, None, None, None], "India VIX": [13.0, 2.0, None, None, None]}),
          ("cash_flow", "FII", -500.0, {"bought": 7000.0, "sold": 7500.0}), ("cash_flow", "DII", 900.0, {"bought": 9000.0, "sold": 8100.0}),
          *(("delivery", s, 40.0, {}) for s in STOCKS), ("fo_ban", "S001", 1.0, None), ("fo_ban_file", "*", 1.0, {}), ("notice", "S069", 1, {"what": "a <large> order won"}), ("notice", "S069", 1, {"what": "a <large> order won"})]
 SEEN = {"at": [[m, -0.1 * i, 60, 200] for i, m in enumerate(lp.MARKS, 1)], "range": 1.8}
@@ -94,12 +94,12 @@ def test_the_whole_day_is_written_read_and_not_twice(market):
     assert set(there) == {"Market diary (private)", "2026-12", "2026-12-29 Trades and prices.xlsx", "2026-12-29 One-minute prices.zip", "2026-12-29 Market diary"}
     assert market.quotes[0]["S001"] == "NSE_EQ|NEW1" and market.quotes[0]["S050"] == "NSE_EQ|INE000000050"          # today's code after a split
     text = there["2026-12-29 Market diary"]["data"].decode()
-    for words in ("Nifty 50 25,000.00 (-0.50%)", "Foreign funds:</b> bought shares for ₹7,000 crore and sold for ₹7,500 crore: more sold by ₹500 crore", "a &lt;large&gt; order won", "allowed that day in:</b> S001", "NIFTY through the day",
+    for words in ("Nifty 50 25,000.00 (-0.50%)", "Nifty Midcap 100 60,000.00 (+0.10%)", "NIFTY fell 0.50%; 39 of 69 stocks rose", "Candles that gained:</b> hammer (", "Candles that lost:</b> big candle (-", "15 pretend trades", "Foreign funds:</b> bought shares for ₹7,000 crore and sold for ₹7,500 crore: more sold by ₹500 crore", "a &lt;large&gt; order won", "allowed that day in:</b> S001", "NIFTY through the day",
                   "This day does not count for the test: on average only 169 of the 217 stocks", "Ten largest rises", "middle one of 200 stocks", "At the end of each five-minute candle from 09:45 to 14:30"):
         assert words in text, words
     assert "Missing in this diary" not in text and "<large>" not in text and "a &lt;large&gt; order won; a" not in text
     candles = text[text.index("3. The candles"):text.index("4. The other models")]
-    assert "GAINED that day, better than the coin toss" in candles and "LOST that day, worse than the coin toss" in candles and "too few finished trades (under 5)" in candles and "Morning trend" not in candles and "works" not in candles
+    assert "<b>GAINED</b></td>" in candles and "<b>LOST</b></td>" in candles and "<td>better</td>" in candles and "<td>worse</td>" in candles and "under 5 finished trades" in candles and "Morning trend" not in candles and "works" not in candles
     book = openpyxl.load_workbook(io.BytesIO(there["2026-12-29 Trades and prices.xlsx"]["data"]))
     assert book.sheetnames == ["What happened", "Candles and models", "All trades", "Day prices", "Industries", "Indices"]
     assert book["All trades"].max_row == 22 and book["Day prices"].max_row == 70 and [c.value for c in book["All trades"][1]][:8] == ["in", "stock", "model", "way", "shares", "price in", "stop", "target"]
@@ -125,7 +125,7 @@ def test_it_waits_in_the_evening_and_writes_what_there_is_the_next_morning(marke
     out = dd.make(Repo(some, live={}, days=[]), "t", drive, DAY, DAY + dt.timedelta(days=1))
     text = files(drive)["2026-12-29 Market diary"]["data"].decode()
     assert out["status"] == "WRITTEN" and out["missing"] == 3 and out["trades"] == 0 and set(reach) == {16} and not market.quotes
-    assert "Missing in this diary:</b> what foreign and Indian funds bought and sold, the end of the program&#x27;s trading day, the copy of the kept price files" in text and "The program made no trade that day" in text and "of 70 stocks 70 rose" in text
+    assert "Missing in this diary:</b> what foreign and Indian funds bought and sold, the end of the program&#x27;s trading day, the copy of the kept price files" in text and "The program made no trade that day" in text and "Candles that gained:</b> none" in text and "of 70 stocks 70 rose" in text
     assert dd.from_history(history.iloc[1:], DAY) is None and dd.from_history(history, dt.date(2026, 12, 30)) is None
 
 
@@ -145,8 +145,8 @@ def test_a_trade_without_an_end_is_counted_and_a_tie_with_luck_is_no_loss():
     """Six trades nobody took: made, not finished. The same mean as the coin toss is not worse."""
     open_ones = [{k: v for k, v in t.items() if k not in ("out", "exit", "why", "last")} for t in trades()["hammer"]]
     table = dd.model_table(dd.view.standing({"hammer": open_ones, "engulfing": trades()["coin"], "coin": trades()["coin"]}, {}), []).set_index("_model")
-    assert table.loc["hammer", ["trades", "gained", "lost", "that day"]].tolist() == [6, 0, 0, "too few finished trades (under 5)"] and table.loc["engulfing", "that day"] == "LOST that day, the same as the coin toss"
-    assert table.loc["inside_break", "that day"] == "no trade"
+    assert table.loc["hammer", ["trades", "gained", "lost", "result"]].tolist() == [6, 0, 0, "under 5 finished trades"] and table.loc["engulfing", ["result", "against the coin toss"]].tolist() == ["LOST", "the same"]
+    assert table.loc["inside_break", "result"] == "no trade"
 
 
 def test_reading_leaves_out_what_fails_and_ends_with_a_rejected_token():
