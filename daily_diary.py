@@ -155,7 +155,7 @@ def model_table(rows: pd.DataFrame, stored: Sequence[tuple[dt.date, Sequence[Map
         mine = every[every["result %"].astype(float).notna()].copy()          # a trade nobody took at the end has no result, but it was made
         mine["result %"] = mine["result %"].astype(float)
         enough, mean = len(mine) >= pm.MIN_TRADES, float(mine["result %"].mean()) if len(mine) else None
-        said = "no trade" if not len(every) else f"under {pm.MIN_TRADES} trades" if not enough else "GAINED" if mean > 0 else "LOST"          # type: ignore[operator]
+        said = "no trade" if not len(every) else f"under {pm.MIN_TRADES} finished trades" if not enough else "GAINED" if mean > 0 else "LOST"          # type: ignore[operator]
         against = "" if not enough or model == "coin" or luck is None else "better" if mean > luck else "worse" if mean < luck else "the same"          # type: ignore[operator]
         ends = {"best trade": _trade(mine.loc[mine["result %"].idxmax()]), "worst trade": _trade(mine.loc[mine["result %"].idxmin()])} if len(mine) else {"best trade": "", "worst trade": ""}
         out.append({"model": NAMES[model][0], "what it waits for (bought; sold first in the mirror case)": NAMES[model][1], "result": said, "against the coin toss": against, "trades": len(every), "gained": int((mine["result %"] > 0).sum()), "lost": int((mine["result %"] <= 0).sum()), "average trade %": None if mean is None else round(mean, 2),

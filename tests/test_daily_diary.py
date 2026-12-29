@@ -99,7 +99,7 @@ def test_the_whole_day_is_written_read_and_not_twice(market):
         assert words in text, words
     assert "Missing in this diary" not in text and "<large>" not in text and "a &lt;large&gt; order won; a" not in text
     candles = text[text.index("3. The candles"):text.index("4. The other models")]
-    assert "<b>GAINED</b></td>" in candles and "<b>LOST</b></td>" in candles and "<td>better</td>" in candles and "<td>worse</td>" in candles and "under 5 trades" in candles and "Morning trend" not in candles and "works" not in candles
+    assert "<b>GAINED</b></td>" in candles and "<b>LOST</b></td>" in candles and "<td>better</td>" in candles and "<td>worse</td>" in candles and "under 5 finished trades" in candles and "Morning trend" not in candles and "works" not in candles
     book = openpyxl.load_workbook(io.BytesIO(there["2026-12-29 Trades and prices.xlsx"]["data"]))
     assert book.sheetnames == ["What happened", "Candles and models", "All trades", "Day prices", "Industries", "Indices"]
     assert book["All trades"].max_row == 22 and book["Day prices"].max_row == 70 and [c.value for c in book["All trades"][1]][:8] == ["in", "stock", "model", "way", "shares", "price in", "stop", "target"]
@@ -145,7 +145,7 @@ def test_a_trade_without_an_end_is_counted_and_a_tie_with_luck_is_no_loss():
     """Six trades nobody took: made, not finished. The same mean as the coin toss is not worse."""
     open_ones = [{k: v for k, v in t.items() if k not in ("out", "exit", "why", "last")} for t in trades()["hammer"]]
     table = dd.model_table(dd.view.standing({"hammer": open_ones, "engulfing": trades()["coin"], "coin": trades()["coin"]}, {}), []).set_index("_model")
-    assert table.loc["hammer", ["trades", "gained", "lost", "result"]].tolist() == [6, 0, 0, "under 5 trades"] and table.loc["engulfing", ["result", "against the coin toss"]].tolist() == ["LOST", "the same"]
+    assert table.loc["hammer", ["trades", "gained", "lost", "result"]].tolist() == [6, 0, 0, "under 5 finished trades"] and table.loc["engulfing", ["result", "against the coin toss"]].tolist() == ["LOST", "the same"]
     assert table.loc["inside_break", "result"] == "no trade"
 
 
