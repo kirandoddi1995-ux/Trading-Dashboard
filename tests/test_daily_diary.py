@@ -22,7 +22,7 @@ STOCKS = {f"S{i:03d}": {"isin": f"INE{i:09d}", "name": f"Company {i} & Sons", "i
 FNO = {s: f"NSE_EQ|NEW{i}" for i, s in enumerate(list(STOCKS)[:20])}
 FACTS = [("index_close", "*", 3, {"Nifty 50": [25000.0, -0.5, 20.0, 3.0, 1.2], "Nifty Bank": [55000.0, 0.25, None, None, None], "India VIX": [13.0, 2.0, None, None, None]}),
          ("cash_flow", "FII", -500.0, {"bought": 7000.0, "sold": 7500.0}), ("cash_flow", "DII", 900.0, {"bought": 9000.0, "sold": 8100.0}),
-         *(("delivery", s, 40.0, {}) for s in STOCKS), ("fo_ban", "S001", 1.0, None), ("notice", "S069", 1, {"what": "a <large> order won"}), ("notice", "S069", 1, {"what": "a <large> order won"})]
+         *(("delivery", s, 40.0, {}) for s in STOCKS), ("fo_ban", "S001", 1.0, None), ("fo_ban_file", "*", 1.0, {}), ("notice", "S069", 1, {"what": "a <large> order won"}), ("notice", "S069", 1, {"what": "a <large> order won"})]
 SEEN = {"at": [[m, -0.1 * i, 60, 200] for i, m in enumerate(lp.MARKS, 1)], "range": 1.8}
 
 
@@ -58,7 +58,7 @@ class Repo:
 def market(monkeypatch):
     """The provider and the lists of stocks."""
     import nse_industry
-    asked = SimpleNamespace(quotes=[], minutes=[], lost=0)
+    asked = SimpleNamespace(quotes=[], minutes=[], lost=0, bars=375)
 
     def quotes(token, keys, **_):
         """The stocks rise by their number; S000 did not trade."""
@@ -70,7 +70,7 @@ def market(monkeypatch):
     def minutes(_client, _token, key, _day, *, now):
         """Each stock's minutes."""
         asked.minutes.append(key)
-        return bars(25000.0 if "Nifty 50" in key else 100.0)
+        return bars(25000.0 if "Nifty 50" in key else 100.0).head(asked.bars)
     monkeypatch.setattr(nse_industry, "members", lambda: STOCKS)
     monkeypatch.setattr(dd.past, "stock_keys", lambda repo, day: FNO)
     monkeypatch.setattr(dd.iv, "fetch", quotes)
@@ -88,7 +88,7 @@ def files(drive):
 def test_the_whole_day_is_written_read_and_not_twice(market):
     """Three files in the month's folder; the words say what happened, the candles are judged for the day only."""
     drive = Drive()
-    out = dd.make(Repo(), "t", drive, DAY, DAY)
+    out = dd.make(Repo(), "t", drive, DAY, DAY, kept=1)
     assert out == {"status": "WRITTEN", "day": "2026-12-29", "trades": 21, "day_prices": 69, "minute_stocks": 23, "missing": 0}
     there = files(drive)
     assert set(there) == {"Market diary (private)", "2026-12", "2026-12-29 Trades and prices.xlsx", "2026-12-29 One-minute prices.zip", "2026-12-29 Market diary"}
@@ -99,7 +99,7 @@ def test_the_whole_day_is_written_read_and_not_twice(market):
         assert words in text, words
     assert "Missing in this diary" not in text and "<large>" not in text and "a &lt;large&gt; order won; a" not in text
     candles = text[text.index("3. The candles"):text.index("4. The other models")]
-    assert "GAINED that day, better than the coin toss" in candles and "LOST that day, worse than the coin toss" in candles and "too few trades (under 5)" in candles and "Morning trend" not in candles and "works" not in candles
+    assert "GAINED that day, better than the coin toss" in candles and "LOST that day, worse than the coin toss" in candles and "too few finished trades (under 5)" in candles and "Morning trend" not in candles and "works" not in candles
     book = openpyxl.load_workbook(io.BytesIO(there["2026-12-29 Trades and prices.xlsx"]["data"]))
     assert book.sheetnames == ["What happened", "Candles and models", "All trades", "Day prices", "Industries", "Indices"]
     assert book["All trades"].max_row == 22 and book["Day prices"].max_row == 70 and [c.value for c in book["All trades"][1]][:8] == ["in", "stock", "model", "way", "shares", "price in", "stop", "target"]
@@ -109,23 +109,23 @@ def test_the_whole_day_is_written_read_and_not_twice(market):
         table = pd.read_csv(box.open(box.namelist()[0]))
     assert len(table) == 23 * 375 and set(table["stock"]) >= {"NIFTY 50", "S000"} and table["time"].iloc[0] == "09:15"
     sent = len(drive.sent)
-    assert dd.make(Repo(), "t", drive, DAY, DAY) == {"status": "DONE BEFORE", "day": "2026-12-29"} and len(drive.sent) == sent
-    assert dd.make(Repo(), "t", drive, DAY, DAY, again=True)["status"] == "WRITTEN" and len(files(drive)) == 5          # replaced, not doubled
+    assert dd.make(Repo(), "t", drive, DAY, DAY, kept=1) == {"status": "DONE BEFORE", "day": "2026-12-29"} and len(drive.sent) == sent
+    assert dd.make(Repo(), "t", drive, DAY, DAY, again=True, kept=1)["status"] == "WRITTEN" and len(files(drive)) == 5          # replaced, not doubled
 
 
 def test_it_waits_in_the_evening_and_writes_what_there_is_the_next_morning(market, monkeypatch):
     """Without the funds' figures: later. The next day: with a sentence; prices from the daily history."""
     some = [r for r in FACTS if r[0] != "cash_flow"]
     drive = Drive()
-    assert dd.make(Repo(some), "t", drive, DAY, DAY) == {"status": "WAITS", "day": "2026-12-29", "missing": 1} and not drive.sent
-    assert dd.make(Repo(days=[]), "t", drive, DAY, DAY)["status"] == "WAITS" and not drive.sent          # the program's day is not stored yet
+    assert dd.make(Repo(some), "t", drive, DAY, DAY, kept=1) == {"status": "WAITS", "day": "2026-12-29", "missing": 1} and not drive.sent
+    assert dd.make(Repo(days=[]), "t", drive, DAY, DAY, kept=1)["status"] == "WAITS" and not drive.sent          # the program's day is not stored yet
     history = pd.DataFrame([[1.0, 2.0, 0.5, 100.0, 5.0], [99.0, 104.0, 98.0, 103.0, 7.0]], columns=["Open", "High", "Low", "Close", "Volume"], index=pd.to_datetime(["2026-12-28", "2026-12-29"]))
     reach = []
     monkeypatch.setattr(dd, "fetch_daily_candles", lambda _c, _t, _k, days, **k: reach.append(days) or history)
     out = dd.make(Repo(some, live={}, days=[]), "t", drive, DAY, DAY + dt.timedelta(days=1))
     text = files(drive)["2026-12-29 Market diary"]["data"].decode()
-    assert out["status"] == "WRITTEN" and out["missing"] == 2 and out["trades"] == 0 and set(reach) == {16} and not market.quotes
-    assert "Missing in this diary:</b> what foreign and Indian funds bought and sold, the end of the program&#x27;s trading day" in text and "The program made no trade that day" in text and "of 70 stocks 70 rose" in text
+    assert out["status"] == "WRITTEN" and out["missing"] == 3 and out["trades"] == 0 and set(reach) == {16} and not market.quotes
+    assert "Missing in this diary:</b> what foreign and Indian funds bought and sold, the end of the program&#x27;s trading day, the copy of the kept price files" in text and "The program made no trade that day" in text and "of 70 stocks 70 rose" in text
     assert dd.from_history(history.iloc[1:], DAY) is None and dd.from_history(history, dt.date(2026, 12, 30)) is None
 
 
@@ -134,8 +134,19 @@ def test_too_few_prices_stop_the_evening(market):
     market.lost = 20
     drive = Drive()
     with pytest.raises(RuntimeError, match="day prices of 50 of 70"):
-        dd.make(Repo(), "t", drive, DAY, DAY)
+        dd.make(Repo(), "t", drive, DAY, DAY, kept=1)
+    market.lost, market.bars = 0, 100
+    with pytest.raises(RuntimeError, match="whole one-minute prices of 0 of 23"):
+        dd.make(Repo(), "t", drive, DAY, DAY, kept=1)
     assert not drive.sent
+
+
+def test_a_trade_without_an_end_is_counted_and_a_tie_with_luck_is_no_loss():
+    """Six trades nobody took: made, not finished. The same mean as the coin toss is not worse."""
+    open_ones = [{k: v for k, v in t.items() if k not in ("out", "exit", "why", "last")} for t in trades()["hammer"]]
+    table = dd.model_table(dd.view.standing({"hammer": open_ones, "engulfing": trades()["coin"], "coin": trades()["coin"]}, {}), []).set_index("_model")
+    assert table.loc["hammer", ["trades", "gained", "lost", "that day"]].tolist() == [6, 0, 0, "too few finished trades (under 5)"] and table.loc["engulfing", "that day"] == "LOST that day, the same as the coin toss"
+    assert table.loc["inside_break", "that day"] == "no trade"
 
 
 def test_reading_leaves_out_what_fails_and_ends_with_a_rejected_token():

@@ -33,12 +33,23 @@ def find(drive: DriveArchive, key: str) -> dict[str, Any] | None:
     """The file of this key, or None."""
     if not KEY.fullmatch(key):
         raise ArchiveError("INVALID_KEY")
-    with drive.request("GET", API, params={"q": f"trashed=false and appProperties has {{ key='diary' and value='{key}' }}", "fields": "files(id,sha256Checksum),nextPageToken", "pageSize": 10}) as answer:
+    with drive.request("GET", API, params={"q": f"trashed=false and appProperties has {{ key='diary' and value='{key}' }}", "fields": "files(id,sha256Checksum,appProperties),nextPageToken", "pageSize": 10}) as answer:
         found = answer.json()
     files = found.get("files", [])
     if found.get("nextPageToken") or len(files) > 1:
         raise ArchiveError("TWO_FILES_WITH_ONE_KEY")
     return files[0] if files else None
+
+
+def proven(there: dict[str, Any] | None) -> bool:
+    """Whether the file was read back after it was written last; a run that broke off between the two leaves it unproven."""
+    return bool(there and (there.get("appProperties") or {}).get("proven") == "yes")
+
+
+def mark(drive: DriveArchive, file_id: str, state: str | None) -> None:
+    """Remember on the file itself whether it is proven."""
+    with drive.request("PATCH", f"{API}/{file_id}", params={"fields": "id"}, json={"appProperties": {"proven": state}}):
+        pass
 
 
 def alone(drive: DriveArchive, file_id: str) -> dict[str, Any]:
@@ -61,6 +72,7 @@ def store(drive: DriveArchive, parent: str, name: str, data: bytes, key: str, mi
     if there:
         file_id = there["id"]
         alone(drive, file_id)
+        mark(drive, file_id, None)
         with drive.request("PATCH", f"{UPLOAD}/{file_id}", params={"uploadType": "media", "fields": "id"}, data=data, headers={"Content-Type": mime}):
             pass
     else:
@@ -77,4 +89,5 @@ def store(drive: DriveArchive, parent: str, name: str, data: bytes, key: str, mi
             raise ArchiveError("DOCUMENT_DIFFERS")
     elif (info.get("sha256Checksum") or digest(drive.download(file_id))) != sha:
         raise ArchiveError("DRIVE_COPY_DIFFERS")
+    mark(drive, file_id, "yes")
     return file_id

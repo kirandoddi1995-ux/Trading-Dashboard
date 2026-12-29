@@ -4,7 +4,7 @@ Folder "Market diary (private)", a folder a month in it. Per day: a document to 
 Prices are taken from Upstox; from the exchange's files only what the evening job has stored already is used. Nothing is read from the exchange here (DATA_RIGHTS.md).
 Failure model (written before the code):
 - An evening run before the day's facts are stored would write half a diary and call it done: it waits (`MISSING`), a later run tries again. The run of the next morning is the last: it writes what there is and the document says what is missing.
-- The document is written last. When it is there, the day is done; a run that broke off before it does all again and replaces its files.
+- The document is written last. When it is there and was read back, the day is done; a run that broke off before it does all again and replaces its files.
 - Today's quotes read the next morning before the open, or an old day: `day_prices` takes quotes only on the day itself, else the provider's daily history.
 - Many prices not read: under LEAST of the stocks nothing is written in the evening.
 - One day's best candle is luck as often as not: the words are "gained" and "lost that day", the coin toss stands beside them, and no average over many days is worked out (PREREG27 is judged once); only on how many days each gained.
@@ -45,10 +45,10 @@ from swing_setups import closed_day
 log = logging.getLogger("daily_diary")
 
 FOLDER, USE = "Market diary (private)", "market-diary"
-LEAST, FAST, INDICES = 0.9, 0.25, ("NIFTY 50", "BANKNIFTY", "India VIX")
+LEAST, FAST, WHOLE, INDICES = 0.9, 0.25, 300, ("NIFTY 50", "BANKNIFTY", "India VIX")
 CANDLES = ("engulfing", "hammer", "inside_break", "three_in_a_row", "big_candle")
 NEEDED = {"index_close": "the indices' closing figures", "cash_flow": "what foreign and Indian funds bought and sold", "delivery": "the delivered shares"}
-FACTS_SQL = "SELECT kind, symbol, value, detail FROM quant_app.exchange_daily_facts WHERE trade_date = %s AND kind IN ('index_close', 'cash_flow', 'delivery', 'fo_ban', 'notice') ORDER BY kind, symbol, key"
+FACTS_SQL = "SELECT kind, symbol, value, detail FROM quant_app.exchange_daily_facts WHERE trade_date = %s AND kind IN ('index_close', 'cash_flow', 'delivery', 'fo_ban', 'fo_ban_file', 'notice') ORDER BY kind, symbol, key"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 Facts = dict[str, dict[str, Any]]
 
@@ -56,7 +56,7 @@ Facts = dict[str, dict[str, Any]]
 # ---------------------------------------------------------------- reading
 def facts_of(rows: Sequence[tuple[str, str, Any, Any]]) -> Facts:
     """{"index_close": {index: figures}, "cash_flow": {"FII": ..}, "delivery": {stock: %}, "fo_ban": {stock: 1}, "notice": {stock: [what]}}."""
-    out: Facts = {k: {} for k in (*NEEDED, "fo_ban", "notice")}
+    out: Facts = {k: {} for k in (*NEEDED, "fo_ban", "fo_ban_file", "notice")}
     for kind, symbol, value, detail in rows:
         if kind == "index_close":
             out[kind] |= detail or {}
@@ -151,14 +151,15 @@ def model_table(rows: pd.DataFrame, stored: Sequence[tuple[dt.date, Sequence[Map
     coin = rows[rows["_model"] == "coin"]["result %"].astype(float).dropna()
     luck = float(coin.mean()) if len(coin) >= pm.MIN_TRADES else None
     for model in pm.MODELS:
-        mine = rows[(rows["_model"] == model) & rows["result %"].astype(float).notna()].copy()
+        every = rows[rows["_model"] == model]
+        mine = every[every["result %"].astype(float).notna()].copy()          # a trade nobody took at the end has no result, but it was made
         mine["result %"] = mine["result %"].astype(float)
         enough, mean = len(mine) >= pm.MIN_TRADES, float(mine["result %"].mean()) if len(mine) else None
-        said = "no trade" if not len(mine) else f"too few trades (under {pm.MIN_TRADES})" if not enough else "GAINED that day" if mean > 0 else "LOST that day"          # type: ignore[operator]
+        said = "no trade" if not len(every) else f"too few finished trades (under {pm.MIN_TRADES})" if not enough else "GAINED that day" if mean > 0 else "LOST that day"          # type: ignore[operator]
         if enough and model != "coin" and luck is not None:
-            said += ", better than the coin toss" if mean > luck else ", worse than the coin toss"          # type: ignore[operator]
+            said += ", better than the coin toss" if mean > luck else ", worse than the coin toss" if mean < luck else ", the same as the coin toss"          # type: ignore[operator]
         ends = {"best trade": _trade(mine.loc[mine["result %"].idxmax()]), "worst trade": _trade(mine.loc[mine["result %"].idxmin()])} if len(mine) else {"best trade": "", "worst trade": ""}
-        out.append({"model": NAMES[model][0], "what it waits for (bought; sold first in the mirror case)": NAMES[model][1], "that day": said, "trades": len(mine), "gained": int((mine["result %"] > 0).sum()), "lost": int((mine["result %"] <= 0).sum()), "average trade %": None if mean is None else round(mean, 2),
+        out.append({"model": NAMES[model][0], "what it waits for (bought; sold first in the mirror case)": NAMES[model][1], "that day": said, "trades": len(every), "gained": int((mine["result %"] > 0).sum()), "lost": int((mine["result %"] <= 0).sum()), "average trade %": None if mean is None else round(mean, 2),
                     "rupees": round(float(mine["rupees"].astype(float).sum())), "at the stop": int((mine["_why"] == "stop").sum()), "at the target": int((mine["_why"] == "target").sum()), "at 15:10": int((mine["_why"] == "15:10").sum()), **ends,
                     "days so far with a gain": tally[model][0], "days so far with a loss": tally[model][1], "_model": model})
     return pd.DataFrame(out)
@@ -242,7 +243,7 @@ def document(day: dt.date, facts: Facts, prices: pd.DataFrame, nifty: pd.DataFra
         shown = ["model", "that day", "trades", "gained", "lost", "average trade %", "rupees", "days so far with a gain", "days so far with a loss"]
         candle = models["_model"].isin(CANDLES)
         out += ["<h2>3. The candles: which gained and which lost</h2>", _html(models[candle][shown]), "<h3>What each candle is, and its best and worst trade</h3>",
-                points([f"**{r['model']}:** {r.iloc[1]}. Best: {r['best trade']}. Worst: {r['worst trade']}." if r["trades"] else f"**{r['model']}:** {r.iloc[1]}. No trade." for _, r in models[candle].iterrows()]),
+                points([f"**{r['model']}:** {r.iloc[1]}. Best: {r['best trade']}. Worst: {r['worst trade']}." if r["best trade"] else f"**{r['model']}:** {r.iloc[1]}. No finished trade." for _, r in models[candle].iterrows()]),
                 "<h2>4. The other models and the coin toss</h2>", _html(models[~candle][shown]),
                 f"<p>The coin toss buys or sells by luck alone. A candle that did not do better than it showed nothing that day, even with a gain. One day proves nothing: on every day some model is first by luck. The test is judged once, after 120 whole days. \"Days so far\" counts every finished day since {dt.date(2026, 12, 28):%d %B %Y}, also days that do not count for the test.</p>"]
     out += ["<h2>5. Where the rest is</h2>", "<p>In the same folder: the workbook with every trade and the day prices, and the one-minute prices of the F&amp;O stocks.</p>"]
@@ -273,12 +274,12 @@ def minutes_file(bars: Mapping[str, pd.DataFrame], day: dt.date) -> bytes:
 
 
 # ---------------------------------------------------------------- the evening
-def make(repo: Any, token: str, drive: DriveArchive, day: dt.date, today: dt.date, *, again: bool = False) -> dict[str, Any]:
+def make(repo: Any, token: str, drive: DriveArchive, day: dt.date, today: dt.date, *, again: bool = False, kept: int = 0) -> dict[str, Any]:
     """Write the diary of `day`; counts for the log. {"status": "DONE BEFORE" or "WAITS" ...} when there is nothing to write now."""
     import nse_industry
     top = pd_drive.folder(drive, FOLDER, USE)
     key = f"{day}/document"
-    if not again and pd_drive.find(drive, key):
+    if not again and pd_drive.proven(pd_drive.find(drive, key)):
         return {"status": "DONE BEFORE", "day": str(day)}
     with repo.connect() as conn:
         facts = facts_of(conn.execute(FACTS_SQL, (day,)).fetchall())
@@ -290,6 +291,10 @@ def make(repo: Any, token: str, drive: DriveArchive, day: dt.date, today: dt.dat
         missing.append("the end of the program's trading day")
     if missing and today == day:
         return {"status": "WAITS", "day": str(day), "missing": len(missing)}
+    if not facts["fo_ban_file"]:
+        missing.append("the list of stocks without new futures or options")
+    if not kept:
+        missing.append("the copy of the kept price files")
     fno, stocks = past.stock_keys(repo, day), nse_industry.members()
     codes = {s: k.partition("|")[2] for s, k in fno.items()}
     stocks = {s: m | ({"isin": codes[s]} if s in codes else {}) for s, m in stocks.items()}          # today's code after a split
@@ -297,7 +302,7 @@ def make(repo: Any, token: str, drive: DriveArchive, day: dt.date, today: dt.dat
     now = dt.datetime.now(iv.IST)
     bars = many(lambda k: orb.fetch_minutes(None, token, k, day, now=now), {**{n: mh.INDEX_KEYS[n] for n in INDICES}, **fno})
     bars = {s: b for s, b in bars.items() if len(b)}
-    for got, wanted, words in ((len(found), len(stocks), "day prices"), (len(bars), len(fno) + len(INDICES), "one-minute prices")):
+    for got, wanted, words in ((len(found), len(stocks), "day prices"), (sum(len(b) >= WHOLE for b in bars.values()), len(fno) + len(INDICES), "whole one-minute prices")):
         if got < LEAST * wanted:
             if today == day:
                 raise RuntimeError(f"{words} of {got} of {wanted} only")
@@ -348,8 +353,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     drive = None
     try:
         drive = DriveArchive(credentials(json.loads(env["DRIVE_OAUTH_TOKEN_JSON"])), "root")
-        out = make(fl.Db(url), token, drive, day, now.date(), again=args.again)
-        log.info("%s", json.dumps(out | {"price_files": keep_price_files(drive, args.files)}, sort_keys=True))
+        kept = keep_price_files(drive, args.files)          # first: they do not depend on the day
+        out = make(fl.Db(url), token, drive, day, now.date(), again=args.again, kept=kept)
+        log.info("%s", json.dumps(out | {"price_files": kept}, sort_keys=True))
     except (ArchiveError, RuntimeError) as exc:
         log.error("broke off: %s", exc if type(exc) in (ArchiveError, RuntimeError) else type(exc).__name__)
         return 1

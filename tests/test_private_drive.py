@@ -45,7 +45,7 @@ class Drive:
         if method == "GET" and url == pr.API:
             field = "diary" if "key='diary'" in params["q"] else "use"
             value = params["q"].split("value='")[1].split("'")[0]
-            return Reply({"files": [{"id": i, "sha256Checksum": digest(f.get("data", b"")) if self.checksum else None} for i, f in self.files.items() if f.get(field) == value]})
+            return Reply({"files": [{"id": i, "sha256Checksum": digest(f.get("data", b"")) if self.checksum else None, "appProperties": {"proven": f.get("proven")}} for i, f in self.files.items() if f.get(field) == value]})
         if method == "POST" and url == pr.API:
             return Reply({"id": self._new(use=json["appProperties"]["use"], name=json["name"], parent=json["parents"][0])})
         if method == "POST":
@@ -54,6 +54,9 @@ class Drive:
             self.sent.append(about["name"])
             return Reply({"id": self._new(diary=about["appProperties"]["diary"], name=about["name"], parent=about["parents"][0], data=payload[:-1] if self.spoil else payload, doc=about.get("mimeType"))})
         number = url.removesuffix("/export").rsplit("/", 1)[1]
+        if method == "PATCH" and json:
+            self.files[number] |= json["appProperties"]
+            return Reply({})
         if method == "PATCH":
             self.files[number]["data"] = data
             self.sent.append("again")
@@ -81,7 +84,10 @@ def test_a_file_is_written_once_replaced_when_it_changed_and_proven():
         assert pr.store(drive, place, "a.xlsx", b"two", "2026-12-29/workbook", "x/y") == first and drive.files[first]["data"] == b"two"
         assert drive.sent == (["a.xlsx", "again"] if checksum else ["a.xlsx", "again", "again"])
     doc = pr.store(drive, place, "Diary", b"<h1>The day</h1>", "2026-12-29/document", "text/html", words=["The day"])
-    assert drive.files[doc]["doc"] == pr.DOCUMENT
+    assert drive.files[doc]["doc"] == pr.DOCUMENT and pr.proven(pr.find(drive, "2026-12-29/document")) and not pr.proven(None)
+    with pytest.raises(ArchiveError):
+        pr.store(drive, place, "Diary", b"<h1>Other</h1>", "2026-12-29/document", "text/html", words=["The day"])
+    assert not pr.proven(pr.find(drive, "2026-12-29/document"))          # broke off before it was proven: the next run makes it anew
 
 
 def test_every_wrong_copy_stops():
