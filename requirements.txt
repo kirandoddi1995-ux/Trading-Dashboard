@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-29 (#380): four chart rules are judged
+# deploy-restart 2026-12-29 (#381): the verdict of each test is not cut off any more
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

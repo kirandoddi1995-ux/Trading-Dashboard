@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_the_answer_comes_first_and_both_tables_follow():
     """The warning, then the tested ideas, then what is still being counted."""
     app = AppTest.from_string("import streamlit as st\nimport proven\nproven.show(st)").run()
-    assert not app.exception and app.warning[0].value == proven.ANSWER and [len(d.value) for d in app.dataframe] == [len(proven.TESTED), len(proven.COUNTING)]
+    assert not app.exception and app.warning[0].value == proven.ANSWER and [len(d.value) for d in app.table] == [len(proven.TESTED), len(proven.COUNTING)]
+    assert list(app.table[0].value.columns) == ["did it work?", "tested on"] and app.table[0].value.iloc[0, 0] == proven.TESTED[0][2]          # the verdict beside the idea
 
 
 def test_it_says_no_direction_passed_only_while_that_is_so():
