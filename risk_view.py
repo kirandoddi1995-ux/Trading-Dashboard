@@ -147,7 +147,7 @@ def returns_frame(closes: Mapping[str, pd.Series]) -> pd.DataFrame:
 def worst_falls(returns: pd.DataFrame, values: Mapping[str, float], most: int = 5) -> dict:
     """The falls of a long-only portfolio from one top to the next, deepest first; the weights are held as in `portfolio_risk`.
     "falls": one row each: top (the day before the fall), lowest day, day it was back at the old top (None while it is not), depth %, sessions to the lowest day and to the old top, the stock that took most of it with its points of the fall (its daily parts added up, so before compounding).
-    "mean_pct": mean depth of the falls shown. "cdar95_pct": mean distance from the last top on the worst 5% of the days ("conditional drawdown at risk", Riskfolio-Lib), a day only partly inside the 5% in proportion. "below_top_pct": share of the days below an earlier top."""
+    "cdar95_pct": mean distance from the last top on the worst 5% of the days ("conditional drawdown at risk", Riskfolio-Lib), a day only partly inside the 5% in proportion. "below_top_pct": share of the days below an earlier top."""
     names = list(returns.columns)
     if set(values) != set(names):
         raise ValueError("values must name exactly the stocks in the returns")
@@ -174,7 +174,7 @@ def worst_falls(returns: pd.DataFrame, values: Mapping[str, float], most: int = 
     below = np.sort(-depth[1:])[::-1]
     want = len(below) * 0.05
     weight = np.clip(want - np.arange(len(below)), 0.0, 1.0)
-    return {"falls": shown, "count": len(falls), "mean_pct": float(np.mean([f["depth_pct"] for f in shown])) if shown else 0.0, "cdar95_pct": float(weight @ below / weight.sum()) * 100.0, "below_top_pct": float((below > 0).mean()) * 100.0}
+    return {"falls": shown, "count": len(falls), "cdar95_pct": float(weight @ below / weight.sum()) * 100.0, "below_top_pct": float((below > 0).mean()) * 100.0}
 
 
 def portfolio_risk(returns: pd.DataFrame, values: Mapping[str, float]) -> dict:
