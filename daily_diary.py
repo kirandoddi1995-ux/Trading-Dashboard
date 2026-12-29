@@ -101,7 +101,7 @@ def day_prices(token: str, stocks: Mapping[str, Mapping[str, str]], day: dt.date
     import requests
     keys = {s: f"NSE_EQ|{m['isin']}" for s, m in stocks.items()}
     if day != today:
-        read = many(lambda key: from_history(fetch_daily_candles(requests, token, key, 30, today=today), day), keys)
+        read = many(lambda key: from_history(fetch_daily_candles(requests, token, key, (today - day).days + 15, today=today), day), keys)
         return {s: f for s, f in read.items() if f}
     out, names = {}, list(keys)
     for begun in range(0, len(names), 400):
@@ -285,6 +285,9 @@ def make(repo: Any, token: str, drive: DriveArchive, day: dt.date, today: dt.dat
         trades = dict(conn.execute(lp.LIVE_SQL, (day,)).fetchall())
         stored = conn.execute(lp.DAYS_SQL, (lp.LANE, lp.VERSION, day + dt.timedelta(days=1))).fetchall()
     missing = [words for kind, words in NEEDED.items() if not facts[kind]]
+    rows, stats = view.standing(trades, {}), next((s[0] for d, _, s in stored if d == day and s), None)
+    if stats is None:
+        missing.append("the end of the program's trading day")
     if missing and today == day:
         return {"status": "WAITS", "day": str(day), "missing": len(missing)}
     fno, stocks = past.stock_keys(repo, day), nse_industry.members()
@@ -299,9 +302,6 @@ def make(repo: Any, token: str, drive: DriveArchive, day: dt.date, today: dt.dat
             if today == day:
                 raise RuntimeError(f"{words} of {got} of {wanted} only")
             missing.append(f"{words} of {wanted - got} of {wanted}")
-    rows, stats = view.standing(trades, {}), next((s[0] for d, _, s in stored if d == day and s), None)
-    if stats is None and not rows.empty:
-        missing.append("the end of the program's trading day")
     prices = price_table(found, stocks, list(fno), facts)
     models = model_table(rows, stored)
     index = pd.DataFrame([{"index": n, "close": v[0], "change %": v[1], "price to earnings": v[2]} for n, v in facts["index_close"].items()])

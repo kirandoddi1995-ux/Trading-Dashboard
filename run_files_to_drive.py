@@ -95,7 +95,7 @@ def contents(data: bytes) -> tuple[int, int]:
 
 
 def own_folder(drive: DriveArchive, name: str = FOLDER, use: str = USE["use"], parent: str = "root") -> str:
-    """The folder for these copies in the owner's Drive: the one an earlier run made, or a new one that nobody else can see."""
+    """The folder for these copies in the owner's Drive: the one an earlier run made, or a new one that nobody else can see. It is known by its use, not by its place: when the owner moves it, it is still the one."""
     wanted = f"mimeType='{FOLDER_TYPE}' and trashed=false and appProperties has {{ key='use' and value='{use}' }}"
     with drive.request("GET", DRIVE_API, params={"q": wanted, "fields": "files(id),nextPageToken", "pageSize": 10}) as answer:
         found = answer.json()

@@ -118,12 +118,14 @@ def test_it_waits_in_the_evening_and_writes_what_there_is_the_next_morning(marke
     some = [r for r in FACTS if r[0] != "cash_flow"]
     drive = Drive()
     assert dd.make(Repo(some), "t", drive, DAY, DAY) == {"status": "WAITS", "day": "2026-12-29", "missing": 1} and not drive.sent
+    assert dd.make(Repo(days=[]), "t", drive, DAY, DAY)["status"] == "WAITS" and not drive.sent          # the program's day is not stored yet
     history = pd.DataFrame([[1.0, 2.0, 0.5, 100.0, 5.0], [99.0, 104.0, 98.0, 103.0, 7.0]], columns=["Open", "High", "Low", "Close", "Volume"], index=pd.to_datetime(["2026-12-28", "2026-12-29"]))
-    monkeypatch.setattr(dd, "fetch_daily_candles", lambda *a, **k: history)
+    reach = []
+    monkeypatch.setattr(dd, "fetch_daily_candles", lambda _c, _t, _k, days, **k: reach.append(days) or history)
     out = dd.make(Repo(some, live={}, days=[]), "t", drive, DAY, DAY + dt.timedelta(days=1))
     text = files(drive)["2026-12-29 Market diary"]["data"].decode()
-    assert out["status"] == "WRITTEN" and out["missing"] == 1 and out["trades"] == 0 and not market.quotes
-    assert "Missing in this diary:</b> what foreign and Indian funds bought and sold" in text and "The program made no trade that day" in text and "of 70 stocks 70 rose" in text
+    assert out["status"] == "WRITTEN" and out["missing"] == 2 and out["trades"] == 0 and set(reach) == {16} and not market.quotes
+    assert "Missing in this diary:</b> what foreign and Indian funds bought and sold, the end of the program&#x27;s trading day" in text and "The program made no trade that day" in text and "of 70 stocks 70 rose" in text
     assert dd.from_history(history.iloc[1:], DAY) is None and dd.from_history(history, dt.date(2026, 12, 30)) is None
 
 
