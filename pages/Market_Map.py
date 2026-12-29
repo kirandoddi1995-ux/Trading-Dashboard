@@ -29,10 +29,11 @@ import swing_setups as setups  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
 
 LOGGER = logging.getLogger("market_map_page")
-TESTED = {          # what our own tests said about buying such a list (PREREG31 and 35: about 500 stocks, 2016 to January 2025, against the average stock, after costs)
-    "high": "Tested: bought and held for 20 days, new one-year highs were 0.3% a month behind the average stock.", "up": "Tested: buying such breaks (the Turtle rules) made less than the average large stock.",
-    "gap_up": "Tested: jumps of 2% that held until the close were 1.1% a month behind the average stock.", "hot": "Tested with RSI above 75: 0.15% a month behind the average stock.",
-    "cold": "Tested with RSI below 35 in stocks above their 200-day average: 0.3% a month behind the average stock."}
+NEAR = "This list itself was not tested, only a similar rule: "
+TESTED = {          # what our own tests said (PREREG31 and 35: about 500 stocks, 2016 to January 2025, against the average stock, after costs)
+    "high": "Tested: bought and held for 20 days, new one-year highs were 0.3% a month behind the average stock.", "up": NEAR + "the Turtle rules, which buy a new 20-day high, add while it rises and leave at a new low, made less than the average large stock.",
+    "gap_up": NEAR + "jumps of more than 2% that closed above their open, bought the next morning and held for 5 days, were 1.1% a month behind the average stock.", "hot": NEAR + "RSI above 75, held for 20 days, was 0.15% a month behind the average stock.",
+    "cold": NEAR + "RSI below 35 in stocks above their 200-day average, held for 20 days, was 0.3% a month behind the average stock."}
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
 
