@@ -90,11 +90,13 @@ def few_changes(market: cl.Market, score: np.ndarray, evenings: np.ndarray, *, h
 
 def odd_opens(market: cl.Market, industry: Sequence[str]) -> dict[str, Any]:
     """How often an opening price stands far from everything around it, no result: open-to-open steps no share can make, among all and among the large stocks, and the largest step of an industry's average."""
-    gain = market.moves.gain
+    gain = market.moves.gain / market.moves.level          # `gain` is in levels, not a share of them
     odd = np.isfinite(gain) & ((gain > rg.JUMP[1] - 1.0) | (gain < rg.JUMP[0] - 1.0))
     group = np.array(industry)
-    average = np.array([np.nanmean(np.where(market.all[:, group == g], gain[:, group == g], np.nan), axis=1) for g in sorted(set(industry)) if (group == g).sum() >= LEAST_PEERS])
-    judged = market.index >= pd.Timestamp(cl.JUDGED[0])
+    lines = [np.nanmean(np.where(market.all[:, group == g], gain[:, group == g], np.nan), axis=1) for g in sorted(set(industry)) if (group == g).sum() >= LEAST_PEERS]
+    average = np.array(lines) if lines else np.zeros((1, len(market.index)))
+    month = market.index.to_period("M")
+    judged = (month >= pd.Period(cl.JUDGED[0])) & (month <= pd.Period(cl.JUDGED[1]))
     return {"odd_steps_all": int((odd & market.all)[judged].sum()), "odd_steps_large": int((odd & market.large)[judged].sum()), "largest_step_pct": round(float(np.nanmax(np.abs(np.where(market.all, gain, np.nan))[judged])) * 100, 1),
             "largest_industry_step_pct": round(float(np.nanmax(np.abs(average[:, judged]))) * 100, 1), "industry_days_over_15_pct": int((np.abs(average[:, judged]) > 0.15).sum())}
 
@@ -156,7 +158,7 @@ def distances(own: np.ndarray, peers: np.ndarray) -> tuple[np.ndarray, np.ndarra
 def residual(market: cl.Market, industry: Sequence[str], *, window: int = WINDOW, scale: float = 1.0, late: int = 0, without: Collection[int] = ()) -> Result:
     """The rule of Avellaneda and Lee in both directions with futures, each of the large stocks one hundredth of the money, the industry's average stock against it: (by month before cost, cost, described)."""
     n, width = market.large.shape
-    step, gain = market.moves_step.to_numpy(dtype=float), market.moves.gain
+    step, gain = market.moves_step.to_numpy(dtype=float), market.moves.gain / market.moves.level          # `gain` is in levels, not a share of them
     gain = np.where((gain >= rg.JUMP[0] - 1.0) & (gain <= rg.JUMP[1] - 1.0), gain, 0.0)          # one wrong opening price is a rise of 900% and a fall of 90%: a mean of days would keep 810%
     groups = [np.flatnonzero(np.array(industry) == name) for name in sorted(set(industry))]
     peers, peer_gain = np.full(step.shape, np.nan), np.full(step.shape, np.nan)

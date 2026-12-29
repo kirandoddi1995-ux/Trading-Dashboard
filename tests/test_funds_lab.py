@@ -205,6 +205,23 @@ def test_a_wrong_opening_price_no_longer_moves_the_residual_rule():
     assert abs(odd - clean).max() < 0.05
 
 
+def test_a_share_that_has_grown_counts_like_any_other():
+    """The same days after a rise to thirty times the price: the same result."""
+    names, grown = ["a" if s % 2 else "b" for s in range(70)], bars()
+    for s, frame in grown.items():
+        if s < "S035":
+            path = np.minimum(np.exp(np.arange(len(DAYS)) * 0.02), 30.0)
+            frame[["Open", "High", "Low", "Close"]] = frame[["Open", "High", "Low", "Close"]].mul(path, axis=0)
+    one, two = fl.residual(fl.Market(bars()), names), fl.residual(fl.Market(grown), names)
+    assert abs(one[0] - two[0]).max() < 0.02 and fl.Market(grown).moves.level[-1].max() > 20
+
+
+def test_an_industry_with_few_stocks_is_no_failure(market):
+    """Nothing to average: counts of zero."""
+    seen = fl.odd_opens(market, [str(n) for n in range(70)])
+    assert seen["industry_days_over_15_pct"] == 0 and seen["largest_industry_step_pct"] == 0.0
+
+
 def test_the_second_run_holds_the_residual_rule_alone(market):
     """One line with its variants and the critic."""
     out = fl.again(market)
