@@ -29,6 +29,10 @@ import swing_setups as setups  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
 
 LOGGER = logging.getLogger("market_map_page")
+TESTED = {          # what our own tests said about buying such a list (PREREG31 and 35: about 500 stocks, 2016 to January 2025, against the average stock, after costs)
+    "high": "Tested: bought and held for 20 days, new one-year highs were 0.3% a month behind the average stock.", "up": "Tested: buying such breaks (the Turtle rules) made less than the average large stock.",
+    "gap_up": "Tested: jumps of 2% that held until the close were 1.1% a month behind the average stock.", "hot": "Tested with RSI above 75: 0.15% a month behind the average stock.",
+    "cold": "Tested with RSI below 35 in stocks above their 200-day average: 0.3% a month behind the average stock."}
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
 
@@ -144,7 +148,7 @@ def _map() -> None:
         st.info("No stock has a price for this session yet: this fills from 9:15 IST.")
         return
     view = st.pills("Show", hm.VIEWS, default=hm.VIEWS[0], key="map_view") or hm.VIEWS[0]
-    c1, c2, c3 = st.columns([1, 1, 2], vertical_alignment="center")
+    c1, c2, c3 = st.columns([1, 1.3, 1.7], vertical_alignment="center")
     by_sector = c1.toggle("By sector", value=True, key="map_sector")
     from_open = c2.toggle("From the open", key="map_open", help="Leaves out the jump at 9:15: how far each stock has moved since its opening price of the day.")
     typed = c3.text_input("Find by name", key="map_name", placeholder="Find by name", label_visibility="collapsed", max_chars=20)
@@ -178,11 +182,11 @@ def _show_lists() -> None:
         st.info("No list is stored yet: they are made each trading morning before the market opens, from the closes of the day before.")
         return
     c1, c2 = st.columns([1, 3])
-    picked = c1.selectbox("Day", range(len(days)), format_func=lambda n: f"{days[n][0]:%a, %d %B}", key="map_day")
+    picked = c1.selectbox("Day", range(len(days)), format_func=lambda n: f"{days[n][0]:%a, %d %b}", key="map_day")
     day, named, looked = days[picked]
     counts = {k: sum(k in m["l"] for m in named) for k in day_lists.LISTS}
     which = c2.selectbox("List", list(day_lists.LISTS), format_func=lambda k: f"{day_lists.LISTS[k][0]} ({counts[k]})", key="map_list")
-    st.markdown(f"{day_lists.LISTS[which][1]} **{counts[which]}** of {looked} stocks of the NIFTY 500 at the close of {day:%A, %d %B}.")
+    st.markdown(f"{day_lists.LISTS[which][1]} **{counts[which]}** of {looked} large and middle-sized stocks (NIFTY 500) at the close of {day:%A, %d %B}.")
     session = _day(now)
     if picked == 0 and (session - day).days > 4:
         st.warning(f"The newest stored day is {day:%d %B}: these lists are old.")
@@ -198,15 +202,16 @@ def _show_lists() -> None:
             now_rows, _ = iv.table(live["quotes"], [s for s in members if s in live["quotes"]], {}, session)
             prices = dict(zip(now_rows["stock"], now_rows["price"], strict=True))
     shown = day_lists.table(named, which, prices, industry, newest)
+    shown = shown[[c for c in shown if c != "sector"] + ["sector"]].rename(columns={"close that day": "close", "change that day %": "change %"})          # the sector is long and matters least: last
     number = st.column_config.NumberColumn
-    st.dataframe(shown, hide_index=True, width="stretch", column_config={"close that day": number(format="localized"), "change that day %": number(format="%+.2f"), "level": number(format="localized"), "times a usual day": number(format="%.1f"), "RSI": number(format="%.0f"),
+    st.dataframe(shown, hide_index=True, width="stretch", column_config={"close": number("close that day", format="localized"), "change %": number(format="%+.2f"), "level": number(format="localized"), "times a usual day": number(format="%.1f"), "RSI": number(format="%.0f"),
                                                                        "since then %": number(format="%+.2f")})
     if newest:
         st.caption("Nothing has been traded since: 'since then' and 'did it hold?' come with the next session, and for earlier days they are here already.")
     else:
         side = day_lists.LISTS[which][2]
         st.caption((_when(live, now, session) + " " if prices else "") + (f"'did it hold?' is yes while the price is still {'above' if side > 0 else 'below'} the level. " if side else "") + "Listed by name, not by quality. A blank means that no price came or a split lies between.")
-    st.caption("No average is worked out here: whether such lists earn anything is a question for the tests, and those are under 'What is proven'.")
+    st.caption(TESTED.get(which, "Buying or selling such a list was not tested by us.") + " All tests stand under 'What is proven'.")
 
 
 with map_tab:

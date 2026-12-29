@@ -171,7 +171,9 @@ def test_the_lists_say_whether_it_held(monkeypatch):
     """Reliance is at 101, above 100.5: yes. TCS at 98, below 98.5: no. The count stands beside each list."""
     out = run(monkeypatch, lists=[(DAY2, NAMED, [498]), (DAY1, [{}], [498])])
     table = out.dataframe[0].value
-    assert not out.exception and list(table["did it hold?"]) == ["yes", "no"] and "**2** of 498 stocks" in words(out) and "still above the level" in words(out)
+    assert not out.exception and list(table["did it hold?"]) == ["yes", "no"] and "**2** of 498 large" in words(out) and "still above the level" in words(out)
+    assert "0.3% a month behind" in words(out) and list(table.columns)[-1] == "sector"
+    assert "was not tested by us" in words(run(monkeypatch, lists=[(DAY2, NAMED, [498])], state={"map_list": "busy"}))
     out = run(monkeypatch, lists=[(DAY2, NAMED, [498]), (DAY1, [{}], [498])], state={"map_day": 1})
     assert not out.exception and "None on that day." in words(out)
 
