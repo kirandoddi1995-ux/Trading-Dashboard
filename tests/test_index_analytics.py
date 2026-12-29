@@ -4,6 +4,8 @@ from datetime import date, datetime, timedelta, timezone
 import ast
 from pathlib import Path
 
+import pytest
+
 import index_analytics as ia
 
 HEAD = "Index Name,Index Date,Open Index Value,High Index Value,Low Index Value,Closing Index Value,Points Change,Change(%),Volume,Turnover (Rs. Cr.),P/E,P/B,Div Yield\n"
@@ -193,3 +195,36 @@ def test_the_page_shows_the_stored_closes_without_a_file(monkeypatch):
     out = page(lambda repo, since: 1 / 0)
     assert not out.exception and any("ZeroDivisionError" in w.value for w in out.warning) and out.file_uploader and not any("hidden" in w.value for w in out.warning)
     assert any("No stored index closes" in i.value for i in page(lambda repo, since: []).info)
+
+
+def _sector_rows(days=80):
+    """Nifty 50 flat; IT gains slowly and faster at the end, Metal loses, Auto led and gives back; Media lacks a day."""
+    first, out = date(2026, 6, 1), []
+    for n in range(days):
+        day = first + timedelta(days=n)
+        closes = {"Nifty 50": 100.0, "Nifty IT": 100.0 * 1.002 ** n * (1.004 ** max(n - 65, 0)), "Nifty Metal": 100.0 * 0.998 ** n * (0.996 ** max(n - 65, 0)), "Nifty Auto": 100.0 + min(n, 68) * 0.5 - max(n - 68, 0) * 0.3, "Nifty Media": 100.0, "Nifty Midcap 50": 100.0 + n}
+        out += [{"name": name, "key": ia.key(name), "date": day, "close": close} for name, close in closes.items() if not (name == "Nifty Media" and n == days - 5)]
+    return out
+
+
+def test_rotation_places_each_main_sector_beside_the_nifty():
+    """Ahead and gaining, ahead and losing, behind and falling; five weekly points each; a hole or too few days leave out."""
+    found = ia.rotation(_sector_rows())
+    last = {r["sector"]: r for r in found}
+    assert set(last) == {"IT", "Metal", "Auto"} and len(found) == 3 * (ia.TRAIL + 1)
+    assert last["IT"]["place"] == "ahead and gaining" and last["Metal"]["place"] == "behind and falling back" and last["Auto"]["place"] == "ahead, losing its lead"
+    closes = [100.0 * 1.002 ** n * (1.004 ** max(n - 65, 0)) for n in range(80)]
+    assert last["IT"]["ahead"] == pytest.approx(100 * (closes[-1] / (sum(closes[-50:]) / 50) - 1), abs=0.01)
+    assert ia.rotation(_sector_rows(79)) == [] and ia.rotation([]) == []
+
+
+def test_the_page_draws_the_rotation(monkeypatch):
+    """The map with its words, and that it is no signal."""
+    import streamlit as st
+    st.cache_data.clear()
+    monkeypatch.setattr(ia, "read", lambda repo, since: [])
+    monkeypatch.setattr(ia, "stored_rows", lambda days: [{**r, "change_pct": 0.1, "pe": 20.0, "pb": 3.0, "div_yield": 1.0, "turnover_cr": None} for r in _sector_rows()])
+    monkeypatch.setattr("production_repository.ProductionRepository", lambda *a, **kw: None)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x")
+    out = _run(monkeypatch, auth=True)
+    assert not out.exception and "**Ahead and gaining:** IT" in " ".join(m.value for m in out.markdown) and any("it is no signal" in c.value for c in out.caption)

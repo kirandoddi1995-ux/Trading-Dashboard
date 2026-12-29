@@ -19,6 +19,9 @@ NUMBERS = {"Closing Index Value": "close", "Change(%)": "change_pct", "P/E": "pe
 DAYS_SQL = "SELECT trade_date, detail FROM quant_app.exchange_daily_facts WHERE kind = 'index_close' AND symbol = '*' AND trade_date >= %s ORDER BY trade_date"
 STORED = ("close", "change_pct", "pe", "pb", "div_yield")          # the order of the figures in a stored row
 WINDOWS = {"1 week %": 5, "1 month %": 21, "3 months %": 63, "6 months %": 126, "1 year %": 250}          # sessions
+MAIN_SECTORS = frozenset({"nifty auto", "nifty bank", "nifty chemicals", "nifty consumer durables", "nifty energy", "nifty fmcg", "nifty healthcare index", "nifty healthcare", "nifty it", "nifty infrastructure", "nifty media", "nifty metal", "nifty oil & gas", "nifty pharma", "nifty private bank", "nifty psu bank", "nifty realty"})
+USUAL, TURN, TRAIL = 50, 10, 4          # sessions of the mean, sessions of the change, weeks of the trail
+PLACES = {(True, True): "ahead and gaining", (True, False): "ahead, losing its lead", (False, False): "behind and falling back", (False, True): "behind, catching up"}
 MIN_PE_DAYS = 60                  # fewer days say little about where a P/E usually is
 SECTOR_WORDS = ("bank", "it", "auto", "pharma", "fmcg", "metal", "realty", "energy", "media", "psu", "financial", "healthcare", "oil", "consumer", "infra", "services", "chemicals", "defence")
 
@@ -110,6 +113,33 @@ def trends(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         placed = now["pe"] is not None and now["pe"] > 0 and len(ratios) >= MIN_PE_DAYS
         out.append({"index": now["name"], "close": now["close"], "day %": now["change_pct"], **moves, "3 months vs Nifty 50": None if own is None or market is None else round(own - market, 2),
                     "P/E": now["pe"], "P/E place in its own days": round(100.0 * sum(p <= now["pe"] for p in ratios) / len(ratios)) if placed else None})
+    return out
+
+
+def rotation(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Where each main sector stands beside the Nifty 50 (the "relative rotation" picture, as in OpenBB and on many terminals), with the last TRAIL weeks:
+    [{sector, day, ahead, turning, place}]. ahead: its price in Nifty 50s against that figure's mean of USUAL sessions, in %; turning: how much `ahead` changed in the last TURN sessions. A sector without a close on one of the days needed is left out.
+    A description of what was; whether a sector that leads goes on leading was not tested here."""
+    closes: dict[str, dict[date, float]] = {}
+    names: dict[str, str] = {}
+    for r in rows:
+        if r["key"] in MAIN_SECTORS or r["key"] == BENCHMARK:
+            closes.setdefault(r["key"], {})[r["date"]] = r["close"]
+            names[r["key"]] = r["name"]
+    sessions = sorted(closes.get(BENCHMARK, {}))
+    need = USUAL + TURN + 5 * TRAIL
+    if len(sessions) < need:
+        return []
+    sessions, out = sessions[-need:], []
+    for k in sorted(names):
+        if k == BENCHMARK or any(not closes[k].get(d) for d in sessions):
+            continue
+        ratio = [closes[k][d] / closes[BENCHMARK][d] for d in sessions]
+        ahead = [100.0 * (ratio[n] / (sum(ratio[n - USUAL + 1:n + 1]) / USUAL) - 1.0) for n in range(USUAL - 1, need)]
+        for back in range(5 * TRAIL, -1, -5):
+            at = len(ahead) - 1 - back
+            now, turning = ahead[at], ahead[at] - ahead[at - TURN]
+            out.append({"sector": names[k].replace("Nifty ", "").replace("NIFTY ", ""), "day": sessions[USUAL - 1 + at], "ahead": round(now, 2), "turning": round(turning, 2), "place": PLACES[(now >= 0, turning >= 0)]})
     return out
 
 

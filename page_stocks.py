@@ -14,6 +14,11 @@ import share_codes
 LOGGER = logging.getLogger("page_stocks")
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 OPEN, DONE, LATE = dt.time(9, 16), dt.time(15, 31), dt.time(15, 15)          # the first finished minute, the end of a session, and the minute a whole session reaches
+FUNDS = {          # exchange traded funds that can stand in a portfolio beside shares (ISINs checked against two brokers' lists, 29 December 2026)
+    "GOLDBEES": {"name": "Gold (Nippon India ETF)", "isin": "INF204KB17I5", "industry": "Fund: gold"}, "SILVERBEES": {"name": "Silver (Nippon India ETF)", "isin": "INF204KC1402", "industry": "Fund: silver"},
+    "LTGILTBEES": {"name": "Government bonds, long (Nippon India ETF)", "isin": "INF204KB1882", "industry": "Fund: bonds"}, "NIFTYBEES": {"name": "NIFTY 50 (Nippon India ETF)", "isin": "INF204KB14I2", "industry": "Fund: NIFTY 50"},
+    "MON100": {"name": "US Nasdaq 100 (Motilal Oswal ETF)", "isin": "INF247L01AP3", "industry": "Fund: US shares"},
+}
 HISTORY_DAYS = 1500                      # about four years of daily bars: enough for 20 monthly bars, the 200-day average and a three-year return
 
 

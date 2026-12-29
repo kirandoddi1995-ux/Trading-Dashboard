@@ -348,11 +348,11 @@ def _extras(closes: dict, rets: pd.DataFrame, held: dict, horizon: int, max_loss
     """Stress, forward range and alternative weights under the main portfolio numbers. Each part fails on its own, with the reason shown."""
     st.subheader("If the market falls")
     try:
-        gone = lab.missing_sectors(list(rets.columns), {s: members[s]["industry"] for s in rets.columns})
+        gone = lab.missing_sectors(list(rets.columns), {s: holdable[s]["industry"] for s in rets.columns})
         if gone:
             raise ValueError("no industry on file for " + ", ".join(gone))
         market = pd.to_numeric(_bars(NIFTY_KEY, today, token)["Close"], errors="coerce").dropna()
-        table = lab.stress_table(lab.betas({s: closes[s] for s in rets.columns}, market), {s: members[s]["industry"] for s in rets.columns}, held, max_loss)
+        table = lab.stress_table(lab.betas({s: closes[s] for s in rets.columns}, market), {s: holdable[s]["industry"] for s in rets.columns}, held, max_loss)
     except guard.ScanWindowOpen:
         st.info("The live scan started, so NIFTY was not read and the stress table is not shown.")
     except ValueError as exc:
@@ -394,6 +394,8 @@ token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 now = dt.datetime.now(IST)
 today = now.date().isoformat()
 names = {s: f"{s}: {row['name']}" for s, row in sorted(members.items())}
+holdable = {**members, **page_stocks.FUNDS}          # what can stand in a portfolio
+holdable_names = {**{s: f"{row['name']}: {s}" for s, row in page_stocks.FUNDS.items()}, **names}
 
 st.title("Risk management (calculators)")
 st.caption("Arithmetic on the numbers you enter and on the closes you choose to read. No orders, no account access, no signal. Limits such as 1% risk or 6% heat are common conventions, not validated rules.")
@@ -510,7 +512,7 @@ with openrisk:
 
 with portfolio:
     st.write(f"Pick 1 to {MAX_STOCKS} stocks and what you hold in each (INR). Daily closes are read from Upstox when you press the button, and the portfolio is treated as long-only with these weights held fixed.")
-    picks = st.multiselect("Stocks", list(names), format_func=names.get, max_selections=MAX_STOCKS)
+    picks = st.multiselect("Stocks", list(holdable_names), format_func=holdable_names.get, max_selections=MAX_STOCKS, help="Gold, silver, government bonds, a NIFTY fund and a US fund are in the list too: see what they do to the falls and to the weights.")
     x1, x2 = st.columns(2)
     horizon = int(x1.number_input("Look ahead (sessions)", min_value=5, max_value=250, value=20, step=5, key="mc_horizon"))
     max_loss = float(x2.number_input("Loss you could accept in a bad market (% of the book)", min_value=1.0, max_value=100.0, value=10.0, step=1.0, key="stress_limit"))
@@ -524,7 +526,7 @@ with portfolio:
         closes, failed, denied, stopped = {}, [], False, False
         for s in picks:
             try:
-                series = pd.to_numeric(_bars("NSE_EQ|" + members[s]["isin"], today, token)["Close"], errors="coerce").dropna()     # the scan guard runs inside, before every attempt
+                series = pd.to_numeric(_bars("NSE_EQ|" + holdable[s]["isin"], today, token)["Close"], errors="coerce").dropna()     # the scan guard runs inside, before every attempt
                 if series.empty:
                     failed.append(f"{s} (no closes returned)")
                 else:

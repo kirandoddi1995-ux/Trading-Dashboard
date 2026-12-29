@@ -870,3 +870,20 @@ def test_the_portfolio_tab_shows_the_worst_falls(monkeypatch):
     pick_two(out)
     falls = next(d.value for d in out.dataframe if "back at the top" in d.value.columns)
     assert not out.exception and 1 <= len(falls) <= 5 and falls["in rupees"].str.startswith("₹").all() and any("deepest" in m.label for m in out.metric)
+
+
+def test_gold_and_bonds_can_stand_in_a_portfolio(monkeypatch):
+    """A share and the gold fund: read by the fund's own code, in the stress table like the rest, and in the other calculators only shares."""
+    asked = []
+
+    def load(key):
+        """Remembers what was read."""
+        asked.append(key)
+        return stock_bars()
+    out = run_page(monkeypatch, loader=load)
+    picks = next(m for m in out.multiselect if m.label == "Stocks")
+    assert picks.options[0] == "Gold (Nippon India ETF): GOLDBEES" and not any("GOLDBEES" in o for box in out.selectbox for o in box.options)
+    share = next(o for o in picks.options if not o.endswith(("BEES", "MON100")))
+    picks.set_value([share.split(":")[0], "GOLDBEES"]).run()
+    next(b for b in out.button if b.label.startswith("Read daily closes")).click().run()
+    assert not out.exception and "NSE_EQ|INF204KB17I5" in asked and any("scenarios" in e.value or "scenario" in e.value for e in [*out.warning, *out.success, *out.info])
