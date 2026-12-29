@@ -30,3 +30,21 @@ Candidate: forward with pretend money first. Not shown: said in the app under wh
 
 ## From now on
 Every new registered test names its variants for `critic.review` before the look.
+
+# The look, 29 December 2026 (run 52438731638 check, 52440499903 study)
+The check: 109 months, at least 99 large stocks with a price, 243 to 252 sessions a year. All three: **NOT SHOWN**, closed on these years.
+
+| % a month against the average large stock | Turtle, system 1 | Turtle, system 2 | Qlib, ten a week |
+|---|---|---|---|
+| after cost | -1.53 | -0.91 | -0.88 |
+| before cost | -1.03 | -0.67 | +0.56 |
+| cost | 0.49 | 0.24 | 1.44 |
+| to June 2020 / from July 2020 | -1.59 / -1.47 | -0.90 / -0.93 | -1.25 / -0.51 |
+| chance of luck | 100% | 100% | 100% |
+| best variant of the critic | -0.91 (a day later) | -0.55 (a day later) | -0.85 (kept eight sessions) |
+
+Described: Turtle 5,894 and 2,849 trades, 20.6% and 16.5% with a gain. (The Turtle's months are per rupee of account at 0.02% risk a unit, so their size depends on that choice; their sign does not.) Qlib: rank correlation 0.037 over 477 weeks, 83% of the ten change each week.
+
+Two notes. The model learned from the first month in which a member is known (a year of prices is needed, so autumn 2012), not from July 2012 as written above; nothing was judged there. And because the stop counts when purchase and stop fall on one day, the Turtle rules were run once on random prices with a path inside each day, where the truth is 0: -0.07% to +0.21% a month before cost. That rule does not explain the loss.
+
+What is left: Qlib's order is a little better than chance, as other tests of this lab found for short terms, and worth less than half of what trading it costs.
