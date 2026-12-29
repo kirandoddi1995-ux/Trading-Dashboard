@@ -33,3 +33,23 @@ Trend on several markets, carry of currencies, All Weather: they need many marke
 
 ## Before the look
 `--check`, no result: the demands of PREREG31, at least 60 large stocks with a beta each month, at least 80 formulas that run on the last 420 sessions without a hole. Nothing is changed after it but a plain mistake of the program, and that is written here.
+
+# The look, 29 December 2026 (run 52452180187 check, 52455991352 study)
+The check: 109 months, at least 99 large stocks with a price, at least 94 with a beta, 86 formulas.
+
+| % a month | Qlib, few changes | 101 formulas, few changes | Low beta | Beside its industry |
+|---|---|---|---|---|
+| after cost | -0.09 | +0.11 | -0.22 | -1.95, not trusted |
+| before cost | +0.09 | +0.29 | -0.19 | -1.77, not trusted |
+| cost | 0.18 | 0.18 | 0.03 | 0.17 |
+| to June 2020 / from July 2020 | +0.02 / -0.19 | +0.35 / -0.12 | -0.05 / -0.39 | -0.03 / -3.83 |
+| chance of luck | 98% | 63% | 99.6% | |
+
+The first three: **NOT SHOWN**, closed on these years once the check below is done. Few changes did what they should: 10% changed each time and the cost fell from 1.44 to 0.18 a month. But the longer list also lost most of the gain, from 0.56 to 0.09. The formulas are ahead before 2020 and behind since.
+
+## The fourth rule: a mistake of the program
+With a third of the money in use the months swung by about 12%, which hedged shares cannot do. A reviewer (CodeRabbit, PR 368) found why: the program took a stock's step in its own level (1 at the start of the data) for a step in per cent. A share that had grown twentyfold counted twenty times too much, and the industry's average with it. The other three rules divide by the level and are not touched.
+
+Corrected, and nothing else of the rule changed: the step is divided by the level. Besides, a step from opening price to opening price outside `reason_guesses.JUMP`, which the signals already leave out, now counts as nothing: one wrong opening price is a rise of 900% and the next day a fall of 90%, and a mean of days would keep 810%. `--check` counts such steps, among the large stocks apart, because a wrong price on the very day of a change could touch the first three rules too.
+
+The fourth rule runs **once more, alone** (`--again`), at the same level of 0.0012%. That a first, wrong result was seen is no help to it: the rule and its figures stay as they were fixed.

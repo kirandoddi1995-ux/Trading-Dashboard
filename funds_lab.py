@@ -88,6 +88,19 @@ def few_changes(market: cl.Market, score: np.ndarray, evenings: np.ndarray, *, h
     return market.by_month(made), market.by_month(cost), {"changed": round(float(np.mean(fresh)), 3) if fresh else 0.0, "best": int(np.argmax(gave))}
 
 
+def odd_opens(market: cl.Market, industry: Sequence[str]) -> dict[str, Any]:
+    """How often an opening price stands far from everything around it, no result: open-to-open steps no share can make, among all and among the large stocks, and the largest step of an industry's average."""
+    gain = market.moves.gain / market.moves.level          # `gain` is in levels, not a share of them
+    odd = np.isfinite(gain) & ((gain > rg.JUMP[1] - 1.0) | (gain < rg.JUMP[0] - 1.0))
+    group = np.array(industry)
+    lines = [np.nanmean(np.where(market.all[:, group == g], gain[:, group == g], np.nan), axis=1) for g in sorted(set(industry)) if (group == g).sum() >= LEAST_PEERS]
+    average = np.array(lines) if lines else np.zeros((1, len(market.index)))
+    month = market.index.to_period("M")
+    judged = (month >= pd.Period(cl.JUDGED[0])) & (month <= pd.Period(cl.JUDGED[1]))
+    return {"odd_steps_all": int((odd & market.all)[judged].sum()), "odd_steps_large": int((odd & market.large)[judged].sum()), "largest_step_pct": round(float(np.nanmax(np.abs(np.where(market.all, gain, np.nan))[judged])) * 100, 1),
+            "largest_industry_step_pct": round(float(np.nanmax(np.abs(average[:, judged]))) * 100, 1), "industry_days_over_15_pct": int((np.abs(average[:, judged]) > 0.15).sum())}
+
+
 def month_ends(index: pd.DatetimeIndex) -> np.ndarray:
     """The last session of each finished month."""
     return np.flatnonzero(np.r_[index.to_period("M")[1:] != index.to_period("M")[:-1], False])
@@ -145,7 +158,8 @@ def distances(own: np.ndarray, peers: np.ndarray) -> tuple[np.ndarray, np.ndarra
 def residual(market: cl.Market, industry: Sequence[str], *, window: int = WINDOW, scale: float = 1.0, late: int = 0, without: Collection[int] = ()) -> Result:
     """The rule of Avellaneda and Lee in both directions with futures, each of the large stocks one hundredth of the money, the industry's average stock against it: (by month before cost, cost, described)."""
     n, width = market.large.shape
-    step, gain = market.moves_step.to_numpy(dtype=float), market.moves.gain
+    step, gain = market.moves_step.to_numpy(dtype=float), market.moves.gain / market.moves.level          # `gain` is in levels, not a share of them
+    gain = np.where((gain >= rg.JUMP[0] - 1.0) & (gain <= rg.JUMP[1] - 1.0), gain, 0.0)          # one wrong opening price is a rise of 900% and a fall of 90%: a mean of days would keep 810%
     groups = [np.flatnonzero(np.array(industry) == name) for name in sorted(set(industry))]
     peers, peer_gain = np.full(step.shape, np.nan), np.full(step.shape, np.nan)
     for mine in groups:
@@ -203,14 +217,26 @@ def study(market: cl.Market, borrowed: Any) -> dict[str, Any]:
     value, used = formulas(market.f, market.large, weekly, borrowed)
     calm = betas(market, ends)
     by_beta = lambda beta=calm, **how: few_changes(market, -beta, ends, **{"changes": HELD, **how}, beta=beta)
-    industry = [nse_industry.members().get(s, {"industry": "other"})["industry"] for s in market.f["C"].columns]
     rules = {"qlib, few changes": asked(lambda **how: few_changes(market, said[now], weekly, **how), lists),
              "101 formulas, few changes": asked(lambda **how: few_changes(market, value, weekly, **how), lists),
              "low beta": asked(by_beta, {"one day later": {"late": 1}, "10 held": {"held": HELD // 2}, "30 held": {"held": HELD * 3 // 2, "changes": HELD * 3 // 2}, "spread over half a year": {"beta": betas(market, ends, year=YEAR // 2)}, "spread over a year and a half": {"beta": betas(market, ends, year=YEAR * 3 // 2)}}),
-             "beside its industry": asked(lambda **how: residual(market, industry, **how), {"one day later": {"late": 1}, "30 sessions": {"window": WINDOW // 2}, "90 sessions": {"window": WINDOW * 3 // 2}, "lines halved": {"scale": 0.5}, "lines raised by half": {"scale": 1.5}})}
+             "beside its industry": by_industry(market)}
     months = {name: r[0] for name, r in rules.items()}
     judged = look(months, {name: r[1] for name, r in rules.items()}, {name: r[2] for name, r in rules.items()})
     return {"version": VERSION, "months": len(months["low beta"]), "formulas": used, "judged": judged}
+
+
+def by_industry(market: cl.Market) -> tuple[pd.Series, dict[str, pd.Series], dict[str, Any]]:
+    """The residual rule with its variants."""
+    industry = [nse_industry.members().get(s, {"industry": "other"})["industry"] for s in market.f["C"].columns]
+    return asked(lambda **how: residual(market, industry, **how), {"one day later": {"late": 1}, "30 sessions": {"window": WINDOW // 2}, "90 sessions": {"window": WINDOW * 3 // 2}, "lines halved": {"scale": 0.5}, "lines raised by half": {"scale": 1.5}})
+
+
+def again(market: cl.Market) -> dict[str, Any]:
+    """The residual rule alone, after the correction the rules file names."""
+    months, variants, told = by_industry(market)
+    name = "beside its industry"
+    return {"version": VERSION + ", corrected", "months": len(months), "judged": look({name: months}, {name: variants}, {name: told})}
 
 
 def look(months: Mapping[str, pd.Series], variants: Mapping[str, Mapping[str, pd.Series]], described: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
@@ -233,6 +259,8 @@ def check(market: cl.Market, borrowed: Any) -> dict[str, Any]:
     value, used = formulas(part, market.large[-TRIED:], np.arange(TRIED - 10, TRIED), borrowed)
     blank = float(np.isnan(value[market.large[-TRIED:][-10:]]).mean())
     seen = cl.check(market)
+    industry = [nse_industry.members().get(s, {"industry": "other"})["industry"] for s in market.f["C"].columns]
+    seen |= odd_opens(market, industry)
     return {**seen, "fewest_with_beta": int(known.min()), "formulas_possible": used, "ready": bool(seen["ready"] and known.min() >= LEAST and used >= 80 and blank == 0.0)}
 
 
@@ -243,6 +271,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     which.add_argument("--read", action="store_true", help="the bars to the file; the only step with keys")
     which.add_argument("--check", action="store_true", help="what the data is like, no result")
     which.add_argument("--study", action="store_true", help="the registered look: once")
+    which.add_argument("--again", action="store_true", help="the residual rule once more after the correction, once")
     parser.add_argument("--bars", type=Path, required=True)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -256,9 +285,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         whole = pd.read_parquet(args.bars)
         market = Market({s: b.droplevel("stock") for s, b in whole.groupby(level="stock")})
         seen = check(market, alphas)
-        if args.study and not seen["ready"]:
+        if not args.check and not seen["ready"]:
             raise RuntimeError("the data does not meet the rules' demands before the look")
-        print(json.dumps(study(market, alphas) if args.study else seen, sort_keys=True))
+        print(json.dumps(study(market, alphas) if args.study else again(market) if args.again else seen, sort_keys=True))
     except Exception as exc:          # a driver's text could carry the address
         log.error("broke off: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
         return 1

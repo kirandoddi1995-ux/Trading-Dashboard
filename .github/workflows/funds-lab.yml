@@ -2,7 +2,7 @@ name: Four fund rules (PREREG32 unproven)
 
 # funds_lab.py: Qlib with few changes, WorldQuant's 101 formulas, low beta, and a stock beside its industry, judged once on January 2016 to January 2025. Reads daily bars from Upstox to a file on this machine, then works in a step that has no key, because the formulas are borrowed.
 # MANUAL ONLY. No order, nothing stored; the log gets means and counts, never a stock's name.
-# `check` = what the data is like, no result: as often as needed. `study` = the registered look, ONCE.
+# `check` = what the data is like, no result: as often as needed. `study` = the registered look, ONCE (done 29 December 2026). `again` = the fourth rule after its correction, ONCE.
 on:
   workflow_dispatch:
     inputs:
@@ -11,7 +11,7 @@ on:
         required: true
         default: check
         type: choice
-        options: [check, study]
+        options: [check, study, again]
 
 permissions:
   contents: read
