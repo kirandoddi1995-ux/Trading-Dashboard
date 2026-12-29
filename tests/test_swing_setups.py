@@ -228,7 +228,7 @@ def test_radar_page_never_shows_another_days_tables(monkeypatch):
     app.secrets["APP_AUTH_MODE"] = "disabled"
     app.session_state["radar"] = ("2000-01-03", yesterday)
     app.run()
-    assert not app.exception and not app.dataframe and not app.metric and app.button
+    assert not app.exception and not app.dataframe and not app.metric and app.button and "2026-12-04. Scan again" in app.info[0].value
 
 def test_radar_page_shows_nifty_below_its_average(monkeypatch):
     """The NIFTY metric reads NIFTY's own bars up to its last session: a falling NIFTY shows No."""

@@ -48,9 +48,10 @@ def _scan(today_iso: str, session_iso: str, stocks: dict, _token_value: str, _ur
     """The whole radar after one finished session, cached for six hours for these `stocks`, so a new share code or a new close starts a new scan (the token is left out of the cache key)."""
     today = dt.date.fromisoformat(today_iso)
     load = page_stocks.daily([NIFTY_KEY, *(f"NSE_EQ|{row['isin']}" for row in stocks.values())], _token_value, _url, HISTORY_DAYS, today, guarded=False)
-    last = paper.nifty_sessions(load, today)[-1]        # refused (RuntimeError) when NIFTY's bars are stale
+    nifty = load(NIFTY_KEY)          # once: its newest session is made from its minutes
+    last = paper.nifty_sessions(lambda _: nifty, today)[-1]        # refused (RuntimeError) when NIFTY's bars are stale
     result = setups.radar(stocks, lambda key: load(key).loc[:last], last)          # NIFTY's newest session may be missing when the stocks' is there: all stand at the same close
-    result["market_up"] = bool(setups.market_up(load(NIFTY_KEY).loc[:last]).iloc[-1])
+    result["market_up"] = bool(setups.market_up(nifty.loc[:last]).iloc[-1])
     result["as_of"] = str(last.date())
     return result
 
@@ -95,6 +96,8 @@ elif st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} pric
             st.stop()
 kept = st.session_state.get("radar")
 result = kept[1] if members and token and kept and kept[0] == (today, session) else None
+if kept and result is None and members and token:
+    st.info(f"Your last scan stood at the close of {kept[1]['as_of']}. Scan again for the newest.")
 if result is not None:
     st.caption(f"Prices as of the close of {result['as_of']} (NIFTY's last session).")
     if result["as_of"] < session and not setups.closed_day(dt.date.fromisoformat(session)):

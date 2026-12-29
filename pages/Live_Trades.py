@@ -95,6 +95,9 @@ def _day() -> None:
         st.success(f"Trading. Last written at {written.astimezone(IST):%H:%M} IST." if minute < lp.OUT else "The day is over: everything was left from 15:10 on.")
     if day < lp.START:
         st.caption("28 December is a trial. It does not count.")
+    counts, verdict = view.counted(day, next((stats[0] for d, _, stats in finished if d == day and stats), None))
+    if verdict:
+        (st.caption if counts else st.warning)(verdict)
     quotes, wanted = {}, view.needed(trades)
     if today and wanted and token:
         members = page_stocks.members(url)
@@ -129,7 +132,7 @@ def _day() -> None:
         st.write(f"It has learnt from {learnt} whole days. Its money moves to the ways that did better and leaves the ones that lost. When all lose, it rests as cash.")
         st.dataframe(view.money(share), hide_index=True, width="stretch", column_config={"share of the money %": st.column_config.ProgressColumn(format="%.1f", min_value=0.0, max_value=100.0)})
     else:
-        st.write(f"It starts with its money in {len(share)} equal parts: 13 models, each in 4 ways, and cash. After each whole day it moves money by itself to the ways that did better and away from the ones that lost. The first day that counts is 29 December.")
+        st.write(f"It starts with its money in {len(share)} equal parts: 13 models, each in 4 ways, and cash. After each whole day it moves money by itself to the ways that did better and away from the ones that lost. No day has counted yet.")
     st.caption("Its rule was fixed on 28 December 2026 and nobody changes it by hand. Only this account is judged, once, after 120 days (PREREG27).")
     if finished:
         st.subheader("Finished days")

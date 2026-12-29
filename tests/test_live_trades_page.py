@@ -183,6 +183,22 @@ def test_the_page_tells_what_was_seen_and_opens_an_older_day(monkeypatch):
     assert not page.exception and (view.LIVE_SQL, (first,)) in run.asked and any("on 23 December" in x.value for x in page.subheader)
 
 
+def test_a_day_that_does_not_count_says_so_and_why(monkeypatch):
+    """29 December 2026: 169 of 217 stocks. The page said only that the day is over."""
+    whole = {"counts": True, "stocks": 217, "usable": 216.7, "candles": 58, "trades": 1300, "left_open": 0}
+    on = dt.date(2026, 12, 29)
+    assert view.counted(on, whole) == (True, "This day counts.")
+    assert view.counted(on, None) == (False, "") == view.counted(dt.date(2026, 12, 28), whole | {"counts": False})
+    short, said = view.counted(on, whole | {"counts": False, "usable": 168.6})
+    assert not short and "only 169 of the 217 stocks" in said and "candles" not in said and "nobody" not in said
+    said = view.counted(on, whole | {"counts": False, "candles": 40, "left_open": 20})[1]
+    assert "only 40 of 58" in said and "20 trades found nobody" in said and "followed" not in said
+    rows = [("hammer", finished("hammer", 1.0, 6), dt.datetime(2026, 12, 29, 15, 10, tzinfo=IST))]
+    _, members, _ = day(on, False)
+    page, text = run(monkeypatch, rows=rows, newest=[on], days=[(on, members, [whole | {"counts": False, "usable": 168.6, "learner": 0.0, "market": SEEN}])])
+    assert not page.exception and any("This day does not count for the test" in w.value for w in page.warning)
+
+
 def test_the_page_signs_in_first_and_cannot_write():
     """The gate stands before everything else; no write and no order in the source."""
     text = PAGE.read_text(encoding="utf-8")
