@@ -45,7 +45,7 @@ The check: 109 months, at least 99 large stocks with a price, at least 94 with a
 | to June 2020 / from July 2020 | +0.02 / -0.19 | +0.35 / -0.12 | -0.05 / -0.39 | -0.03 / -3.83 |
 | chance of luck | 98% | 63% | 99.6% | |
 
-The first three: **NOT SHOWN**, closed on these years once the check below is done. Few changes did what they should: 10% changed each time and the cost fell from 1.44 to 0.18 a month. But the longer list also lost most of the gain, from 0.56 to 0.09. The formulas are ahead before 2020 and behind since.
+The first three: **NOT SHOWN**, closed on these years. Few changes did what they should: 10% changed each time and the cost fell from 1.44 to 0.18 a month. But the longer list also lost most of the gain, from 0.56 to 0.09. The formulas are ahead before 2020 and behind since.
 
 ## The fourth rule: a mistake of the program
 With a third of the money in use the months swung by about 12%, which hedged shares cannot do. A reviewer (CodeRabbit, PR 368) found why: the program took a stock's step in its own level (1 at the start of the data) for a step in per cent. A share that had grown twentyfold counted twenty times too much, and the industry's average with it. The other three rules divide by the level and are not touched.
@@ -53,3 +53,8 @@ With a third of the money in use the months swung by about 12%, which hedged sha
 Corrected, and nothing else of the rule changed: the step is divided by the level. Besides, a step from opening price to opening price outside `reason_guesses.JUMP`, which the signals already leave out, now counts as nothing: one wrong opening price is a rise of 900% and the next day a fall of 90%, and a mean of days would keep 810%. `--check` counts such steps, among the large stocks apart, because a wrong price on the very day of a change could touch the first three rules too.
 
 The fourth rule runs **once more, alone** (`--again`), at the same level of 0.0012%. That a first, wrong result was seen is no help to it: the rule and its figures stay as they were fixed.
+
+## After the correction (check run 52463542335, second run of the fourth rule 52465143010)
+The check found no wrong opening price: the largest step from opening to opening price is 58%, and only 22 steps among the large stocks in nine years lie outside `reason_guesses.JUMP`. They are real moves. So the first three results are final. In the fourth rule these 22 steps still count as nothing, as written above; at one hundredth of the money a stock they are worth less than 0.1% a month either way and cannot change the verdict.
+
+**Beside its industry: NOT SHOWN**, closed on these years. After cost -0.0004% a month (t -0.01), before cost +0.17, cost 0.17; +0.15 to June 2020, -0.15 since; chance of luck 50%. 7,909 trades, 35 stocks held on average. Critic: 30 sessions -0.19, 90 sessions 0.00, lines halved +0.01, raised by half +0.02, a day later -0.05, without its best stock -0.01, without the best months -0.08. What it earns before cost is real enough to pay for trading it, and for nothing else.
