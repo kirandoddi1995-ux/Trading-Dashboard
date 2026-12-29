@@ -72,4 +72,4 @@ Number 11 is the reverse of what is said about it: after a narrow range the next
 
 Described: money made a year after cost 26.4% (averages in order) down to 6.0% (gap up), the average stock 25.5%, both too high because companies that failed are missing. Between 44 and 38 of 100 trades did better than the average stock.
 
-What it teaches: three of the kept scans had something before cost (0.3% to 0.5% a month), and the costs of 20-day holding took it.
+What it teaches: before cost six of the eight kept scans were above zero (0.04% to 0.47% a month). Costs of 0.2% to 0.4% a month put four of them below; the averages in order (+0.23%) and the 20-week high (+0.02%) stayed above, by no more than luck gives.
