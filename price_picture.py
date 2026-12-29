@@ -9,6 +9,7 @@ Failure model (written before the code):
 - No network: the library is part of the page."""
 from __future__ import annotations
 
+import datetime as dt
 import functools
 import hashlib
 import json
@@ -132,27 +133,32 @@ def rsi(close: pd.Series, length: int = 14) -> pd.Series:
     return 100.0 - 100.0 / (1.0 + up / down.where(down > 0)).where(down > 0, np.inf).where(up.notna())
 
 
-def beside(bars: pd.DataFrame, bench: pd.Series | None, when: Sequence[str]) -> dict[str, Any]:
-    """The index drawn to begin at the stock's first close, and the highest and lowest price of the last finished week and month."""
+def beside(bars: pd.DataFrame, bench: pd.Series | None, when: Sequence[str], today: dt.date | None = None) -> dict[str, Any]:
+    """The index drawn to begin at the stock's first close, up to its own last day, and the highest and lowest price of the last week and month that is over on `today` (without it: on the last candle's day)."""
     out: dict[str, Any] = {"index": [], "levels": []}
     if bench is not None and len(bench):
         there = bench.copy()
         there.index = pd.DatetimeIndex(there.index).tz_localize(None).normalize()
-        there = there.reindex(pd.DatetimeIndex(bars.index).tz_localize(None).normalize(), method="ffill").to_numpy(dtype=float)
+        shown = pd.DatetimeIndex(bars.index).tz_localize(None).normalize()
+        there = np.where(shown <= there.index[-1], there.reindex(shown, method="ffill").to_numpy(dtype=float), np.nan)          # yesterday's index is not today's
         known = np.flatnonzero(np.isfinite(there))
         if len(known):
             scaled = there * float(bars["Close"].iloc[known[0]]) / there[known[0]]
             out["index"] = [{"time": t, "value": round(float(v), 2)} for t, v in zip(when, scaled, strict=True) if np.isfinite(v)]
     days = pd.DatetimeIndex(bars.index).tz_localize(None)
-    for span, name in (("W", "week"), ("M", "month")):
-        spans = days.to_period(span)
-        if len(set(spans)) > 1 and (np.diff(days) < np.timedelta64(6, "D")).mean() > 0.5:          # daily candles only
-            last = bars[spans == sorted(set(spans))[-2]]
+    now = pd.Timestamp(today or days[-1])
+    if len(days) > 1 and (np.diff(days) < np.timedelta64(6, "D")).mean() > 0.5:          # daily candles only
+        for span, name in (("W", "week"), ("M", "month")):
+            spans, running = days.to_period(span), now.to_period(span)
+            over = sorted(p for p in set(spans) if p < running or (span == "W" and p == running and now.weekday() > 4))
+            if not over:
+                continue
+            last = bars[spans == over[-1]]
             out["levels"] += [{"name": f"last {name} high", "price": round(float(last["High"].max()), 2)}, {"name": f"last {name} low", "price": round(float(last["Low"].min()), 2)}]
     return out
 
 
-def data(bars: pd.DataFrame, bench: pd.Series | None = None) -> dict[str, Any]:
+def data(bars: pd.DataFrame, bench: pd.Series | None = None, today: dt.date | None = None) -> dict[str, Any]:
     """What the page draws, as plain lists."""
     when = [f"{d:%Y-%m-%d}" for d in bars.index]
     line = lambda s: [{"time": t, "value": round(float(v), 2)} for t, v in zip(when, s, strict=True) if np.isfinite(v)]
@@ -160,7 +166,7 @@ def data(bars: pd.DataFrame, bench: pd.Series | None = None) -> dict[str, Any]:
     box = lambda z: {"from": when[z["at"]], "to": when[-1], "low": z["bottom"], "high": z["top"], "up": z["up"]}
     return {"candles": [{"time": t, "open": o, "high": h, "low": l, "close": c} for t, o, h, l, c in zip(when, *(bars[n].astype(float).round(2).tolist() for n in ("Open", "High", "Low", "Close")), strict=True)],
             "volume": [{"time": t, "value": float(v), "color": "#22c55e55" if c >= o else "#ef444455"} for t, v, o, c in zip(when, bars["Volume"].fillna(0.0), bars["Open"], bars["Close"], strict=True)],
-            "averages": [{"name": str(n), "color": color, "line": line(bars["Close"].ewm(span=n, adjust=False).mean() if n < 20 else bars["Close"].rolling(n).mean())} for n, color in AVERAGES if len(bars) >= n], "rsi": line(rsi(bars["Close"])), **beside(bars, bench, when),
+            "averages": [{"name": str(n), "color": color, "line": line(bars["Close"].ewm(span=n, adjust=False).mean() if n < 20 else bars["Close"].rolling(n).mean())} for n, color in AVERAGES if len(bars) >= n], "rsi": line(rsi(bars["Close"])), **beside(bars, bench, when, today),
             "gaps": [box(z) for z in found["gaps"]], "blocks": [box(z) for z in found["blocks"]],
             "breaks": [{"from": when[b["since"]], "to": when[b["at"]], "level": b["level"], "up": b["up"], "turns": b["turns"]} for b in found["breaks"]], "sweeps": [{"time": when[s["at"]], "up": s["up"]} for s in found["sweeps"]]}
 
@@ -198,7 +204,7 @@ chart.timeScale().setVisibleLogicalRange({from:D.candles.length-Math.min(D.candl
 </script></body></html>"""
 
 
-def page(bars: pd.DataFrame, bench: pd.Series | None = None) -> str:
+def page(bars: pd.DataFrame, bench: pd.Series | None = None, today: dt.date | None = None) -> str:
     """The whole chart as one page without any address in it that is loaded."""
-    text = json.dumps(data(bars, bench), separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
+    text = json.dumps(data(bars, bench, today), separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
     return PAGE.replace("/*DATA*/", text, 1).replace("/*LIBRARY*/", library(), 1)

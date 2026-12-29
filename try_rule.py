@@ -74,12 +74,21 @@ def _yearly(logs: np.ndarray, days: int) -> np.ndarray:
 
 def _deepest(curve: np.ndarray) -> float:
     """The deepest fall from a top in %."""
-    return float((1.0 - curve / np.maximum.accumulate(curve)).max() * 100.0)
+    whole = np.r_[1.0, curve]          # from the money it began with
+    return float((1.0 - whole / np.maximum.accumulate(whole)).max() * 100.0)
 
 
 def shifted(held: np.ndarray, steps: np.ndarray) -> np.ndarray:
     """(settings x shifts): the summed steps each setting would have had with its own days in the market moved along the calendar by every possible number of sessions."""
     return np.fft.irfft(np.conj(np.fft.rfft(held.astype(float), axis=1)) * np.fft.rfft(steps), n=len(steps), axis=1)
+
+
+def sides(held: np.ndarray) -> np.ndarray:
+    """(settings x shifts): purchases and sales of each shifted series, first and last day included. Moving along the calendar keeps the changes of a ring; a holding that then lies over the end is sold there and bought at the beginning."""
+    ring = (held != np.roll(held, 1, axis=1)).sum(axis=1, keepdims=True)
+    first = np.roll(held[:, ::-1], 1, axis=1)          # what stands on the first day after a shift by k: held[-k]
+    last = held[:, ::-1]                               # and on the last: held[-1 - k]
+    return ring + 2.0 * (first & last)
 
 
 def judge(rule: str, bars: pd.DataFrame, chosen: tuple[float, float], side_pct: float, find: Callable[..., np.ndarray] = inside) -> dict[str, Any]:
@@ -98,7 +107,7 @@ def judge(rule: str, bars: pd.DataFrame, chosen: tuple[float, float], side_pct: 
     holding = steps.copy()
     holding[[0, -1]] -= side
     totals, mine = lines.sum(axis=1), pairs.index(chosen)
-    chance = shifted(held, steps)[:, NEAR:days - NEAR] - turns.sum(axis=1, keepdims=True) * side
+    chance = shifted(held, steps)[:, NEAR:days - NEAR] - sides(held)[:, NEAR:days - NEAR] * side
     early = int(np.argmax(lines[:, :half].sum(axis=1)))
     second = _yearly(lines[:, half:].sum(axis=1), days - half)
     index = whole.index[WARM_UP:]

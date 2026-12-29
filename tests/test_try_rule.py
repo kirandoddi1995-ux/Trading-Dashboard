@@ -79,6 +79,18 @@ def test_shifting_by_nothing_is_the_rule_itself():
     assert np.allclose(all_of_them[:, 0], (held * steps).sum(axis=1)) and np.allclose(all_of_them[:, 37], (np.roll(held, 37, axis=1) * steps).sum(axis=1))
 
 
+def test_each_shifted_series_pays_for_its_own_trades():
+    """Counted one by one for every shift; no shift is what the rule itself paid."""
+    held = np.array([[0, 1, 1, 0, 0, 1, 0, 1], [1, 1, 0, 0, 0, 0, 0, 1], [1] * 8, [0] * 8], dtype=bool)
+    counted = np.array([[np.abs(np.diff(np.r_[0, np.roll(row, k).astype(int), 0])).sum() for k in range(8)] for row in held])
+    assert np.array_equal(tr.sides(held), counted)
+
+
+def test_the_deepest_fall_counts_from_the_money_it_began_with():
+    """A loss on the first day is a fall."""
+    assert tr._deepest(np.array([0.8, 0.8, 0.9])) == pytest.approx(20.0) and tr._deepest(np.array([1.1, 0.99])) == pytest.approx(10.0)
+
+
 def test_a_split_and_a_short_history_are_not_tried():
     """The history begins after the split; when too little is left it is said."""
     b = bars()

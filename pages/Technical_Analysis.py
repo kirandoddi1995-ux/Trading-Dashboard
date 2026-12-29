@@ -169,7 +169,7 @@ with chart:
     if until:
         st.caption(f"The last candle is today's until {until:%H:%M}: it is not finished, and neither is what it seems to break. The other tabs use finished days only.")
     if len(candles) >= price_picture.LEAST_BARS:
-        st.iframe(price_picture.page(candles, bench), height=price_picture.HEIGHT, alt=f"Price chart of {choice} with gaps, order blocks and breaks")
+        st.iframe(price_picture.page(candles, bench, now.date()), height=price_picture.HEIGHT, alt=f"Price chart of {choice} with gaps, order blocks and breaks")
         for sentence in price_picture.words(candles, price_picture.zones(candles)):
             st.write(sentence)
         st.caption("Drag to move, pinch or scroll to zoom, press a button to show or hide a layer. A gap, order block, break or sweep is a description of past prices and no signal: "

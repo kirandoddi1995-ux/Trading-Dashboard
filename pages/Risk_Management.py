@@ -352,7 +352,7 @@ def _extras(closes: dict, rets: pd.DataFrame, held: dict, horizon: int, max_loss
         if gone:
             raise ValueError("no industry on file for " + ", ".join(gone))
         market = pd.to_numeric(_bars(NIFTY_KEY, today, token)["Close"], errors="coerce").dropna()
-        table = lab.stress_table(lab.betas({s: closes[s] for s in rets.columns}, market), {s: holdable[s]["industry"] for s in rets.columns}, held, max_loss)
+        table = lab.stress_table(lab.betas({s: closes[s] for s in rets.columns}, market), {s: holdable[s]["industry"] for s in rets.columns}, held, max_loss, page_stocks.FUNDS)
     except guard.ScanWindowOpen:
         st.info("The live scan started, so NIFTY was not read and the stress table is not shown.")
     except ValueError as exc:
@@ -364,7 +364,7 @@ def _extras(closes: dict, rets: pd.DataFrame, held: dict, horizon: int, max_loss
         if hit:
             st.warning(f"{hit} of {len(table)} scenarios lose more than your {max_loss:g}% limit.")
         st.dataframe(table.round({"change_pct": 1, "change_inr": 0}), hide_index=True, width="stretch")
-        st.caption("Round-number assumptions, not forecasts: each stock moves by its own beta to NIFTY 50 over this history. Shares only; option losses are not linear and are not covered.")
+        st.caption("Round-number assumptions, not forecasts: each stock moves by its own beta to NIFTY 50 over this history. A fund (gold, silver, bonds, NIFTY, US) moves only as far as it went with NIFTY before: a crash of sectors or a gap of one company does not hit it, but gold and bonds can fall for reasons of their own. Option losses are not linear and are not covered.")
     _factors(rets, held)
     st.subheader(f"Range over the next {horizon} sessions")
     ahead = lab.forward_range(lab.book_returns(rets, held), horizon)

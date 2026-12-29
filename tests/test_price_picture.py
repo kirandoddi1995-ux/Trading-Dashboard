@@ -83,4 +83,11 @@ def test_the_index_begins_at_the_stocks_price_and_the_last_week_and_month_have_t
     week, month = bars.loc["2026-12-07":"2026-12-11"], bars.loc["2026-11"]
     assert levels == {"last week high": week["High"].max(), "last week low": week["Low"].min(), "last month high": month["High"].max(), "last month low": month["Low"].min()}
     assert pp.data(bars)["index"] == [] and pp.data(bars.iloc[::5].iloc[-20:] if len(bars) >= 100 else bars.iloc[::5])["levels"] == []
+    early = pp.data(bars, bench.iloc[:-1], pd.Timestamp("2026-12-16").date())
+    assert early["index"][-1]["time"] == "2026-12-15"          # yesterday's index is not drawn as today's
+    until = bars.loc[:"2026-11-30"]
+    for day, week, month in (("2026-12-01", "2026-11-23", "2026-11"), ("2026-11-30", "2026-11-23", "2026-10"), ("2026-12-05", "2026-11-30", "2026-11")):
+        seen = {z["name"]: z["price"] for z in pp.data(until, None, pd.Timestamp(day).date())["levels"]}
+        asked = until[until.index.to_period("W") == pd.Period(week, freq="W")]
+        assert seen["last week high"] == asked["High"].max() and seen["last month low"] == until.loc[month]["Low"].min(), day
     assert "NIFTY beside it" in pp.page(bars, bench) and '"index":[]' in pp.page(bars)
