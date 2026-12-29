@@ -329,13 +329,14 @@ def _factors(rets: pd.DataFrame, held: dict) -> None:
 
 
 def _falls(found: dict, total: float) -> None:
-    """The deepest falls of the portfolio from a top, each on its own, and how deep they were on average."""
+    """The deepest falls of the portfolio from a top, each on its own."""
     st.markdown("**Its worst falls from a top**")
     if not found["falls"]:
         st.write("No fall in this history.")
         return
     a, b, c = st.columns(3)
-    a.metric(f"Average of the {len(found['falls'])} deepest", f"{found['mean_pct']:.1f}%", f"₹{found['mean_pct'] / 100 * total:,.0f} on ₹{total:,.0f}", delta_color="off", delta_arrow="off")
+    worst = found["falls"][0]["depth_pct"]          # not a mean: beside one long deep fall the others are small, and a mean of them looks mild
+    a.metric("The deepest", f"{worst:.1f}%", f"₹{worst / 100 * total:,.0f} on ₹{total:,.0f}", delta_color="off", delta_arrow="off")
     b.metric("Worst 5% of the days", f"{found['cdar95_pct']:.1f}%", "below the last top, on average", delta_color="off", delta_arrow="off")
     c.metric("Days below an earlier top", f"{found['below_top_pct']:.0f}%", "of all days", delta_color="off", delta_arrow="off")
     st.dataframe(pd.DataFrame([{"top on": f"{f['top']:%d %b %Y}" if f["top"] else "the first day", "lowest on": f"{f['lowest']:%d %b %Y}", "fell by": f"{f['depth_pct']:.1f}%", "in rupees": f"₹{f['depth_pct'] / 100 * total:,.0f}",
