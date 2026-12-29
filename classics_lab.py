@@ -5,6 +5,8 @@ Failure model (written before the code):
 - A rule that only buys earns whatever the market earns: every result counts against the average large stock over the same days.
 - A break is seen while it happens: the purchase is made at the broken price, or at the opening price when that is higher, never lower.
 - Purchase and stop on the same day: the order is not known from daily bars, so the stop counts.
+- A position carried into a day leaves at the first line it meets: at the opening price when that is already beyond one, else at the higher of the two.
+- A week with a holiday must not hold two sets of ten with the whole money: the old ten leave when the new ones come.
 - A measure of tonight must not hold tomorrow: a test changes the future and wants the same measures. The model of a year is taught on weeks whose outcome was known before that year began.
 - A split the provider missed would look like a break: a step outside `reason_guesses.JUMP` ends the stock's position at the last good close and its history begins anew.
 - A number of settings can always be found that worked: `critic` asks for the same result one day later and with every setting halved and raised by half.
@@ -85,8 +87,8 @@ def true_range(h: np.ndarray, l: np.ndarray, c: np.ndarray) -> np.ndarray:
     return out
 
 
-def turtle_stock(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, may: np.ndarray, average: np.ndarray, average_day: np.ndarray, entry: int, leave: int, skips: bool, late: int = 0) -> tuple[np.ndarray, np.ndarray, list[float]]:
-    """One stock without gaps. (what it made against the average large stock a session, before cost; cost; the result of each trade after cost, per rupee bought). `may`: large on the evening before. `late`: sessions between the break and the purchase, then at the opening price."""
+def turtle_stock(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, may: np.ndarray, average: np.ndarray, average_day: np.ndarray, entry: int, leave: int, skips: bool, late: int = 0, ends: bool = False) -> tuple[np.ndarray, np.ndarray, list[tuple[int, float]]]:
+    """One stock without gaps. (what it made against the average large stock a session, before cost; cost; each ended trade: its last row and its result after cost, per rupee bought). `ends`: a price jump follows, so what is still held is sold at the last close. `may`: large on the evening before. `late`: sessions between the break and the purchase, then at the opening price."""
     n = len(c)
     made, cost, ended = np.zeros(n), np.zeros(n), []
     size, high, low = true_range(h, l, c), pd.Series(h), pd.Series(l)
@@ -97,11 +99,12 @@ def turtle_stock(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, may
     shadow: list[float] | None = None          # the break that was seen last: [price, N]; it lost when it went 2 N against it before the exit
     good_before, waiting = False, -1
     for d in range(1, n):
-        if not (np.isfinite(top[d]) and np.isfinite(size[d - 1]) and np.isfinite(bottom[d])):
+        if not (np.isfinite(top[d]) and np.isfinite(bottom[d]) and size[d - 1] > 0):
             continue
         # the break seen last, traded or not
         if shadow is not None:
-            if l[d] <= shadow[0] - STOP * shadow[1]:
+            loses = shadow[0] - STOP * shadow[1]
+            if l[d] <= loses and loses >= bottom[d]:
                 good_before, shadow = False, None
             elif l[d] < bottom[d]:
                 good_before, shadow = min(o[d], bottom[d]) > shadow[0], None
@@ -109,6 +112,8 @@ def turtle_stock(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, may
         skipped = skips and good_before
         if begun:
             shadow = [max(o[d], top[d]), size[d - 1]]
+            if l[d] <= shadow[0] - STOP * shadow[1]:
+                good_before, shadow = False, None
         fresh = 0.0
         if not units:
             price = None
@@ -125,18 +130,18 @@ def turtle_stock(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, may
                 units, last_fill, stop, won, paid = [(price, UNIT / size[d - 1])], price, price - STOP * size[d - 1], 0.0, 0.0
                 fresh = price
         old = [] if fresh else list(units)
-        while units and len(units) < UNITS and h[d] >= last_fill + HALF_N * size[d - 1]:
+        out = o[d] if old and (o[d] <= stop or o[d] < bottom[d]) else None
+        while out is None and units and len(units) < UNITS and h[d] >= last_fill + HALF_N * size[d - 1]:
             price = max(o[d], last_fill + HALF_N * size[d - 1])
             units.append((price, UNIT / size[d - 1]))
             last_fill, stop = price, price - STOP * size[d - 1]
         if not units:
             continue
         new = units[len(old):]
-        out = None
-        if l[d] <= stop:
-            out = o[d] if old and o[d] <= stop else stop
-        elif old and l[d] < bottom[d]:
-            out = min(o[d], bottom[d])
+        if out is None:
+            out = max([stop] * bool(l[d] <= stop) + [bottom[d]] * bool(old and l[d] < bottom[d]), default=None)
+        if out is None and ends and d == n - 1:
+            out = c[d]
         end = c[d] if out is None else out
         today = sum(q * (end - c[d - 1]) for _, q in old) + sum(q * (end - p) for p, q in new)
         beside = sum(q for _, q in old) * c[d - 1] * average[d] + sum(q * p for p, q in new) * average_day[d]
@@ -144,7 +149,7 @@ def turtle_stock(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, may
         made[d], cost[d] = today - beside, fee
         won, paid = won + today - beside - fee, paid + sum(q * p for p, q in new)
         if out is not None:
-            ended.append(won / paid)
+            ended.append((d, won / paid))
             units = []
     return made, cost, ended
 
@@ -159,16 +164,19 @@ def pieces(market: Market, stock: int) -> list[np.ndarray]:
 
 
 def turtle(market: Market, entry: int, exit: int, *, skips: bool, late: int = 0) -> tuple[pd.Series, pd.Series, list[float]]:
-    """(by month before cost against the average large stock, cost, every trade) of one system over all stocks."""
+    """(by month before cost against the average large stock, cost, every trade that ended in the judged months) of one system over all stocks."""
+    month = market.index.to_period("M")
+    judged = (month >= pd.Period(JUDGED[0])) & (month <= pd.Period(JUDGED[1]))
     made, cost, ended = np.zeros(len(market.index)), np.zeros(len(market.index)), []
     may = np.vstack([np.zeros((1, market.large.shape[1]), dtype=bool), market.large[:-1]])
     for s in np.flatnonzero(market.large.any(axis=0)):
-        for rows in pieces(market, s):
+        parts = pieces(market, s)
+        for k, rows in enumerate(parts):
             if len(rows) > max(entry, SAFE):
-                a, b, trades = turtle_stock(market.o[rows, s], market.h[rows, s], market.l[rows, s], market.c[rows, s], may[rows, s], market.average[rows], market.average_day[rows], entry, exit, skips, late)
+                a, b, trades = turtle_stock(market.o[rows, s], market.h[rows, s], market.l[rows, s], market.c[rows, s], may[rows, s], market.average[rows], market.average_day[rows], entry, exit, skips, late, ends=k + 1 < len(parts))
                 made[rows] += a
                 cost[rows] += b
-                ended += trades
+                ended += [result for d, result in trades if judged[rows[d]]]
     return market.by_month(made), market.by_month(cost), ended
 
 
@@ -263,12 +271,13 @@ def ten_a_week(market: Market, said: np.ndarray, evenings: np.ndarray, *, late: 
     level, n = market.moves.level, len(market.index)
     made, cost, before, fresh = np.zeros(n), np.zeros(n), set(), []
     for k, evening in enumerate(evenings):
+        following = evenings[k + 1] + 1 + late if k + 1 < len(evenings) else n - 1
         row, begun = np.where(market.moves.open[min(evening + 1 + late, n - 1)], said[k], np.nan), evening + 1 + late
         mine = np.flatnonzero(np.isfinite(row))
         if len(mine) < LEAST_STOCKS:
             continue
         ten = mine[np.argsort(-row[mine], kind="stable")[:TEN]]
-        end = min(begun + sessions, n - 1)
+        end = min(begun + sessions, n - 1, following if sessions <= WEEK else n - 1)
         beside = np.flatnonzero(market.large[evening])
         curve = lambda s, a=begun, b=end: np.diff((level[a:b + 1, s] / level[a, s]).mean(axis=1))
         part = min(WEEK / sessions, 1.0)
@@ -288,7 +297,7 @@ def look(months: Mapping[str, pd.Series], variants: Mapping[str, Mapping[str, pd
     for n, name in enumerate(table.columns):
         halves, asked = [float(table[name][early].mean()), float(table[name][~early].mean())], critic.review(table[name], variants[name])
         good = luck[n] <= LEVEL and min(halves) > 0 and asked["holds"]
-        out[name] = {"status": "CANDIDATE" if good else "NOT SHOWN", "a_month": round(float(table[name].mean()), 4), "t": round(float(t[n]), 2), "chance_of_luck": round(float(luck[n]), 6), "halves": [round(h, 4) for h in halves], "critic": asked["means"], "described": dict(described[name])}
+        out[name] = {"status": "CANDIDATE" if good else "NOT SHOWN", "a_month": round(float(table[name].mean()), 4), "t": round(float(t[n]), 2), "chance_of_luck": round(float(luck[n]), 6), "halves": [round(h, 4) for h in halves], "critic": critic.shown(asked), "described": dict(described[name])}
     return out
 
 
@@ -321,7 +330,7 @@ def check(market: Market) -> dict[str, Any]:
     """What the data is like; no result."""
     month = market.index.to_period("M")
     judged = np.flatnonzero((month >= pd.Period(JUDGED[0])) & (month <= pd.Period(JUDGED[1])))
-    stocks, years = market.large[judged].sum(axis=1), pd.Series(1, index=market.index.year).groupby(level=0).sum().loc[2012:2024]
+    stocks, years = (market.large & np.isfinite(market.c))[judged].sum(axis=1), pd.Series(1, index=market.index.year).groupby(level=0).sum().loc[2012:2024]
     evenings = weeks(market.index)
     return {"months": int(month[judged].nunique()), "large_fewest": int(stocks.min()), "weeks": len(evenings), "members_first_week_taught": int(market.all[evenings[market.index[evenings] >= pd.Timestamp(TAUGHT_FROM)][0]].sum()), "sessions_by_year": {int(y): int(n) for y, n in years.items()},
             "ready": bool(month[judged].nunique() == 109 and stocks.min() >= 95 and len(years) == 13 and years.between(*SESSIONS).all())}

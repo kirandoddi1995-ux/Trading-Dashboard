@@ -39,15 +39,40 @@ def one(o, h, l, c, entry=20, leave=10, skips=False, late=0, average=None):
 
 
 def test_a_break_is_bought_at_its_price_and_left_two_n_below():
-    """N is 1. The break of 100.5 is bought at 100.5; the next day falls through 98.5."""
+    """N is 1. The break of 100.5 is bought at 100.5; the next day falls through 99.5, the lowest of ten days, before it reaches the stop at 98.5."""
     o, h, l, c = flat()
     h[40], c[40] = 100.9, 100.8
     o[41], h[41], l[41], c[41] = 100.0, 100.0, 97.0, 97.5
     made, cost, ended = one(o, h, l, c)
     size = cl.true_range(h, l, c)[39]
     assert size == pytest.approx(1.0) and np.flatnonzero(made).tolist() == [40, 41] and len(ended) == 1
-    assert made.sum() == pytest.approx(-2.0 * cl.UNIT) and cost[40] == pytest.approx(cl.SIDE * 100.5 * cl.UNIT) and cost[41] == pytest.approx(cl.SIDE * 98.5 * cl.UNIT)
-    assert ended[0] == pytest.approx((-2.0 - cl.SIDE * 199.0) / 100.5)
+    assert made.sum() == pytest.approx(-1.0 * cl.UNIT) and cost[40] == pytest.approx(cl.SIDE * 100.5 * cl.UNIT) and cost[41] == pytest.approx(cl.SIDE * 99.5 * cl.UNIT)
+    assert ended == [(41, pytest.approx((-1.0 - cl.SIDE * 200.0) / 100.5))]
+    o[41], h[41] = 99.0, 99.2
+    assert one(o, h, l, c)[0].sum() == pytest.approx(-1.5 * cl.UNIT)
+    o[41], h[41], l[41], c[41] = 99.8, 100.0, 99.6, 99.8
+    l[40] = 98.0
+    assert one(o, h, l, c)[2][0][0] == 40 and one(o, h, l, c)[0].sum() == pytest.approx(-2.0 * cl.UNIT)
+
+
+def test_a_break_that_fails_on_its_own_day_does_not_block_the_next_one():
+    """Stopped on the day of the break; a new break ten days later is bought again."""
+    o, h, l, c = flat()
+    h[30], l[30] = 100.9, 98.0
+    h[52], c[52] = 101.5, 101.4
+    assert [d for d in np.flatnonzero(one(o, h, l, c)[1])][:2] == [30, 52]
+
+
+def test_what_is_held_at_a_price_jump_is_sold_and_at_the_end_of_the_data_is_not():
+    """A break on the last day; a flat stock has no N and is not bought."""
+    o, h, l, c = flat(41)
+    h[40], c[40] = 100.9, 100.8
+    a, b = (cl.turtle_stock(o, h, l, c, np.ones(41, dtype=bool), np.zeros(41), np.zeros(41), 20, 10, False, ends=e) for e in (False, True))
+    assert a[2] == [] and b[2][0][0] == 40 and b[1][40] - a[1][40] == pytest.approx(cl.SIDE * 100.8 * cl.UNIT / cl.true_range(h, l, c)[39])
+    same = np.full(41, 100.0)
+    high = same.copy()
+    high[40] = 101.0
+    assert not one(same, high, same, same)[1].any()
 
 
 def test_a_gap_is_bought_and_sold_at_the_opening_price():
@@ -189,3 +214,24 @@ def test_without_keys_nothing_is_read(monkeypatch):
     """It stops at once."""
     monkeypatch.delenv("DATABASE_URL", raising=False)
     assert cl.main(["--check"]) == 2
+
+
+def test_a_week_with_a_holiday_never_holds_the_money_twice(market, monkeypatch):
+    """Two evenings only four sessions apart: the first ten leave when the second come."""
+    monkeypatch.setattr(cl, "JUDGED", ("2022-01", "2024-07"))
+    said = np.tile(np.arange(70, dtype=float), (2, 1))
+    evenings = np.array([400, 404])
+    made, _, _ = cl.ten_a_week(market, said, evenings)
+    level = market.moves.level
+    one_way = lambda who, a, b: float((level[b, who] / level[a, who]).mean() - 1)
+    ten, all_of_them = np.arange(60, 70), np.flatnonzero(market.large[400])
+    taken = market.moves.open[401] & market.moves.open[405]
+    assert taken[ten].all() and made.sum() / 100 == pytest.approx(one_way(ten, 401, 405) - one_way(all_of_them, 401, 405) + one_way(ten, 405, 410) - one_way(np.flatnonzero(market.large[404]), 405, 410))
+
+
+def test_a_large_stock_without_a_price_is_not_counted(monkeypatch):
+    """Seventy large ones, one of them without a bar for a day."""
+    monkeypatch.setattr(cl, "JUDGED", ("2024-01", "2024-07"))
+    b = bars()
+    b["S005"] = b["S005"].drop(pd.Timestamp("2024-03-06"))
+    assert cl.check(cl.Market(b))["large_fewest"] == 69

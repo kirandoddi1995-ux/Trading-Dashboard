@@ -38,7 +38,12 @@ def review(base: pd.Series, variants: Mapping[str, pd.Series]) -> dict[str, Any]
         same = months.index.equals(base.index) and months.notna().all()
         whole &= bool(same)
         means[name] = float(months.mean()) if same else float("nan")
-    return {"holds": bool(whole and min(means.values()) > 0), "means": {k: round(v, 4) for k, v in means.items()}}
+    return {"holds": bool(whole and min(means.values()) > 0), "means": means}
+
+
+def shown(found: Mapping[str, Any]) -> dict[str, float]:
+    """The means to print."""
+    return {name: round(mean, 4) for name, mean in found["means"].items()}
 
 
 def failed(found: Mapping[str, Any]) -> Sequence[str]:
