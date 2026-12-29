@@ -6,6 +6,7 @@ import pytest
 
 import page_stocks as ps
 
+REAL_QUOTES = ps._quotes          # before conftest puts one that never answers in its place
 HISTORY = pd.DataFrame({"Open": [1.0, 2.0], "High": [3.0, 3.0], "Low": [1.0, 1.0], "Close": [2.0, 2.5], "Volume": [10.0, 20.0]}, index=pd.DatetimeIndex(["2026-12-23", "2026-12-24"]))
 
 
@@ -106,9 +107,47 @@ def test_nothing_is_asked_when_the_history_has_the_day(monkeypatch):
 
 
 def test_every_page_reads_daily_prices_the_shared_way():
-    """A page that reads them itself lacks the newest day in the evening: it happened on four pages, the last one written after the first was mended."""
+    """No page may build a reader of its own: four of them lacked the newest day in the evening, the last one written after the first was mended."""
     from pathlib import Path
-    root = Path(__file__).resolve().parents[1]
-    wrong = [p.name for p in [*(root / "pages").glob("*.py"), root / "page_stocks.py"] if "upstox_loader(" in p.read_text(encoding="utf-8") and "with_newest(" not in p.read_text(encoding="utf-8")]
-    direct = [p.name for p in (root / "pages").glob("*.py") if "fetch_daily_candles" in p.read_text(encoding="utf-8")]
-    assert not wrong and not direct
+    pages = sorted((Path(__file__).resolve().parents[1] / "pages").glob("*.py"))
+    wrong = [(p.name, word) for p in pages for word in ("upstox_loader", "fetch_daily_candles", "historical-candle", "with_newest", "candle_relay.client(_url)") if word in p.read_text(encoding="utf-8")]
+    assert len(pages) > 15 and not wrong
+
+
+def test_the_quotes_are_counted_and_a_failure_is_not_kept(monkeypatch):
+    """1,100 stocks are three reads of the pages' share; during a scan none is made; after a failure it is asked again."""
+    import intraday_view as iv
+    import scan_guard as guard
+    ps._quote_part.clear()
+    counted, answers = [], [{"error": "RATE_LIMITED"}, *[{"quotes": {"K": {}}}] * 9]
+    monkeypatch.setattr(guard, "_reads", counted)
+    monkeypatch.setattr(guard, "blocked", lambda now: False)
+    monkeypatch.setattr(iv, "fetch", lambda token, keys: answers.pop(0))
+    keys = [f"NSE_EQ|{n}" for n in range(1100)]
+    assert REAL_QUOTES(keys[:3], "T") == {} and REAL_QUOTES(keys[:3], "T") == {"K": {}} and len(counted) == 2
+    assert REAL_QUOTES(keys[:3], "T") == {"K": {}} and len(counted) == 2          # kept
+    assert REAL_QUOTES(keys, "T") and len(counted) == 5
+    monkeypatch.setattr(guard, "blocked", lambda now: True)
+    assert REAL_QUOTES(["NSE_EQ|new"], "T") == {} and len(counted) == 5
+
+
+def test_the_swing_scan_stands_at_one_close(monkeypatch):
+    """The stocks have the new session, NIFTY not: all are taken at NIFTY's close, it is said, and the next press reads again."""
+    import swing_setups
+    from test_swing_setups import MEMBERS, _loader, _radar_page
+    scans = []
+
+    def daily(keys, token, url, days, today, **how):
+        """The bars, with one day more for the stocks."""
+        def read(key):
+            """One key."""
+            bars = _loader(key)
+            return bars if key.startswith("NSE_INDEX") else pd.concat([bars, bars.iloc[-1:].set_axis([bars.index[-1] + pd.Timedelta(days=1)])])
+        scans.append(1)
+        return read
+    monkeypatch.setattr(ps, "daily", daily)
+    monkeypatch.setattr(swing_setups, "closed_day", lambda day: False)
+    out = _radar_page(monkeypatch, members=MEMBERS, token="test-only", click=True)
+    assert not out.exception and any("could not be read yet" in w.value for w in out.warning) and "FIRE" in out.dataframe[0].value["symbol"].tolist()
+    out.button[0].click().run()
+    assert len(scans) == 2

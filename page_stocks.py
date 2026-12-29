@@ -52,12 +52,20 @@ def members(url: str) -> dict[str, dict[str, str]]:
 @st.cache_data(ttl=900, show_spinner=False)
 def bars(key: str, today_iso: str, _token_value: str, _url: str) -> pd.DataFrame:
     """One instrument's cleaned daily bars, kept for 15 minutes (the token is left out of the cache key). Raises what `scan_guard.guarded` raises; a failure is never cached."""
-    import candle_relay
+    return daily([key], _token_value, _url, HISTORY_DAYS, dt.date.fromisoformat(today_iso), clean=True)(key)
+
+
+def daily(keys: Sequence[str], token: str, url: str, days: int, today: dt.date, *, clean: bool = False, guarded: bool = True) -> Callable[[str], pd.DataFrame]:
+    """THE way for every page to read daily bars, the newest finished session included; a page may not build a reader of its own (tests/test_newest_day.py).
+    `keys`: all the caller will ask for, so that one request brings the newest session for all. `guarded`: inside the pages' share around a scan (`scan_guard`), with the relay after a 429; False for a reading of many stocks that is not offered during a scan."""
     import momentum_paper as paper
+    if not guarded:
+        return with_newest(paper.upstox_loader(token, today=today, days=days), keys, token, url)
+    import candle_relay
     import scan_guard as guard
     import technical_view as tv
-    load = paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1, client=candle_relay.client(_url))
-    return with_newest(lambda k: tv.clean_bars(guard.guarded(load, k)), [key], _token_value, _url)(key)
+    load = paper.upstox_loader(token, today=today, days=days, attempts=1, client=candle_relay.client(url))
+    return with_newest(lambda k: tv.clean_bars(guard.guarded(load, k)) if clean else guard.guarded(load, k), keys, token, url)
 
 
 def minutes(key: str, day: dt.date, token: str, url: str) -> pd.DataFrame:
@@ -108,20 +116,30 @@ def newest(history: pd.DataFrame, read, now: dt.datetime) -> pd.DataFrame:
     return pd.concat([history, day_candle(found, history)])
 
 
-def _quotes(keys: Sequence[str], token: str) -> dict[str, dict]:
-    """{instrument key: its quote}, 500 a request; what cannot be read is missing."""
+@st.cache_data(ttl=300, show_spinner=False)
+def _quote_part(keys: tuple[str, ...], _token: str) -> dict[str, dict]:
+    """The quotes of up to 500 instruments in one request, kept five minutes and counted like every read of a page; a failure is raised, so it is never kept."""
     import intraday_view as iv
+    import scan_guard as guard
+    found = guard.guarded(lambda _: iv.fetch(_token, {k: k for k in keys}), "quotes", attempts=1)
+    if "error" in found:
+        raise RuntimeError(found["error"])
+    return found["quotes"]
+
+
+def _quotes(keys: Sequence[str], token: str) -> dict[str, dict]:
+    """{instrument key: its quote}; what cannot be read is missing."""
     out: dict[str, dict] = {}
     for begun in range(0, len(keys), 500):
-        found = iv.fetch(token, {k: k for k in keys[begun:begun + 500]})
-        if "error" in found:
-            LOGGER.warning("the newest session's quotes could not be read (%s)", found["error"])
-        out |= found.get("quotes", {})
+        try:
+            out |= _quote_part(tuple(keys[begun:begun + 500]), token)
+        except Exception as exc:          # an extra: the older days are still right
+            LOGGER.warning("the newest session's quotes could not be read (%s)", type(exc).__name__)
     return out
 
 
 def with_newest(load: Callable[[str], pd.DataFrame], keys: Sequence[str], token: str, url: str, now: dt.datetime | None = None) -> Callable[[str], pd.DataFrame]:
-    """`load` with the newest finished session put on: THE way for every page to read daily bars (tests/test_newest_day.py holds all pages to it).
+    """`load` with the newest finished session put on.
     The provider adds a session to its history only the next morning. Until then one quote request gives it for up to 500 of `keys`; an index, or a lone stock without a usable quote, is made from its minutes.
     A stock whose quote names another close before than the history has (split, bonus, a day missing between) keeps its history: a wrong step would look like a crash."""
     import intraday_view as iv

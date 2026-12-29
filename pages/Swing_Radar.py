@@ -47,9 +47,9 @@ def _secret(*names: str) -> str:
 def _scan(today_iso: str, session_iso: str, stocks: dict, _token_value: str, _url: str) -> dict:
     """The whole radar after one finished session, cached for six hours for these `stocks`, so a new share code or a new close starts a new scan (the token is left out of the cache key)."""
     today = dt.date.fromisoformat(today_iso)
-    load = page_stocks.with_newest(paper.upstox_loader(_token_value, today=today, days=HISTORY_DAYS), [NIFTY_KEY, *(f"NSE_EQ|{row['isin']}" for row in stocks.values())], _token_value, _url)
+    load = page_stocks.daily([NIFTY_KEY, *(f"NSE_EQ|{row['isin']}" for row in stocks.values())], _token_value, _url, HISTORY_DAYS, today, guarded=False)
     last = paper.nifty_sessions(load, today)[-1]        # refused (RuntimeError) when NIFTY's bars are stale
-    result = setups.radar(stocks, load, last)
+    result = setups.radar(stocks, lambda key: load(key).loc[:last], last)          # NIFTY's newest session may be missing when the stocks' is there: all stand at the same close
     result["market_up"] = bool(setups.market_up(load(NIFTY_KEY).loc[:last]).iloc[-1])
     result["as_of"] = str(last.date())
     return result
@@ -83,6 +83,8 @@ elif st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} pric
         try:
             # only this button reads prices: a widget rerun shows the kept tables and never starts a scan
             st.session_state["radar"] = ((today, session), _scan(today, session, page_stocks.members(_secret("DATABASE_URL")), token, _secret("DATABASE_URL")))
+            if st.session_state["radar"][1]["as_of"] < session and not setups.closed_day(dt.date.fromisoformat(session)):
+                _scan.clear()          # the newest session could not be read: the next press tries again
         except PermissionError:
             st.session_state.pop("radar", None)   # a failed scan leaves no older tables behind
             st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
@@ -95,6 +97,8 @@ kept = st.session_state.get("radar")
 result = kept[1] if members and token and kept and kept[0] == (today, session) else None
 if result is not None:
     st.caption(f"Prices as of the close of {result['as_of']} (NIFTY's last session).")
+    if result["as_of"] < session and not setups.closed_day(dt.date.fromisoformat(session)):
+        st.warning(f"The session of {session} could not be read yet: this is the one before. Scan again in a few minutes.")
     st.metric("NIFTY above its 200-day average", "Yes" if result["market_up"] else "No",
               help="The gated variant takes no signal while NIFTY closes below its 200-day average.")
     st.subheader(f"Fired at the last close ({len(result['triggered'])})")
