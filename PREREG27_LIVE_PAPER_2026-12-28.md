@@ -34,3 +34,6 @@ Shown: it goes on for another 60 days before anything is built on it. Not shown:
 - Once a minute is slower than a screen: a stop can be left up to a minute late, for better or worse.
 - 2,00,000 rupees are assumed not to move the price. Sales of every stock are assumed to be possible for the day.
 - Today's list of stocks is used, and the trades of one day move together: the days are counted, not the trades.
+
+## Correction of 29 December 2026, evening (before any counted day)
+The first day that could count, 29 December, does not: on average 169 of the 217 stocks had a usable day (78%; 80% are needed). The run began before 9:15, the opening minute of 49 stocks was not among the provider's live candles, and a stock without it gives no signal. The program read candles again only after requests had failed, and none had. From 30 December on each stock without its opening minute, or with more than two missing minutes, is read again, at most once in 15 minutes and for at most 20 seconds of each minute. Models, exits, costs, the account's rule and the conditions for a counted day are unchanged; no counted day existed when this was written.
