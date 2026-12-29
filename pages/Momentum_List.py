@@ -136,10 +136,12 @@ if not token:
 days = paper.load_days(today)
 needed_from = paper.needed_from(reviews)
 frames, failed, codes = {}, None, page_stocks.codes(_secret("DATABASE_URL"))
+held = {key: share_codes.key_now(key, symbol, codes) for key, symbol in paper.needed_keys(reviews).items()}          # Bosch, 23 Dec 2026: a split gave it a new code and the old one is refused
+read = page_stocks.with_newest(lambda k: _bars(k, days, today.isoformat(), token), list(held.values()), token, _secret("DATABASE_URL"))
 with st.spinner("Loading daily prices..."):
     for key, symbol in paper.needed_keys(reviews).items():   # stop at the first failure: the page fails closed
         try:
-            frame = _bars(share_codes.key_now(key, symbol, codes), days, today.isoformat(), token)          # Bosch, 23 Dec 2026: a split gave it a new code and the old one is refused
+            frame = read(held[key])
         except PermissionError:
             LOGGER.warning("momentum page: Upstox rejected the token")
             st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
@@ -162,7 +164,7 @@ if failed:
              "(see momentum_paper.py, known limit).")
     st.stop()
 try:
-    load = lambda key: frames[key] if key in frames else _bars(key, days, today.isoformat(), token)  # noqa: E731
+    load = lambda key: frames[key] if key in frames else read(key)  # noqa: E731
     result = paper.simulate(reviews, load, paper.nifty_sessions(load, today), capital=float(capital),
                             brokerage=float(brokerage), slippage=float(slippage), dp_charge=float(dp_charge))
 except Exception as exc:

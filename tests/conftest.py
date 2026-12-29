@@ -18,3 +18,4 @@ def no_minutes_from_outside(monkeypatch):
     """The pages complete the newest day from its minutes: in a test nobody answers, whatever day it is."""
     import page_stocks
     monkeypatch.setattr(page_stocks, "minutes", lambda key, day, token, url: pd.DataFrame())
+    monkeypatch.setattr(page_stocks, "_quotes", lambda keys, token: {})

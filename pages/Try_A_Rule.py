@@ -40,7 +40,8 @@ def _long(key: str, today_iso: str, _token_value: str, _url: str) -> pd.DataFram
     import candle_relay
     import momentum_paper as paper
     import technical_view as tv
-    return tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=DAYS, attempts=1, client=candle_relay.client(_url)), key))
+    load = paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=DAYS, attempts=1, client=candle_relay.client(_url))
+    return page_stocks.with_newest(lambda k: tv.clean_bars(guard.guarded(load, k)), [key], _token_value, _url)(key)
 
 
 def _map(found: dict, names: tuple[str, str]) -> None:

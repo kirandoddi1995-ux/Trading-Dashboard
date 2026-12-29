@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-29 (#369): results of four more fund rules, a clearer rotation map
+# deploy-restart 2026-12-29 (#371): the newest day on every page, read in one shared way
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

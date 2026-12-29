@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import logging
+from collections.abc import Callable, Sequence
 
 import pandas as pd
 import streamlit as st
@@ -13,6 +14,7 @@ import share_codes
 
 LOGGER = logging.getLogger("page_stocks")
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+SPLIT, SAME_CLOSE = (0.7, 1.4), 0.02          # an opening price so far from the last close is a split; how far the quote's close before may be from the stored one
 OPEN, DONE, LATE = dt.time(9, 16), dt.time(15, 31), dt.time(15, 15)          # the first finished minute, the end of a session, and the minute a whole session reaches
 FUNDS = {          # exchange traded funds that can stand in a portfolio beside shares (ISINs checked against two brokers' lists, 29 December 2026)
     "GOLDBEES": {"name": "Gold (Nippon India ETF)", "isin": "INF204KB17I5", "industry": "Fund: gold"}, "SILVERBEES": {"name": "Silver (Nippon India ETF)", "isin": "INF204KC1402", "industry": "Fund: silver"},
@@ -54,8 +56,8 @@ def bars(key: str, today_iso: str, _token_value: str, _url: str) -> pd.DataFrame
     import momentum_paper as paper
     import scan_guard as guard
     import technical_view as tv
-    history = tv.clean_bars(guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1, client=candle_relay.client(_url)), key))
-    return newest(history, lambda day: minutes(key, day, _token_value, _url), dt.datetime.now(IST))
+    load = paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1, client=candle_relay.client(_url))
+    return with_newest(lambda k: tv.clean_bars(guard.guarded(load, k)), [key], _token_value, _url)(key)
 
 
 def minutes(key: str, day: dt.date, token: str, url: str) -> pd.DataFrame:
@@ -101,4 +103,49 @@ def newest(history: pd.DataFrame, read, now: dt.datetime) -> pd.DataFrame:
         return history
     if found.empty or found.index[-1].time() < LATE:
         return history
+    if not SPLIT[0] < float(found["Open"].iloc[0]) / float(history["Close"].iloc[-1]) < SPLIT[1]:          # a split or bonus: the older days are put right only the next morning
+        return history
     return pd.concat([history, day_candle(found, history)])
+
+
+def _quotes(keys: Sequence[str], token: str) -> dict[str, dict]:
+    """{instrument key: its quote}, 500 a request; what cannot be read is missing."""
+    import intraday_view as iv
+    out: dict[str, dict] = {}
+    for begun in range(0, len(keys), 500):
+        found = iv.fetch(token, {k: k for k in keys[begun:begun + 500]})
+        if "error" in found:
+            LOGGER.warning("the newest session's quotes could not be read (%s)", found["error"])
+        out |= found.get("quotes", {})
+    return out
+
+
+def with_newest(load: Callable[[str], pd.DataFrame], keys: Sequence[str], token: str, url: str, now: dt.datetime | None = None) -> Callable[[str], pd.DataFrame]:
+    """`load` with the newest finished session put on: THE way for every page to read daily bars (tests/test_newest_day.py holds all pages to it).
+    The provider adds a session to its history only the next morning. Until then one quote request gives it for up to 500 of `keys`; an index, or a lone stock without a usable quote, is made from its minutes.
+    A stock whose quote names another close before than the history has (split, bonus, a day missing between) keeps its history: a wrong step would look like a crash."""
+    import intraday_view as iv
+    at = now or dt.datetime.now(IST)
+    day, shares = last_session(at), sorted({k for k in keys if not k.startswith("NSE_INDEX|")})
+    asked: dict[str, dict[str, dict]] = {}
+
+    def read(key: str) -> pd.DataFrame:
+        """One key's bars."""
+        history = load(key)
+        if history.empty or pd.Timestamp(history.index[-1]).date() >= day:
+            return history
+        if key in shares:
+            if "quotes" not in asked:
+                asked["quotes"] = _quotes(shares, token)
+            found = iv._figures(asked["quotes"].get(key, {}), day)
+            if isinstance(found, dict):
+                if abs(found["before"] / float(history["Close"].iloc[-1]) - 1.0) > SAME_CLOSE:
+                    LOGGER.warning("the newest session does not follow the stored close: left out")
+                    return history
+                row = {"Open": found["open"], "High": found["high"], "Low": found["low"], "Close": found["last"], "Volume": found["volume"]}
+                when = pd.DatetimeIndex([pd.Timestamp(day, tz=history.index.tz)], name=history.index.name)
+                return pd.concat([history, pd.DataFrame([row], index=when, dtype=float).reindex(columns=history.columns)])
+            if len(shares) > 1:          # hundreds of stocks: no request for each
+                return history
+        return newest(history, lambda d: minutes(key, d, token, url), at)
+    return read

@@ -65,8 +65,8 @@ def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
     """One instrument's daily bars (High / Low / Close), kept for 15 minutes (the token is left out of the cache key)."""
     import momentum_paper as paper
     url = _secret("DATABASE_URL")
-    history = guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1, client=candle_relay.client(url)), key)
-    return page_stocks.newest(history, lambda day: page_stocks.minutes(key, day, _token_value, url), dt.datetime.now(IST))
+    load = paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1, client=candle_relay.client(url))
+    return page_stocks.with_newest(lambda k: guard.guarded(load, k), [key], _token_value, url)(key)
 
 
 @st.cache_data(ttl=900, show_spinner=False)
