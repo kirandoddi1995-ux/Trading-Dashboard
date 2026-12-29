@@ -19,7 +19,7 @@ NUMBERS = {"Closing Index Value": "close", "Change(%)": "change_pct", "P/E": "pe
 DAYS_SQL = "SELECT trade_date, detail FROM quant_app.exchange_daily_facts WHERE kind = 'index_close' AND symbol = '*' AND trade_date >= %s ORDER BY trade_date"
 STORED = ("close", "change_pct", "pe", "pb", "div_yield")          # the order of the figures in a stored row
 WINDOWS = {"1 week %": 5, "1 month %": 21, "3 months %": 63, "6 months %": 126, "1 year %": 250}          # sessions
-MAIN_SECTORS = frozenset({"nifty auto", "nifty bank", "nifty chemicals", "nifty consumer durables", "nifty energy", "nifty fmcg", "nifty healthcare index", "nifty healthcare", "nifty it", "nifty infrastructure", "nifty media", "nifty metal", "nifty oil & gas", "nifty pharma", "nifty private bank", "nifty psu bank", "nifty realty"})
+MAIN_SECTORS = frozenset({"nifty auto", "nifty bank", "nifty chemicals", "nifty consumer durables", "nifty energy", "nifty fmcg", "nifty it", "nifty media", "nifty metal", "nifty oil & gas", "nifty pharma", "nifty psu bank", "nifty realty"})
 USUAL, TURN, TRAIL = 50, 10, 4          # sessions of the mean, sessions of the change, weeks of the trail
 PLACES = {(True, True): "ahead and gaining", (True, False): "ahead, losing its lead", (False, False): "behind and falling back", (False, True): "behind, catching up"}
 MIN_PE_DAYS = 60                  # fewer days say little about where a P/E usually is

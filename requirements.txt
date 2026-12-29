@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-29 (#366): try your own rule, sector rotation, NIFTY in the chart, gold and bonds in the portfolio
+# deploy-restart 2026-12-29 (#369): results of four more fund rules, a clearer rotation map
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

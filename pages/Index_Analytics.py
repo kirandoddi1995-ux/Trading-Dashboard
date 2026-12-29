@@ -55,6 +55,7 @@ def _show_rotation(rows: list) -> None:
     import altair as alt
     st.subheader("Sector rotation: who leads, who catches up")
     last = found.groupby("sector", sort=False).tail(1)
+    last = last.assign(short=last["sector"].replace({"Consumer Durables": "Durables"}))
     most = [max(float(found[c].abs().max()) * 1.15, 1.0) for c in ("ahead", "turning")]
     x, y = alt.X("ahead:Q", title="ahead of the Nifty 50, %", scale=alt.Scale(domain=[-most[0], most[0]])), alt.Y("turning:Q", title="change of that in two weeks, points", scale=alt.Scale(domain=[-most[1], most[1]]))
     colors = alt.Color("place:N", title=None, scale=alt.Scale(domain=list(ia.PLACES.values()), range=["#22c55e", "#f59e0b", "#ef4444", "#38bdf8"]), legend=alt.Legend(orient="bottom", labelLimit=0, columns=2))
@@ -63,7 +64,7 @@ def _show_rotation(rows: list) -> None:
     found = found.assign(day=pd.to_datetime(found["day"]))
     trail = alt.Chart(found).mark_line(color="#64748b", opacity=0.6, strokeWidth=1.2).encode(x=x, y=y, detail="sector:N", order="day:T")
     dots = alt.Chart(last.assign(day=pd.to_datetime(last["day"]))).mark_circle(size=130).encode(x=x, y=y, color=colors, tooltip=tips)
-    st.altair_chart(alt.layer(*cross, trail, dots, dots.mark_text(dy=-13, fontSize=11, color="#cbd5e1").encode(text="sector:N", color=alt.value("#cbd5e1"))).properties(height=460), width="stretch")
+    st.altair_chart(alt.layer(*cross, trail, dots, dots.mark_text(dy=-13, fontSize=11, color="#cbd5e1").encode(text="short:N", color=alt.value("#cbd5e1"))).properties(height=460), width="stretch")
     for place in ia.PLACES.values():
         there = last[last["place"] == place].sort_values("ahead", ascending=False)["sector"]
         if len(there):

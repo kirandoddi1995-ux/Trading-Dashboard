@@ -48,7 +48,7 @@ def _map(found: dict, names: tuple[str, str]) -> None:
     import altair as alt
     table = found["table"]
     most = max(float(table["against"].abs().max()), 1.0)
-    chart = alt.Chart(table).mark_rect().encode(x=alt.X("first:O", title=names[0]), y=alt.Y("second:O", title=names[1]), color=alt.Color("against:Q", title="points a year against holding", scale=alt.Scale(domain=[-most, 0, most], range=["#b91c1c", "#1f2937", "#16a34a"]), legend=alt.Legend(orient="bottom")),
+    chart = alt.Chart(table).mark_rect().encode(x=alt.X("first:O", title=names[0]), y=alt.Y("second:O", title=names[1]), color=alt.Color("against:Q", title="points against holding", scale=alt.Scale(domain=[-most, 0, most], range=["#b91c1c", "#1f2937", "#16a34a"]), legend=alt.Legend(orient="bottom")),
                                                 tooltip=[alt.Tooltip("first:O", title=names[0]), alt.Tooltip("second:O", title=names[1]), alt.Tooltip("yearly:Q", title="% a year", format="+.1f"), alt.Tooltip("against:Q", title="against holding", format="+.1f")])
     st.altair_chart(chart.properties(height=340), width="stretch")
 
@@ -97,7 +97,7 @@ a, b, c, d = st.columns(4)
 a.metric("Your rule, a year", f"{found['yours']:+.1f}%", f"{found['yours'] - found['holding']:+.1f} against holding")
 b.metric("Holding, a year", f"{found['holding']:+.1f}%")
 c.metric("Deepest fall", f"{found['your_fall']:.0f}%", f"holding: {found['holding_fall']:.0f}%", delta_color="off", delta_arrow="off")
-d.metric("Trades", f"{found['trades']}", f"in the stock {found['in_market_pct']:.0f}% of the days", delta_color="off", delta_arrow="off")
+d.metric("Trades", f"{found['trades']}", f"in it {found['in_market_pct']:.0f}% of days", delta_color="off", delta_arrow="off")
 st.caption(f"{found['from']:%d %b %Y} to {found['to']:%d %b %Y}, {found['years']:.1f} years. Each purchase or sale costs {side:.2f}%, as for a trade of about ₹{MONEY:,.0f}. Dividends, interest on waiting money and income tax are left out.")
 page_charts.line(st, found["curves"], "1 rupee became")
 
