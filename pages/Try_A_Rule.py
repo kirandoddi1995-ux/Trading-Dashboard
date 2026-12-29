@@ -48,7 +48,7 @@ def _map(found: dict, names: tuple[str, str]) -> None:
     import altair as alt
     table = found["table"]
     most = max(float(table["against"].abs().max()), 1.0)
-    chart = alt.Chart(table).mark_rect().encode(x=alt.X("first:O", title=names[0]), y=alt.Y("second:O", title=names[1]), color=alt.Color("against:Q", title="% a year against holding", scale=alt.Scale(domain=[-most, 0, most], range=["#b91c1c", "#1f2937", "#16a34a"]), legend=alt.Legend(orient="bottom")),
+    chart = alt.Chart(table).mark_rect().encode(x=alt.X("first:O", title=names[0]), y=alt.Y("second:O", title=names[1]), color=alt.Color("against:Q", title="points against holding", scale=alt.Scale(domain=[-most, 0, most], range=["#b91c1c", "#1f2937", "#16a34a"]), legend=alt.Legend(orient="bottom")),
                                                 tooltip=[alt.Tooltip("first:O", title=names[0]), alt.Tooltip("second:O", title=names[1]), alt.Tooltip("yearly:Q", title="% a year", format="+.1f"), alt.Tooltip("against:Q", title="against holding", format="+.1f")])
     st.altair_chart(chart.properties(height=340), width="stretch")
 
