@@ -564,6 +564,8 @@ with fo_tab:
                     st.warning(f"The newest stored file is from {chain_day}: these figures are old.")
                 st.write(f"{len(figures)} underlyings at the close of {chain_day}.")
                 st.dataframe(figures.round(2), hide_index=True, use_container_width=True)
+                if figures["futures"].isna().all():
+                    st.caption(fop.EXPIRY_NOTE)
                 st.caption("Max pain is the price at which all open options would be worth least at expiry. Dealer gamma assumes dealers hold the calls and are short the puts: nobody publishes who holds what, so its sign can be wrong. "
                            f"Volatility rank is the share of stored earlier days with a lower reading; it stays None until {fop.MIN_IV_DAYS} days are stored. "
                            "Likely low and high: how far the options' own volatility lets the price go until the nearest expiry. If the options are right, about two of three expiries end inside. It says how big a move may be, not which way.")

@@ -659,6 +659,13 @@ with options:
                      hide_index=True, width="stretch")
         st.caption("One volatility is used for every leg, though real strikes trade at different ones. "
                    "Stock options and futures held to expiry are settled in shares, so an in-the-money leg can need the full value of the shares, or the shares themselves.")
+        st.markdown("**If it opens far away tomorrow**")
+        jumped = pd.DataFrame(strategy.jumps(legs, spot, days_left, vol))
+        st.dataframe(jumped, hide_index=True, width="stretch", column_config={"opens %": st.column_config.NumberColumn("it opens (%)", format="%+.0f"), "price": st.column_config.NumberColumn("at", format="localized"), "result": st.column_config.NumberColumn("gain or loss against now (₹)", format="localized", step=1)})
+        if jumped["result"].min() < 0 and (facts["max_loss"] is None or facts["net_premium"] <= 0):          # with premium paid the loss ends there and stands above
+            low = jumped.loc[jumped["result"].idxmin()]
+            st.warning(f"The worst of these: {low['opens %']:+.0f}% overnight costs about ₹{-low['result']:,.0f}. A stop cannot help: the first price of the day is already there.")
+        st.caption("After results or bad news a share can open like this. The volatility is left as it is: after a jump it usually rises, so a sold option often loses more than shown here.")
         if st.checkbox("Estimate the margin", key="opt_margin"):
             _margin(legs, spot, days_left, vol)
 

@@ -69,6 +69,17 @@ def test_the_chain_table_puts_indices_first_and_ranks_volatility_on_earlier_days
     assert fop.chain_table(stored(19))[0]["volatility rank"].isna().all() and fop.chain_table({"chain": [], "iv": [], "cash": []})[1] is None
 
 
+def test_on_the_day_of_an_expiry_there_is_no_build_up():
+    """All contracts move to the next month that day: the word is left out, the other figures stay. On any other day, or without the day before, it stays."""
+    given = stored(buildup="short build-up", future_expiry="2027-01-25")
+    word = lambda: fop.chain_table(given)[0].set_index("underlying").loc["AAA"]          # noqa: E731
+    assert word()["futures"] == "short build-up"
+    given["chain"][0]["expiry_before"] = "2027-01-25"
+    assert word()["futures"] == "short build-up"
+    given["chain"][0]["expiry_before"] = "2026-12-29"
+    assert word()["futures"] is None and word()["put/call"] == 0.5 and given["chain"][0]["detail"]["buildup"] == "short build-up"
+
+
 def test_cash_flows_side_by_side():
     """FII -7, DII +5; with one group missing there is no table."""
     t = fop.cash_table(stored())
@@ -80,4 +91,4 @@ def test_the_chain_reader_is_checked_and_read_only():
     repo = Repo()
     fop.read_chain(repo, D3)
     assert repo.log == ["checked", ("SET TRANSACTION READ ONLY", None), (fop.CHAIN_SQL, ()), (fop.IV_SQL, (dt.date(2025, 12, 22),)), (fop.CASH_SQL, (dt.date(2026, 10, 13),))]
-    assert all(q.startswith("SELECT") for q in (fop.CHAIN_SQL, fop.IV_SQL, fop.CASH_SQL))
+    assert all(q.startswith(("SELECT", "WITH newest AS (SELECT")) for q in (fop.CHAIN_SQL, fop.IV_SQL, fop.CASH_SQL))
