@@ -6,7 +6,7 @@ Failure model (written before the code):
 - A signal seen late must not be traded as if it had been seen in time: only the signal of the candle that has just finished is taken; an older one is missed for good, also after a restart.
 - A price nobody would give: a purchase takes the sellers' orders, a sale the buyers' (`fill`); without them there is no trade, and a trade that cannot be left waits for the next minute.
 - A stop is seen up to a minute late: it is left at the book of that moment, worse or better than the stop, as a person would. A target counts only when the price went THROUGH it, then at the target.
-- Minutes that were not read, or a stock without its opening minute (29 December: 49 stocks, the run began before 9:15 and nothing had failed): every AGAIN each stock with such holes is read again (`Session.holes`), one request a stock. A stock with more than `past.MISSING` missing minutes has no signals that day.
+- Minutes that were not read, or a stock without its opening minute (29 December: 49 stocks, the run began before 9:15 and nothing had failed): a stock with such holes (`Session.holes`) is read again, one request, at most once in AGAIN. That is done after the minute's work and for at most SPEND, so that it never costs the next minute (`repair`). A stock with more than `past.MISSING` missing minutes has no signals that day.
 - The run ends in the middle of the day (GitHub allows six hours): it leaves by itself after LONGEST; the next one, already waiting, reads the open trades from the table and goes on.
 - Two runs at once: the workflow lets one run at a time.
 - A day that began late or was half read is stored with its counts and does not count (`COUNTS`).
@@ -50,7 +50,8 @@ OUT, LAST_SIGNAL, END = pm.OUT, (pm.UNTIL + 1) * pm.FIVE, pm.OUT + 5          # 
 EVERY, OFFSET, GAPS, MAX_FAILED = 60.0, 5.0, 2, 10                       # a round begins OFFSET seconds after the full minute, so its candle is finished
 LONGEST = dt.timedelta(minutes=335)                                       # begun by 9:05 it lasts past the last entry; the next run then only has to leave what is open
 LAST_TRIES = dt.timedelta(minutes=5)                                      # longer, while trades are not written yet: the next run knows only what is in the table
-AGAIN = dt.timedelta(minutes=15)                                          # between two catch-ups: the provider allows about 2,000 requests in 30 minutes
+AGAIN = dt.timedelta(minutes=15)                                          # between two readings of one stock: the provider allows about 2,000 requests in 30 minutes
+SPEND = dt.timedelta(seconds=20)                                          # of each minute for reading stocks again: with one last request that times out after 30 seconds the next minute is still met
 FAST = 0.25                                                               # seconds between the single requests of a catch-up: 240 a minute, half of what is allowed
 EXITS, SIDES = ("stop", "hold"), ("all", "with")
 COUNTS, WHOLE, LEFT = 0.8, 0.9, 0.01                                      # of the stocks with a usable day; of the day's five-minute candles that were looked at; at most this part of the trades found nobody at the end
@@ -344,10 +345,25 @@ def close_day(repo: Any, session: Session, now: dt.datetime, stocks: int) -> str
     return "STORED" if stored else "ALREADY STORED"
 
 
+def repair(session: Session, here: int, asked: dict[str, dt.datetime], catch_up: Callable[[Sequence[str]], None], clock: Callable[[], dt.datetime]) -> None:
+    """Read stocks with holes again until SPEND is used; the rest follows in the next minute. `asked`: when each was read again last, also when it failed, so that one bad stock does not hold up the others."""
+    if not pm.FIVE <= here < LAST_SIGNAL:
+        return
+    until = clock() + SPEND
+    for stock in session.holes(here):
+        now = clock()
+        if now >= until:
+            return
+        if stock not in asked or now - asked[stock] >= AGAIN:
+            asked[stock] = now
+            catch_up([stock])
+            session.count["read again"] += 1
+
+
 def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, Bar]]], books: Callable[[], Mapping[str, Any]], catch_up: Callable[[Sequence[str]], None], save: Callable[[set[str]], None], clock: Callable[[], dt.datetime], sleep: Callable[[float], None]) -> bool:
     """Trade until everything is left after 15:10 (True) or until the run has to make room for the next one (False). NoTrading when the provider stays away."""
     begun, failed = clock(), 0
-    read_again = begun          # the caller has just read the whole day
+    asked: dict[str, dt.datetime] = {}
     unsaved: set[str] = set()
     while True:
         now = clock()
@@ -385,10 +401,7 @@ def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, 
             except Exception as exc:          # kept and written with the next minute
                 log.warning("the trades were not written (%s)", type(exc).__name__)
                 session.count["unsaved"] += 1
-        if here < LAST_SIGNAL and here % pm.FIVE in (1, 2) and now - read_again >= AGAIN and (missing := session.holes(here)):          # after the orders of the last candle are filled, so that it is over before the next one
-            catch_up(missing)
-            read_again = clock()
-            session.count["read again"] += len(missing)
+        repair(session, here, asked, catch_up, clock)
         if here >= OUT and not session.open_at_the_end() and not unsaved:
             return True
 
@@ -417,11 +430,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         """Now, in IST."""
         return dt.datetime.now(iv.IST)
 
-    def single(read: Callable[[str], Any], keys: Mapping[str, str]) -> dict[str, Any]:
-        """One request a stock, a quarter of a second apart; what fails twice is left out."""
+    def single(read: Callable[[str], Any], keys: Mapping[str, str], tries: int = 2) -> dict[str, Any]:
+        """One request a stock, a quarter of a second apart; what fails `tries` times is left out."""
         out = {}
         for stock, key in keys.items():
-            for _ in range(2):
+            for _ in range(tries):
                 time.sleep(FAST)
                 try:
                     out[stock] = read(key)
@@ -446,12 +459,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         yesterday = {} if late else single(lambda key: pm.last_session(fetch_daily_candles(requests, token, key, 30, today=day), day), keys)
         session = Session(day, keys, yesterday, stored)
 
-        def catch_up(stocks: Sequence[str]) -> None:
+        def catch_up(stocks: Sequence[str], tries: int = 1) -> None:
             """Every finished minute of the day so far of these stocks."""
-            for stock, bars in single(lambda key: orb.fetch_minutes(None, token, key, day, now=clock()), {s: keys[s] for s in stocks}).items():
+            for stock, bars in single(lambda key: orb.fetch_minutes(None, token, key, day, now=clock()), {s: keys[s] for s in stocks}, tries).items():
                 session.bars[stock] |= {(at.hour * 60 + at.minute - 555): tuple(map(float, row)) for at, row in zip(bars.index, bars[["Open", "High", "Low", "Close", "Volume"]].to_numpy(), strict=True)}          # type: ignore[misc]
         if minute_of(clock()) > 0:
-            catch_up(list(keys))
+            catch_up(list(keys), tries=2)
         over = run(session, minutes=lambda before: last_minutes(token, keys, day, before), books=lambda: iv.fetch(token, keys), catch_up=catch_up, save=lambda models: keep(repo, session, sorted(models)), clock=clock, sleep=time.sleep)
         if not over:
             log.info("making room for the next run")
