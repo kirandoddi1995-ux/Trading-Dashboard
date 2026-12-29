@@ -128,6 +128,16 @@ def test_what_stores_nothing():
     assert repo.rows == {}
 
 
+def test_the_same_bars_give_the_days_lists():
+    """Five days are stored once; a run on the next morning adds one; too few stocks store nothing."""
+    close, repo = closes(), Repo()
+    full = {s: b.assign(High=b["Close"] * 1.01, Low=b["Close"] * 0.99) for s, b in bars(close).items()}
+    assert live.store_lists(repo, {s: b.iloc[:-1] for s, b in full.items()}, 30, MORNING()) == 5 and live.store_lists(repo, full, 30, MORNING()) == 1
+    assert max(repo.rows) == dt.date(2026, 12, 24) and all(u == [30] and m for m, u in repo.rows.values())
+    with pytest.raises(RuntimeError, match="only 30 of 40"):
+        live.store_lists(repo, full, 40, MORNING())
+
+
 def test_the_command_and_its_job(monkeypatch):
     """Without secrets it says so; the morning job runs it last; the rules name what is live."""
     monkeypatch.delenv("DATABASE_URL", raising=False)
