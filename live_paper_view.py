@@ -170,7 +170,7 @@ def counted(day: dt.date, stats: Mapping[str, Any] | None) -> tuple[bool, str]:
     if stats.get("counts"):
         return True, "This day counts."
     why, stocks = [], stats.get("stocks") or 0
-    if stats["usable"] < lp.COUNTS * stocks:
+    if stats["usable"] <= lp.COUNTS * stocks:          # stored rounded: the very edge is named too
         why.append(f"on average only {stats['usable']:.0f} of the {stocks} stocks could be followed ({lp.COUNTS:.0%} are needed)")
     if stats["candles"] < lp.WHOLE * (pm.UNTIL - pm.FROM + 1):
         why.append(f"the program looked at only {stats['candles']} of {pm.UNTIL - pm.FROM + 1} five-minute candles")

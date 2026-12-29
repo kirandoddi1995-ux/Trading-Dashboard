@@ -96,7 +96,7 @@ elif st.button(f"Scan {len(members)} NIFTY 500 stocks (about {len(members)} pric
             st.stop()
 kept = st.session_state.get("radar")
 result = kept[1] if members and token and kept and kept[0] == (today, session) else None
-if kept and result is None and members and token:
+if kept and result is None and members and token and not setups.in_scan_window(now):
     st.info(f"Your last scan stood at the close of {kept[1]['as_of']}. Scan again for the newest.")
 if result is not None:
     st.caption(f"Prices as of the close of {result['as_of']} (NIFTY's last session).")
