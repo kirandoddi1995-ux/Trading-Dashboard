@@ -290,13 +290,13 @@ def ten_a_week(market: Market, said: np.ndarray, evenings: np.ndarray, *, late: 
 
 
 # ---------------------------------------------------------------- the look
-def look(months: Mapping[str, pd.Series], variants: Mapping[str, Mapping[str, pd.Series]], described: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """The registered look at all rules together."""
+def look(months: Mapping[str, pd.Series], variants: Mapping[str, Mapping[str, pd.Series]], described: Mapping[str, Mapping[str, Any]], level: float | None = None, draws: int | None = None) -> dict[str, Any]:
+    """The registered look at all rules together; `level` and `draws` are a later test's own."""
     table = pd.DataFrame(months)
-    luck, t, early, out = tl.chance_of_luck(table.to_numpy(), DRAWS), tl.t_of(table.to_numpy()), table.index <= pd.Period(HALF), {}
+    luck, t, early, out = tl.chance_of_luck(table.to_numpy(), draws or DRAWS), tl.t_of(table.to_numpy()), table.index <= pd.Period(HALF), {}
     for n, name in enumerate(table.columns):
         halves, asked = [float(table[name][early].mean()), float(table[name][~early].mean())], critic.review(table[name], variants[name])
-        good = luck[n] <= LEVEL and min(halves) > 0 and asked["holds"]
+        good = luck[n] <= (level or LEVEL) and min(halves) > 0 and asked["holds"]
         out[name] = {"status": "CANDIDATE" if good else "NOT SHOWN", "a_month": round(float(table[name].mean()), 4), "t": round(float(t[n]), 2), "chance_of_luck": round(float(luck[n]), 6), "halves": [round(h, 4) for h in halves], "critic": critic.shown(asked), "described": dict(described[name])}
     return out
 
