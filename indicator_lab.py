@@ -48,7 +48,7 @@ def averages_cross(o: pd.Series, h: pd.Series, l: pd.Series, c: pd.Series, short
     return _turned(np.where(gap.isna(), np.nan, np.where(gap > 0, 1.0, -1.0)))
 
 
-def supertrend(o: pd.Series, h: pd.Series, l: pd.Series, c: pd.Series, length: int, factor: int) -> tuple[Array, Array]:
+def supertrend(o: pd.Series, h: pd.Series, l: pd.Series, c: pd.Series, length: int, factor: float) -> tuple[Array, Array]:
     """The Supertrend's direction."""
     return _turned(ti.supertrend(h, l, c, length, factor)[f"SUPERTd_{length}_{float(factor)}"].to_numpy(dtype=float))
 
@@ -84,7 +84,7 @@ def held_evenings(buy: Array, sell: Array, sessions: int | None = None) -> Array
     return out
 
 
-def holdings(market: cl.Market, rule: str, chosen: Mapping[str, int], *, late: int = 0) -> Array:
+def holdings(market: cl.Market, rule: str, chosen: Mapping[str, float], *, late: int = 0) -> Array:
     """(evenings x stocks) whether a stock is held from the next opening price on. Bought only while it is one of the 500 and opens near its last close."""
     n = len(market.index)
     out = np.zeros(market.c.shape, dtype=bool)
@@ -99,8 +99,6 @@ def holdings(market: cl.Market, rule: str, chosen: Mapping[str, int], *, late: i
             buy = buy & can[rows, s]
             buy[:warm] = False
             mine = held_evenings(buy, sell, chosen.get("sessions"))
-            if late:
-                mine = np.r_[np.zeros(late, dtype=bool), mine[:-late]]
             out[rows, s] = mine
     # a session on which the stock was not traded does not end a position
     before = np.zeros(out.shape[1], dtype=bool)
@@ -108,6 +106,8 @@ def holdings(market: cl.Market, rule: str, chosen: Mapping[str, int], *, late: i
     for d in range(n):
         out[d] = np.where(traded[d], out[d], before)
         before = out[d]
+    if late:          # by sessions of the market, not of the stock: the opening price that was looked at above
+        out = np.vstack([np.zeros((late, out.shape[1]), dtype=bool), out[:-late]])
     out[-2:] = False          # no opening price to leave at any more
     return out
 
@@ -158,6 +158,14 @@ def a_year(market: cl.Market, line: Array) -> float:
 
 
 # ---------------------------------------------------------------- the look
+def other_settings(chosen: Mapping[str, int]) -> dict[str, dict[str, float]]:
+    """Each setting halved and raised by half; the Supertrend's factor is no number of days and need not be whole."""
+    out: dict[str, dict[str, float]] = {what: dict(s) for what, s in critic.settings(chosen).items()}
+    if "factor" in chosen:
+        out |= {"factor halved": {**chosen, "factor": chosen["factor"] * 0.5}, "factor raised by half": {**chosen, "factor": chosen["factor"] * 1.5}}
+    return out
+
+
 def study(market: cl.Market) -> dict[str, Any]:
     """All four rules with their variants, judged together."""
     step, average = returns(market)
@@ -170,7 +178,7 @@ def study(market: cl.Market) -> dict[str, Any]:
         without[:, int(np.argmax(base["gave"]))] = False
         months[rule] = base["made"] - base["cost"]
         variants[rule] = {"one day later": net(holdings(market, rule, chosen, late=1)), "twice the cost": base["made"] - 2 * base["cost"], "without its best stock": net(without),
-                          **{what: net(holdings(market, rule, s)) for what, s in critic.settings(chosen).items()}}
+                          **{what: net(holdings(market, rule, s)) for what, s in other_settings(chosen).items()}}
         done = trades(market, hold, average)
         described[rule] = {"before_cost": round(float(base["made"].mean()), 4), "cost": round(float(base["cost"].mean()), 4), "trades": len(done), "with_gain_pct": round(float((done["result"] > 0).mean() * 100), 1), "a_trade": round(float(done["result"].mean()), 3),
                            "a_trade_against_average": round(float(done["against"].mean()), 3), "sessions_held": round(float(done["sessions"].mean()), 1), "stocks_held": round(float(hold.sum(axis=1).mean()), 1),

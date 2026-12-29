@@ -78,6 +78,22 @@ def test_the_future_does_not_change_what_is_held(market):
         assert late.sum() == pytest.approx(a.sum(), rel=0.05) and (late[1:-2] == a[:-3]).mean() > 0.97
 
 
+def test_a_day_later_is_a_day_of_the_market():
+    """A stock without a bar on the day after its signal is still bought on the day that was looked at."""
+    b = bars()
+    first = il.holdings(cl.Market(b), "averages cross", il.RULES["averages cross"])
+    d, s = next((d, s) for s in range(70) for d in np.flatnonzero(first[1:, s] & ~first[:-1, s]) + 1 if 210 < d < 600)
+    b[f"S{s:03}"] = b[f"S{s:03}"].drop(DAYS[d + 1])
+    late = il.holdings(cl.Market(b), "averages cross", il.RULES["averages cross"], late=1)[:, s]
+    assert not late[d] and late[d + 1]
+
+
+def test_the_factor_need_not_be_whole():
+    """1.5 and 4.5, days stay whole."""
+    found = il.other_settings(il.RULES["supertrend"])
+    assert [s["factor"] for s in found.values()] == [3, 3, 1.5, 4.5] and [s["length"] for s in found.values()] == [5, 15, 10, 10]
+
+
 def test_the_money_is_counted_by_hand(market, monkeypatch):
     """One stock over three sessions: a twentieth of the money, against the average, bought and sold once."""
     monkeypatch.setattr(cl, "JUDGED", ("2022-01", "2024-07"))
