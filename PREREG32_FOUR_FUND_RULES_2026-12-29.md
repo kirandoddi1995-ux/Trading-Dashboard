@@ -33,3 +33,21 @@ Trend on several markets, carry of currencies, All Weather: they need many marke
 
 ## Before the look
 `--check`, no result: the demands of PREREG31, at least 60 large stocks with a beta each month, at least 80 formulas that run on the last 420 sessions without a hole. Nothing is changed after it but a plain mistake of the program, and that is written here.
+
+# The look, 29 December 2026 (run 52452180187 check, 52455991352 study)
+The check: 109 months, at least 99 large stocks with a price, at least 94 with a beta, 86 formulas.
+
+| % a month | Qlib, few changes | 101 formulas, few changes | Low beta | Beside its industry |
+|---|---|---|---|---|
+| after cost | -0.09 | +0.11 | -0.22 | -1.95, not trusted |
+| before cost | +0.09 | +0.29 | -0.19 | -1.77, not trusted |
+| cost | 0.18 | 0.18 | 0.03 | 0.17 |
+| to June 2020 / from July 2020 | +0.02 / -0.19 | +0.35 / -0.12 | -0.05 / -0.39 | -0.03 / -3.83 |
+| chance of luck | 98% | 63% | 99.6% | |
+
+The first three: **NOT SHOWN**, closed on these years once the check below is done. Few changes did what they should: 10% changed each time and the cost fell from 1.44 to 0.18 a month. But the longer list also lost most of the gain, from 0.56 to 0.09. The formulas are ahead before 2020 and behind since.
+
+## The fourth rule: a mistake of the program
+With a third of the money in use the months swung by about 12%, which hedged shares cannot do. The program took the mean of steps from opening price to opening price. One wrong opening price, ten times too high, is a rise of 900% and the next day a fall of 90%: a chain of prices is right again after it, a mean of days is not. The other three rules follow chains of prices, so only a wrong price on the very day of a change can touch them, and only in a large stock: `--check` counts those apart. If there are any, this is looked at before the three results are called final.
+
+Corrected before a second run, and nothing else changed: a step outside `reason_guesses.JUMP`, which the signals already leave out, counts as nothing. `--check` now counts such steps. **If it finds none, the first result stands and there is no second run.** If it finds some, the fourth rule runs once more, alone, at the same level of 0.0012%; that the first result was seen is no help to it, since the rule and its figures stay.

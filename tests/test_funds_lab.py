@@ -185,6 +185,32 @@ def test_keys_and_borrowed_formulas_never_meet(monkeypatch, tmp_path):
     assert fl.main(["--study", "--bars", str(tmp_path / "x")]) == 1
 
 
+def test_a_wrong_opening_price_is_counted():
+    """Ten times too high on one day: two steps no share can make."""
+    b = bars()
+    b["S060"].iloc[600, 0] *= 10.0
+    b["S060"].iloc[600, 1] = b["S060"].iloc[600, 0]
+    seen = fl.odd_opens(fl.Market(b), ["a"] * 70)
+    clean = fl.odd_opens(fl.Market(bars()), ["a"] * 70)
+    assert seen["odd_steps_large"] == 2 and seen["largest_step_pct"] > 500 and clean["odd_steps_all"] == 0 and seen["largest_industry_step_pct"] > 7 > clean["largest_industry_step_pct"]
+
+
+def test_a_wrong_opening_price_no_longer_moves_the_residual_rule():
+    """Five of them in one stock of the industry leave the months as they are without them, but for the days themselves."""
+    b, names = bars(), ["a" if s % 2 else "b" for s in range(70)]
+    for day in (430, 470, 510, 550, 600):
+        b["S061"].iloc[day, 0] *= 10.0
+        b["S061"].iloc[day, 1] = b["S061"].iloc[day, 0]
+    clean, odd = fl.residual(fl.Market(bars()), names)[0], fl.residual(fl.Market(b), names)[0]
+    assert abs(odd - clean).max() < 0.05
+
+
+def test_the_second_run_holds_the_residual_rule_alone(market):
+    """One line with its variants and the critic."""
+    out = fl.again(market)
+    assert set(out["judged"]) == {"beside its industry"} and out["judged"]["beside its industry"]["status"] in ("CANDIDATE", "NOT SHOWN") and json.dumps(out)
+
+
 def test_every_member_has_an_industry():
     """The residual rule needs it."""
     known = nse_industry.members()
