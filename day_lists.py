@@ -42,7 +42,7 @@ def one(bars: pd.DataFrame, last: int = KEPT) -> dict[dt.date, dict[str, Any]]:
     above, below = c > month_top, c < month_bottom
     rupees = c * v
     busy = rupees / past(rupees, MONTH).mean()
-    step = c.diff()
+    step = c.diff().mask(ratio.notna() & ~steady, 0.0)          # the averages of the RSI never forget: a split may not enter them
     mean = lambda x: x.ewm(alpha=1.0 / RSI, adjust=False, min_periods=RSI).mean()          # noqa: E731
     gain, loss = mean(step.clip(lower=0.0)), mean(-step.clip(upper=0.0))
     strength = 100.0 * gain / (gain + loss).where(gain + loss > 0)

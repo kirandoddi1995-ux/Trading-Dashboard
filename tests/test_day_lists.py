@@ -77,6 +77,11 @@ def test_a_split_is_no_crash():
     assert "up" in found and "high" not in found and b.index[-1] == DAYS[-1]
 
 
+def test_a_split_does_not_haunt_the_rsi():
+    """A month after a split that was not put right, a stock that swings as before is not called oversold."""
+    assert "cold" not in lists(bars(np.r_[wave(260), wave(24) / 2]).set_axis(DAYS[-284:])) and "cold" not in lists(bars(np.r_[wave(260), wave(30) / 2]).set_axis(DAYS[-290:]))
+
+
 def test_a_young_stock_and_a_day_without_trade():
     """100 days of history: the month's lists, no year. A day without volume, or without the stock, puts it on no list."""
     c = wave(100)
