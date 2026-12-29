@@ -9,9 +9,10 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from iv_surface import black_scholes_greeks
+from iv_surface import black_scholes_greeks, black_scholes_price
 
 KINDS = ("CE", "PE", "FUT")
+JUMPS = (-20, -10, -5, 5, 10, 20)          # % a share can open away after bad or good news
 
 
 def clean(legs: Sequence[Mapping[str, Any]]) -> list[dict[str, float | str]]:
@@ -65,6 +66,28 @@ def curve(legs: Sequence[Mapping[str, Any]], spot: float, *, width: float = 0.2,
     """(price, profit) pairs around the spot for a chart, the strikes included so its corners are true."""
     grid = {round(spot * (1 - width + 2 * width * i / (points - 1)), 2) for i in range(points)}
     return [(p, at_expiry(legs, p)) for p in sorted(grid | {leg["strike"] for leg in legs if abs(leg["strike"] / spot - 1) <= width})]
+
+
+def jumps(legs: Sequence[Mapping[str, Any]], spot: float, days: float, volatility_pct: float, moves: Sequence[float] = JUMPS) -> list[dict[str, float]]:
+    """What the position gains or loses in rupees against now if the underlying opens the next day this many % away: each option worth its model price at the same volatility with a day less, a future its price."""
+    if not (spot > 0 and days > 0 and volatility_pct > 0):
+        raise ValueError("spot, days and volatility must be above zero")
+
+    def worth(price: float, left: float) -> float:
+        """The whole position at a price with so many days left."""
+        total = 0.0
+        for leg in legs:
+            k, kind = leg["strike"], leg["kind"]
+            if kind == "FUT":
+                value = price - k
+            elif left > 0:
+                value = black_scholes_price(price, k, left / 365.0, volatility_pct / 100.0, option_type=kind)
+            else:
+                value = max(price - k, 0.0) if kind == "CE" else max(k - price, 0.0)
+            total += leg["sign"] * leg["units"] * value
+        return total
+    now = worth(spot, days)
+    return [{"opens %": float(m), "price": spot * (1 + m / 100.0), "result": worth(spot * (1 + m / 100.0), days - 1.0) - now} for m in moves]
 
 
 def greeks(legs: Sequence[Mapping[str, Any]], spot: float, days: float, volatility_pct: float) -> dict[str, float]:

@@ -19,8 +19,12 @@ LOOKBACK_DAYS = 70
 SQL = "SELECT symbol, trade_date, key, value FROM quant_app.exchange_daily_facts WHERE kind = 'participant_oi' AND trade_date >= %s ORDER BY trade_date"
 
 
-CHAIN_SQL = """SELECT symbol, trade_date, detail FROM quant_app.exchange_daily_facts
-WHERE kind = 'fo_chain' AND trade_date = (SELECT max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain') ORDER BY symbol"""
+CHAIN_SQL = """WITH newest AS (SELECT max(trade_date) AS day FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain'),
+prior AS (SELECT max(trade_date) AS day FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain' AND trade_date < (SELECT day FROM newest))
+SELECT f.symbol, f.trade_date, f.detail, p.detail ->> 'future_expiry' AS expiry_before FROM quant_app.exchange_daily_facts f
+LEFT JOIN quant_app.exchange_daily_facts p ON p.kind = f.kind AND p.symbol = f.symbol AND p.key = f.key AND p.trade_date = (SELECT day FROM prior)
+WHERE f.kind = 'fo_chain' AND f.trade_date = (SELECT day FROM newest) ORDER BY f.symbol"""
+EXPIRY_NOTE = "On the day of the monthly expiry there are no futures groups: all contracts move to the next month then, and would look like new ones."
 IV_SQL = """SELECT symbol, trade_date, (detail->>'atm_iv')::float AS iv FROM quant_app.exchange_daily_facts
 WHERE kind = 'fo_chain' AND trade_date >= %s AND detail ? 'atm_iv' ORDER BY trade_date"""
 ONE_DAY_SQL = "SELECT detail FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain' AND symbol = %s AND trade_date = %s"
@@ -75,7 +79,9 @@ def chain_table(stored: Mapping[str, Iterable[Mapping[str, Any]]]) -> tuple[pd.D
             past.setdefault(r["symbol"], []).append(float(r["iv"]))
     out = []
     for r in rows:
-        figures, earlier = r["detail"] or {}, past.get(r["symbol"], [])
+        figures, earlier = dict(r["detail"] or {}), past.get(r["symbol"], [])
+        if r.get("expiry_before") and r["expiry_before"] != figures.get("future_expiry"):          # the near contract went out that day: what moved to the next month is not new (seen 29 December 2026: 221 of 223 "build-ups")
+            figures["buildup"] = None
         iv = figures.get("atm_iv")
         rank = sum(v < iv for v in earlier) / len(earlier) * 100.0 if iv is not None and len(earlier) >= MIN_IV_DAYS else None
         low, high = likely_range(figures.get("spot"), iv, day, figures.get("option_expiry"))
