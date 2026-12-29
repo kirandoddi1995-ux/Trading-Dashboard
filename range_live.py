@@ -5,6 +5,7 @@ Failure model (written before the code):
 - A late run would know the session: refused from 09:00 of the next day the exchange opens (a holiday between does not cost a day); a stored day is never changed.
 - A split between the forecast and its end would look like a miss: both closes are taken from today's adjusted bars, never from the stored price.
 - A half-read market gives another market figure: under MIN_SHARE of the stocks nothing is stored and the run fails.
+- The same bars give the day's lists (`day_lists.py`, a description) after the ranges are stored: whatever goes wrong there cannot cost a range, but the run says so and fails.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+import day_lists
 import month_live as ml
 import ranked_lists as rl
 import reason_guesses as rg
@@ -71,6 +73,21 @@ def run(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, clock: Callabl
     return "STORED" if new else "ALREADY STORED"
 
 
+def store_lists(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, now: dt.datetime) -> int:
+    """Store the lists of the last sessions that are not there yet; how many days were new. They describe finished days, so a missed morning is filled in later."""
+    if len(bars) < MIN_SHARE * wanted:
+        raise RuntimeError(f"only {len(bars)} of {wanted} stocks for the lists")
+    found, new = day_lists.make(bars, [d.date() for d in rg.frames(bars)["C"].index[-day_lists.KEPT:]]), 0
+    with repo.connect() as conn:
+        with conn.cursor() as cur:
+            for day, members in found.items():
+                cur.execute(rl.INSERT_SQL, (day_lists.LANE, day_lists.VERSION, day, json.dumps(members or [{}]), json.dumps([len(bars)]), now))
+                new += cur.rowcount
+        conn.commit()
+    log.info("lists of %s days stored, %s names on the newest", new, len(found[max(found)]))
+    return new
+
+
 def main() -> int:
     """Needs DATABASE_URL and UPSTOX_ANALYTICS_TOKEN."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -89,7 +106,9 @@ def main() -> int:
             log.info("TOO LATE")          # the provider's daily bars end before today
             return 0
         keys = {s: "NSE_EQ|" + m["isin"] for s, m in share_codes.current(nse_industry.members(), share_codes.read(repo, now.date())).items()}
-        log.info("%s", run(repo, rg.read_all(keys, upstox_loader(token, today=now.date(), days=HISTORY_DAYS)), len(keys), clock))
+        bars = rg.read_all(keys, upstox_loader(token, today=now.date(), days=HISTORY_DAYS))
+        log.info("%s", run(repo, bars, len(keys), clock))
+        store_lists(repo, bars, len(keys), clock())
     except Exception as exc:          # noqa: BLE001 - a driver's text could carry the address
         log.error("broke off: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
         return 1
