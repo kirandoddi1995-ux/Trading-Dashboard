@@ -48,3 +48,28 @@ Candidate in 1 to 10: forward with pretend money first. Candidate in 11: said in
 
 ## Before the look
 `--check`, no result: the demands of PREREG31 and at least 500 trades or days of each scan. A scan that never speaks is a mistake of the program, not a result. Nothing is changed after it but a plain mistake of the program, and that is written here.
+
+## Result (30 December 2026, check run 52605207806, the one look run 52606785094)
+Check: 109 months, at least 99 large stocks with a price, all 109 months of number 11; 3,018 to 28,695 trades of each scan, 77,795 days of number 11. All eleven: **NOT SHOWN**, closed on these years.
+
+| | a month after cost, % | before cost | to June 2020 / from July 2020 | chance of luck |
+|---|---|---|---|---|
+| 1 RSI falls below 40 (warning) | -0.10 | +0.33 | -0.32 / +0.13 | 100% |
+| 2 RSI below 35 above the 200-day average | -0.32 | -0.01 | +0.16 / -0.79 | 100% |
+| 3 RSI above 75 | -0.15 | +0.21 | -0.48 / +0.18 | 100% |
+| 4 weekly RSI above 60, daily through 60 | -0.06 | +0.32 | -0.23 / +0.10 | 100% |
+| 5 averages in order | +0.23 | +0.47 | +0.25 / +0.22 | 75% |
+| 6 new one-year high | -0.33 | +0.04 | -0.38 / -0.28 | 100% |
+| 7 20-week high with volume | +0.02 | +0.35 | -0.11 / +0.15 | 99.8% |
+| 8 gap up that held | -1.08 | -0.23 | -1.05 / -1.11 | 100% |
+| 9 narrow range in a rise, next day up | -1.77 | +0.59 | -1.36 / -2.18 | 100% |
+| 10 narrow range in a fall, next day down | -2.02 | -0.39 | -1.97 / -2.08 | 100% |
+| 11 narrow range, next day moves more | -3.48 (of a usual day) | | -3.97 / -3.01 | 100% |
+
+Every figure counts against the average of the 500 over the same days. The averages in order came nearest: the critic refuses them without the best months (-0.01) and with half the length (-0.03).
+
+Number 11 is the reverse of what is said about it: after a narrow range the next day moved 3.5% **less** than usual, in both halves and with every other setting. That was not the question asked, so it is a description, not a finding that passed.
+
+Described: money made a year after cost 26.4% (averages in order) down to 6.0% (gap up), the average stock 25.5%, both too high because companies that failed are missing. Between 44 and 38 of 100 trades did better than the average stock.
+
+What it teaches: before cost six of the eight kept scans were above zero (0.04% to 0.47% a month). Costs of 0.2% to 0.4% a month put four of them below; the averages in order (+0.23%) and the 20-week high (+0.02%) stayed above, by no more than luck gives.
