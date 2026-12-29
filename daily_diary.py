@@ -67,7 +67,7 @@ def facts_of(rows: Sequence[tuple[str, str, Any, Any]]) -> Facts:
             if what and what not in out[kind].setdefault(symbol, []):
                 out[kind][symbol].append(what)
         else:
-            out[kind][symbol] = value
+            out[kind][symbol] = None if value is None else float(value)
     return out
 
 
@@ -155,13 +155,12 @@ def model_table(rows: pd.DataFrame, stored: Sequence[tuple[dt.date, Sequence[Map
         mine = every[every["result %"].astype(float).notna()].copy()          # a trade nobody took at the end has no result, but it was made
         mine["result %"] = mine["result %"].astype(float)
         enough, mean = len(mine) >= pm.MIN_TRADES, float(mine["result %"].mean()) if len(mine) else None
-        said = "no trade" if not len(every) else f"too few finished trades (under {pm.MIN_TRADES})" if not enough else "GAINED that day" if mean > 0 else "LOST that day"          # type: ignore[operator]
-        if enough and model != "coin" and luck is not None:
-            said += ", better than the coin toss" if mean > luck else ", worse than the coin toss" if mean < luck else ", the same as the coin toss"          # type: ignore[operator]
+        said = "no trade" if not len(every) else f"under {pm.MIN_TRADES} trades" if not enough else "GAINED" if mean > 0 else "LOST"          # type: ignore[operator]
+        against = "" if not enough or model == "coin" or luck is None else "better" if mean > luck else "worse" if mean < luck else "the same"          # type: ignore[operator]
         ends = {"best trade": _trade(mine.loc[mine["result %"].idxmax()]), "worst trade": _trade(mine.loc[mine["result %"].idxmin()])} if len(mine) else {"best trade": "", "worst trade": ""}
-        out.append({"model": NAMES[model][0], "what it waits for (bought; sold first in the mirror case)": NAMES[model][1], "that day": said, "trades": len(every), "gained": int((mine["result %"] > 0).sum()), "lost": int((mine["result %"] <= 0).sum()), "average trade %": None if mean is None else round(mean, 2),
+        out.append({"model": NAMES[model][0], "what it waits for (bought; sold first in the mirror case)": NAMES[model][1], "result": said, "against the coin toss": against, "trades": len(every), "gained": int((mine["result %"] > 0).sum()), "lost": int((mine["result %"] <= 0).sum()), "average trade %": None if mean is None else round(mean, 2),
                     "rupees": round(float(mine["rupees"].astype(float).sum())), "at the stop": int((mine["_why"] == "stop").sum()), "at the target": int((mine["_why"] == "target").sum()), "at 15:10": int((mine["_why"] == "15:10").sum()), **ends,
-                    "days so far with a gain": tally[model][0], "days so far with a loss": tally[model][1], "_model": model})
+                    "days so far, gained / lost": f"{tally[model][0]} / {tally[model][1]}", "_model": model})
     return pd.DataFrame(out)
 
 
@@ -183,14 +182,14 @@ def trade_table(trades: Mapping[str, Sequence[Mapping[str, Any]]], rows: pd.Data
 # ---------------------------------------------------------------- words
 def market_points(facts: Facts, prices: pd.DataFrame, nifty: pd.DataFrame | None) -> list[str]:
     """How the market went, one point each."""
-    out, close = [], facts["index_close"]
-    known = [f"{name} {close[name][0]:,.2f} ({close[name][1]:+.2f}%)" for name in ("Nifty 50", "Nifty Bank", "Nifty Midcap 100", "Nifty Smallcap 100") if close.get(name) and close[name][1] is not None]
+    out, close = [], {name.casefold(): v for name, v in facts["index_close"].items()}          # the exchange writes "Nifty 50" and "NIFTY Midcap 100"
+    known = [f"{name} {close[name.casefold()][0]:,.2f} ({close[name.casefold()][1]:+.2f}%)" for name in ("Nifty 50", "Nifty Bank", "Nifty Midcap 100", "Nifty Smallcap 100") if close.get(name.casefold()) and close[name.casefold()][1] is not None]
     if known:
         out.append(f"**Indices at the close:** {', '.join(known)}.")
-    if (vix := close.get("India VIX")) and vix[1] is not None:
+    if (vix := close.get("india vix")) and vix[1] is not None:
         out.append(f"**Fear index (India VIX):** {vix[0]:.2f} ({vix[1]:+.2f}%). {'Higher: options cost more, larger moves are expected.' if vix[1] > 0 else 'Lower: calmer.'}")
     if nifty is not None and len(nifty) > 60:
-        out.append(f"**NIFTY through the day:** opened at {nifty['Open'].iloc[0]:,.2f}, highest {nifty['High'].max():,.2f} at {nifty['High'].idxmax():%H:%M}, lowest {nifty['Low'].min():,.2f} at {nifty['Low'].idxmin():%H:%M}, last {nifty['Close'].iloc[-1]:,.2f}.")
+        out.append(f"**NIFTY through the day:** opened at {nifty['Open'].iloc[0]:,.2f}, highest {nifty['High'].max():,.2f} at {nifty['High'].idxmax():%H:%M}, lowest {nifty['Low'].min():,.2f} at {nifty['Low'].idxmin():%H:%M}, {nifty['Close'].iloc[-1]:,.2f} in the last minute. (The official close is an average of the last half hour.)")
     if len(prices):
         up, down = int((prices["change %"] > 0).sum()), int((prices["change %"] < 0).sum())
         out.append(f"**How many stocks:** of {len(prices)} stocks {up} rose and {down} fell against the day before. The middle one moved {prices['change %'].median():+.2f}%.")
@@ -211,11 +210,36 @@ def _bold(text: str) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", html.escape(text))
 
 
+def _cell(v: Any) -> str:
+    """One field; GAINED on green, LOST on red."""
+    if pd.isna(v):
+        return "<td></td>"
+    text = f"{v:,.2f}" if isinstance(v, float) else f"{v:,}" if isinstance(v, int) else str(v)
+    colour = {"GAINED": "#c8e6c9", "LOST": "#ffcdd2"}.get(text)
+    return f"<td style='background-color:{colour}'><b>{text}</b></td>" if colour else f"<td>{html.escape(text)}</td>"
+
+
 def _html(table: pd.DataFrame) -> str:
     """A plain table a document can hold."""
-    head = "".join(f"<th>{html.escape(str(c))}</th>" for c in table.columns)
-    body = "".join("<tr>" + "".join(f"<td>{'' if pd.isna(v) else html.escape(f'{v:,.2f}' if isinstance(v, float) else str(v))}</td>" for v in row) + "</tr>" for row in table.itertuples(index=False))
+    head = "".join(f"<th style='background-color:#eceff1'>{html.escape(str(c))}</th>" for c in table.columns)
+    body = "".join("<tr>" + "".join(_cell(v) for v in row) + "</tr>" for row in table.itertuples(index=False))
     return f"<table border='1' cellpadding='4'><tr>{head}</tr>{body}</table>"
+
+
+def in_short(facts: Facts, prices: pd.DataFrame, rows: pd.DataFrame, models: pd.DataFrame) -> list[str]:
+    """The day in four lines."""
+    out, nifty = [], next((v for n, v in facts["index_close"].items() if n.casefold() == "nifty 50" and v[1] is not None), None)
+    if nifty:
+        out.append(f"**Market:** NIFTY {'rose' if nifty[1] > 0 else 'fell' if nifty[1] < 0 else 'stood still:'} {abs(nifty[1]):.2f}%" + (f"; {int((prices['change %'] > 0).sum())} of {len(prices)} stocks rose." if len(prices) else "."))
+    real = rows[(rows["_model"] != "coin") & rows["result %"].astype(float).notna()]
+    if len(real):
+        gains = real["result %"].astype(float)
+        out.append(f"**Program:** {len(real)} pretend trades, {int((gains > 0).sum())} gained and {int((gains <= 0).sum())} lost, together ₹{real['rupees'].astype(float).sum():+,.0f}.")
+    candle = models[models["_model"].isin(CANDLES)]
+    for title, which in (("Candles that gained", "GAINED"), ("Candles that lost", "LOST")):
+        some = candle[candle["result"] == which]
+        out.append(f"**{title}:** " + (", ".join(f"{r['model'].removeprefix('Candle: ')} ({r['average trade %']:+.2f}% a trade)" for _, r in some.iterrows()) or "none") + ".")
+    return out
 
 
 def document(day: dt.date, facts: Facts, prices: pd.DataFrame, nifty: pd.DataFrame | None, rows: pd.DataFrame, stats: Mapping[str, Any] | None, models: pd.DataFrame, missing: Sequence[str]) -> str:
@@ -225,22 +249,24 @@ def document(day: dt.date, facts: Facts, prices: pd.DataFrame, nifty: pd.DataFra
     out = [f"<h1>{title}</h1>", "<p>Written by the program for Kiran alone. All trades are pretend: no order was sent. Nothing here is advice.</p>"]
     if missing:
         out.append(f"<p><b>Missing in this diary:</b> {html.escape(', '.join(missing))}.</p>")
-    out += ["<h2>1. The market</h2>", points(market_points(facts, prices, nifty))]
+    out += ["<h2>In short</h2>", points(in_short(facts, prices, rows, models)), "<h2>1. The market</h2>", points(market_points(facts, prices, nifty))]
     if len(prices):
         short = ["stock", "change %", "last price", "industry", "company news of the day"]
         ordered = prices.sort_values("change %", kind="stable")
         out += ["<h3>Ten largest rises</h3>", _html(ordered[ordered["change %"] > 0].iloc[::-1][short].head(10)), "<h3>Ten largest falls</h3>", _html(ordered[ordered["change %"] < 0][short].head(10))]
     out.append("<h2>2. How the program traded</h2>")
-    out.append(f"<p>Thirteen models and a coin toss followed every F&amp;O stock. At the end of each five-minute candle from {view._clock(pm.FROM * pm.FIVE + pm.FIVE)} to {view._clock(lp.LAST_SIGNAL)} each model looked for its pattern. When it was there, the trade began one minute later at the real waiting orders, with ₹{lp.VALUE:,.0f} of pretend money. "
+    out.append(f"<p>Thirteen models and a coin toss followed every F&amp;O stock. At the end of each five-minute candle from {view._clock(pm.FROM * pm.FIVE + pm.FIVE)} to {view._clock(lp.LAST_SIGNAL)} each model looked for its pattern. When it was there, the trade began one minute later at the real waiting orders, with ₹{lp.VALUE / 1e5:g} lakh of pretend money. "
                f"It left at its stop, at its target ({pm.REWARD:g} times the distance of the stop), or at {view._clock(lp.OUT)}. All results are after taxes, charges and broker.</p>")
     if real.empty:
         out.append("<p><b>The program made no trade that day.</b></p>")
     else:
         said = [view.words(rows, "that day")]
+        if day < lp.START:
+            said.append("This was a trial day of the program: it began late and does not count for the test.")
         if verdict := view.counted(day, stats)[1]:
             said.append(verdict.replace("The trades below are shown as they were.", "").strip())
         out += [points([*said, *view.observation(rows, (stats or {}).get("market"))])]
-        shown = ["model", "that day", "trades", "gained", "lost", "average trade %", "rupees", "days so far with a gain", "days so far with a loss"]
+        shown = ["model", "result", "average trade %", "trades", "gained", "lost", "rupees", "against the coin toss", "days so far, gained / lost"]
         candle = models["_model"].isin(CANDLES)
         out += ["<h2>3. The candles: which gained and which lost</h2>", _html(models[candle][shown]), "<h3>What each candle is, and its best and worst trade</h3>",
                 points([f"**{r['model']}:** {r.iloc[1]}. Best: {r['best trade']}. Worst: {r['worst trade']}." if r["best trade"] else f"**{r['model']}:** {r.iloc[1]}. No finished trade." for _, r in models[candle].iterrows()]),
