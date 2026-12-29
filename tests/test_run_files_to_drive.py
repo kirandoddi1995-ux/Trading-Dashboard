@@ -100,7 +100,7 @@ def test_the_copies_get_a_folder_of_their_own():
     site, drive = Site({1: packed()}), Drive(folders=())
     rf.run(hub(site), drive, delete=False)
     rf.run(hub(site), drive, delete=False)
-    assert drive.folder_id == "N" and len(drive.made) == 1 and set(drive.made[0]) == {"name", "mimeType", "appProperties"}
+    assert drive.folder_id == "N" and len(drive.made) == 1 and set(drive.made[0]) == {"name", "mimeType", "parents", "appProperties"} and drive.made[0]["parents"] == ["root"]
     with pytest.raises(ArchiveError, match="TWO_DRIVE_FOLDERS"):
         rf.run(hub(site), Drive(folders=("F", "G")), delete=True)
     assert site.deleted == []
