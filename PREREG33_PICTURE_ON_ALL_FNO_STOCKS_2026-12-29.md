@@ -24,3 +24,10 @@ Before cost, side drawn by lot, share with a gain, bought and sold.
 
 ## Before the look
 `--check` counts stocks and trades of November 2024 to January 2025, no result. Nothing is changed after it but a plain mistake of the program, and that is written here. Outside market hours only.
+
+## Result (29 December 2026, check run 52498014899, the one look run 52500860173)
+Check: 215 stocks, 207 trades in three months. Look: 2,869 trades of 210 stocks, 37 months, the fewest in a month 25, no month unread.
+
+**NOT SHOWN**, closed on these years. After cost -0.242% a trade as the mean of the months (t -13.1; chance of luck 100%); -0.264 to June 2023, -0.222 since. Critic: one candle later -0.238, twice the cost -0.442, without its best stock -0.246, without the best months -0.256.
+
+Described: before cost -0.038% a trade (bought -0.046, sold short -0.024), a side drawn by lot +0.017; 34% of the trades gained after cost. So it is not only the cost: the zones on four hours, one hour and 15 minutes did not say where the price goes next.
