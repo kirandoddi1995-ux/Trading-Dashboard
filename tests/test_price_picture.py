@@ -68,4 +68,26 @@ def test_the_page_carries_its_library_and_loads_nothing(monkeypatch):
 
 
 def test_rsi_of_a_price_that_only_rises():
-    assert pp._rsi(pd.Series(np.arange(1.0, 40.0))).iloc[-1] == 100.0 and pp._rsi(pd.Series(np.arange(1.0, 40.0))).iloc[:13].isna().all()
+    assert pp.rsi(pd.Series(np.arange(1.0, 40.0))).iloc[-1] == 100.0 and pp.rsi(pd.Series(np.arange(1.0, 40.0))).iloc[:13].isna().all()
+
+
+def test_the_index_begins_at_the_stocks_price_and_the_last_week_and_month_have_their_lines():
+    """Scaled to the first shared day, blank before it; the levels are those of the finished week and month; weekly candles have none."""
+    days = pd.bdate_range("2026-10-01", "2026-12-16")
+    n = np.arange(len(days), dtype=float)
+    bars = pd.DataFrame({"Open": 100 + n, "High": 102 + n, "Low": 98 + n, "Close": 101 + n, "Volume": 1.0}, index=days)
+    bench = pd.Series(np.arange(len(days)) * 10.0 + 24_000, index=days.tz_localize("Asia/Kolkata")).iloc[3:]
+    found = pp.data(bars, bench)
+    assert found["index"][0] == {"time": "2026-10-06", "value": 104.0} and len(found["index"]) == len(days) - 3 and found["index"][-1]["value"] == pytest.approx(104.0 * bench.iloc[-1] / bench.iloc[0], abs=0.01)
+    levels = {z["name"]: z["price"] for z in found["levels"]}
+    week, month = bars.loc["2026-12-07":"2026-12-11"], bars.loc["2026-11"]
+    assert levels == {"last week high": week["High"].max(), "last week low": week["Low"].min(), "last month high": month["High"].max(), "last month low": month["Low"].min()}
+    assert pp.data(bars)["index"] == [] and pp.data(bars.iloc[::5].iloc[-20:] if len(bars) >= 100 else bars.iloc[::5])["levels"] == []
+    early = pp.data(bars, bench.iloc[:-1], pd.Timestamp("2026-12-16").date())
+    assert early["index"][-1]["time"] == "2026-12-15"          # yesterday's index is not drawn as today's
+    until = bars.loc[:"2026-11-30"]
+    for day, week, month in (("2026-12-01", "2026-11-23", "2026-11"), ("2026-11-30", "2026-11-23", "2026-10"), ("2026-12-05", "2026-11-30", "2026-11")):
+        seen = {z["name"]: z["price"] for z in pp.data(until, None, pd.Timestamp(day).date())["levels"]}
+        asked = until[until.index.to_period("W") == pd.Period(week, freq="W")]
+        assert seen["last week high"] == asked["High"].max() and seen["last month low"] == until.loc[month]["Low"].min(), day
+    assert "NIFTY beside it" in pp.page(bars, bench) and '"index":[]' in pp.page(bars)

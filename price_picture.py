@@ -9,6 +9,7 @@ Failure model (written before the code):
 - No network: the library is part of the page."""
 from __future__ import annotations
 
+import datetime as dt
 import functools
 import hashlib
 import json
@@ -125,14 +126,39 @@ def library() -> str:
     return raw.decode("utf-8")
 
 
-def _rsi(close: pd.Series, length: int = 14) -> pd.Series:
+def rsi(close: pd.Series, length: int = 14) -> pd.Series:
     """Wilder's RSI, blank until it has `length` changes."""
     move = close.diff()
     up, down = (x.clip(lower=0).ewm(alpha=1 / length, adjust=False, min_periods=length).mean() for x in (move, -move))
     return 100.0 - 100.0 / (1.0 + up / down.where(down > 0)).where(down > 0, np.inf).where(up.notna())
 
 
-def data(bars: pd.DataFrame) -> dict[str, Any]:
+def beside(bars: pd.DataFrame, bench: pd.Series | None, when: Sequence[str], today: dt.date | None = None) -> dict[str, Any]:
+    """The index drawn to begin at the stock's first close, up to its own last day, and the highest and lowest price of the last week and month that is over on `today` (without it: on the last candle's day)."""
+    out: dict[str, Any] = {"index": [], "levels": []}
+    if bench is not None and len(bench):
+        there = bench.copy()
+        there.index = pd.DatetimeIndex(there.index).tz_localize(None).normalize()
+        shown = pd.DatetimeIndex(bars.index).tz_localize(None).normalize()
+        there = np.where(shown <= there.index[-1], there.reindex(shown, method="ffill").to_numpy(dtype=float), np.nan)          # yesterday's index is not today's
+        known = np.flatnonzero(np.isfinite(there))
+        if len(known):
+            scaled = there * float(bars["Close"].iloc[known[0]]) / there[known[0]]
+            out["index"] = [{"time": t, "value": round(float(v), 2)} for t, v in zip(when, scaled, strict=True) if np.isfinite(v)]
+    days = pd.DatetimeIndex(bars.index).tz_localize(None)
+    now = pd.Timestamp(today or days[-1])
+    if len(days) > 1 and (np.diff(days) < np.timedelta64(6, "D")).mean() > 0.5:          # daily candles only
+        for span, name in (("W", "week"), ("M", "month")):
+            spans, running = days.to_period(span), now.to_period(span)
+            over = sorted(p for p in set(spans) if p < running or (span == "W" and p == running and now.weekday() > 4))
+            if not over:
+                continue
+            last = bars[spans == over[-1]]
+            out["levels"] += [{"name": f"last {name} high", "price": round(float(last["High"].max()), 2)}, {"name": f"last {name} low", "price": round(float(last["Low"].min()), 2)}]
+    return out
+
+
+def data(bars: pd.DataFrame, bench: pd.Series | None = None, today: dt.date | None = None) -> dict[str, Any]:
     """What the page draws, as plain lists."""
     when = [f"{d:%Y-%m-%d}" for d in bars.index]
     line = lambda s: [{"time": t, "value": round(float(v), 2)} for t, v in zip(when, s, strict=True) if np.isfinite(v)]
@@ -140,7 +166,7 @@ def data(bars: pd.DataFrame) -> dict[str, Any]:
     box = lambda z: {"from": when[z["at"]], "to": when[-1], "low": z["bottom"], "high": z["top"], "up": z["up"]}
     return {"candles": [{"time": t, "open": o, "high": h, "low": l, "close": c} for t, o, h, l, c in zip(when, *(bars[n].astype(float).round(2).tolist() for n in ("Open", "High", "Low", "Close")), strict=True)],
             "volume": [{"time": t, "value": float(v), "color": "#22c55e55" if c >= o else "#ef444455"} for t, v, o, c in zip(when, bars["Volume"].fillna(0.0), bars["Open"], bars["Close"], strict=True)],
-            "averages": [{"name": str(n), "color": color, "line": line(bars["Close"].ewm(span=n, adjust=False).mean() if n < 20 else bars["Close"].rolling(n).mean())} for n, color in AVERAGES if len(bars) >= n], "rsi": line(_rsi(bars["Close"])),
+            "averages": [{"name": str(n), "color": color, "line": line(bars["Close"].ewm(span=n, adjust=False).mean() if n < 20 else bars["Close"].rolling(n).mean())} for n, color in AVERAGES if len(bars) >= n], "rsi": line(rsi(bars["Close"])), **beside(bars, bench, when, today),
             "gaps": [box(z) for z in found["gaps"]], "blocks": [box(z) for z in found["blocks"]],
             "breaks": [{"from": when[b["since"]], "to": when[b["at"]], "level": b["level"], "up": b["up"], "turns": b["turns"]} for b in found["breaks"]], "sweeps": [{"time": when[s["at"]], "up": s["up"]} for s in found["sweeps"]]}
 
@@ -166,8 +192,10 @@ const marks=D.sweeps.map(s=>({time:s.time,position:s.up?'belowBar':'aboveBar',sh
 const lines=D.averages.map(a=>{const s=chart.addSeries(L.LineSeries,{color:a.color,lineWidth:1.5,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});s.setData(a.line);return[a,s]});
 const vol=chart.addSeries(L.HistogramSeries,{priceScaleId:'v',priceFormat:{type:'volume'},priceLineVisible:false,lastValueVisible:false});vol.setData(D.volume);vol.priceScale().applyOptions({scaleMargins:{top:.84,bottom:0}});
 let rsi=null;const setRsi=v=>{if(v&&!rsi){rsi=chart.addSeries(L.LineSeries,{color:'#a78bfa',lineWidth:1.5,priceLineVisible:false},1);rsi.setData(D.rsi);[30,70].forEach(p=>rsi.createPriceLine({price:p,color:'#475569',lineWidth:1,lineStyle:2,axisLabelVisible:true}));chart.panes()[1].setHeight(110)}else if(!v&&rsi){chart.removeSeries(rsi);rsi=null}};
+const nifty=chart.addSeries(L.LineSeries,{color:'#94a3b8',lineWidth:2,lineStyle:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,visible:false,title:D.index.length?'NIFTY':''});nifty.setData(D.index);
+let levels=[];const setLevels=v=>{levels.forEach(l=>price.removePriceLine(l));levels=v?D.levels.map(z=>price.createPriceLine({price:z.price,color:'#64748b',lineWidth:1,lineStyle:1,axisLabelVisible:true,title:z.name})):[]};
 const some=(names,v)=>lines.forEach(([a,s])=>names.includes(a.name)&&s.applyOptions({visible:v}));
-const all=[['Gaps',true,v=>G.show(v)],['Order blocks',true,v=>B.show(v)],['Breaks',true,v=>S.show(v)],['Sweeps',false,v=>M.setMarkers(v?marks:[])],['Averages 20, 50, 200',true,v=>some(['20','50','200'],v)],['Averages 9, 15',false,v=>some(['9','15'],v)],['Volume',true,v=>vol.applyOptions({visible:v})],['RSI',false,setRsi]];
+const all=[['Gaps',true,v=>G.show(v)],['Order blocks',true,v=>B.show(v)],['Breaks',true,v=>S.show(v)],['Sweeps',false,v=>M.setMarkers(v?marks:[])],['Averages 20, 50, 200',true,v=>some(['20','50','200'],v)],['Averages 9, 15',false,v=>some(['9','15'],v)],['Volume',true,v=>vol.applyOptions({visible:v})],['RSI',false,setRsi],...(D.index.length?[['NIFTY beside it',false,v=>nifty.applyOptions({visible:v})]]:[]),...(D.levels.length?[['Last week and month',false,setLevels]]:[])];
 for(const[name,on,act]of all){const b=document.createElement('button');b.type='button';b.textContent=name;b.setAttribute('aria-pressed',on);act(on);b.onclick=()=>{const v=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',v);act(v)};document.getElementById('keys').append(b)}
 const read=document.getElementById('read'),n=x=>x.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}),at=new Map(D.candles.map((c,i)=>[c.time,i]));
 const tell=i=>{const c=D.candles[i],p=D.candles[i-1],m=p?(c.close/p.close-1)*100:0;read.textContent=`${c.time}   open ${n(c.open)}   high ${n(c.high)}   low ${n(c.low)}   close ${n(c.close)}   ${m>=0?'+':''}${m.toFixed(2)}%`};
@@ -176,7 +204,7 @@ chart.timeScale().setVisibleLogicalRange({from:D.candles.length-Math.min(D.candl
 </script></body></html>"""
 
 
-def page(bars: pd.DataFrame) -> str:
+def page(bars: pd.DataFrame, bench: pd.Series | None = None, today: dt.date | None = None) -> str:
     """The whole chart as one page without any address in it that is loaded."""
-    text = json.dumps(data(bars), separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
+    text = json.dumps(data(bars, bench, today), separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
     return PAGE.replace("/*DATA*/", text, 1).replace("/*LIBRARY*/", library(), 1)

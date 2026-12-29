@@ -63,6 +63,7 @@ PAGES = {
     "pages/Price_Alerts.py": "alerts: a message on the phone (Telegram) when a stock reaches a level the owner types in",
     "pages/ETF_IPO_Currency.py": "exchange traded funds, new issues and currencies", "pages/Mutual_Fund_Analytics.py": "mutual funds: return, risk, overlap", "pages/Index_Analytics.py": "the indices",
     "pages/My_Practice.py": "my own practice trades with pretend money at real prices: shares, futures and options, and what they earned after costs",
+    "pages/Try_A_Rule.py": "try a rule of one's own (averages, new highs, RSI, buying after a fall) on ten years of one stock's prices, with 64 settings at once, against holding the stock and against chance",
     "pages/Live_Trades.py": "the pretend trades the program makes by itself while the market is open, each model\'s result today, after the close what it saw in words, and the account that moves its money by itself to what works",
     "pages/Paper_Trading.py": "what the day-trading models would have earned with pretend money, traded after the close", "pages/Reasons.py": "guesses why stocks move, and whether they were right", "pages/AI_Reader.py": "every morning an AI reads the companies' filings and guesses, stored before the open and counted",
 }

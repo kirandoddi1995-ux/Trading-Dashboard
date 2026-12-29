@@ -9,7 +9,7 @@ import csv
 import datetime as dt
 import io
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -52,13 +52,19 @@ def betas(closes: Mapping[str, pd.Series], benchmark: pd.Series) -> dict[str, fl
     return {s: float(rets[s].cov(market)) / variance for s in closes}
 
 
-def stress_table(stock_betas: Mapping[str, float], sectors: Mapping[str, str], amounts: Mapping[str, float], max_loss_pct: float) -> pd.DataFrame:
-    """Loss of the long-only book under each default scenario: columns scenario, change_pct, change_inr, above_limit (loss beyond `max_loss_pct` of the book)."""
+def stress_table(stock_betas: Mapping[str, float], sectors: Mapping[str, str], amounts: Mapping[str, float], max_loss_pct: float, funds: Collection[str] = ()) -> pd.DataFrame:
+    """Loss of the long-only book under each default scenario: columns scenario, change_pct, change_inr, above_limit (loss beyond `max_loss_pct` of the book).
+    `funds` (gold, bonds, an index) only move with the market by their beta: a sector's crash or one company's gap does not hit them."""
     total = float(sum(amounts.values()))
     if not total > 0:
         raise ValueError("the book has no value")
     exposures = {s: {"beta": stock_betas[s], "sector": sectors.get(s, ""), "kind": "EQUITY"} for s in amounts}
-    pnl = stress_scenarios.portfolio_pnl({s: a / total for s, a in amounts.items()}, stress_scenarios.shocks(exposures))
+    shocked = stress_scenarios.shocks(exposures)
+    held_funds = {s: e for s, e in exposures.items() if s in funds}
+    if held_funds:
+        market_only = stress_scenarios.shocks(held_funds, {k: {"market": v.get("market", 0.0)} for k, v in stress_scenarios.DEFAULT_SCENARIOS.items()})
+        shocked = {k: {**v, **market_only[k]} for k, v in shocked.items()}
+    pnl = stress_scenarios.portfolio_pnl({s: a / total for s, a in amounts.items()}, shocked)
     over = stress_scenarios.breaches(pnl, max_loss_pct / 100.0)
     return pd.DataFrame([{"scenario": SCENARIO_NAMES[k], "change_pct": v * 100.0, "change_inr": v * total, "above_limit": k in over} for k, v in pnl.items()])
 

@@ -47,6 +47,30 @@ def _stored(identity: str, today_iso: str, _url: str) -> list:
     return ia.stored_rows(ia.read(repo, dt.date.fromisoformat(today_iso) - dt.timedelta(days=DAYS_BACK)))
 
 
+def _show_rotation(rows: list) -> None:
+    """The sectors beside the Nifty 50 as a map, each with its last weeks, and the same in words."""
+    found = pd.DataFrame(ia.rotation(rows))
+    if found.empty:
+        return
+    import altair as alt
+    st.subheader("Sector rotation: who leads, who catches up")
+    last = found.groupby("sector", sort=False).tail(1)
+    most = [max(float(found[c].abs().max()) * 1.15, 1.0) for c in ("ahead", "turning")]
+    x, y = alt.X("ahead:Q", title="ahead of the Nifty 50, %", scale=alt.Scale(domain=[-most[0], most[0]])), alt.Y("turning:Q", title="change of that in two weeks, points", scale=alt.Scale(domain=[-most[1], most[1]]))
+    colors = alt.Color("place:N", title=None, scale=alt.Scale(domain=list(ia.PLACES.values()), range=["#22c55e", "#f59e0b", "#ef4444", "#38bdf8"]), legend=alt.Legend(orient="bottom", labelLimit=0, columns=2))
+    tips = [alt.Tooltip("sector:N"), alt.Tooltip("day:T"), alt.Tooltip("ahead:Q", format="+.1f"), alt.Tooltip("turning:Q", format="+.1f"), alt.Tooltip("place:N")]
+    cross = [alt.Chart(pd.DataFrame({"v": [0]})).mark_rule(color="#475569").encode(**{axis: "v:Q"}) for axis in ("x", "y")]
+    found = found.assign(day=pd.to_datetime(found["day"]))
+    trail = alt.Chart(found).mark_line(color="#64748b", opacity=0.6, strokeWidth=1.2).encode(x=x, y=y, detail="sector:N", order="day:T")
+    dots = alt.Chart(last.assign(day=pd.to_datetime(last["day"]))).mark_circle(size=130).encode(x=x, y=y, color=colors, tooltip=tips)
+    st.altair_chart(alt.layer(*cross, trail, dots, dots.mark_text(dy=-13, fontSize=11, color="#cbd5e1").encode(text="sector:N", color=alt.value("#cbd5e1"))).properties(height=460), width="stretch")
+    for place in ia.PLACES.values():
+        there = last[last["place"] == place].sort_values("ahead", ascending=False)["sector"]
+        if len(there):
+            st.markdown(f"- **{place[0].upper() + place[1:]}:** {', '.join(there)}")
+    st.caption(f"Ahead: the sector's price measured in Nifty 50s, against its own average of {ia.USUAL} sessions. The grey line is the way of the last {ia.TRAIL} weeks. It says what was: whether leading sectors go on leading has not been tested here, so it is no signal.")
+
+
 def _show_stored() -> bool:
     """The tables from the stored closes; False when there is nothing to show."""
     url, today = _database_url(), dt.datetime.now(IST).date()
@@ -72,6 +96,7 @@ def _show_stored() -> bool:
     st.dataframe(table, hide_index=True, width="stretch")
     st.caption(f"By name, not a ranking; click a column to sort. Price indices, so dividends are left out. {len({r['date'] for r in rows})} days are stored; a longer return is blank until enough are. "
                f"'P/E place in its own days': 100 = its highest P/E of the stored days, at least {ia.MIN_PE_DAYS} of them. Cheap can stay cheap.")
+    _show_rotation(rows)
     names = sorted({r["name"] for r in equity})
     chosen = st.multiselect("Compare over the stored days (first shared day = 100)", names, default=[n for n in names if ia.key(n) in (ia.BENCHMARK, "nifty bank", "nifty it")], key="stored_lines")
     lines = pd.DataFrame({n: {r["date"]: r["close"] for r in rows if r["name"] == n} for n in chosen}).sort_index().dropna()

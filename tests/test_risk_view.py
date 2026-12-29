@@ -870,3 +870,31 @@ def test_the_portfolio_tab_shows_the_worst_falls(monkeypatch):
     pick_two(out)
     falls = next(d.value for d in out.dataframe if "back at the top" in d.value.columns)
     assert not out.exception and 1 <= len(falls) <= 5 and falls["in rupees"].str.startswith("₹").all() and any("deepest" in m.label for m in out.metric)
+
+
+def test_gold_and_bonds_can_stand_in_a_portfolio(monkeypatch):
+    """A share and the gold fund: read by the fund's own code, in the stress table like the rest, and in the other calculators only shares."""
+    asked = []
+
+    def load(key):
+        """Remembers what was read."""
+        asked.append(key)
+        return stock_bars()
+    out = run_page(monkeypatch, loader=load)
+    picks = next(m for m in out.multiselect if m.label == "Stocks")
+    assert picks.options[0] == "Gold (Nippon India ETF): GOLDBEES" and not any("GOLDBEES" in o for box in out.selectbox for o in box.options)
+    share = next(o for o in picks.options if not o.endswith(("BEES", "MON100")))
+    picks.set_value([share.split(":")[0], "GOLDBEES"]).run()
+    next(b for b in out.button if b.label.startswith("Read daily closes")).click().run()
+    assert not out.exception and "NSE_EQ|INF204KB17I5" in asked and any("scenarios" in e.value or "scenario" in e.value for e in [*out.warning, *out.success, *out.info])
+
+
+def test_a_fund_is_not_hit_by_a_crash_of_sectors_or_a_gap_of_one_company():
+    """Bonds without a beta lose nothing in any scenario; a gold fund only its beta's part; the share as before."""
+    import risk_lab
+    book = lambda beta: risk_lab.stress_table({"F": beta}, {"F": "Fund"}, {"F": 100_000.0}, 5.0, ["F"]).set_index("scenario")["change_inr"]
+    assert (book(0.0) == 0.0).all()
+    gold = book(0.1)
+    assert gold["Market falls 20%"] == pytest.approx(-2_000) and gold["Every stock gaps down 10%"] == 0.0 and gold["Market falls 3% and every sector 15% more"] == pytest.approx(-300)
+    both = risk_lab.stress_table({"A": 1.0, "F": 0.0}, {"A": "X", "F": "Fund"}, {"A": 100_000.0, "F": 100_000.0}, 5.0, ["F"]).set_index("scenario")["change_inr"]
+    assert both["Every stock gaps down 10%"] == pytest.approx(-10_000) and both["Market falls 3% and every sector 15% more"] == pytest.approx(-18_000)
