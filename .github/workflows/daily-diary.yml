@@ -1,0 +1,69 @@
+name: Market diary to private Drive
+
+# daily_diary.py: after every trading day a document (market, pretend trades, which candles gained or lost), a workbook and the one-minute prices into the owner's private Drive, and a copy of the kept price files. No price or result in the log.
+# Starts when the evening's "may be weak" job ends (about 19:30, 21:30 and 07:30 IST): the first run that has all facts of the day writes, the others find it done; the morning run writes what there is.
+# By hand: a past day, or a day made anew.
+on:
+  workflow_run:
+    workflows: ["Large stocks that may be weak (PREREG23 unproven)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      day:
+        description: a finished day as YYYY-MM-DD (blank = the newest)
+        type: string
+        default: ''
+      again:
+        description: make the day anew when it is there already
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-diary
+  cancel-in-progress: false
+
+jobs:
+  diary:
+    # Only reviewed code on main may receive the Drive token.
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements.txt -r requirements-archive.txt
+      - name: Price files kept by the evening jobs
+        uses: actions/cache/restore@v5
+        with:
+          path: live_days
+          key: live-days-only-restored
+          restore-keys: live-days-
+      - name: Write the diary, prove every file
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          DRIVE_OAUTH_TOKEN_JSON: ${{ secrets.DRIVE_OAUTH_TOKEN_JSON }}
+          DAY: ${{ inputs.day }}
+          AGAIN: ${{ inputs.again && 'true' || 'false' }}
+        run: |
+          args=()
+          if [ -n "$DAY" ]; then args+=(--day "$DAY"); fi
+          if [ "$AGAIN" = true ]; then args+=(--again); fi
+          python daily_diary.py "${args[@]}"
+      - name: Phone alert when this run fails (no-op until the Telegram secrets exist)
+        if: failure() || cancelled()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+        run: python3 run_failure_alert.py --label daily-diary

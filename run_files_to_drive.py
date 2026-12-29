@@ -94,16 +94,16 @@ def contents(data: bytes) -> tuple[int, int]:
     return len(names), rows
 
 
-def own_folder(drive: DriveArchive) -> str:
+def own_folder(drive: DriveArchive, name: str = FOLDER, use: str = USE["use"], parent: str = "root") -> str:
     """The folder for these copies in the owner's Drive: the one an earlier run made, or a new one that nobody else can see."""
-    wanted = f"mimeType='{FOLDER_TYPE}' and trashed=false and appProperties has {{ key='use' and value='{USE['use']}' }}"
+    wanted = f"mimeType='{FOLDER_TYPE}' and trashed=false and appProperties has {{ key='use' and value='{use}' }}"
     with drive.request("GET", DRIVE_API, params={"q": wanted, "fields": "files(id),nextPageToken", "pageSize": 10}) as answer:
         found = answer.json()
     if found.get("nextPageToken") or len(found.get("files", [])) > 1:
         raise ArchiveError("TWO_DRIVE_FOLDERS")
     if found.get("files"):
         return found["files"][0]["id"]
-    with drive.request("POST", DRIVE_API, params={"fields": "id"}, json={"name": FOLDER, "mimeType": FOLDER_TYPE, "appProperties": USE}) as answer:
+    with drive.request("POST", DRIVE_API, params={"fields": "id"}, json={"name": name, "mimeType": FOLDER_TYPE, "parents": [parent], "appProperties": {"use": use}}) as answer:
         return answer.json()["id"]
 
 
