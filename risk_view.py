@@ -144,6 +144,39 @@ def returns_frame(closes: Mapping[str, pd.Series]) -> pd.DataFrame:
     return out
 
 
+def worst_falls(returns: pd.DataFrame, values: Mapping[str, float], most: int = 5) -> dict:
+    """The falls of a long-only portfolio from one top to the next, deepest first; the weights are held as in `portfolio_risk`.
+    "falls": one row each: top (the day before the fall), lowest day, day it was back at the old top (None while it is not), depth %, sessions to the lowest day and to the old top, the stock that took most of it with its points of the fall (its daily parts added up, so before compounding).
+    "mean_pct": mean depth of the falls shown. "cdar95_pct": mean distance from the last top on the worst 5% of the days ("conditional drawdown at risk", Riskfolio-Lib), a day only partly inside the 5% in proportion. "below_top_pct": share of the days below an earlier top."""
+    names = list(returns.columns)
+    if set(values) != set(names):
+        raise ValueError("values must name exactly the stocks in the returns")
+    amounts = np.array([_need(f"value of {n}", values[n], positive=True) for n in names])
+    parts = returns.to_numpy() * (amounts / amounts.sum())
+    curve = np.concatenate([[1.0], np.cumprod(1.0 + parts.sum(axis=1))])          # place k is the end of session k; place 0 the day before the first
+    top = np.maximum.accumulate(curve)
+    depth = curve / top - 1.0
+    days = [None, *(pd.Timestamp(d).date() for d in returns.index)]
+    falls, k = [], 1
+    while k < len(curve):
+        if depth[k] >= 0:
+            k += 1
+            continue
+        end = k
+        while end < len(curve) and depth[end] < 0:
+            end += 1
+        low = k + int(np.argmin(depth[k:end]))
+        lost = parts[k - 1:low].sum(axis=0)
+        falls.append({"top": days[k - 1], "lowest": days[low], "back": days[end] if end < len(curve) else None, "depth_pct": float(-depth[low]) * 100.0, "sessions_down": low - k + 1, "sessions_to_back": end - k + 1 if end < len(curve) else None,
+                      "stock": names[int(np.argmin(lost))], "stock_points": float(-lost.min()) * 100.0})
+        k = end
+    shown = sorted(falls, key=lambda f: -f["depth_pct"])[:most]
+    below = np.sort(-depth[1:])[::-1]
+    want = len(below) * 0.05
+    weight = np.clip(want - np.arange(len(below)), 0.0, 1.0)
+    return {"falls": shown, "count": len(falls), "mean_pct": float(np.mean([f["depth_pct"] for f in shown])) if shown else 0.0, "cdar95_pct": float(weight @ below / weight.sum()) * 100.0, "below_top_pct": float((below > 0).mean()) * 100.0}
+
+
 def portfolio_risk(returns: pd.DataFrame, values: Mapping[str, float]) -> dict:
     """Volatility, one-day historical VaR / expected shortfall, drawdown and each stock's share of the variance for a long-only portfolio held at the rupee `values` (weights are fixed, so daily-rebalanced).
     VaR 95 is the loss at the 5th percentile of the stored days; ES 95 is the average of the worst 5% of them (a day only partly inside the 5% counts in proportion). Both come from the history only: they say nothing about a day worse than any in it."""

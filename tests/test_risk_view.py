@@ -837,3 +837,36 @@ def test_the_portfolio_part_says_what_moves_it(monkeypatch):
     pick_two(out)
     said = " ".join(i.value for i in out.info)
     assert not out.exception and "could not be read (RuntimeError)" in said and "secret" not in said and any(m.label == "Volatility (annual)" for m in out.metric)
+
+
+def test_the_worst_falls_stand_each_on_its_own():
+    """Two falls that came back and one that is still open: -10% on the first day, -20% over two days by one stock, -5% at the end."""
+    a = [-0.10, 0.12, -0.20, 0.0, 0.30, -0.05]
+    frame = pd.DataFrame({"A": [2 * x for x in a], "B": 0.0}, index=pd.bdate_range("2026-01-01", periods=6))
+    out = rv.worst_falls(frame, {"A": 500.0, "B": 500.0})
+    assert [round(f["depth_pct"], 6) for f in out["falls"]] == [20.0, 10.0, 5.0] and out["count"] == 3 and out["mean_pct"] == pytest.approx(35 / 3)
+    deep, first, last = out["falls"]
+    assert first["top"] is None and first["lowest"] == frame.index[0].date() and first["back"] == frame.index[1].date() and first["sessions_to_back"] == 2
+    assert deep["top"] == frame.index[1].date() and deep["lowest"] == frame.index[2].date() and deep["back"] == frame.index[4].date() and deep["stock"] == "A" and deep["stock_points"] == pytest.approx(20.0)
+    assert last["back"] is None and last["sessions_to_back"] is None
+    assert out["below_top_pct"] == pytest.approx(4 / 6 * 100) and out["cdar95_pct"] == pytest.approx(20.0)
+    assert rv.portfolio_risk(frame, {"A": 500.0, "B": 500.0})["max_drawdown_pct"] == pytest.approx(deep["depth_pct"])
+
+
+def test_a_portfolio_that_only_rises_has_no_fall_and_the_mean_takes_part_of_a_day():
+    """Ten sessions: 5% of them is half a day. Forty: two whole days."""
+    up = pd.DataFrame({"A": [0.01] * 10}, index=pd.bdate_range("2026-01-01", periods=10))
+    out = rv.worst_falls(up, {"A": 1.0})
+    assert out["falls"] == [] and out["mean_pct"] == out["cdar95_pct"] == out["below_top_pct"] == 0.0
+    forty = pd.DataFrame({"A": [-0.10, 1 / 0.9 - 1, -0.06, 1 / 0.94 - 1] + [0.0] * 36}, index=pd.bdate_range("2026-01-01", periods=40))
+    assert rv.worst_falls(forty, {"A": 1.0})["cdar95_pct"] == pytest.approx(8.0)
+    with pytest.raises(ValueError, match="exactly the stocks"):
+        rv.worst_falls(up, {"B": 1.0})
+
+
+def test_the_portfolio_tab_shows_the_worst_falls(monkeypatch):
+    """The table stands under the figures, in rupees of today's amounts."""
+    out = run_page(monkeypatch, loader=lambda k: stock_bars())
+    pick_two(out)
+    falls = next(d.value for d in out.dataframe if "back at the top" in d.value.columns)
+    assert not out.exception and 1 <= len(falls) <= 5 and falls["in rupees"].str.startswith("₹").all() and any("deepest" in m.label for m in out.metric)

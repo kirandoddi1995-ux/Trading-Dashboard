@@ -1373,7 +1373,7 @@ def test_a_company_without_promoters_gets_no_point_for_them(monkeypatch):
     """0% held and 0% pledged in every quarter is no merit; a promoter who sold down to 0 is still named."""
     names = one_industry(5)[1]
     rows = [r for s in names for r in rows_for(s)]
-    for before, lines in ((0.0, 0), (5.0, 2)):
+    for before, lines in ((0.0, 0), (5.0, 3)):          # the fall stands on the company page and in the case against it
         held = [owner_row(names[0], "2026-06-30", promoter=before, public=95.0), owner_row(names[0], "2026-09-30", promoter=0.0, public=100.0), pledge_row(names[0], "2026-09-30", 0.0)]
         out = run_page(monkeypatch, rows=rows, pledges=held, company=names[0])
         assert not out.exception and sum("romoter" in t.value for t in out.text) == lines and any(c.value == "It has no promoters." for c in out.caption) is (lines == 0)

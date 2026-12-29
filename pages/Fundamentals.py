@@ -24,6 +24,7 @@ import equity_positions as journal  # noqa: E402
 import exchange_view as xv  # noqa: E402
 import fo_positioning as fop  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
+import case_against as ca  # noqa: E402
 import holding_notes as hn  # noqa: E402
 import intraday_view as iv  # noqa: E402
 import nse_industry  # noqa: E402
@@ -439,6 +440,88 @@ def _show_assumed(symbol: str, pe: float | None, usual: float | None, group: pd.
                "so such growth is rarer than the count says. Growth is of the whole profit; new shares leave less of it for each share.")
 
 
+def _stored_quarters(symbol: str, as_of: dt.datetime | None = None) -> pd.DataFrame:
+    """One company's quarters as they were public at `as_of` (now)."""
+    return fv.quarter_history(_quarters(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])[1], symbol, as_of or dt.datetime.now(dt.timezone.utc), symbol in _financial())
+
+
+def _asked(symbol: str, quarters: pd.DataFrame, as_of: dt.datetime | None = None) -> tuple[list, list, bool]:
+    """(the checklist tables of one company, the rules of thumb it breaks, True when it has no promoters) from the filings public at `as_of` (now)."""
+    if as_of is None:
+        yearly, lenders, owners_then, pledges_then = table, finance, owned, pledges
+    else:
+        until, mine_only = dt.date.fromisoformat(today), [r for r in holdings if str(r["symbol"]) == symbol]
+        yearly = fv.ratio_table([r for r in rows if str(r["symbol"]) == symbol], basis, as_of=as_of, ex_dates=ex_dates or (), until=until)[0]
+        yearly = yearly if yearly.empty else fv.altman_manufacturers_only(yearly, members)
+        lenders = fv.bank_table([r for r in bank_rows if str(r["symbol"]) == symbol], None, as_of, ex_dates or (), until)
+        owners_then, pledges_then = fv.owner_history(mine_only, as_of), fv.pledge_history(mine_only, as_of)
+    promoters = owners_then[symbol]["promoters"].tolist() if symbol in owners_then else []
+    pledged = pledges_then.loc[symbol].tolist()[::-1] if symbol in pledges_then.index else []
+    lender = symbol in finance.index
+    row = (lenders if lender else yearly).loc[symbol].to_dict() if symbol in (lenders if lender else yearly).index else {}
+    filed = hn.checklist({} if lender else row, pd.DataFrame() if lender else fv.history(rows, symbol, basis, as_of), promoters, pledged)
+    none = bool(promoters) and not any(hn._number(v) for v in promoters)          # nobody to hold or pledge shares: that speaks neither for nor against it
+    if none:
+        filed = filed[~filed["check"].isin(hn.OWNER_CHECKS)]
+    checks = [oc.quarter_lines(quarters), oc.bank_lines(row) if lender else pd.DataFrame(), filed[filed["check"].isin(hn.OWNER_CHECKS)] if lender else filed]          # a factory's questions are not asked of a bank
+    asked = {name for name, *_ in hn.RATIO_CHECKS}
+    return checks, fv.flags({k: v for k, v in row.items() if k not in asked}), none          # the rules of thumb the checklist does not ask
+
+
+def _against(symbol: str, first_note: dt.datetime | None) -> dict:
+    """{"now", "found", "listed", "unchecked"}: what speaks against one stock (`case_against`). The exchange's lists are only known as they are today."""
+    now = ca.readings(*_asked(symbol, _stored_quarters(symbol))[:2])
+    then = ca.readings(*_asked(symbol, _stored_quarters(symbol, first_note), first_note)[:2]) if first_note else None
+    day, key = dt.datetime.now(IST).date(), "NSE_EQ|" + page_stocks.members(url).get(symbol, {}).get("isin", "")
+    try:
+        listed, unchecked = safety.reasons({"symbol": symbol, "key": key, "entry": usable.get(symbol)}, _exchange(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], symbol, key, day.isoformat()), day)
+    except Exception:
+        LOGGER.exception("exchange facts of one company not read")
+        listed, unchecked = [], ["NSE's lists"]
+    return {"now": now, "found": ca.compare(now, then), "listed": [x[:1].upper() + x[1:] for x in listed], "unchecked": unchecked}
+
+
+def _show_mine(symbols: list, notes: dict) -> None:
+    """All own stocks in one table: how many facts speak against each, and how many of them are new since the first note."""
+    lines = []
+    for s in symbols:
+        case, told = _against(s, notes[s][-1]["saved_at"] if s in notes else None), notes.get(s)
+        found = case["found"]
+        lines.append({"stock": s, "speaks against it": sum(len(found[k]) for k in (ca.NEW, ca.ON_FILE, ca.OLD)) + len(case["listed"]), "new since my first note": str(len(found[ca.NEW])) if told else "no note yet",
+                      "questions answered": "{} of {}".format(*ca.answered(case["now"])), "look again": f"{told[0]['look_again']:%d %b %Y}" if told else ""})
+    st.markdown("**What speaks against my stocks**")
+    st.dataframe(pd.DataFrame(lines), hide_index=True, width="stretch")
+    st.caption("A count of facts, not a score: one fact can weigh more than five others. Choose the stock below to read them.")
+
+
+def _show_against(symbol: str, before: list) -> None:
+    """The case against one stock, held against the day of the first note."""
+    st.subheader("What speaks against it")
+    first = before[-1]["saved_at"] if before else None
+    case = _against(symbol, first)
+    found, (told, asked) = case["found"], ca.answered(case["now"])
+    groups = [("Today on NSE's lists or in the news", case["listed"]), *(((k[:1].upper() + k[1:], found[k]) for k in (ca.NEW, ca.ON_FILE, ca.OLD)) if before else (("In the filings", found[ca.OLD]),))]
+    for title, lines in groups:
+        if lines:
+            with st.container(border=True):
+                st.markdown(f"**{title}**")
+                for line in lines:
+                    st.text("• " + line)          # st.text: a filing's own words are never read as formatting
+    if not any(lines for _, lines in groups):
+        st.write(f"Nothing found. {told} of {asked} questions had an answer: that is not the same as a safe stock.")
+    if before:
+        if found["better"]:
+            st.text("No longer against it: " + ", ".join(found["better"]) + ".")
+        bars, bench, no_price = _company_bars(symbol)
+        run = ca.since(oc.usable_bars(bars)[0]["Close"], bench, first.astimezone(IST).date()) if len(bars) else None
+        st.write(ca.since_words(run) if run else no_price or "No price since your first note yet.")
+        st.text(f"You wrote that this must stay true: {before[0]['must_hold']}")
+        if before[0]["answers"].get("wrong"):
+            st.text(f"You wrote that this would prove you wrong: {before[0]['answers']['wrong']}")
+        st.write("Read the two lists and answer for yourself: is it still true?")
+    st.caption((f"Not checked: {', '.join(case['unchecked'])}. " if case["unchecked"] else "") + f"{told} of {asked} questions had an answer. Only what speaks against it stands here, on purpose; the good side is under One company. Facts held against rules of thumb: no signal to sell.")
+
+
 def _show_company(symbol: str) -> None:
     """Everything stored about one stock on one page. Each part that cannot be read says so and stops no other."""
     st.markdown("  ·  ".join(f"[{words}](#{anchor})" for words, anchor in (("How far it moves", "range"), ("Good and bad", "good-and-bad"), ("Figures", "figures"), ("What the price assumes", "assumes"), ("Price", "price"), ("Similar companies", "similar"), ("Quarters", "quarters"),
@@ -489,16 +572,10 @@ def _show_company(symbol: str) -> None:
     _show_range(symbol, place and pd.Timestamp(place["day"]).date())
 
     st.subheader("Good and bad", anchor="good-and-bad")
-    promoters = owned[symbol]["promoters"].tolist() if symbol in owned else []
-    pledged = pledges.loc[symbol].tolist()[::-1] if symbol in pledges.index else []
     lender = symbol in finance.index
-    filed = hn.checklist({} if lender else row, pd.DataFrame() if lender else fv.history(rows, symbol, basis), promoters, pledged)
-    if promoters and not any(hn._number(v) for v in promoters):          # nobody to hold or pledge shares: that speaks neither for nor against it
-        filed = filed[~filed["check"].isin(hn.OWNER_CHECKS)]
+    checks, flagged, ownerless = _asked(symbol, quarters)
+    if ownerless:
         st.caption("It has no promoters.")
-    checks = [oc.quarter_lines(quarters), oc.bank_lines(row) if lender else pd.DataFrame(), filed[filed["check"].isin(hn.OWNER_CHECKS)] if lender else filed]          # a factory's questions are not asked of a bank
-    asked = {name for name, *_ in hn.RATIO_CHECKS}
-    flagged = fv.flags({k: v for k, v in row.items() if k not in asked})          # the rules of thumb the checklist does not ask
     good, careful, unknown = oc.for_and_against(checks, [*reasons, *flagged])
     for slot, title, lines in zip(st.columns(2, gap="medium"), (":material/thumb_up: **Speaks for it**", ":material/visibility: **Look twice**"), (good, careful)):
         with slot.container(border=True, height="stretch"):
@@ -601,9 +678,21 @@ def _show_notes() -> None:
         st.warning("You hold these without a written reason: " + ", ".join(missing) + ".")
     if due := sorted(s for s, n in notes.items() if n[0]["look_again"] <= day):
         st.info("Time to look again: " + ", ".join(due) + ". Is what you wrote still true?")
-    names = [*sorted(set(held) | set(notes)), *(s for s in [*table.index, *sorted({str(r["symbol"]) for r in bank_rows})] if s not in held and s not in notes)]
+    own = sorted(set(held) | set(notes))
+    if own:
+        try:
+            _show_mine(own, notes)
+        except Exception as exc:          # the notes themselves must stay reachable
+            LOGGER.exception("the case against the own stocks failed")
+            st.warning(f"What speaks against your stocks could not be worked out ({type(exc).__name__}). See the server log.")
+    names = [*own, *(s for s in [*table.index, *sorted({str(r["symbol"]) for r in bank_rows})] if s not in held and s not in notes)]
     app_menu.arrive(st, "note_company", names)
     pick = st.selectbox("Company (your stocks first)", names, format_func=_named, key="note_company")
+    try:
+        _show_against(pick, notes.get(pick, []))
+    except Exception as exc:
+        LOGGER.exception("the case against one stock failed")
+        st.warning(f"What speaks against it could not be worked out ({type(exc).__name__}). See the server log.")
     latest = table.loc[pick].to_dict() if pick in table.index else {}
     _show_checklist(pick, latest)
     _show_news(pick)
@@ -640,6 +729,7 @@ except Exception as exc:
     LOGGER.exception("fundamentals read failed")
     st.error(f"The stored filings could not be read ({type(exc).__name__}). See the server log.")
     st.stop()
+holdings: list = []
 pledges, pledge_note, owned, holders_failed = pd.DataFrame(), "No pledge figures are stored yet.", {}, False
 try:
     holdings = _pledges(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])

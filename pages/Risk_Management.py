@@ -64,7 +64,9 @@ def _secret(*names: str) -> str:
 def _bars(key: str, today_iso: str, _token_value: str) -> pd.DataFrame:
     """One instrument's daily bars (High / Low / Close), kept for 15 minutes (the token is left out of the cache key)."""
     import momentum_paper as paper
-    return guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1, client=candle_relay.client(_secret("DATABASE_URL"))), key)
+    url = _secret("DATABASE_URL")
+    history = guard.guarded(paper.upstox_loader(_token_value, today=dt.date.fromisoformat(today_iso), days=HISTORY_DAYS, attempts=1, client=candle_relay.client(url)), key)
+    return page_stocks.newest(history, lambda day: page_stocks.minutes(key, day, _token_value, url), dt.datetime.now(IST))
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -326,6 +328,21 @@ def _factors(rets: pd.DataFrame, held: dict) -> None:
     st.caption(f"A factor model on {found['sessions']} sessions, {found['first']:%d %B %Y} to {found['last']:%d %B %Y}, with the exchange's own indices for each style. It explains what happened; it does not say what comes next. \"Not clear\" means chance could explain it.")
 
 
+def _falls(found: dict, total: float) -> None:
+    """The deepest falls of the portfolio from a top, each on its own, and how deep they were on average."""
+    st.markdown("**Its worst falls from a top**")
+    if not found["falls"]:
+        st.write("No fall in this history.")
+        return
+    a, b, c = st.columns(3)
+    a.metric(f"Average of the {len(found['falls'])} deepest", f"{found['mean_pct']:.1f}%", f"₹{found['mean_pct'] / 100 * total:,.0f} on ₹{total:,.0f}", delta_color="off", delta_arrow="off")
+    b.metric("Worst 5% of the days", f"{found['cdar95_pct']:.1f}%", "below the last top, on average", delta_color="off", delta_arrow="off")
+    c.metric("Days below an earlier top", f"{found['below_top_pct']:.0f}%", "of all days", delta_color="off", delta_arrow="off")
+    st.dataframe(pd.DataFrame([{"top on": f"{f['top']:%d %b %Y}" if f["top"] else "the first day", "lowest on": f"{f['lowest']:%d %b %Y}", "fell by": f"{f['depth_pct']:.1f}%", "in rupees": f"₹{f['depth_pct'] / 100 * total:,.0f}",
+                                "days down": f["sessions_down"], "back at the top": f"{f['back']:%d %b %Y}" if f["back"] else "not yet", "days until back": str(f["sessions_to_back"] or "open"), "most of it from": f["stock"]} for f in found["falls"]]), hide_index=True, width="stretch")
+    st.caption("What today's holdings would have gone through in these days, counted in trading days. The rupees are for today's amounts. A longer history or a harder time can bring a deeper fall: the past ones are no limit.")
+
+
 def _extras(closes: dict, rets: pd.DataFrame, held: dict, horizon: int, max_loss: float, view: tuple | None) -> None:
     """Stress, forward range and alternative weights under the main portfolio numbers. Each part fails on its own, with the reason shown."""
     st.subheader("If the market falls")
@@ -548,6 +565,7 @@ with portfolio:
                 if pairs:
                     st.warning("Highly correlated pairs (0.8 or more): " + "; ".join(f"{a}-{b} {c:.2f}" for a, b, c in pairs) + ".")
                 st.dataframe(out["correlation"].round(2), width="stretch")
+                _falls(rv.worst_falls(rets, {s: amounts[s] for s in rets.columns}), sum(amounts[s] for s in rets.columns))
                 _extras(closes, rets, {s: amounts[s] for s in rets.columns}, horizon, max_loss, view)
 
 with exits:
