@@ -334,8 +334,26 @@ def test_a_stock_without_its_opening_minute_is_read_again_before_the_first_signa
     lost = {("S1", 0), ("S2", 100), ("S2", 101), ("S3", 200), ("S3", 201), ("S3", 202)}
     assert lp.run(session, minutes=lambda before: {s: {before - 1: b[before - 1]} for s, b in days.items() if (s, before - 1) not in lost}, books=lambda: {"quotes": {s: _quote(b[lp.minute_of(clock())][0]) for s, b in days.items()}},
                   catch_up=catch_up, save=lambda _: None, clock=clock, sleep=sleep) is False          # at 14:41 it makes room for the next run; every signal is seen by then
-    assert again == [(6, ["S1"]), (206, ["S3"])]          # two lost minutes are allowed
+    assert again == [(5, ["S1"]), (203, ["S3"])]          # two lost minutes are allowed
     assert session.count["candles"] == 58 and session.count["usable"] == 4 * 58 and session.count["read again"] == 2
+
+
+def test_a_slow_repair_never_costs_a_minute_and_a_failing_stock_waits():
+    """After an outage 60 stocks miss everything and each request takes 9 seconds: some are read every minute, none twice in AGAIN, and every candle is looked at."""
+    b = _bars(1)
+    clock, sleep = _clocked(dt.datetime(2026, 12, 29, 9, 30, 0, tzinfo=IST))
+    session, asked = lp.Session(DAY, {f"S{i}": "k" for i in range(60)}, {}), []
+
+    def catch_up(stocks):
+        """Slow; S0 is never answered."""
+        asked.append((clock(), stocks[0]))
+        sleep(9)
+        if stocks[0] != "S0":
+            session.bars[stocks[0]] |= {m: x for m, x in b.items() if m < lp.minute_of(clock())}
+    lp.run(session, minutes=lambda before: {s: {before - 1: b[before - 1]} for s in session.bars}, books=lambda: {"quotes": {}}, catch_up=catch_up, save=lambda _: None, clock=clock, sleep=sleep)
+    assert session.count["candles"] == 58 and session.count["minutes"] == lp.LONGEST // dt.timedelta(minutes=1) and {s for _, s in asked} == set(session.bars)
+    bad = [at for at, s in asked if s == "S0"]
+    assert len(bad) > 10 and all(y - x >= lp.AGAIN for x, y in zip(bad, bad[1:], strict=False)) and len(asked) == 59 + len(bad)
 
 
 def test_a_used_up_run_makes_room_and_failed_writing_is_tried_again():
