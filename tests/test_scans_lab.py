@@ -145,7 +145,7 @@ def test_the_day_trade_is_counted_by_hand(market, monkeypatch):
     pick[d, s] = True
     own = market.c[d + 1] / market.o[d + 1] - 1
     up, down = sl.next_day(market, pick, 1), sl.next_day(market, pick, -1)
-    assert up["n"] == 1 and up["made"].sum() == pytest.approx(100 * (own[s] - own[market.all[d]].mean()) / 20) and up["cost"].sum() == pytest.approx(100 * tl.SAME_DAY_COST / 20)
+    assert up["described"]["trades"] == 1 and up["described"]["beat_average_pct"] + down["described"]["beat_average_pct"] == 100 and up["described"]["a_trade_against_average_before_cost"] == pytest.approx(100 * (own[s] - own[market.all[d]].mean()), abs=1e-3) and up["made"].sum() == pytest.approx(100 * (own[s] - own[market.all[d]].mean()) / 20) and up["cost"].sum() == pytest.approx(100 * tl.SAME_DAY_COST / 20)
     assert down["made"].sum() == pytest.approx(-up["made"].sum()) and down["cost"].sum() == pytest.approx(up["cost"].sum())
     assert abs(sl.next_day(market, market.all, 1)["made"]).max() < 0.35          # all of them: the average, but for those that opened too far away
 
@@ -168,6 +168,22 @@ def test_wider_finds_a_planted_move(monkeypatch):
     assert sl.wider(cl.Market(wide), 10, 20, without=best)[0].mean() > 0
 
 
+def test_the_best_stock_is_weighed_as_the_months_are(market, monkeypatch):
+    """One stock is a little ahead on every day of one month, another far ahead on the only day of the next: by the months' means the second gave more."""
+    monkeypatch.setattr(cl, "JUDGED", ("2024-02", "2024-03"))
+    month, pick, h = market.index.to_period("M"), np.zeros(market.c.shape, dtype=bool), market.h.copy()
+    first, second = np.flatnonzero(month == pd.Period("2024-02")), np.flatnonzero(month == pd.Period("2024-03"))
+    pick[first - 1, 3], pick[second[4] - 1, 7] = True, True
+    h[first, 3] *= 1.02
+    h[second[4], 7] *= 1.12
+    pick &= market.all
+    changed = cl.Market(bars())
+    changed.h = h
+    monkeypatch.setattr(sl, "named", lambda *a: pick.copy())
+    line, best, days = sl.wider(changed, 10, 20)
+    assert len(line) == 2 and best == 7 and days == len(first) + 1
+
+
 def test_the_look_and_the_check(market, monkeypatch, tmp_path, capsys):
     """On prices of chance nothing passes; the commands refuse a key and look only when the data is whole."""
     monkeypatch.setattr(cl, "JUDGED", ("2023-01", "2024-07"))
@@ -185,7 +201,7 @@ def test_the_look_and_the_check(market, monkeypatch, tmp_path, capsys):
     capsys.readouterr()
     assert sl.main(["--check", "--bars", str(target)]) == 0
     seen = json.loads(capsys.readouterr().out)
-    assert seen["ready"] is False and set(seen["trades"]) == set(found) and "judged" not in seen
+    assert seen["ready"] is False and set(seen["trades"]) == set(found) and "judged" not in seen and seen["months_moves_more"] == 19
     assert sl.main(["--study", "--bars", str(target)]) == 1 and capsys.readouterr().out == ""
     monkeypatch.setenv("DATABASE_URL", "postgres://secret")
     assert sl.main(["--check", "--bars", str(target)]) == 1

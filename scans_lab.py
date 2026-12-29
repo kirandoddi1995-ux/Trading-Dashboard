@@ -179,7 +179,7 @@ def named(market: cl.Market, scan: Scan, chosen: Mapping[str, int]) -> Array:
 
 
 def next_day(market: cl.Market, pick: Array, side: int, late: int = 0) -> dict[str, Any]:
-    """In at the next opening price, out at that day's close. By month in %: `made` before cost against the average of the 500 on the same day, `cost`; `gave`: each stock's part in the judged months; `n`: trades there."""
+    """In at the next opening price, out at that day's close. By month in %: `made` before cost against the average of the 500 on the same day, `cost`; `gave`: each stock's part in the judged months; `described`: trades there, how many rose, how many went the scan's way against the average, the average trade, trades a day, and what the money and the average stock made a year."""
     ahead, n = 1 + late, len(pick)
     bought = np.zeros(pick.shape, dtype=bool)
     bought[ahead:] = pick[:-ahead] & market.moves.open[ahead:]
@@ -193,7 +193,13 @@ def next_day(market: cl.Market, pick: Array, side: int, late: int = 0) -> dict[s
     judged = (month >= pd.Period(cl.JUDGED[0])) & (month <= pd.Period(cl.JUDGED[1]))
     if n != len(judged):
         raise ValueError("another market")
-    return {"made": market.by_month(over.sum(axis=1)), "cost": market.by_month(tl.SAME_DAY_COST * bought.sum(axis=1) * part), "gave": over[judged].sum(axis=0), "n": int(bought[judged].sum())}
+    cost = tl.SAME_DAY_COST * bought.sum(axis=1) * part
+    inside = bought & np.asarray(judged)[:, None]
+    own, beside = day[inside], side * (day - average[:, None])[inside]
+    line = side * np.where(bought, day, 0.0).sum(axis=1) * part - cost
+    found = {"trades": int(inside.sum()), "rose_pct": round(float((own > 0).mean() * 100), 1), "beat_average_pct": round(float((beside > 0).mean() * 100), 1), "a_trade_against_average_before_cost": round(float(beside.mean() * 100), 3),
+             "stocks_held": round(float(bought.sum(axis=1).mean()), 1), "a_year": round(il.a_year(market, line), 2), "average_stock_a_year": round(il.a_year(market, average), 2)} if inside.any() else {"trades": 0}
+    return {"made": market.by_month(over.sum(axis=1)), "cost": market.by_month(cost), "gave": over[judged].sum(axis=0), "described": found}
 
 
 def wider(market: cl.Market, window: int, usual: int, without: int | None = None) -> tuple[pd.Series, int, int]:
@@ -213,7 +219,9 @@ def wider(market: cl.Market, window: int, usual: int, without: int | None = None
     spoke = count > 0
     line = (pd.Series(over.sum(axis=1)[spoke], index=month[spoke]).groupby(level=0).mean() * 100.0).loc[cl.JUDGED[0]:cl.JUDGED[1]]
     judged = np.asarray((month >= pd.Period(cl.JUDGED[0])) & (month <= pd.Period(cl.JUDGED[1])))
-    return line, int(np.argmax(over[judged].sum(axis=0))), int(pick[judged].sum())
+    use = judged & spoke
+    days = pd.Series(1, index=month[use]).groupby(level=0).sum()          # a day weighs what it weighs in its month's mean
+    return line, int(np.argmax((over[use] / days.reindex(month[use]).to_numpy()[:, None]).sum(axis=0))), int(pick[judged].sum())
 
 
 # ---------------------------------------------------------------- the look
@@ -247,7 +255,7 @@ def study(market: cl.Market) -> dict[str, Any]:
         after = lambda p, late=0, side=side: (lambda m: m["made"] - m["cost"])(next_day(market, p, side, late))          # noqa: E731
         months[name] = base["made"] - base["cost"]
         variants[name] = {"one day later": after(pick, 1), "twice the cost": base["made"] - 2 * base["cost"], "without its best stock": after(without), **{what: after(named(market, scan, s)) for what, s in critic.settings(chosen).items()}}
-        described[name] = {"before_cost": round(float(base["made"].mean()), 4), "cost": round(float(base["cost"].mean()), 4), "trades": base["n"]}
+        described[name] = {"before_cost": round(float(base["made"].mean()), 4), "cost": round(float(base["cost"].mean()), 4), **base["described"]}
         log.info("%s done", name)
     line, best, n = wider(market, **WIDE)
     months[MOVES_MORE] = line
@@ -260,8 +268,9 @@ def check(market: cl.Market) -> dict[str, Any]:
     """What the data is like and how often each scan spoke; no result."""
     seen, flat = cl.check(market), np.zeros(len(market.index))
     counts = {name: len(il.trades(market, held(market, scan, chosen), flat)) for name, (scan, _, chosen) in KEPT.items()}
-    counts |= {name: next_day(market, named(market, scan, chosen), side)["n"] for name, (scan, side, chosen) in NEXT_DAY.items()} | {MOVES_MORE: wider(market, **WIDE)[2]}
-    return seen | {"trades": counts, "ready": bool(seen["ready"] and min(counts.values()) >= LEAST_TRADES)}
+    line, _, days = wider(market, **WIDE)
+    counts |= {name: next_day(market, named(market, scan, chosen), side)["described"]["trades"] for name, (scan, side, chosen) in NEXT_DAY.items()} | {MOVES_MORE: days}
+    return seen | {"trades": counts, "months_moves_more": len(line), "ready": bool(seen["ready"] and min(counts.values()) >= LEAST_TRADES and len(line) == seen["months"])}          # a month without a word would be a gap in the table
 
 
 def main(argv: Sequence[str] | None = None) -> int:
