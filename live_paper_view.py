@@ -163,6 +163,22 @@ def money(share: Mapping[str, float], at_most: int = 12) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def counted(day: dt.date, stats: Mapping[str, Any] | None) -> tuple[bool, str]:
+    """(whether a finished day counts, that in a sentence with the reason); an empty sentence for the trial day and for a day that is not stored yet."""
+    if not stats or day < lp.START:
+        return False, ""
+    if stats.get("counts"):
+        return True, "This day counts."
+    why, stocks = [], stats.get("stocks") or 0
+    if stats["usable"] < lp.COUNTS * stocks:
+        why.append(f"on average only {stats['usable']:.0f} of the {stocks} stocks could be followed ({lp.COUNTS:.0%} are needed)")
+    if stats["candles"] < lp.WHOLE * (pm.UNTIL - pm.FROM + 1):
+        why.append(f"the program looked at only {stats['candles']} of {pm.UNTIL - pm.FROM + 1} five-minute candles")
+    if stats["left_open"] > lp.LEFT * stats["trades"]:
+        why.append(f"{stats['left_open']} trades found nobody to buy or sell at the end")
+    return False, f"This day does not count for the test: {' and '.join(why) or 'it was not whole'}. The trades below are shown as they were."
+
+
 def past_days(stored: Sequence[tuple[dt.date, Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]]]) -> pd.DataFrame:
     """One row a finished day, the newest first."""
     rows = []

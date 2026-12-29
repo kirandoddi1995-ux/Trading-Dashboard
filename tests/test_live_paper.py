@@ -295,7 +295,7 @@ def test_the_run_ends_after_the_last_trade_is_left_and_writes_as_it_goes():
     for s, b in days.items():
         session.bars[s] = {m: b[m] for m in range(29)}
     done = lp.run(session, minutes=lambda before: {s: {before - 1: b[before - 1]} for s, b in days.items()}, books=lambda: {"quotes": {s: _quote(b[lp.minute_of(clock())][0]) for s, b in days.items()}},
-                  catch_up=lambda: pytest.fail("nothing was missed"), save=lambda models: saved.append(set(models)), clock=clock, sleep=sleep)
+                  catch_up=lambda _: pytest.fail("nothing was missed"), save=lambda models: saved.append(set(models)), clock=clock, sleep=sleep)
     assert done is True and clock().time().replace(microsecond=0) == dt.time(15, 10, 5) and set().union(*saved) == {m for m, ts in session.trades.items() if ts}
     assert session.count["minutes"] == lp.OUT - 29 and session.count["fresh"] == 4 * (lp.OUT - 29)
 
@@ -312,12 +312,30 @@ def test_unread_minutes_are_read_again_and_a_provider_that_stays_away_ends_the_r
             raise OSError("HTTP_500")
         return {}
     session = lp.Session(DAY, {"A": "A"}, {})
-    assert lp.run(session, minutes=minutes, books=lambda: {"quotes": {}}, catch_up=lambda: again.append(clock()), save=lambda _: None, clock=clock, sleep=sleep) is True
-    assert again and all(b - a >= lp.AGAIN for a, b in zip(again, again[1:], strict=False)) and session.count["unread"] > 100
+    assert lp.run(session, minutes=minutes, books=lambda: {"quotes": {}}, catch_up=lambda stocks: again.append((clock(), stocks)), save=lambda _: None, clock=clock, sleep=sleep) is True
+    assert again and all(b[0] - a[0] >= lp.AGAIN and a[1] == ["A"] for a, b in zip(again, again[1:], strict=False)) and session.count["unread"] > 100
     for answer, text in (({"error": "HTTP_500"}, "minutes one after"), ({"error": "AUTH_REQUIRED"}, "rejected")):
         clock, sleep = _clocked(dt.datetime(2026, 12, 29, 9, 20, tzinfo=IST))
         with pytest.raises(lp.NoTrading, match=text):
-            lp.run(lp.Session(DAY, {}, {}), minutes=lambda _: {}, books=lambda a=answer: a, catch_up=lambda: None, save=lambda _: None, clock=clock, sleep=sleep)
+            lp.run(lp.Session(DAY, {}, {}), minutes=lambda _: {}, books=lambda a=answer: a, catch_up=lambda _: None, save=lambda _: None, clock=clock, sleep=sleep)
+
+
+def test_a_stock_without_its_opening_minute_is_read_again_before_the_first_signal():
+    """29 December: the run began at 9:05, no request failed, and 49 stocks without the first minute were left out all day."""
+    days = {f"S{i}": _bars(i) for i in range(4)}
+    clock, sleep = _clocked(dt.datetime(2026, 12, 29, 9, 5, 50, tzinfo=IST))
+    session, again = lp.Session(DAY, {s: s for s in days}, {}), []
+
+    def catch_up(stocks):
+        """The provider's own history has every minute."""
+        again.append((lp.minute_of(clock()), sorted(stocks)))
+        for s in stocks:
+            session.bars[s] |= {m: b for m, b in days[s].items() if m < lp.minute_of(clock())}
+    lost = {("S1", 0), ("S2", 100), ("S2", 101), ("S3", 200), ("S3", 201), ("S3", 202)}
+    assert lp.run(session, minutes=lambda before: {s: {before - 1: b[before - 1]} for s, b in days.items() if (s, before - 1) not in lost}, books=lambda: {"quotes": {s: _quote(b[lp.minute_of(clock())][0]) for s, b in days.items()}},
+                  catch_up=catch_up, save=lambda _: None, clock=clock, sleep=sleep) is False          # at 14:41 it makes room for the next run; every signal is seen by then
+    assert again == [(6, ["S1"]), (206, ["S3"])]          # two lost minutes are allowed
+    assert session.count["candles"] == 58 and session.count["usable"] == 4 * 58 and session.count["read again"] == 2
 
 
 def test_a_used_up_run_makes_room_and_failed_writing_is_tried_again():
@@ -332,7 +350,7 @@ def test_a_used_up_run_makes_room_and_failed_writing_is_tried_again():
             raise RuntimeError("postgres://secret")
     session = lp.Session(DAY, {"A": "A"}, {}, {"hammer": [{"s": "A", "side": 1, "in": 1, "entry": 100.0, "shares": 10, "stop": 99.0, "target": 102.0, "with": True}]})
     bar = (100.0, 103.0, 99.5, 101.0, 5.0)
-    assert lp.run(session, minutes=lambda before: {"A": {before - 1: bar}}, books=lambda: {"quotes": {"A": _quote(101.0)}}, catch_up=lambda: None, save=save, clock=clock, sleep=sleep) is False
+    assert lp.run(session, minutes=lambda before: {"A": {before - 1: bar}}, books=lambda: {"quotes": {"A": _quote(101.0)}}, catch_up=lambda _: None, save=save, clock=clock, sleep=sleep) is False
     assert lp.LONGEST <= clock() - begun < lp.LONGEST + dt.timedelta(minutes=2) and "hammer" in tries[0] and "hammer" in tries[1] and session.count["unsaved"] == 1
 
 
@@ -350,7 +368,7 @@ def test_a_trade_that_could_not_be_written_is_tried_again_before_the_run_makes_r
         session = lp.Session(DAY, {"A": "A"}, {}, {"hammer": [{"s": "A", "side": 1, "in": 1, "entry": 100.0, "shares": 10, "stop": 99.0, "target": 102.0, "with": True}]})
         last = lp.minute_of(begun + lp.LONGEST) - 1
         bars = lambda before, last=last: {"A": {before - 1: (100.0, 103.0 if before >= last else 101.0, 99.5, 101.0, 5.0)}}
-        assert lp.run(session, minutes=bars, books=lambda: {"quotes": {"A": _quote(101.0)}}, catch_up=lambda: None, save=save, clock=clock, sleep=sleep) is False
+        assert lp.run(session, minutes=bars, books=lambda: {"quotes": {"A": _quote(101.0)}}, catch_up=lambda _: None, save=save, clock=clock, sleep=sleep) is False
         assert any("hammer" in k for k in kept) is heals and clock() - begun <= lp.LONGEST + lp.LAST_TRIES + dt.timedelta(minutes=2)
 
 
@@ -368,7 +386,7 @@ def test_the_end_is_written_before_the_day_is_stored():
                     raise OSError("no")
             kept.append(set(models))
         session = lp.Session(DAY, {"A": "A"}, {}, {"hammer": [{"s": "A", "side": 1, "in": 40, "entry": 100.0, "shares": 10, "stop": 90.0, "target": 130.0, "with": True}]})
-        assert lp.run(session, minutes=lambda _: {}, books=lambda: {"quotes": {"A": _quote(101.0)}}, catch_up=lambda: None, save=save, clock=clock, sleep=sleep) is True
+        assert lp.run(session, minutes=lambda _: {}, books=lambda: {"quotes": {"A": _quote(101.0)}}, catch_up=lambda _: None, save=save, clock=clock, sleep=sleep) is True
         assert clock().time().replace(second=0, microsecond=0) == end and any("hammer" in k for k in kept) is (fails == 2) and session.trades["hammer"][0]["why"] == "15:10"
 
 
@@ -385,7 +403,7 @@ def test_an_answer_that_takes_too_long_fills_nothing():
     session = lp.Session(DAY, {"A": "A"}, {})
     session.orders = [{"model": "hammer", "s": "A", "side": 1, "risk": 0.01, "for": 45}]
     with pytest.raises(lp.NoTrading):
-        lp.run(session, minutes=lambda _: {}, books=books, catch_up=lambda: None, save=lambda _: None, clock=clock, sleep=sleep)
+        lp.run(session, minutes=lambda _: {}, books=books, catch_up=lambda _: None, save=lambda _: None, clock=clock, sleep=sleep)
     assert not session.trades["hammer"] and session.count["no_fill"] == 1
 
 

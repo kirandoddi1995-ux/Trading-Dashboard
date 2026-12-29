@@ -6,7 +6,7 @@ Failure model (written before the code):
 - A signal seen late must not be traded as if it had been seen in time: only the signal of the candle that has just finished is taken; an older one is missed for good, also after a restart.
 - A price nobody would give: a purchase takes the sellers' orders, a sale the buyers' (`fill`); without them there is no trade, and a trade that cannot be left waits for the next minute.
 - A stop is seen up to a minute late: it is left at the book of that moment, worse or better than the stop, as a person would. A target counts only when the price went THROUGH it, then at the target.
-- Minutes that were not read: more than GAPS of them and all candles are read again, one request a stock. A stock with more than `past.MISSING` missing minutes has no signals that day.
+- Minutes that were not read, or a stock without its opening minute (29 December: 49 stocks, the run began before 9:15 and nothing had failed): every AGAIN each stock with such holes is read again (`Session.holes`), one request a stock. A stock with more than `past.MISSING` missing minutes has no signals that day.
 - The run ends in the middle of the day (GitHub allows six hours): it leaves by itself after LONGEST; the next one, already waiting, reads the open trades from the table and goes on.
 - Two runs at once: the workflow lets one run at a time.
 - A day that began late or was half read is stored with its counts and does not count (`COUNTS`).
@@ -189,6 +189,10 @@ class Session:
         self.count["minutes"] += 1
         self.count["fresh"] += sum(now_minute - 1 in bars for bars in found.values())
 
+    def holes(self, now_minute: int) -> list[str]:
+        """The stocks to read again: without a traded opening minute, or with more than GAPS of the finished minutes missing."""
+        return [s for s, b in self.bars.items() if 0 not in b or b[0][4] <= 0 or now_minute - sum(m < now_minute for m in b) > GAPS]
+
     def look(self, now_minute: int) -> None:
         """At the end of a five-minute candle: every signal of that very candle becomes an order for the next minute."""
         candle = now_minute // pm.FIVE - 1
@@ -340,9 +344,9 @@ def close_day(repo: Any, session: Session, now: dt.datetime, stocks: int) -> str
     return "STORED" if stored else "ALREADY STORED"
 
 
-def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, Bar]]], books: Callable[[], Mapping[str, Any]], catch_up: Callable[[], None], save: Callable[[set[str]], None], clock: Callable[[], dt.datetime], sleep: Callable[[float], None]) -> bool:
+def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, Bar]]], books: Callable[[], Mapping[str, Any]], catch_up: Callable[[Sequence[str]], None], save: Callable[[set[str]], None], clock: Callable[[], dt.datetime], sleep: Callable[[float], None]) -> bool:
     """Trade until everything is left after 15:10 (True) or until the run has to make room for the next one (False). NoTrading when the provider stays away."""
-    begun, failed, unread = clock(), 0, 0
+    begun, failed = clock(), 0
     read_again = begun          # the caller has just read the whole day
     unsaved: set[str] = set()
     while True:
@@ -366,16 +370,12 @@ def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, 
         except PermissionError as exc:
             raise NoTrading("Upstox rejected the token") from exc
         except Exception as exc:
-            failed, unread = failed + 1, unread + 1
+            failed += 1
             session.count["unread"] += 1
             log.warning("a minute was not read (%s)", type(exc).__name__)
             if failed >= MAX_FAILED:
                 raise NoTrading(f"{failed} minutes one after the other were not read") from exc
             continue
-        if unread > GAPS and here < LAST_SIGNAL and now - read_again >= AGAIN:
-            catch_up()
-            unread, read_again = 0, clock()
-            continue          # the reading took a while: begin again with the next full minute
         unsaved |= session.begin(here, answer["quotes"]) | session.leave(here, answer["quotes"])
         session.look(here)
         if unsaved or here % pm.FIVE == 0:          # the page sees that it runs, also when nothing happens
@@ -385,6 +385,10 @@ def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, 
             except Exception as exc:          # kept and written with the next minute
                 log.warning("the trades were not written (%s)", type(exc).__name__)
                 session.count["unsaved"] += 1
+        if here < LAST_SIGNAL and here % pm.FIVE in (1, 2) and now - read_again >= AGAIN and (missing := session.holes(here)):          # after the orders of the last candle are filled, so that it is over before the next one
+            catch_up(missing)
+            read_again = clock()
+            session.count["read again"] += len(missing)
         if here >= OUT and not session.open_at_the_end() and not unsaved:
             return True
 
@@ -442,12 +446,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         yesterday = {} if late else single(lambda key: pm.last_session(fetch_daily_candles(requests, token, key, 30, today=day), day), keys)
         session = Session(day, keys, yesterday, stored)
 
-        def catch_up() -> None:
-            """Every finished minute of the day so far."""
-            for stock, bars in single(lambda key: orb.fetch_minutes(None, token, key, day, now=clock()), keys).items():
+        def catch_up(stocks: Sequence[str]) -> None:
+            """Every finished minute of the day so far of these stocks."""
+            for stock, bars in single(lambda key: orb.fetch_minutes(None, token, key, day, now=clock()), {s: keys[s] for s in stocks}).items():
                 session.bars[stock] |= {(at.hour * 60 + at.minute - 555): tuple(map(float, row)) for at, row in zip(bars.index, bars[["Open", "High", "Low", "Close", "Volume"]].to_numpy(), strict=True)}          # type: ignore[misc]
         if minute_of(clock()) > 0:
-            catch_up()
+            catch_up(list(keys))
         over = run(session, minutes=lambda before: last_minutes(token, keys, day, before), books=lambda: iv.fetch(token, keys), catch_up=catch_up, save=lambda models: keep(repo, session, sorted(models)), clock=clock, sleep=time.sleep)
         if not over:
             log.info("making room for the next run")
