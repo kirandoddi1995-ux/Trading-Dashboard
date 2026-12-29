@@ -84,8 +84,8 @@ def held_evenings(buy: Array, sell: Array, sessions: int | None = None) -> Array
     return out
 
 
-def holdings(market: cl.Market, rule: str, chosen: Mapping[str, float], *, late: int = 0) -> Array:
-    """(evenings x stocks) whether a stock is held from the next opening price on. Bought only while it is one of the 500 and opens near its last close."""
+def holdings(market: cl.Market, rule: str, chosen: Mapping[str, float], *, late: int = 0, signal: Callable[[Array, int], tuple[Array, Array]] | None = None) -> Array:
+    """(evenings x stocks) whether a stock is held from the next opening price on. Bought only while it is one of the 500 and opens near its last close. `signal`: (rows, stock) -> (buy, sell), for a rule that is not in SIGNALS."""
     n = len(market.index)
     out = np.zeros(market.c.shape, dtype=bool)
     can = np.zeros(market.c.shape, dtype=bool)
@@ -95,7 +95,7 @@ def holdings(market: cl.Market, rule: str, chosen: Mapping[str, float], *, late:
         for rows in cl.pieces(market, s):
             if len(rows) <= warm:
                 continue
-            buy, sell = SIGNALS[rule](*(pd.Series(x[rows, s]) for x in (market.o, market.h, market.l, market.c)), **chosen)
+            buy, sell = signal(rows, s) if signal else SIGNALS[rule](*(pd.Series(x[rows, s]) for x in (market.o, market.h, market.l, market.c)), **chosen)
             buy = buy & can[rows, s]
             buy[:warm] = False
             mine = held_evenings(buy, sell, chosen.get("sessions"))

@@ -1,0 +1,48 @@
+name: Stock scans (PREREG35 unproven)
+
+# scans_lab.py: eleven questions about common stock scans (RSI, averages in order, new highs, gaps, narrow pivot range) on daily bars of about 500 stocks, judged once on January 2016 to January 2025. Reads daily bars from Upstox and today's share codes from the database; stores nothing.
+# MANUAL ONLY, outside market hours. No write, no order, no schedule; the log gets counts, shares and means, never a price or a stock's name.
+# `check` = what the data is like, no result: as often as needed. `study` = the registered look, ONCE.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check (no result) or study (the registered look, once)
+        required: true
+        default: check
+        type: choice
+        options: [check, study]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scans-lab
+  cancel-in-progress: false
+
+jobs:
+  scans:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Read the bars
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python indicator_lab.py --read --bars "$RUNNER_TEMP/bars.parquet"
+      - name: Check or look
+        env:
+          MODE: ${{ inputs.mode }}
+        run: python scans_lab.py "--$MODE" --bars "$RUNNER_TEMP/bars.parquet"
