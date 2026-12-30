@@ -1,71 +1,68 @@
-"""large_then on invented prices: the list of a month knows nothing of it, a company that left is in it, a split is no departure."""
+"""large_then on an invented history: who had futures when, new symbols, a company that vanished, and what today's list hides."""
+import datetime as dt
+import hashlib
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 
 import large_then as lt
-import month_model as mm
 
-DAYS = pd.bdate_range("2020-06-01", "2025-03-07")
-C0, C1, C2, C3, C4, C5 = NAMES = [f"INE00{n}A01011" for n in range(6)]          # a company is called by the first share code it was seen with
-
-
-@pytest.fixture(scope="module")
-def world():
-    """Six companies, the first the most traded. C1 leaves in June 2023, C2 gets a new share code in 2024."""
-    rng, names = np.random.default_rng(3), NAMES
-    opened = pd.DataFrame(100.0, index=DAYS, columns=names)
-    close = opened * (1 + rng.normal(0, 0.01, opened.shape))
-    close[C1] = opened[C1] * 0.99
-    value = pd.DataFrame(np.tile(np.arange(6, 0, -1) * 1e9, (len(DAYS), 1)), index=DAYS, columns=names)
-    for x in (opened, close, value):
-        x.loc["2023-06-10":, C1] = np.nan
-    companies = mm.Companies()
-    companies.day("2022-01-03", [(f"C{i}", code) for i, code in enumerate(names)])
-    companies.day("2024-01-03", [("C2", "INE002A01029")])
-    return companies, {"open": opened, "close": close, "value": value}
+HISTORY = "date,stocks,added,removed\n2021-12-31,3,A OLD GONE,\n2022-02-15,3,NEW,GONE\n2023-05-02,2,,A\n"
+RENAMES = json.dumps({"renames": [{"old": "OLD", "new": "MID"}, {"old": "MID", "new": "B"}]})
+TEXTS = dict(zip(lt.FILES, (HISTORY, RENAMES), strict=True))
 
 
-def test_a_company_that_left_is_in_the_months_before(world):
-    """The three most traded of the time; after it left, the next one follows."""
-    _, t = world
-    found = lt.lists(t["close"], t["value"], stocks=3)
-    assert len(found) == 37 and found[pd.Period("2022-01")] == [C0, C1, C2] and found[pd.Period("2025-01")] == [C0, C2, C3]
+def test_the_list_of_a_month_is_the_one_known_on_its_first_day():
+    """GONE leaves on 15 February: still there in February, not in March. A symbol is taken to its newest name."""
+    months = lt.Then(TEXTS).months()
+    assert len(months) == 37 and months[pd.Period("2022-02")] == {"A", "B", "GONE"} and months[pd.Period("2022-03")] == {"A", "B", "NEW"} and months[pd.Period("2025-01")] == {"B", "NEW"}
 
 
-def test_a_month_does_not_decide_its_own_list(world):
-    """Other values from 1 March 2023 on: the list of March is the same, a later one is not."""
-    _, t = world
-    other = t["value"].copy()
-    other.loc["2023-03-01":, C5] = 1e12
-    a, b = (lt.lists(t["close"], v, stocks=3) for v in (t["value"], other))
-    assert a[pd.Period("2023-03")] == b[pd.Period("2023-03")] and b[pd.Period("2023-12")][0] == C5 != a[pd.Period("2023-12")][0]
+def test_a_history_that_does_not_add_up_is_refused():
+    """One stock too many on a day; and names that point at each other end somewhere."""
+    with pytest.raises(RuntimeError, match="2022-02-15"):
+        lt.Then(TEXTS | {next(iter(lt.FILES)): HISTORY.replace("2022-02-15,3", "2022-02-15,4")})
+    circle = lt.Then(dict(zip(lt.FILES, (HISTORY, json.dumps({"renames": [{"old": "X", "new": "Y"}, {"old": "Y", "new": "X"}]})), strict=True)))
+    assert circle.name("X") in {"X", "Y"}
 
 
-def test_a_new_share_code_is_no_departure(world):
-    """C2's new code is on today's list; C1 is on none, so its last code is asked for."""
-    companies, t = world
-    today = {"C0": "NSE_EQ|INE000A01011", "C2": "NSE_EQ|INE002A01037"}
-    found = lt.lists(t["close"], t["value"], stocks=3)
-    gone = lt.missing(companies, found, today)
-    assert gone[pd.Period("2022-01")] == [C1] and gone[pd.Period("2025-01")] == [C3]
-    assert lt.keys(companies, [C1, C2], today) == {C1: "NSE_EQ|INE001A01011", C2: "NSE_EQ|INE002A01037"}
+def test_only_the_state_that_was_looked_at_is_accepted(monkeypatch):
+    """The checksum of each file, and the answer's status."""
+    texts = {name: text.encode() for name, text in TEXTS.items()}
+    monkeypatch.setattr(lt, "FILES", {name: hashlib.sha256(body).hexdigest() for name, body in texts.items()})
+    get = lambda url, timeout, status=200, more=b"": SimpleNamespace(status_code=status, content=texts[url.removeprefix(lt.STATE)] + more)
+    assert lt.fetch(get) == TEXTS
+    for bad in ({"status": 404}, {"more": b"x"}):
+        with pytest.raises(RuntimeError, match="not the one"):
+            lt.fetch(lambda url, timeout, bad=bad: get(url, timeout, **bad))
 
 
-def test_the_report_counts_and_names_nobody(world, monkeypatch):
-    """The one that left fell 1% within every day: without it the average looks better. No name in the text."""
-    companies, t = world
-    monkeypatch.setattr(lt.lists, "__defaults__", (lt.FIRST, lt.LAST, 3))
-    today = {f"C{n}": f"NSE_EQ|INE00{n}A01011" for n in (0, 2, 3)}
-    said = lt.report(companies, t, today, today, lambda key, a, b: pd.DataFrame() if "INE001A" in key else None)
-    assert said["months"] == 37 and said["different_companies"] == 4 and said["not_on_todays_list"] == said["of_these_no_longer_known_to_us"] == 1
-    assert said["minutes"] == {"with_minutes": 0, "without": 1, "unread": 0} and said["open_to_close_pct"]["difference"] > 0.1 and said["missing_share_pct"]["first_month"] == 33.3 and said["missing_share_pct"]["last_month"] == 0
-    assert "INE" not in json.dumps(said)
+def test_the_report_says_what_todays_list_hides(monkeypatch):
+    """A fell 1% within every day and is not on today's list; LATE rose 1% and came only later; GONE is known to nobody. The average on today's list is better by what neither had any skill in."""
+    days = pd.bdate_range("2021-12-20", "2025-01-31")
+    flat = lambda gain: pd.DataFrame({"Open": 100.0, "Close": 100.0 + gain}, index=days)
+    bars = {"A": flat(-1.0), "B": flat(0.0), "NEW": flat(0.0), "LATE": flat(1.0)}
+    fresh = {s: f"NSE_EQ|{s}" for s in bars}
+    said = lt.report(lt.Then(TEXTS), frozenset({"OLD", "NEW", "LATE"}), fresh, lambda asked: {s: bars[s] for s in asked})
+    assert said["companies_of_the_time"] == 4 and said["missing_from_todays_list"] == 2 and said["missing_with_prices"] == said["missing_without_prices"] == 1
+    assert said["on_todays_list_but_not_in_the_first_month"] == 2 and said["missing_share_pct"] == {"first_month": 66.7, "mean": round(100 * (2 * 2 + 15) / 3 / 37, 1), "last_month": 0.0}
+    day = said["average_day_pct"]["open_to_close"]
+    assert day["todays_list"] == pytest.approx(1 / 3, abs=1e-3) and day["of_the_time"] < 0 and day["difference"] == pytest.approx(day["todays_list"] - day["of_the_time"], abs=2e-4)
+    assert said["average_day_pct"]["close_to_close"]["difference"] == 0 and not any(s in json.dumps(said) for s in ("GONE", "LATE", "NEW"))
+
+
+def test_a_day_that_steps_too_far_is_left_out():
+    """A missed split is no fall of a half."""
+    days = pd.bdate_range("2022-01-03", periods=3)
+    bars = {"B": pd.DataFrame({"Open": [100.0, 100.0, 50.0], "Close": [100.0, 100.0, 50.0]}, index=days)}
+    out = lt.moves(bars, {pd.Period("2022-01"): frozenset({"B"})}, frozenset({"B"}))
+    assert out["close_to_close"]["of_the_time"] == 0 and np.isfinite(out["open_to_close"]["difference"])
 
 
 def test_without_keys_nothing_is_read(monkeypatch):
     """It stops at once."""
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    assert lt.main(["--check"]) == 2
+    assert lt.main(["--check"]) == 2 and lt.END < dt.date(2025, 3, 1)

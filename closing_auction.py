@@ -58,10 +58,10 @@ def one(bars: pd.DataFrame, day: dt.date) -> list[float | None] | None:
     return [opened, round(float(normal["Close"].iloc[-1]), 2), round(float(auction["Close"].iloc[-1]), 2), float(auction["Volume"].iloc[-1]), float(bars["Volume"].sum())]
 
 
-def read(token: str, keys: Mapping[str, str], day: dt.date, *, ask: Callable[[str], pd.DataFrame] | None = None, sleep: Callable[[float], None] = time.sleep) -> dict[str, list[float | None]]:
+def read(token: str, keys: Mapping[str, str], day: dt.date, now: dt.datetime, *, ask: Callable[[str], pd.DataFrame] | None = None, sleep: Callable[[float], None] = time.sleep) -> dict[str, list[float | None]]:
     """{stock: its entry} of the stocks that could be read. The provider's two addresses are asked in turn, first the one that worked for the stock before. A rejected token ends it."""
     ask = ask or (lambda path: orb.candles(None, token, path))
-    ways = [f"{{}}/minutes/1/{day}/{day}", "intraday/{}/minutes/1"]
+    ways = [orb.history_path("{}", day, now), "intraday/{}/minutes/1"]
     out: dict[str, list[float | None]] = {}
     for stock, key in keys.items():
         for way in list(ways):
@@ -93,7 +93,7 @@ def run(repo: Any, token: str, keys: Mapping[str, str], day: dt.date, now: dt.da
         spot = dict(conn.execute(SPOT_SQL, (day,)).fetchall())
     if not spot:
         return {"status": "WAITS", "day": str(day), "why": "the exchange's F&O file is not stored yet"}
-    found = checked(read(token, keys, day, **how), spot)
+    found = checked(read(token, keys, day, now, **how), spot)
     out = {"day": str(day), "stocks": len(found), "of": len(keys)}
     if not keys or len(found) < ENOUGH * len(keys):
         return {"status": "WAITS", **out}
