@@ -173,10 +173,11 @@ def front(url: str, token: str, now: dt.datetime) -> tuple[str, str]:
     found = load(url, token, now)
     if "error" in found:
         return "", found["error"]
-    if found["all"].empty:
-        return "", "No stock has a price for this session yet: this fills from 9:15 IST."
     more, table = around(url, now), found["all"]
     missing = [words for key, words in (("cash", "the funds' flows"), ("world", "prices from outside India"), ("vix", "India VIX")) if more[key] is None or not len(more[key])]
-    picture = board.cards([board.breadth(table)], [board.movers(table, True), board.movers(table, False), board.mood(table, more["vix"] or [])], [board.sectors(table)],
-                          [board.flows(more["cash"] if more["cash"] is not None else pd.DataFrame()), board.world(more["world"] or {})])
-    return picture, " ".join(x for x in (found["when"], found["note"], f"Not there just now: {', '.join(missing)}." if missing else "") if x)
+    slow = [board.flows(more["cash"] if more["cash"] is not None else pd.DataFrame()), board.world(more["world"] or {})]
+    if table.empty:          # from nine until the first trade
+        picture, when = board.cards(slow) if any(slow) else "", "No stock has a price for this session yet: rises, falls, mood and sectors come from 9:15 IST."
+    else:
+        picture, when = board.cards([board.breadth(table)], [board.movers(table, True), board.movers(table, False), board.mood(table, more["vix"] or [])], [board.sectors(table)], slow), " ".join(x for x in (found["when"], found["note"]) if x)
+    return picture, " ".join(x for x in (when, f"Not there just now: {', '.join(missing)}." if missing else "") if x)

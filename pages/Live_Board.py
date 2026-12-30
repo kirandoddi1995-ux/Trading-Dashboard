@@ -43,15 +43,6 @@ if not url.startswith(("postgresql://", "postgres://")):
     st.info("The database is not configured on this server.")
     st.stop()
 
-names = sorted({*page_stocks.members(url)})
-opened, chart, company = st.columns([4, 1, 1], vertical_alignment="bottom")
-chosen = opened.selectbox("Look at one stock", names, index=None, placeholder="Choose a stock", key="board_stock")
-if chart.button("Chart", icon=":material/show_chart:", disabled=chosen is None, width="stretch"):
-    app_menu.go(st, "pages/Technical_Analysis.py", chart_stock=chosen)
-if company.button("Company", icon=":material/domain:", disabled=chosen is None, width="stretch"):
-    app_menu.go(st, app_menu.COMPANIES, company_stock=chosen, fundamentals_tab="One company")
-
-
 @st.fragment(run_every=60)
 def _board() -> None:
     """The board, read again each minute; the choices stay."""
@@ -100,3 +91,11 @@ def _board() -> None:
 
 
 _board()
+
+names = sorted({*page_stocks.members(url)})
+opened, chart, company = st.columns([4, 1, 1], vertical_alignment="bottom")
+chosen = opened.selectbox("Look at one stock", names, index=None, placeholder="Choose a stock", key="board_stock")
+if chart.button("Chart", icon=":material/show_chart:", disabled=chosen is None, width="stretch"):
+    app_menu.go(st, "pages/Technical_Analysis.py", chart_stock=chosen)
+if company.button("Company", icon=":material/domain:", disabled=chosen is None, width="stretch"):
+    app_menu.go(st, app_menu.COMPANIES, company_stock=chosen, fundamentals_tab="One company")

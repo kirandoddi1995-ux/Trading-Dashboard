@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-30 (#388): live board with every F&O stock on one line, the market in boxes on the front page
+# deploy-restart 2026-12-30 (#390): small lines and fund bars visible, front page filled before the open
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.
