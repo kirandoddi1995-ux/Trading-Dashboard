@@ -164,7 +164,11 @@ def test_only_the_figures_at_any_hour(monkeypatch):
     for name in ("run", "store_lists", "store_facts"):
         monkeypatch.setattr(live, name, lambda *a, name=name: done.append(name))
     assert live.main() == 0 and done == []
+    monkeypatch.setattr(live.setups, "in_scan_window", lambda at: False)
     assert live.main(["--facts"]) == 0 and done == ["store_lists", "store_facts"]
+    moments = []
+    monkeypatch.setattr(live.setups, "in_scan_window", lambda at: moments.append(at) or len(moments) == 3)          # a scan that begins while it would still read
+    assert live.main(["--facts"]) == 1 and len(done) == 2 and moments[2] - moments[0] == dt.timedelta(minutes=live.TAKES)
 
 
 def test_the_command_and_its_job(monkeypatch):

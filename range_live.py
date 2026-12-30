@@ -6,7 +6,7 @@ Failure model (written before the code):
 - A split between the forecast and its end would look like a miss: both closes are taken from today's adjusted bars, never from the stored price.
 - A half-read market gives another market figure: under MIN_SHARE of the stocks nothing is stored and the run fails.
 - The same bars give the day's lists (`day_lists.py`, a description) after the ranges are stored: whatever goes wrong there cannot cost a range, but the run says so and fails.
-- `stock_facts.py`, one line of daily figures a stock for the pages, comes last and also covers the F&O stocks outside the NIFTY 500. `--facts` stores only the lists and these: they describe finished days, so the clock does not matter, but not around the scans of 10:07 and 14:37.
+- `stock_facts.py`, one line of daily figures a stock for the pages, comes last and also covers the F&O stocks outside the NIFTY 500. `--facts` stores only the lists and these: they describe finished days, so the clock does not matter, but it is refused around the scans of 10:07 and 14:37, whose share of the provider's requests it would take.
 """
 from __future__ import annotations
 
@@ -27,9 +27,10 @@ import ranked_lists as rl
 import reason_guesses as rg
 import stock_facts
 import stock_ranges as sr
+import swing_setups as setups
 
 log = logging.getLogger("range_live")
-MIN_SHARE, HISTORY_DAYS = 0.95, 420
+MIN_SHARE, HISTORY_DAYS, TAKES = 0.95, 420, 15          # TAKES: minutes one reading of all stocks takes at most
 FO_SQL = "SELECT DISTINCT symbol FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain' AND trade_date = (SELECT max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain')"
 DAY_SQL = "SELECT members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s AND list_date = %s"
 
@@ -128,6 +129,9 @@ def main(argv: Sequence[str] = ()) -> int:
         repo, clock = fl.Db(url), lambda: dt.datetime.now(rl.ed.IST)
         now = clock()
         only = "--facts" in argv
+        if only and any(setups.in_scan_window(now + dt.timedelta(minutes=m)) for m in (0, TAKES // 2, TAKES)):
+            log.error("a live scan runs or begins soon: start this again after it")
+            return 1
         if not only and not in_time(now.date() - dt.timedelta(days=1), now):
             log.info("TOO LATE")          # the provider's daily bars end before today
             return 0
