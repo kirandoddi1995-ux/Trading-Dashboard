@@ -17,7 +17,7 @@ import board
 WIDE, SECTORS, STOCKS, ROW, THICK, THIN = 1200, 6, 2, 50, 26.0, 1.5
 STOCK, SECTOR, HUB = 175, 225, 130          # widths of the boxes
 SECTOR_AT, LONG = 255, 23          # where the left sector box begins; letters of a sector name that fit
-LOOK = """<style>text{font-family:'Instrument Sans','Segoe UI',Roboto,Helvetica,Arial,sans-serif;fill:#E9E5DA;font-size:15px}.n{font-weight:600}.s{fill:#A9B3AC;font-size:13px}.m{text-anchor:middle}.e{text-anchor:end}
+LOOK = """<style>text{font-family:'Instrument Sans','Segoe UI',Roboto,Helvetica,Arial,sans-serif;fill:INK;font-size:15px}.n{font-weight:600}.s{fill:SOFT;font-size:13px}.m{text-anchor:middle}.e{text-anchor:end}
 .d{fill:none;stroke-linecap:round;stroke-dasharray:.1 15}MOVE@media (prefers-reduced-motion:reduce){.d{animation:none!important}}</style>"""
 MOVE = ".d{animation:r 1.3s linear infinite}@keyframes r{to{stroke-dashoffset:-15.1}}"
 
@@ -62,10 +62,10 @@ def draw(shares: pd.DataFrame, moving: bool = True) -> str:
     both = sides(shares)
     total = shares.groupby("sector")["net"].sum()
     amounts = {"in": float(total[total > 0].sum()), "out": float(total[total < 0].sum())}
-    rows = max(1, *(sum(max(1, len(s["stocks"])) for s in found) for found in both.values()))
+    rows = max(2, *(sum(max(1, len(s["stocks"])) for s in found) for found in both.values()))
     high, top = rows * ROW + 90, 70
     centre = top + rows * ROW / 2
-    scale = THICK / max([abs(s["net"]) for found in both.values() for s in found] or [1.0])
+    scale = THICK / max([abs(x) for found in both.values() for s in found for x in (s["net"], *(k["net"] for k in s["stocks"]))] or [1.0])
     wide = lambda crore: max(abs(crore) * scale, THIN)          # noqa: E731
     hub_left, lines, boxes = (WIDE - HUB) / 2, "", ""
     tall = max(120.0, *(sum(wide(s["net"]) + 6 for s in found) + 24 for found in both.values()))
@@ -92,14 +92,14 @@ def draw(shares: pd.DataFrame, moving: bool = True) -> str:
     net = amounts["in"] + amounts["out"]
     hub = (f"<rect x='{hub_left}' y='{centre - tall / 2:.1f}' width='{HUB}' height='{tall:.1f}' rx='22' fill='#1B2623' stroke='{board.MARK}' stroke-width='1.5'/><text class='n m' x='{WIDE / 2}' y='{centre - 22:.1f}'>The market</text><text class='s m' x='{WIDE / 2}' y='{centre - 3:.1f}'>{len(shares)} F&amp;O stocks</text>"
            f"<text class='n m' x='{WIDE / 2}' y='{centre + 24:.1f}' style='font-size:19px;fill:{board.UP if net > 0 else board.DOWN if net < 0 else board.INK}'>{_amount(net)}</text>")
-    return f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {WIDE} {high:.0f}' width='{WIDE}' height='{high:.0f}'>{LOOK.replace('MOVE', MOVE if moving else '')}{lines}{hub}{boxes}</svg>"
+    return f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {WIDE} {high:.0f}' width='{WIDE}' height='{high:.0f}'>{LOOK.replace('MOVE', MOVE if moving else '').replace('INK', board.INK).replace('SOFT', board.SOFT)}{lines}{hub}{boxes}</svg>"
 
 
 def words(shares: pd.DataFrame) -> str:
     """The same in words, for those who cannot see it."""
-    return "; ".join(f"{'more bought' if side == 'in' else 'more sold'}: " + (", ".join(f"{s['sector']} {_amount(s['net'])} ({', '.join(x['stock'] for x in s['stocks'])})" for s in found) or "no sector") for side, found in sides(shares).items())
+    return "; ".join(f"{'more bought' if side == 'in' else 'more sold'}: " + (", ".join(f"{s['sector']} {_amount(s['net'])}, middle stock {s['change']:+.2f}% ({', '.join(f"{x['stock']} {_amount(x['net'])}, {x['change']:+.2f}%" for x in s['stocks'])})" for s in found) or "no sector") for side, found in sides(shares).items())
 
 
 def picture(shares: pd.DataFrame, moving: bool = True) -> str:
     """The drawing as a piece of page; on a phone it is pushed sideways instead of shrinking until nobody can read it."""
-    return board.LOOK + f"<div class='bd' style='overflow-x:auto;background:{board.CARD};border:1px solid {board.LINE};border-radius:.8rem;padding:.7rem;color-scheme:dark'>{board._image(draw(shares, moving), words(shares), 'width:100%;min-width:860px;display:block')}</div>"
+    return board.LOOK + f"<div class='bd' tabindex='0' role='region' aria-label='Where the money goes' style='overflow-x:auto;background:{board.CARD};border:1px solid {board.LINE};border-radius:.8rem;padding:.7rem;color-scheme:dark'>{board._image(draw(shares, moving), words(shares), 'width:100%;min-width:860px;display:block')}</div>"

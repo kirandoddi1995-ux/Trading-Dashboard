@@ -144,10 +144,12 @@ def test_the_moving_picture():
     starts = [[float(v) for v in (d.split(" ")[0][1:], d.split(" ")[-2])] for d in (p.getAttribute("d") for p in minidom.parseString(drawing).getElementsByTagName("path"))]
     assert len(starts) == 2 * 5 and all(a < b for a, b in starts)
     assert "animation:r" in drawing and "animation:r" not in money_river.draw(found, moving=False) and "prefers-reduced-motion" in drawing
+    widths = [float(p.getAttribute("stroke-width")) for p in minidom.parseString(money_river.draw(river(Banks=[90.0, -80.0], Cars=[-5.0]))).getElementsByTagName("path") if p.getAttribute("stroke-opacity")]
+    assert max(widths) == money_river.THICK          # a stock can weigh more than what is left of its sector
     only = money_river.draw(river(Banks=[5.0]))
     assert "No sector on this side now." in only and "No sector on this side now." in money_river.draw(river()) and minidom.parseString(money_river.draw(river()))
     page = money_river.picture(found)
-    assert "<svg" not in page and "more sold: Cars -30 cr (CAR0)" in page and "<b>Oil" not in page
+    assert "<svg" not in page and "more sold: Cars -30 cr, middle stock -1.00% (CAR0 -30 cr, -1.00%)" in page and "<b>Oil" not in page
 
 
 class Clock(dt.datetime):
