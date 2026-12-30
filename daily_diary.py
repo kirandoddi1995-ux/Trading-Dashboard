@@ -30,6 +30,7 @@ from typing import Any
 import pandas as pd
 
 import alert_rule_study as past
+import day_minutes
 import intraday_view as iv
 import live_paper as lp
 import live_paper_view as view
@@ -333,6 +334,8 @@ def make(repo: Any, token: str, drive: DriveArchive, day: dt.date, today: dt.dat
             if today == day:
                 raise RuntimeError(f"{words} of {got} of {wanted} only")
             missing.append(f"{words} of {wanted - got} of {wanted}")
+    if today == day:          # the whole day for the pages' short RSI tomorrow; the table takes today's rows only
+        day_minutes.store(repo, day, {s: {at.hour * 60 + at.minute - 555: tuple(map(float, row)) for at, row in zip(b.index, b[["Open", "High", "Low", "Close", "Volume"]].to_numpy(), strict=True)} for s, b in bars.items() if s in fno}, 375)
     prices = price_table(found, stocks, list(fno), facts)
     models = model_table(rows, stored)
     index = pd.DataFrame([{"index": n, "close": v[0], "change %": v[1], "price to earnings": v[2]} for n, v in facts["index_close"].items()])
