@@ -14,6 +14,7 @@ import os  # noqa: E402
 
 import ai_view  # noqa: E402
 import app_menu  # noqa: E402
+import board_view  # noqa: E402
 import equity_positions as journal  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
 import index_strip  # noqa: E402
@@ -152,12 +153,32 @@ def _show_finder(url: str) -> None:
         app_menu.go(st, COMPANIES, note_company=stock, fundamentals_tab="My stocks and reasons")
 
 
+@st.fragment(run_every=60)
+def _show_market(url: str, token: str) -> None:
+    """The market in boxes, read again each minute."""
+    try:
+        picture, line = board_view.front(url, token, dt.datetime.now(IST))
+    except Exception as exc:
+        LOGGER.exception("the market's boxes not made")
+        picture, line = "", f"The market could not be shown just now ({type(exc).__name__})."
+    if picture:
+        st.html(picture)
+    st.caption(line)
+
+
 now = dt.datetime.now(IST)
 database = _secret("DATABASE_URL")
 head, state = st.columns([2, 1], vertical_alignment="bottom")
 head.title("Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 17 else "Good evening")
 state.markdown(f"{now:%a %d %b} · " + (":green-badge[Market open]" if fv.in_nse_session(now) else ":gray-badge[Market closed]"))
 index_strip.show(_secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"))
+
+if database.startswith(("postgresql://", "postgres://")):
+    _show_market(database, _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"))
+    bigger = st.container(horizontal=True)
+    for name, sign, screen in (("Every stock on one line", "view_list", "pages/Live_Board.py"), ("Heatmap", "grid_view", "pages/Market_Map.py"), ("News behind the moves", "today", TODAY)):
+        if bigger.button(name, icon=f":material/{sign}:", key=f"market_{name}"):
+            app_menu.go(st, screen)
 
 with st.container(border=True):
     st.subheader("Ask the app", anchor=False)

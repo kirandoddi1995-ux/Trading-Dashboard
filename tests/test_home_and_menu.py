@@ -144,7 +144,7 @@ def test_the_tabs_and_views_named_on_home_exist():
     assert all(f'"{tab}"' in tabs for tab in ("My stocks and reasons", "Screen", "One company"))
 
 
-def home(monkeypatch, auth=True, url=FAKE_URL, token="T", notes=None, held=(), sent=0, fail=False, weak=None, ai=()):
+def home(monkeypatch, auth=True, url=FAKE_URL, token="T", notes=None, held=(), sent=0, fail=False, weak=None, ai=(), market=("", "")):
     """Run the home page; `fail`: neither the notes nor the alerts nor the list of weak stocks can be read."""
     import pandas as pd
     import streamlit as st
@@ -166,6 +166,7 @@ def home(monkeypatch, auth=True, url=FAKE_URL, token="T", notes=None, held=(), s
     monkeypatch.setattr(production_repository, "ProductionRepository", FakeRepo)
     monkeypatch.setattr(market_home, "fetch_index_strip", lambda t, **kw: {"read_at": 1.0, "quotes": QUOTES})
     monkeypatch.setattr(page_stocks, "members", lambda url: {"INFY": {"name": "Infosys"}, "TCS": {"name": "Tata Consultancy"}})
+    monkeypatch.setattr("board_view.front", (lambda *a: read(market)))
     monkeypatch.setattr(not_today, "newest", lambda repo: read(weak))
     monkeypatch.setattr(ai_view, "read_said", lambda repo: read(list(ai)))
     monkeypatch.setattr(equity_positions, "owner_of", lambda key: "me")
@@ -201,6 +202,19 @@ def test_home_shows_prices_and_that_nothing_waits(monkeypatch):
     out = home(monkeypatch)
     assert not out.exception and out.title[0].value.startswith("Good ") and {m.label: m.value for m in out.metric} == {"NIFTY 50": "25,000.00", "SENSEX": "n/a"}
     assert "Nothing waits for you" in words(out) and any("have passed their tests" in c.value for c in out.caption)
+
+
+def test_home_shows_the_market_in_boxes(monkeypatch):
+    """The boxes and when they were read; a fault takes nothing else down and shows no detail; its buttons open the bigger pages."""
+    opened = []
+    monkeypatch.setattr(app_menu, "go", lambda st, page, **kw: opened.append(page))
+    out = home(monkeypatch, market=("<div>BOXES</div>", "Read at 11:00 IST."))
+    assert not out.exception and any("BOXES" in h.proto.body for h in out.get("html")) and any(c.value == "Read at 11:00 IST." for c in out.caption)
+    out.button(key="market_Every stock on one line").click().run()
+    assert opened == ["pages/Live_Board.py"]
+    out = home(monkeypatch, fail=True)
+    assert not out.exception and any("The market could not be shown just now (RuntimeError)." == c.value for c in out.caption)
+    assert not any("market_" in (b.key or "") for b in home(monkeypatch, url="").button)
 
 
 def test_home_lists_what_waits(monkeypatch):

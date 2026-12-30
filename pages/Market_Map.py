@@ -17,6 +17,7 @@ import logging  # noqa: E402
 import os  # noqa: E402
 
 import app_menu  # noqa: E402
+import board_view  # noqa: E402
 import day_lists  # noqa: E402
 import fo_positioning as fop  # noqa: E402
 import heatmap as hm  # noqa: E402
@@ -81,14 +82,6 @@ def _quotes(keys: tuple, slot: str, _token_value: str) -> dict:
     return iv.fetch(_token_value, dict(keys))
 
 
-def _day(now: dt.datetime) -> dt.date:
-    """The session the prices belong to: today's once it has begun, else the last one before."""
-    day = now.date() if now.time() >= orb.OPEN else now.date() - dt.timedelta(days=1)
-    while setups.closed_day(day):
-        day -= dt.timedelta(days=1)
-    return day
-
-
 def _prices(stocks: set, now: dt.datetime) -> dict:
     """{"read_at", "quotes"} of these stocks, or {"error"}; asked once a minute in a session and once in ten minutes outside it."""
     known = {**page_stocks.codes(url), **{s: row["isin"] for s, row in members.items()}}
@@ -132,7 +125,7 @@ map_tab, lists_tab = st.tabs(["Heatmap", "Lists of the day"])
 def _map() -> None:
     """The heatmap, read again each minute of a session."""
     now = dt.datetime.now(IST)
-    day = _day(now)
+    day = board_view.session_day(now)
     try:
         stored = _stored(_repository(url), identity, now.date().isoformat())
     except Exception as exc:
@@ -188,7 +181,7 @@ def _show_lists() -> None:
     counts = {k: sum(k in m["l"] for m in named) for k in day_lists.LISTS}
     which = c2.selectbox("List", list(day_lists.LISTS), format_func=lambda k: f"{day_lists.LISTS[k][0]} ({counts[k]})", key="map_list")
     st.markdown(f"{day_lists.LISTS[which][1]} **{counts[which]}** of {looked} large and middle-sized stocks (NIFTY 500) at the close of {day:%A, %d %B}.")
-    session = _day(now)
+    session = board_view.session_day(now)
     if picked == 0 and (session - day).days > 4:
         st.warning(f"The newest stored day is {day:%d %B}: these lists are old.")
     if not counts[which]:
