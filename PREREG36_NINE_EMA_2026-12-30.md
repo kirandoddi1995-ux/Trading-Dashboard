@@ -48,7 +48,7 @@ Before the first run the program was corrected in eight places reviewers had fou
 # The look, 30 December 2026 (run 52730684884, once)
 214 stocks, 154,868 stock days, no month unread. **All 90 versions NOT SHOWN**, closed on these years.
 
-| | trades | before cost, % a trade | after cost | with a gain after cost |
+| | trades | before cost, % a trade (every trade alike) | after cost, % (every month alike, so not simply the first less the cost) | trades with a gain after cost |
 |---|---|---|---|---|
 | 72 within the day | 8.67 million | -0.009 to +0.037 | -0.209 to -0.163 | 15 to 38% |
 | 18 on daily candles, against the average stock | 156,000 | -0.179 to +0.172 | -0.568 to -0.226 | 30 to 40% |

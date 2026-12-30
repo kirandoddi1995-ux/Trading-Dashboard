@@ -147,3 +147,27 @@ def test_the_rules_say_what_the_program_does(monkeypatch):
     assert job.index("name: Extras load") < job.index("run: python closing_auction.py") and "--look" not in job
     monkeypatch.delenv("DATABASE_URL", raising=False)
     assert ca.main([]) == 2 and ca.main(["--look"]) == 2
+
+
+def test_a_price_exactly_on_the_limit_counts_everywhere_and_a_full_return_is_one():
+    """22.00 to 21.67 is 1.5%, which the computer stores as a little less; the next open is 22.00 again."""
+    push, move = 21.67 / 22.0 - 1.0, (22.0 / 21.67 - 1.0) * 100.0
+    days, day = [], ca.FIRST_NIGHT
+    while len(days) < ca.READY:
+        days.append(day)
+        day = ca.after(day)
+    found = [(d, {"A": push, "B": 0.0}, {"A": move, "B": 0.0}) for d in days]
+    said = ca.look(found, dt.date(2027, 3, 31))
+    assert push > -ca.PUSH and said["nights"] == said["cases"] == ca.READY and said["described"]["share_come_back"] == pytest.approx(1.0)
+
+
+def test_nights_after_the_last_day_never_count():
+    """Nineteen nights to the end of June; more nights later change nothing."""
+    days, day = [], dt.date(2027, 6, 1)
+    while len(days) < 40:
+        days.append(day)
+        day = ca.after(day)
+    before = [d for d in days if ca.after(d) <= ca.LAST_DAY][-19:]
+    late = [d for d in days if ca.after(d) > ca.LAST_DAY]
+    night = lambda d: (d, {"A": -0.03, "B": 0.0}, {"A": 2.0, "B": 0.0})
+    assert len(late) > 5 and ca.look([night(d) for d in [*before, *late]], dt.date(2027, 8, 1)) == {"version": ca.VERSION, "status": "NO VERDICT", "nights": len(before)}

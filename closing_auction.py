@@ -128,11 +128,16 @@ def nights(rows: Mapping[dt.date, Mapping[str, Entry]], ex: set[tuple[dt.date, s
     return out
 
 
+def pushed(p: float, limit: float = PUSH, side: int = -1) -> bool:
+    """Is it a push of `limit` or more to that side? A price exactly on the limit counts, whatever the computer's last digit says."""
+    return p * side >= limit - 1e-12
+
+
 def figures(found: Sequence[tuple[dt.date, Mapping[str, float], Mapping[str, float]]], limit: float = PUSH, side: int = -1, *, cost: float = COST, against: bool = True) -> dict[dt.date, float]:
     """{evening: the night's figure in %} of the nights with a stock pushed by `limit` or more: down (`side` -1, bought) or up (1, sold)."""
     out = {}
     for day, push, move in found:
-        chosen = [move[s] for s, p in push.items() if p * side >= limit - 1e-12]
+        chosen = [move[s] for s, p in push.items() if pushed(p, limit, side)]
         if chosen:
             out[day] = -side * (float(np.mean(chosen)) - (float(np.mean(list(move.values()))) if against else 0.0)) - cost
     return out
@@ -140,6 +145,7 @@ def figures(found: Sequence[tuple[dt.date, Mapping[str, float], Mapping[str, flo
 
 def look(found: Sequence[tuple[dt.date, Mapping[str, float], Mapping[str, float]]], today: dt.date) -> dict[str, Any]:
     """The registered look; before its time only the number of nights."""
+    found = [f for f in found if after(f[0]) <= LAST_DAY]          # a look taken after the last day sees no more than one taken on it
     made = figures(found)
     n = len(made)
     if n < READY and not (today >= LAST_DAY and n >= LEAST):
@@ -150,8 +156,8 @@ def look(found: Sequence[tuple[dt.date, Mapping[str, float], Mapping[str, float]
     halves = [float(x[:len(x) // 2].mean()), float(x[len(x) // 2:].mean())]
     then = [f for f in found if f[0] <= max(judged)]
     mean = lambda y: round(float(np.mean(list(y.values()))), 3) if y else None          # noqa: E731
-    back = [move[s] / (-p * 100.0) for _, push, move in then for s, p in push.items() if p <= -PUSH]
-    heaviest = max(judged, key=lambda d: next(sum(p <= -PUSH for p in push.values()) for day, push, _ in then if day == d))
+    back = [move[s] / 100.0 * (1.0 + p) / -p for _, push, move in then for s, p in push.items() if pushed(p)]          # both as shares of the last normal price
+    heaviest = max(judged, key=lambda d: next(sum(map(pushed, push.values())) for day, push, _ in then if day == d))
     return {"version": VERSION, "status": "SHOWN" if low > 0 and min(halves) > 0 else "NOT SHOWN", "nights": len(x), "cases": len(back), "a_night_after_cost": round(float(x.mean()), 3), "low": round(low, 3), "high": round(high, 3), "halves": [round(h, 3) for h in halves],
             "described": {"before_cost": mean(figures(then, cost=0.0)), "average_not_taken_off": mean(figures(then, against=False)), "pushed_up": mean(figures(then, side=1)), "limit_1.0": mean(figures(then, 0.010)), "limit_2.5": mean(figures(then, 0.025)),
                           "share_come_back": round(float(np.median(back)), 3), "without_heaviest_night": mean({d: v for d, v in judged.items() if d != heaviest})}}
