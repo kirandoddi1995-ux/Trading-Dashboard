@@ -274,13 +274,16 @@ def by_minute(table: pd.DataFrame) -> bool:
     return len(table) > 0 and pd.to_numeric(table["money"]).notna().mean() >= WHOLE
 
 
-def money(table: pd.DataFrame) -> pd.DataFrame:
-    """sector, net (crore, estimated), traded (crore), into and out of (the three stocks with the most each way); the biggest inflow first.
-    A stock's share is counted by the minute (`day_minutes.flow`); without that it is what was traded times where the price stands, -1 at the low to +1 at the high. Never a mix of both."""
+def shares(table: pd.DataFrame) -> pd.DataFrame:
+    """The stocks with `net`: crore bought less sold, estimated. Counted by the minute (`day_minutes.flow`); without that it is what was traded times where the price stands, -1 at the low to +1 at the high. Never a mix of both."""
     part = table.assign(net=pd.to_numeric(table["money"]) if by_minute(table) else table["crore"] * (pd.to_numeric(table["place"]) / 50.0 - 1.0))
-    part = part[part["net"].notna()]
+    return part[part["net"].notna()]
+
+
+def money(table: pd.DataFrame) -> pd.DataFrame:
+    """sector, net (crore, estimated), traded (crore), into and out of (the three stocks with the most each way); the biggest inflow first."""
     out = []
-    for name, g in part.groupby("sector"):
+    for name, g in shares(table).groupby("sector"):
         ranked = g.sort_values(["net", "stock"], ascending=[False, True])
         out.append({"sector": name, "net": float(g["net"].sum()), "traded": float(g["crore"].sum()), "into": list(ranked[ranked["net"] > 0]["stock"].head(3)), "out": list(ranked[ranked["net"] < 0]["stock"].tail(3))[::-1]})
     return pd.DataFrame(out, columns=["sector", "net", "traded", "into", "out"]).sort_values("net", ascending=False).reset_index(drop=True)

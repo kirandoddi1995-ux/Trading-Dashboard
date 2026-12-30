@@ -12,6 +12,7 @@ import day_minutes
 import exchange_view as xv
 import fo_positioning as fop
 import intraday_view as iv
+import money_river
 import stock_facts as sf
 from test_market_home_page import FAKE_URL, FakeRepo
 
@@ -121,6 +122,36 @@ def test_where_the_money_goes():
     assert "More buying" in board.money_picture(board.money(table())) and "More selling" in board.money_picture(board.money(table()[table()["stock"] == "BBB"]))
 
 
+def river(**net):
+    """Stocks S0, S1 ... of the named sectors: {sector: [crore of each stock]}."""
+    return pd.DataFrame([{"stock": f"{name[:3].upper()}{i}", "sector": name, "net": v, "change": 1.0 if v > 0 else -1.0} for name, values in net.items() for i, v in enumerate(values)], columns=["stock", "sector", "net", "change"])
+
+
+def test_the_sides_of_the_moving_picture():
+    """A sector stands on the side of its balance with the stocks that pull it there; the strongest first, at most six; nothing at zero."""
+    both = money_river.sides(river(Banks=[50.0, 20.0, 10.0, -5.0], Cars=[-30.0, 4.0], Flat=[1.0, -1.0], **{f"More{i}": [float(i + 1)] for i in range(7)}))
+    assert [s["sector"] for s in both["in"]] == ["Banks", "More6", "More5", "More4", "More3", "More2"] and [x["stock"] for x in both["in"][0]["stocks"]] == ["BAN0", "BAN1"] and both["in"][0]["net"] == 75.0
+    assert [(s["sector"], [x["stock"] for x in s["stocks"]]) for s in both["out"]] == [("Cars", ["CAR0"])]
+
+
+def test_the_moving_picture():
+    """Well-formed, escaped, both headings and the whole balance; dots run to the market on the left and away from it on the right; it can stand still; an empty side and an empty table are said."""
+    from xml.dom import minidom
+    found = river(**{"<b>Oil & Gas and everything that burns": [12.0, 3.0], "Cars": [-30.0]})
+    drawing = money_river.draw(found)
+    minidom.parseString(drawing)
+    assert "<b>" not in drawing and "&lt;b&gt;Oil &amp;" in drawing and "…" in drawing and "More bought than sold: +15 cr" in drawing and "More sold than bought: -30 cr" in drawing and ">-15 cr<" in drawing and "3 F&amp;O stocks" in drawing and "+3.0 cr" in drawing
+    starts = [[float(v) for v in (d.split(" ")[0][1:], d.split(" ")[-2])] for d in (p.getAttribute("d") for p in minidom.parseString(drawing).getElementsByTagName("path"))]
+    assert len(starts) == 2 * 5 and all(a < b for a, b in starts)
+    assert "animation:r" in drawing and "animation:r" not in money_river.draw(found, moving=False) and "prefers-reduced-motion" in drawing
+    widths = [float(p.getAttribute("stroke-width")) for p in minidom.parseString(money_river.draw(river(Banks=[90.0, -80.0], Cars=[-5.0]))).getElementsByTagName("path") if p.getAttribute("stroke-opacity")]
+    assert max(widths) == money_river.THICK          # a stock can weigh more than what is left of its sector
+    only = money_river.draw(river(Banks=[5.0]))
+    assert "No sector on this side now." in only and "No sector on this side now." in money_river.draw(river()) and minidom.parseString(money_river.draw(river()))
+    page = money_river.picture(found)
+    assert "<svg" not in page and "more sold: Cars -30 cr, middle stock -1.00% (CAR0 -30 cr, -1.00%)" in page and "<b>Oil" not in page
+
+
 class Clock(dt.datetime):
     """An invented moment."""
     at = dt.datetime(2026, 12, 30, 11, 0, tzinfo=IST)
@@ -227,7 +258,7 @@ def test_the_choices_of_the_page(monkeypatch):
     assert ">AAA<" in drawn(out) and ">BBB<" not in drawn(out) and "has not come back" in said(out)
     assert "above R2" in drawn(run({"board_view": "Levels and labels"}, monkeypatch=monkeypatch))
     out = run({"board_view": "Where the money goes"}, monkeypatch=monkeypatch)
-    assert "every minute up to 10:30" in said(out) and "The whole board" in drawn(out) and "rough estimate" in said(out) and not out.selectbox(key="board_stock").value
+    assert "every minute up to 10:30" in said(out) and "The whole board" in drawn(out) and "more bought: " in drawn(out) and out.toggle(key="board_moving").value and "rough estimate" in said(out) and not out.selectbox(key="board_stock").value
 
 
 def test_what_is_missing_is_said(monkeypatch):

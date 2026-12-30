@@ -17,6 +17,7 @@ import os  # noqa: E402
 import app_menu  # noqa: E402
 import board  # noqa: E402
 import board_view  # noqa: E402
+import money_river  # noqa: E402
 import page_stocks  # noqa: E402
 
 ALL = "All sectors"
@@ -60,6 +61,9 @@ def _board() -> None:
     up, down = int((table["change"] > 0).sum()), int((table["change"] < 0).sum())
     st.markdown(f"**{len(table)}** stocks: :green[▲ {up} up], :red[▼ {down} down]. {found['when']}")
     if view == "Where the money goes":
+        moving = st.toggle("Moving dots", value=True, key="board_moving")
+        st.html(money_river.picture(board.shares(table), moving))
+        st.caption(f"The {money_river.SECTORS} strongest sectors on each side, each with the stocks that carry it most. The wider the band, the more money. Every sector stands below.")
         st.html(board.money_picture(board.money(table)))
         how = (f"For every minute up to {(555 + found['until']) // 60}:{(555 + found['until']) % 60:02d} it takes the rupees traded and asks where the minute closed: at its high all of it counts as buying, at its low as selling, in the middle as nothing."
                if board.by_minute(table) else "For each stock it takes the rupees traded today and asks where the price stands: at the day's high all of it counts as buying, at the low as selling, in the middle as nothing.")

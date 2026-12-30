@@ -176,9 +176,9 @@ index_strip.show(_secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"))
 if database.startswith(("postgresql://", "postgres://")):
     _show_market(database, _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"))
     bigger = st.container(horizontal=True)
-    for name, sign, screen in (("Every stock on one line", "view_list", "pages/Live_Board.py"), ("Heatmap", "grid_view", "pages/Market_Map.py"), ("News behind the moves", "today", TODAY)):
+    for name, sign, screen, places in (("Every stock on one line", "view_list", "pages/Live_Board.py", {"board_view": "Prices"}), ("Where the money goes", "water", "pages/Live_Board.py", {"board_view": "Where the money goes"}), ("Heatmap", "grid_view", "pages/Market_Map.py", {}), ("News behind the moves", "today", TODAY, {})):
         if bigger.button(name, icon=f":material/{sign}:", key=f"market_{name}"):
-            app_menu.go(st, screen)
+            app_menu.go(st, screen, **places)
 
 with st.container(border=True):
     st.subheader("Ask the app", anchor=False)
