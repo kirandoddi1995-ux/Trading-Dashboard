@@ -1,7 +1,7 @@
 """Can each test program find a pattern at all? A pattern is hidden in invented prices, and the program's own look must find it; in the same prices without it, it must find nothing.
 
 A "not shown" is only worth something from a program that has passed this. `month_model`, `test_lab`, `scans_lab`, `pair_lab`, `closing_auction` and the residual rule of `funds_lab` have the same check in their own tests; `ema_lab`, `picture_lab`, `paper_models`, `indicator_lab`, `classics_lab` and the lists of `funds_lab` have it here.
-Where the hiding needs a signal, the signal is worked out here anew and not with the program's own function, except for the first picture of `picture_lab`, whose signal is a long story: there only what comes AFTER the entry is changed.
+Where the hiding needs a signal, the signal is worked out here anew and not with the program's own function, except for `picture_lab`, whose signals are long stories: there only what comes AFTER the entry is changed.
 """
 import datetime as dt
 
@@ -94,23 +94,22 @@ def test_the_nine_average_finds_a_hidden_touch(gain, monkeypatch):
         assert len(within) > 40 and within[best]["month_after_cost"] < 0
 
 
+@pytest.mark.parametrize(("rule", "stocks"), [(pl.RULES[0], 24), (pl.RULES[1], 40)])
 @pytest.mark.parametrize("gain", [0.0, 0.012])
-def test_the_picture_of_the_sweep_finds_what_follows_it(gain, monkeypatch):
-    """1.2% hidden after the entries of the first picture is found; without it the rule loses its cost."""
+def test_both_picture_rules_find_what_follows_their_entries(gain, rule, stocks, monkeypatch):
+    """1.2% hidden after the entries of every second session is found; without it the rule loses its cost. The second picture signals rarely, so it gets more stocks."""
     monkeypatch.setattr(pl, "DRAWS", 200)
     monkeypatch.setattr(pl, "LEAST_A_MONTH", 8)
     monkeypatch.setattr(pl, "LAST", dt.date(2022, 12, 31))
     monkeypatch.setattr(pl, "HALF", "2022-06")
-    monkeypatch.setattr(pl, "three_timeframes", lambda *a: [])
-    dates, trades = [d.date() for d in pd.bdate_range("2022-01-03", "2022-12-30")], {r: [] for r in pl.RULES}
-    for n in range(24):
+    dates, trades = [d.date() for d in pd.bdate_range("2022-01-03", "2022-12-30")], []
+    for n in range(stocks):
         step = minutes(np.random.default_rng(200 + n), len(dates)) * 1.5
         first = as_days(step, np.random.default_rng(n))
-        found = [(c[0], c[1] - 1, c[3]) for c, _ in pl.chosen(first, pl.RULES[0], pl.cases(first)[pl.RULES[0]])]
+        found = [(c[0], c[1] - 1, c[3]) for c, _ in pl.chosen(first, rule, pl.cases(first)[rule])]
         days = as_days(pushed(step, found, gain), np.random.default_rng(n)) if gain else first
-        for rule, rows in pl.results(days, dates, str(n)).items():
-            trades[rule] += rows
-    said = pl.look(trades)[pl.RULES[0]]
+        trades += pl.results(days, dates, str(n))[rule]
+    said = pl.look({rule: trades})[rule]
     if gain:
         assert said["t"] > 3.0 and said["month_after_cost"] > 0.05 and min(said["halves"]) > 0 and abs(said["described"]["side_by_lot"]) < said["described"]["a_trade_before_cost"]
     else:
