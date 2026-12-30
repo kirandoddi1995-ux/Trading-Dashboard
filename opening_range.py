@@ -33,12 +33,19 @@ MAX_MISSING = 0.2
 RECENT_DAYS = 5                          # a long weekend: older sessions are always in the history
 
 
+def history_path(name: str, day: dt.date, now: dt.datetime) -> str:
+    """The provider's history address of the minutes of `day`. Of a recent day a few days more are asked for, another number each hour: an address asked before the day was there goes on answering "nothing" for hours
+    (seen 31 December 2026: Reliance's 30 December alone was empty, the same day within three days was whole)."""
+    more = 1 + now.hour % 5 if (now.date() - day).days <= RECENT_DAYS else 0
+    return f"{name}/minutes/1/{day.isoformat()}/{max(day - dt.timedelta(days=more), min(day, FIRST_DAY)).isoformat()}"
+
+
 def fetch_minutes(client: Any | None, token: str, key: str, day: dt.date, *, now: dt.datetime) -> pd.DataFrame:
     """The finished one-minute bars of `day`'s session on naive IST times; `now` is IST time, `client` a requests-like object (None: requests itself). PermissionError for a rejected token, HistoryUnavailable for any other failure.
     The provider's history gets a session only some hours after it: when it has none, the last session's own address is asked (bars of another day are never kept)."""
     name = urllib.parse.quote(key, safe="")
     if day != now.date():
-        bars = _session(client, token, f"{name}/minutes/1/{day.isoformat()}/{day.isoformat()}", day, now)
+        bars = _session(client, token, history_path(name, day, now), day, now)
         if not bars.empty or (now.date() - day).days > RECENT_DAYS:
             return bars
     return _session(client, token, f"intraday/{name}/minutes/1", day, now)
