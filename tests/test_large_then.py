@@ -47,7 +47,9 @@ def test_the_report_says_what_todays_list_hides(monkeypatch):
     bars = {"A": flat(-1.0), "B": flat(0.0), "NEW": flat(0.0), "LATE": flat(1.0)}
     fresh = {s: f"NSE_EQ|{s}" for s in bars}
     said = lt.report(lt.Then(TEXTS), frozenset({"OLD", "NEW", "LATE"}), fresh, lambda asked: {s: bars[s] for s in asked})
-    assert said["companies_of_the_time"] == 4 and said["missing_from_todays_list"] == 2 and said["missing_with_prices"] == said["missing_without_prices"] == 1
+    assert said["companies_of_the_time"] == 4 and said["missing_from_todays_list"] == 2 and said["missing_with_prices"] == said["missing_known_to_nobody"] == 1 and said["missing_not_answered"] == 0
+    silent = lt.report(lt.Then(TEXTS), frozenset({"OLD", "NEW", "LATE"}), fresh, lambda asked: {s: bars[s] for s in asked if s != "A"})
+    assert silent["missing_with_prices"] == 0 and silent["missing_known_to_nobody"] == silent["missing_not_answered"] == 1
     assert said["on_todays_list_but_not_in_the_first_month"] == 2 and said["missing_share_pct"] == {"first_month": 66.7, "mean": round(100 * (2 * 2 + 15) / 3 / 37, 1), "last_month": 0.0}
     day = said["average_day_pct"]["open_to_close"]
     assert day["todays_list"] == pytest.approx(1 / 3, abs=1e-3) and day["of_the_time"] < 0 and day["difference"] == pytest.approx(day["todays_list"] - day["of_the_time"], abs=2e-4)

@@ -2,7 +2,7 @@
 
 WHY: `alert_rule_study.stock_keys` gives today's F&O stocks. A test on the minutes of 2022 with them left out about a quarter of the companies that had futures then, and held about 85 that came only later, most of them because they had grown.
 SOURCE: the open history github.com/aditya-jha/nse-historical-membership (data under CC0: free for any use), read at one fixed state and checked by its checksum; it is not copied into this repository.
-`--check`: how many were missing, for how many of them the price provider still has prices, and how much that moves a day within the session. It looks at no strategy. Needs DATABASE_URL (today's share codes, read only) and UPSTOX_ANALYTICS_TOKEN (GET); prints counts and means, no name.
+`--check`: how many were missing, for how many of them the price provider still has prices, how many no longer have a share code there and how many were asked for without an answer, and how much that moves a day within the session. It looks at no strategy. Needs DATABASE_URL (today's share codes, read only) and UPSTOX_ANALYTICS_TOKEN (GET); prints counts and means, no name.
 Failure model (written before the code):
 - The history could be wrong or changed: only the state looked at is accepted; the number of stocks it gives for each day must be reached again from what came and went.
 - A company with a new symbol would look like one that left: every symbol is taken to its newest name (`symbol_renames`), on both sides.
@@ -109,7 +109,7 @@ def report(then: Then, today: frozenset[str], fresh: Mapping[str, str], load: Ca
     bars = load(asked)
     first, share = by_month[min(by_month)], [100.0 * len(gone[m]) / len(by_month[m]) for m in by_month]
     return {"months": len(by_month), "companies_of_the_time": len(every), "missing_from_todays_list": len(left), "missing_share_pct": {"first_month": round(share[0], 1), "mean": round(float(np.mean(share)), 1), "last_month": round(share[-1], 1)},
-            "on_todays_list_but_not_in_the_first_month": len(now - first), "missing_with_prices": len(left & set(bars)), "missing_without_prices": len(left - set(bars)), "stocks_read": len(bars), "stocks_asked": len(asked), "average_day_pct": moves(bars, by_month, now)}
+            "on_todays_list_but_not_in_the_first_month": len(now - first), "missing_with_prices": len(left & set(bars)), "missing_known_to_nobody": len(left - set(asked)), "missing_not_answered": len((left & set(asked)) - set(bars)), "stocks_read": len(bars), "stocks_asked": len(asked), "average_day_pct": moves(bars, by_month, now)}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
