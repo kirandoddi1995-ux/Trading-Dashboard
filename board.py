@@ -21,7 +21,7 @@ import intraday_view as iv
 import stock_facts
 
 UP, DOWN, INK, SOFT, LINE, CARD, MARK = "#4FC58F", "#F27A72", "#E9E5DA", "#A9B3AC", "#2B3834", "#141D1B", "#F0A93B"
-OTHER = "Other"
+OTHER = "No sector on file"
 GAP, SAME, MUCH, NEAR_END, NEAR_YEAR, MIN_SECTOR = 0.1, 0.0005, 1.5, 98.0, 2.0, 3
 ZONES = ("below S2", "S2 to S1", "S1 to pivot", "pivot to R1", "R1 to R2", "above R2")
 FIGURES = ["stock", "sector", "price", "open", "high", "low", "change", "gap", "filled", "place", "busy", "crore", "rsi", "line", "S2", "S1", "P", "R1", "R2", "zone", "from50", "from200", "year", "high_before", "low_before", "rsi15", "rsi60", "from1015", "from1445", "first_high", "first_low", "money"]
@@ -53,8 +53,8 @@ def rows(quotes: Mapping[str, Mapping[str, Any]], stocks: Sequence[str], normal:
 
 
 LABELS: dict[str, tuple[str, Callable[[pd.DataFrame], pd.Series]]] = {          # label: (what it means, which rows)
-    "Opened at the low": ("The day's low is its first price: nobody could buy lower since the open.", lambda t: (t["open"] <= t["low"] * (1 + SAME)) & (t["price"] > t["open"])),
-    "Opened at the high": ("The day's high is its first price.", lambda t: (t["open"] >= t["high"] * (1 - SAME)) & (t["price"] < t["open"])),
+    "Opened at the low": ("The day's low is its first price, and the price now is higher.", lambda t: (t["open"] <= t["low"] * (1 + SAME)) & (t["price"] > t["open"])),
+    "Opened at the high": ("The day's high is its first price, and the price now is lower.", lambda t: (t["open"] >= t["high"] * (1 - SAME)) & (t["price"] < t["open"])),
     "At the day's high": ("The price is in the top 2% of the day's range.", lambda t: t["place"] >= NEAR_END),
     "At the day's low": ("The price is in the bottom 2% of the day's range.", lambda t: t["place"] <= 100 - NEAR_END),
     "Above the first 15 minutes": ("The price is above everything traded from 9:15 to 9:30.", lambda t: t["price"] > t["first_high"]),
@@ -87,7 +87,7 @@ def order(table: pd.DataFrame, by: str) -> pd.DataFrame:
 
 LOOK = f"""<style>
 .bd{{color:{INK};font-variant-numeric:tabular-nums;font-size:.86rem;line-height:1.35}} .bd *{{box-sizing:border-box}} .bd small,.bd .s{{color:{SOFT};font-size:.76rem}}
-.bd .u{{color:{UP}}} .bd .d{{color:{DOWN}}} .bd h4{{margin:0 0 .55rem;font-size:.95rem;font-weight:600;padding:0}} .bd p{{margin:.45rem 0 0}}
+.bd .u{{color:{UP}}} .bd .d{{color:{DOWN}}} .bd h3{{margin:0 0 .55rem;font-size:.95rem;font-weight:600;padding:0}} .bd p{{margin:.45rem 0 0}}
 .bdg{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:.8rem;margin-bottom:.8rem}} .bdc{{background:{CARD};border:1px solid {LINE};border-radius:.8rem;padding:.9rem 1rem;min-width:0}} .bdw{{grid-column:1/-1}}
 .bdb{{display:flex;gap:2px;height:.8rem;margin:.5rem 0}} .bdb i{{display:block;min-width:2px}} .bdb i:first-child{{border-radius:.4rem 0 0 .4rem}} .bdb i:last-child{{border-radius:0 .4rem .4rem 0}}
 .bdr{{display:grid;grid-template-columns:minmax(0,1fr) 4.4rem 4.6rem 4.4rem;gap:.5rem;align-items:center;padding:.26rem 0;border-top:1px solid {LINE}}} .bdr:first-of-type{{border-top:0}} .bdr>*{{text-align:right;white-space:nowrap}} .bdr>:first-child{{text-align:left;overflow:hidden;text-overflow:ellipsis}}
@@ -99,7 +99,7 @@ LOOK = f"""<style>
 .bdt th{{position:sticky;top:0;z-index:2;background:#1B2623;color:{SOFT};font-weight:500;font-size:.75rem}} .bdt th:first-child,.bdt td:first-child{{position:sticky;left:0;z-index:1;text-align:left;background:{CARD};border-right:1px solid {LINE}}} .bdt th:first-child{{z-index:3;background:#1B2623}} .bdt td:first-child small{{display:block;max-width:9.5rem;overflow:hidden;text-overflow:ellipsis}} .bdt tr:hover td{{background:#1B2623}} .bdt .w{{text-align:left}}
 .chg{{display:inline-block;min-width:4.4rem;padding:.12rem .45rem;border-radius:.4rem;font-weight:600;text-align:center}} .chg.u{{background:#17382B}} .chg.d{{background:#40211F}} .chg.o{{background:#26322E}}
 .tag{{display:inline-block;padding:.08rem .45rem;border-radius:.6rem;border:1px solid {LINE};font-size:.72rem;margin-right:.25rem}} .hot{{background:#352B14;color:#F3CF86;border-color:#5a4720}}
-.bdp{{position:relative;width:6rem;height:.4rem;border-radius:.2rem;background:#2B3834;display:inline-block;vertical-align:middle}} .bdp i{{position:absolute;top:-.2rem;width:.25rem;height:.8rem;border-radius:.12rem;background:{MARK};transform:translateX(-50%)}}
+.bdp{{position:relative;width:6rem;height:.4rem;border-radius:.2rem;background:{LINE};display:inline-block;vertical-align:middle}} .bdp i{{position:absolute;top:-.2rem;width:.25rem;height:.8rem;border-radius:.12rem;background:{MARK};transform:translateX(-50%)}}
 </style>"""
 NONE = "<span class='s'>–</span>"
 words = lambda x: html.escape(str(x))          # noqa: E731
@@ -162,7 +162,7 @@ def prices(table: pd.DataFrame) -> str:
         busy = NONE if _blank(r["busy"]) else f"<span class='tag hot'>{r['busy']:.1f}×</span>" if round(r["busy"], 1) >= MUCH else f"{r['busy']:.1f}×"
         body.append([f"<b>{words(r['stock'])}</b><small>{words(r['sector'])}</small>", _change(r["change"]), f"<b>{_money(r['price'])}</b>", spark(r["line"], r["stock"]), f"<span class='s'>{_money(r['low'])}</span> {_place(r['place'])} <span class='s'>{_money(r['high'])}</span>",
                      _money(r["open"]), _signed(r["gap"], decimals=2), filled, _signed(r["from1015"], decimals=2), _signed(r["from1445"], decimals=2), busy, *(NONE if _blank(r[k]) else f"{r[k]:.0f}" for k in ("rsi15", "rsi60", "rsi")), f"<span class='tag hot'>{words(r['year'])}</span>" if r["year"] in ("new high", "new low") else words(r["year"] or "")])
-    return _page(["Stock", "Change", "Price", "Last 15 days", "Low, now, high", "Open", "Gap", "Gap filled?", "Since 10:15", "Since 14:45", "Traded", "RSI 15 min", "RSI 1 hour", "RSI day", "One year"], body, (14,))
+    return _page(["Stock", "Change", "Price", "Last days", "Low, now, high", "Open", "Gap", "Gap filled?", "Since 10:15", "Since 14:45", "Traded", "RSI 15 min", "RSI 1 hour", "RSI day", "One year"], body, (14,))
 
 
 def levels(table: pd.DataFrame) -> str:
@@ -176,15 +176,15 @@ def levels(table: pd.DataFrame) -> str:
 
 
 def _bars(figures: Sequence[tuple[str, float, str]], unit: Callable[[float], str]) -> str:
-    """Bars from the middle: right and green up, left and red down; (name, figure, what stands under the mouse)."""
+    """Bars from the middle: right and green up, left and red down; (name, figure, a small note under the name)."""
     sizes = sorted(abs(v) for _, v, _ in figures)
     full = (sizes[int(0.95 * (len(sizes) - 1))] or sizes[-1] or 1.0) if sizes else 1.0
-    return "".join(f"<div class='bdh' title='{words(note)}'><span>{words(name)}</span><span class='bdx'><i class='{'r' if v > 0 else 'l'}' style='width:{min(abs(v) / full, 1.0) * 49:.1f}%'></i></span><span class='{_side(v)}'>{unit(v)}</span></div>" for name, v, note in figures)
+    return "".join(f"<div class='bdh'><span>{words(name)}<br><small>{words(note)}</small></span><span class='bdx'><i class='{'r' if v > 0 else 'l'}' style='width:{min(abs(v) / full, 1.0) * 49:.1f}%'></i></span><span class='{_side(v)}'>{unit(v)}</span></div>" for name, v, note in figures)
 
 
 def card(title: str, inside: str, wide: bool = False) -> str:
     """One box of the front page."""
-    return f"<div class='bdc{' bdw' if wide else ''}'><h4>{words(title)}</h4>{inside}</div>"
+    return f"<div class='bdc{' bdw' if wide else ''}'><h3>{words(title)}</h3>{inside}</div>"
 
 
 def cards(*lines: Sequence[str]) -> str:
@@ -204,16 +204,16 @@ def breadth(table: pd.DataFrame) -> str:
                 + ("<div class='bdn'>" + "".join(f"<div><b>{a}</b><small>{words(b)}</small></div>" for a, b in facts) + "</div>" if facts else ""), wide=True)
 
 
-def movers(table: pd.DataFrame, rising: bool, most: int = 8) -> str:
+def movers(table: pd.DataFrame, rising: bool, most: int = 6) -> str:
     """The biggest rises or falls, each with its last days."""
     part = order(table[table["change"] > 0] if rising else table[table["change"] < 0], "Biggest rise" if rising else "Biggest fall").head(most)
-    lines = "".join(f"<div class='bdr'><b title='{words(r['sector'])}'>{words(r['stock'])}</b>{spark(r['line'], r['stock']) or '<span></span>'}<span>{_money(r['price'])}</span><span class='{_side(r['change'])}'>{'▲' if rising else '▼'} {abs(r['change']):.2f}%</span></div>" for r in part.to_dict("records"))
+    lines = "".join(f"<div class='bdr'><span><b>{words(r['stock'])}</b><br><small>{words(r['sector'])}</small></span>{spark(r['line'], r['stock']) or '<span></span>'}<span>{_money(r['price'])}</span><span class='{_side(r['change'])}'>{'▲' if rising else '▼'} {abs(r['change']):.2f}%</span></div>" for r in part.to_dict("records"))
     return card("Biggest rises" if rising else "Biggest falls", lines or "<small>None.</small>")
 
 
 def sectors(table: pd.DataFrame) -> str:
     """The middle stock of every sector, the best first."""
-    found = [(str(name), float(g["change"].median()), f"{int((g['change'] > 0).sum())} up, {int((g['change'] < 0).sum())} down of {len(g)}") for name, g in table.groupby("sector") if len(g) >= MIN_SECTOR and name != OTHER]
+    found = [(str(name), float(g["change"].median()), f"{int((g['change'] > 0).sum())} up, {int((g['change'] < 0).sum())} down") for name, g in table.groupby("sector") if len(g) >= MIN_SECTOR and name != OTHER]
     return card("Sectors: the middle stock of each", "<div class='bd2'>" + _bars(sorted(found, key=lambda f: -f[1]), lambda v: f"{v:+.2f}%") + "</div>", wide=True) if found else ""
 
 
