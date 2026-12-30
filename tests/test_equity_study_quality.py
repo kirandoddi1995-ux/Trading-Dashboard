@@ -52,6 +52,7 @@ def test_audit_cache_filelock_api_roundtrip_remains_compatible(tmp_path):
 
 
 def test_isolated_study_profile_includes_acquisition_imports_at_reviewed_pins():
+    """The tools' list holds what the study imports, at exact versions."""
     # Constraints restrict versions; they do not install omitted distributions.
     import ast
     source = ast.parse((ROOT / "equity_private_acquire.py").read_text(encoding="utf-8"))

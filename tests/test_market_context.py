@@ -344,6 +344,7 @@ def test_missing_derivative_schema_every_check_blocks_but_logs_throttled():
 
 
 def test_pyarrow_runtime_and_all_pins_match_cloud():
+    """One version everywhere, the one that runs."""
     import pyarrow
     assert pyarrow.__version__ == '26.0.1'
     for name in ('requirements.txt', 'requirements-archive.txt', 'constraints.txt'):
