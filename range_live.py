@@ -6,6 +6,7 @@ Failure model (written before the code):
 - A split between the forecast and its end would look like a miss: both closes are taken from today's adjusted bars, never from the stored price.
 - A half-read market gives another market figure: under MIN_SHARE of the stocks nothing is stored and the run fails.
 - The same bars give the day's lists (`day_lists.py`, a description) after the ranges are stored: whatever goes wrong there cannot cost a range, but the run says so and fails.
+- `stock_facts.py`, one line of daily figures a stock for the pages, comes last and also covers the F&O stocks outside the NIFTY 500. `--facts` stores only the lists and these: they describe finished days, so the clock does not matter, but not around the scans of 10:07 and 14:37.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import json
 import logging
 import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -24,10 +25,12 @@ import day_lists
 import month_live as ml
 import ranked_lists as rl
 import reason_guesses as rg
+import stock_facts
 import stock_ranges as sr
 
 log = logging.getLogger("range_live")
 MIN_SHARE, HISTORY_DAYS = 0.95, 420
+FO_SQL = "SELECT DISTINCT symbol FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain' AND trade_date = (SELECT max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain')"
 DAY_SQL = "SELECT members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s AND list_date = %s"
 
 
@@ -88,8 +91,30 @@ def store_lists(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, now: d
     return new
 
 
-def main() -> int:
-    """Needs DATABASE_URL and UPSTOX_ANALYTICS_TOKEN."""
+def store_facts(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, now: dt.datetime) -> int:
+    """Store the daily figures of the last finished session unless they are there; how many stocks."""
+    day = rg.frames(bars)["C"].index[-1].date()
+    members = stock_facts.make(bars, day)
+    if len(members) < MIN_SHARE * wanted:
+        raise RuntimeError(f"only {len(members)} of {wanted} stocks for the daily figures")
+    with repo.connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(rl.INSERT_SQL, (stock_facts.LANE, stock_facts.VERSION, day, json.dumps(members), json.dumps([len(members)]), now))
+            new = cur.rowcount
+        conn.commit()
+    log.info("daily figures of %s stocks %s", len(members), "stored" if new else "were there already")
+    return len(members)
+
+
+def more_keys(repo: Any, keys: Mapping[str, str], codes: Mapping[str, str]) -> dict[str, str]:
+    """The F&O stocks that are not among `keys` and whose code is known; an index has none."""
+    with repo.connect() as conn:
+        names = [r[0] for r in conn.execute(FO_SQL).fetchall()]
+    return {s: "NSE_EQ|" + codes[s] for s in sorted(names) if s in codes and s not in keys}
+
+
+def main(argv: Sequence[str] = ()) -> int:
+    """Needs DATABASE_URL and UPSTOX_ANALYTICS_TOKEN. `--facts`: only what describes finished days."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     url, token = os.environ.get("DATABASE_URL", ""), os.environ.get("UPSTOX_ANALYTICS_TOKEN", "").strip()
     if not (url and token):
@@ -102,13 +127,19 @@ def main() -> int:
     try:
         repo, clock = fl.Db(url), lambda: dt.datetime.now(rl.ed.IST)
         now = clock()
-        if not in_time(now.date() - dt.timedelta(days=1), now):
+        only = "--facts" in argv
+        if not only and not in_time(now.date() - dt.timedelta(days=1), now):
             log.info("TOO LATE")          # the provider's daily bars end before today
             return 0
-        keys = {s: "NSE_EQ|" + m["isin"] for s, m in share_codes.current(nse_industry.members(), share_codes.read(repo, now.date())).items()}
-        bars = rg.read_all(keys, upstox_loader(token, today=now.date(), days=HISTORY_DAYS))
-        log.info("%s", run(repo, bars, len(keys), clock))
+        codes = share_codes.read(repo, now.date())
+        keys = {s: "NSE_EQ|" + m["isin"] for s, m in share_codes.current(nse_industry.members(), codes).items()}
+        load = upstox_loader(token, today=now.date(), days=HISTORY_DAYS)
+        bars = rg.read_all(keys, load)
+        if not only:
+            log.info("%s", run(repo, bars, len(keys), clock))
         store_lists(repo, bars, len(keys), clock())
+        also = more_keys(repo, keys, codes)
+        store_facts(repo, {**bars, **rg.read_all(also, load)}, len(keys) + len(also), clock())
     except Exception as exc:          # noqa: BLE001 - a driver's text could carry the address
         log.error("broke off: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
         return 1
@@ -116,4 +147,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

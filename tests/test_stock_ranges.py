@@ -138,10 +138,40 @@ def test_the_same_bars_give_the_days_lists():
         live.store_lists(repo, full, 40, MORNING())
 
 
+def test_the_daily_figures_are_stored_once_and_cover_the_fo_stocks():
+    """One row for the last session; a second run changes nothing; too few stocks store nothing; an F&O stock outside the 500 is read too, an index not."""
+    full, repo = {s: b.assign(High=b["Close"] * 1.01, Low=b["Close"] * 0.99) for s, b in bars(closes()).items()}, Repo()
+    assert live.store_facts(repo, full, 30, MORNING()) == 30 and live.store_facts(repo, full, 30, MORNING()) == 30 and list(repo.rows) == [dt.date(2026, 12, 24)]
+    assert repo.rows[dt.date(2026, 12, 24)][0][0]["s"] == "S00" and repo.rows[dt.date(2026, 12, 24)][1] == [30]
+    with pytest.raises(RuntimeError, match="only 30 of 40"):
+        live.store_facts(repo, full, 40, MORNING())
+    repo.execute = lambda sql, params=(): SimpleNamespace(fetchall=lambda: [("S00",), ("NEW",), ("NIFTY",)])
+    assert live.more_keys(repo, {"S00": "k"}, {"S00": "INE0", "NEW": "INE1"}) == {"NEW": "NSE_EQ|INE1"}
+
+
+def test_only_the_figures_at_any_hour(monkeypatch):
+    """`--facts` stores lists and figures and never a range, also when the session has begun; without it a late run reads nothing."""
+    import fundamental_load
+    import momentum_paper
+    done = []
+    monkeypatch.setenv("DATABASE_URL", "postgres://x")
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
+    monkeypatch.setattr(fundamental_load, "Db", lambda url: "repo")
+    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda *a, **k: "load")
+    monkeypatch.setattr(live, "in_time", lambda day, now: False)
+    monkeypatch.setattr(live.rg, "read_all", lambda keys, load: {})
+    monkeypatch.setattr(live, "more_keys", lambda *a: {})
+    for name in ("run", "store_lists", "store_facts"):
+        monkeypatch.setattr(live, name, lambda *a, name=name: done.append(name))
+    assert live.main() == 0 and done == []
+    assert live.main(["--facts"]) == 0 and done == ["store_lists", "store_facts"]
+
+
 def test_the_command_and_its_job(monkeypatch):
     """Without secrets it says so; the morning job runs it last; the rules name what is live."""
     monkeypatch.delenv("DATABASE_URL", raising=False)
     assert live.main() == 2
     here = Path(live.__file__).parent
     assert "python range_live.py || a=$?" in (here / ".github/workflows/paper-models.yml").read_text(encoding="utf-8")
+    assert "facts) python range_live.py --facts ;;" in (here / ".github/workflows/paper-models.yml").read_text(encoding="utf-8")
     assert "## Live" in (here / "PREREG17_RANGE_FORECAST_2026-12-26.md").read_text(encoding="utf-8")
