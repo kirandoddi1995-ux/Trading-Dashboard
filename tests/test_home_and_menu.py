@@ -207,11 +207,12 @@ def test_home_shows_prices_and_that_nothing_waits(monkeypatch):
 def test_home_shows_the_market_in_boxes(monkeypatch):
     """The boxes and when they were read; a fault takes nothing else down and shows no detail; its buttons open the bigger pages."""
     opened = []
-    monkeypatch.setattr(app_menu, "go", lambda st, page, **kw: opened.append(page))
+    monkeypatch.setattr(app_menu, "go", lambda st, page, **kw: opened.append((page, kw)))
     out = home(monkeypatch, market=("<div>BOXES</div>", "Read at 11:00 IST."))
     assert not out.exception and any("BOXES" in h.proto.body for h in out.get("html")) and any(c.value == "Read at 11:00 IST." for c in out.caption)
     out.button(key="market_Every stock on one line").click().run()
-    assert opened == ["pages/Live_Board.py"]
+    out.button(key="market_Where the money goes").click().run()
+    assert opened == [("pages/Live_Board.py", {"board_view": "Prices"}), ("pages/Live_Board.py", {"board_view": "Where the money goes"})]
     out = home(monkeypatch, fail=True)
     assert not out.exception and any("The market could not be shown just now (RuntimeError)." == c.value for c in out.caption)
     assert not any("market_" in (b.key or "") for b in home(monkeypatch, url="").button)
