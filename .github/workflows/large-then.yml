@@ -1,0 +1,43 @@
+name: Large companies of the time (check)
+
+# large_then.py: which large companies of 2022 to January 2025 are missing when a test uses today's F&O list, and whether their minutes can still be read. No strategy, no result of a test.
+# MANUAL ONLY. No write, no order, no schedule; the log gets counts and means, never a price or a stock's name.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: large-then
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Price files read by the month model
+        uses: actions/cache/restore@v5
+        with:
+          path: old_days
+          key: old-days-only-restored
+          restore-keys: old-days-
+          fail-on-cache-miss: true
+      - name: Count
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python large_then.py --check

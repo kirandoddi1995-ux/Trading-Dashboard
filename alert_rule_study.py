@@ -180,7 +180,7 @@ def fetch(token: str, key: str, first: dt.date, last: dt.date, *, get: Callable[
 
 
 def stock_keys(repo: Any, today: dt.date) -> dict[str, str]:
-    """{stock: instrument key} of the newest F&O file's stocks that are in the stored NIFTY 500 list, with today's share codes."""
+    """{stock: instrument key} of the newest F&O file's stocks that are in the stored NIFTY 500 list, with today's share codes. Today's list: a new test on OLD minutes takes `large_then.lists`, which also has the companies that left."""
     import nse_industry
     import share_codes
     with repo.connect() as conn:
