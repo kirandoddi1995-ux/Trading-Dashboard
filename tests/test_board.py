@@ -106,7 +106,7 @@ def test_the_boxes():
     assert "AAA" in board.movers(t, True) and "BBB" not in board.movers(t, True) and board.movers(t, False).index("BBB") < board.movers(t, False).index("M&amp;M") and "None." in board.movers(t[t["change"] > 0], False)
     assert "Banks" in board.sectors(t) and "Cars" not in board.sectors(t) and board.sectors(t.head(2)) == ""
     cash = pd.DataFrame({"FII": [-100.0, 250.0], "DII": [10.0, -20.0]}, index=[BEFORE, DAY])
-    assert "bought ₹250 crore" in board.flows(cash) and "sold ₹20 crore" in board.flows(cash) and "+150 crore" in board.flows(cash) and "<svg" not in board.flows(cash) and "<img alt=" in board.flows(cash) and board.flows(pd.DataFrame()) == ""
+    assert "bought ₹250 crore" in board.flows(cash) and "sold ₹20 crore" in board.flows(cash) and "+150 crore" in board.flows(cash) and "<svg" not in board.flows(cash) and "in crore: 29 Dec -100, 30 Dec +250" in board.flows(cash) and board.flows(pd.DataFrame()) == ""
     out = board.world({"S&P 500": [(BEFORE, 100.0), (DAY, 101.0)], "A yield (%)": [(BEFORE, 4.0), (DAY, 4.1)], "One": [(DAY, 1.0)]})
     assert "S&amp;P 500" in out and "+1.00%" in out and "+0.10 pt" in out and "One" not in out and board.world({}) == ""
     mood = board.mood(t, [20.0] * 60 + [10.0])

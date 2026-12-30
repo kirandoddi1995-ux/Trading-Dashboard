@@ -237,7 +237,7 @@ def flows(cash: pd.DataFrame, most: int = 16) -> str:
         bars = "".join(f"<rect x='{(most - len(days) + i) * wide + .6:.1f}' width='{wide - 1.2:.1f}' y='{20 - max(v, 0) / full * 18:.1f}' height='{max(abs(v) / full * 18, .4):.1f}' fill='{UP if v > 0 else DOWN}'/>" for i, v in enumerate(days))
         last = float(days.iloc[-1])
         out += (f"<div style='margin-top:.35rem'>{name}: <b class='{_side(last)}'>{'bought' if last > 0 else 'sold'} ₹{abs(last):,.0f} crore</b> <small>net on {days.index[-1]:%d %b}</small>"
-                + _image(f"<svg xmlns='http://www.w3.org/2000/svg' width='100' height='40' viewBox='0 0 100 40' preserveAspectRatio='none'>{bars}<line x1='0' x2='100' y1='20' y2='20' stroke='{SOFT}' stroke-width='.3'/></svg>", f"{name}, last {len(days)} days", "width:100%;height:44px;display:block")
+                + _image(f"<svg xmlns='http://www.w3.org/2000/svg' width='100' height='40' viewBox='0 0 100 40' preserveAspectRatio='none'>{bars}<line x1='0' x2='100' y1='20' y2='20' stroke='{SOFT}' stroke-width='.3'/></svg>", f"{name}, in crore: " + ", ".join(f"{d:%d %b} {v:+,.0f}" for d, v in days.items()), "width:100%;height:44px;display:block")
                 + f"<small>{len(days)} stored days together: {days.sum():+,.0f} crore</small></div>")
     return card("What the big funds did", out) if out else ""
 
