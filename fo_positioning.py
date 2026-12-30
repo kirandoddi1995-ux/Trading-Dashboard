@@ -24,6 +24,12 @@ prior AS (SELECT max(trade_date) AS day FROM quant_app.exchange_daily_facts WHER
 SELECT f.symbol, f.trade_date, f.detail, p.detail ->> 'future_expiry' AS expiry_before FROM quant_app.exchange_daily_facts f
 LEFT JOIN quant_app.exchange_daily_facts p ON p.kind = f.kind AND p.symbol = f.symbol AND p.key = f.key AND p.trade_date = (SELECT day FROM prior)
 WHERE f.kind = 'fo_chain' AND f.trade_date = (SELECT day FROM newest) ORDER BY f.symbol"""
+AUCTION_SQL = """SELECT trade_date, detail FROM quant_app.exchange_daily_facts WHERE kind = 'closing_auction'
+AND trade_date = (SELECT max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain')"""          # {stock: opening price, last normal price, auction's price, its shares, the day's shares}, written by closing_auction.py on main
+AUCTION_FROM = dt.date(2026, 8, 3)          # since then a stock with futures closes by auction
+MOVED = 1.0          # %: beyond it the future itself traded on after the auction, and no pair of prices is of the same moment
+AUCTION_NOTE = (f"Future vs spot is worked out from each stock's last price in normal trading, not from the closing auction. It is blank where the auction moved the stock by more than {MOVED:g}%: the two prices then belong to different moments. "
+                "For an index the exchange gives only the close with the auction in it, so it can be a few tenths of a percent off.")
 EXPIRY_NOTE = "On the day of the monthly expiry there are no futures groups: all contracts move to the next month then, and would look like new ones."
 IV_SQL = """SELECT symbol, trade_date, (detail->>'atm_iv')::float AS iv FROM quant_app.exchange_daily_facts
 WHERE kind = 'fo_chain' AND trade_date >= %s AND detail ? 'atm_iv' ORDER BY trade_date"""
@@ -31,7 +37,7 @@ ONE_DAY_SQL = "SELECT detail FROM quant_app.exchange_daily_facts WHERE kind = 'f
 CASH_SQL = "SELECT symbol, trade_date, value FROM quant_app.exchange_daily_facts WHERE kind = 'cash_flow' AND trade_date >= %s ORDER BY trade_date"
 IV_DAYS = 365
 MIN_IV_DAYS = 20                # earlier days needed before a volatility is placed against its own past
-CHAIN_COLUMNS = {"spot": "spot", "basis_pct": "future vs spot %", "buildup": "futures", "rollover_pct": "rolled over %", "pcr": "put/call", "max_pain": "max pain", "put_wall": "heaviest put strike",
+CHAIN_COLUMNS = {"spot": "spot", "auction_pct": "closing auction %", "basis_pct": "future vs spot %", "buildup": "futures", "rollover_pct": "rolled over %", "pcr": "put/call", "max_pain": "max pain", "put_wall": "heaviest put strike",
                  "call_wall": "heaviest call strike", "atm_iv": "volatility %", "gamma_crore": "dealer gamma (cr per 1%)"}
 INDICES = ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50")
 
@@ -55,8 +61,8 @@ def read_rows(repo: Any, today: dt.date) -> list[dict[str, Any]]:
 
 
 def read_chain(repo: Any, today: dt.date) -> dict[str, list[dict[str, Any]]]:
-    """{"chain": the newest day's figures per underlying, "iv": a year of at-the-money volatility, "cash": ten weeks of FII / DII cash flows}."""
-    return _read(repo, {"chain": (CHAIN_SQL, ()), "iv": (IV_SQL, (today - dt.timedelta(days=IV_DAYS),)), "cash": (CASH_SQL, (today - dt.timedelta(days=LOOKBACK_DAYS),))})
+    """{"chain": the newest day's figures per underlying, "auction": that day's closing auction, "iv": a year of at-the-money volatility, "cash": ten weeks of FII / DII cash flows}."""
+    return _read(repo, {"chain": (CHAIN_SQL, ()), "auction": (AUCTION_SQL, ()), "iv": (IV_SQL, (today - dt.timedelta(days=IV_DAYS),)), "cash": (CASH_SQL, (today - dt.timedelta(days=LOOKBACK_DAYS),))})
 
 
 def likely_range(spot: float | None, iv_pct: float | None, day: dt.date, expiry: str | None) -> tuple[float | None, float | None]:
@@ -65,6 +71,17 @@ def likely_range(spot: float | None, iv_pct: float | None, day: dt.date, expiry:
         return None, None
     move = spot * iv_pct / 100.0 * math.sqrt(days / 365.0)
     return spot - move, spot + move
+
+
+def with_auction(figures: Mapping[str, Any], entry: Iterable[float | None] | None) -> dict[str, Any]:
+    """A stock's figures with the auction's move and the basis from the last NORMAL price: the file's own `basis_pct` measured the auction's move (seen 30 December 2026: 99 of 224 stocks beyond 1%). Without the auction's row both stay blank."""
+    out = {k: v for k, v in figures.items() if k != "basis_pct"}
+    _, last, close, *_ = entry or (None, None, None)
+    if last and close:
+        out["auction_pct"] = (close / last - 1.0) * 100.0
+        if out.get("future") and abs(out["auction_pct"]) <= MOVED:
+            out["basis_pct"] = (out["future"] / last - 1.0) * 100.0
+    return out
 
 
 def chain_table(stored: Mapping[str, Iterable[Mapping[str, Any]]]) -> tuple[pd.DataFrame, dt.date | None]:
@@ -77,9 +94,12 @@ def chain_table(stored: Mapping[str, Iterable[Mapping[str, Any]]]) -> tuple[pd.D
     for r in stored["iv"]:
         if r["trade_date"] < day and r["iv"] is not None:
             past.setdefault(r["symbol"], []).append(float(r["iv"]))
+    auction = next((a["detail"] for a in stored.get("auction") or () if a["trade_date"] == day), {})
     out = []
     for r in rows:
         figures, earlier = dict(r["detail"] or {}), past.get(r["symbol"], [])
+        if day >= AUCTION_FROM and r["symbol"] not in INDICES:
+            figures = with_auction(figures, auction.get(r["symbol"]))
         if r.get("expiry_before") and r["expiry_before"] != figures.get("future_expiry"):          # the near contract went out that day: what moved to the next month is not new (seen 29 December 2026: 221 of 223 "build-ups")
             figures["buildup"] = None
         iv = figures.get("atm_iv")

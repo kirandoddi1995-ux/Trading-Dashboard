@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-UPDATED = "29 December 2026"
+UPDATED = "31 December 2026"
 ANSWER = "Two forecasts have passed their tests: how FAR a stock moves, and how often a price is TOUCHED within a week. No idea that says WHICH WAY has passed. Use the app to study and to protect your money; do not put real money behind a list or signal."
 TESTED = (
     ("How far a stock moves in a day, a week and a month: a range that should hold 8 times in 10", "500 stocks a day, 2016 to February 2025, 1.1 million cases each", "Yes. It held 80% of the time, for calm and for wild stocks. It does not say up or down, and in a crash it is wrong half of the time. On each company's page."),
@@ -25,6 +25,7 @@ TESTED = (
     ("A stock that has moved away from its industry comes back (Avellaneda and Lee), bought and sold short", "the same months, 7,909 trades", "No. It made 0.17% a month before costs, and the costs were just as high: nothing was left."),
     ("Kronos, an AI model that was taught 12 billion candles, NSE among them: which large stocks rise tomorrow?", "the 100 most traded stocks, 168 days after its teaching ended, July 2024 to February 2025", "No. Its ranking had nothing to do with what came (rank correlation -0.005; 1 would be perfect). Its ten best rose in 42 of 100 cases, the average stock in 44."),
     ("Picture '9, 15 EMA + liquidity sweep': two equal lows, a dip under them, the averages cross, target four times the risk", "99 F&O stocks on five-minute candles, January 2022 to January 2025, 8,605 trades", "No. After costs a trade lost 0.19%. Buying or selling by coin toss at the same moments did as well."),
+    ("9 EMA with price action, 90 ways: touch, hammer or engulfing at the line, cross, break and return, on 3, 5, 15, 60 minute and daily candles", "214 F&O stocks, January 2022 to January 2025, 8.8 million trades", "No, none of the 90. Within the day not one made even 0.04% a trade before costs, and all lost 0.16% to 0.21% after them. On daily candles all were 0.2% to 0.6% a trade behind the average stock."),
     ("Picture 'trend on 4 hours, structure on 1 hour, entry on 15 minutes' with order blocks and fair value gaps", "210 F&O stocks, 37 months from January 2022, 2,869 trades (first 99 stocks: too few trades to judge)", "Not shown. The average trade lost 0.24% after costs. Before costs it lost too (0.04%), so the pattern itself did not say where the price goes; a side drawn by lot did no worse."),
     ("The 'best trading times' of the day", "the same stocks, 72,149 stock days; a description", "Right about speed: the first half hour moves 0.8%, an hour around noon 0.4%, and a sixth of the volume comes in the last half hour. Wrong about direction: at no time of the day does a move go on more often than about half of the time."),
     ("Moving averages cross (20 and 50 days): buy when the short one rises above the long one", "500 stocks, 109 months, 2016 to January 2025, 6,656 trades", "No. It made money (21% a year), but simply holding the average of the same stocks made more (25%). It was 0.2% a month behind after costs, with every other setting too."),
@@ -54,6 +55,7 @@ TESTED = (
     ("The words of company announcements", "the same 110 months", "Not shown. It led by 0.19% a month, which luck can explain."),
 )
 COUNTING = (
+    ("A stock that the closing auction pushed down by 1.5% or more: does it come back at the next open?", "every night from 31 December 2026; after 40 nights with such a stock, at the latest on 30 June 2027"),
     ("Ten large stocks that may fall in the next session, on the start page: do they fall more often than other large ones?", "every trading day from 28 December 2026; one look between 26 and 30 June 2027"),
     ("The scanner's stocks, held 15 sessions", "first look on 2 January 2027; the verdict comes later"),
     ("The swing and futures lists of every evening", "after 125 list days, and once more after 250"),
