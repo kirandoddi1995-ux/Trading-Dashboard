@@ -149,12 +149,40 @@ def test_the_average_stock_is_taken_off():
     assert t.loc[0, "made"] == pytest.approx(4.0) and np.isnan(t.loc[0, "later"]) and t.loc[0, "lot"] == pytest.approx(1.0)
 
 
+def test_a_missing_session_is_no_move_of_the_average():
+    """A has no Tuesday: its move from Monday to Wednesday belongs to no single day."""
+    when = pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03"])
+    one = lambda days, opened: pd.DataFrame({"open": opened, "close": opened, "part": 0}, index=days)          # noqa: E731
+    m = el.Market({"A": one(when[[0, 2]], [100.0, 110.0]), "B": one(when, [100.0, 100.0, 100.0])})
+    assert m.moved(when[0], when[1], True) == 0 and m.moved(when[0], when[2], True) == 0
+
+
+def test_the_later_and_the_drawn_trade_leave_by_their_own_candles():
+    """Entered one candle later, the candle before it cannot end the trade; drawn on the other side, that side's candles end it."""
+    a, lot = walk(11, 60), np.tile([1, -1], 30)
+    t, size = el.within_day(a, 5, 9, lot)["touch", "close across"], 5
+    k = pl.candles(a, size)
+    assert np.isfinite(t["later"]).mean() > 0.8 and len(t["day"]) > 40
+    same = lot[t["day"]] == t["side"]
+    assert same.any() and np.allclose(t["lot"][same], t["made"][same]) and not np.allclose(np.nan_to_num(t["lot"][~same]), np.nan_to_num(t["made"][~same])) and len(k["C"]) == 60 * 75
+
+
+def test_a_held_trade_sees_the_first_minute_of_the_next_days():
+    """A dip at 9:15 of a later day that is gone a minute later still meets the stop."""
+    a = walk(3, 130)
+    n, side, *_ = next(r for r in el.over_days(a, 9, np.ones(130, dtype=int))["touch", "end"] if r[1] > 0 and r[3] > r[0] + 1)
+    b = {x: v.copy() for x, v in a.items()}
+    b["L"][n + 1, 0] = 1.0
+    row = next(r for r in el.over_days(b, 9, np.ones(130, dtype=int))["touch", "end"] if r[0] == n)
+    assert row[3] == n + 1 and row[2] < 0
+
+
 def invented(means, later=None, stocks=20):
     """Trades of three versions in every month for the three averages."""
     rng, out = np.random.default_rng(4), {}
     for version, mean in means.items():
         for length in (9, 5, 14):
-            rows = [{"stock": k % stocks, "day": pd.Timestamp(m.year, m.month, 5), "side": 1 if k % 2 else -1, "made": rng.normal(mean, 0.4), "later": rng.normal(mean if later is None else later, 0.4), "lot": rng.normal(0, 0.4)} for m in el.MONTHS for k in range(25)]
+            rows = [{"stock": k % stocks, "day": pd.Timestamp(m.year, m.month, 5), "side": 1 if k % 2 else -1, "made": rng.normal(mean, 0.4), "later": rng.normal(mean if later is None else later, 0.4), "lot": rng.normal(0, 0.4)} for m in (el.DAILY_MONTHS if version[0] == el.DAILY else el.MONTHS) for k in range(25)]
             out[length, version] = pd.DataFrame(rows)
     return out
 
@@ -167,6 +195,10 @@ def test_a_good_version_is_a_candidate_and_chance_is_not(monkeypatch):
     found = el.look(invented({good: 1.0, plain: 0.2, day: 1.2}))
     assert len(found) == 90 and found[el.name_of(good)]["status"] == found[el.name_of(day)]["status"] == "CANDIDATE" and found[el.name_of(plain)]["status"] == "NOT SHOWN" and json.dumps(found)
     assert found[el.name_of(day)]["month_after_cost"] == pytest.approx(0.8, abs=0.1) and sum(x["status"] == "TOO FEW" for x in found.values()) == 87
+    thin = invented({day: 1.2})
+    thin = {key: t[t["day"] != pd.Timestamp(2023, 5, 5)] for key, t in thin.items()}
+    seen = el.look(thin)[el.name_of(day)]
+    assert seen["status"] == "TOO FEW" and seen["fewest_a_month"] == 0 and seen["trades"] == 32 * 25 and seen["before_cost"] > 1 and "chance_of_luck" not in seen          # described all the same
     assert el.look(invented({good: 1.0}, later=0.1))[el.name_of(good)]["status"] == "NOT SHOWN"
     alone = invented({good: 1.0})
     alone[5, good]["made"] -= 1.0
@@ -191,7 +223,7 @@ def test_the_rules_say_what_the_program_does():
     """Ninety versions, the level with enough draws to reach it, and no key without which anything is read."""
     from pathlib import Path
     text = (Path(el.__file__).parent / "PREREG36_NINE_EMA_2026-12-30.md").read_text(encoding="utf-8")
-    assert len(el.VERSIONS) == len(set(el.VERSIONS)) == 90 and "90 ways" in text and "1,500,000 draws" in text and 1 / (el.DRAWS + 1) < el.LEVEL
+    assert len(el.VERSIONS) == len(set(el.VERSIONS)) == 90 and "90 ways" in text and "3,000,000 draws" in text and 1 / (el.DRAWS + 1) < el.LEVEL
 
 
 def test_without_keys_nothing_is_read(monkeypatch):

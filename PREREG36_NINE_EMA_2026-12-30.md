@@ -8,7 +8,7 @@ PREREG29: a sweep of two lows, a cross of the 9 and 15 averages and a pull back 
 One-minute bars from Upstox, 3 January 2022 to 31 January 2025 (37 months; later months stay closed), of all stocks with futures and options today that have a usual traded value, about 210. Companies that lost their contracts since are missing, which flatters: a "no" is safe, a "yes" only a candidate. These months were read by earlier tests with other rules; the level below pays for that. Sessions with more than 5 minutes missing are left out; after a jump of more than 20% overnight the candles begin anew.
 
 ## The rules: 6 entries x 3 exits x 5 candles = 90
-The average is the exponential one of 9 closes and runs on from day to day. Bought as written; sold short is the same upside down. "Touch" = the average is higher than three candles ago, the candle before closed above it, this candle's low reaches it, and it closes above the average and above its own open.
+The average is the exponential one of 9 closes and runs on from day to day; the first 50 candles of a stretch give no signal, so that the averages mean something. Bought as written; sold short is the same upside down. "Touch" = the average is higher than three candles ago, the candle before closed above it, this candle's low reaches it, and it closes above the average and above its own open.
 
 | Entry | At the close of a candle |
 |---|---|
@@ -23,11 +23,11 @@ The average is the exponential one of 9 closes and runs on from day to day. Boug
 
 **Within the day** (3, 5, 15 and 60 minutes): signals from 9:30 to 14:30, entered at the opening price one minute after the candle's end; the first signal of a version and stock each day that can be entered; the end is 15:10; stop between 0.2% and 3% away; stop before target in the same minute; a minute that opens beyond the stop is left there. Cost 0.20% for both ways.
 
-**Daily candles**: entered at the next day's open (9:16), held up to 20 sessions, one trade a stock at a time; B leaves at the open after the close; stop between 0.5% and 12% away; a day that opens beyond the stop is left there. Cost 0.40% for both ways. What the average of all these stocks did over the same days is taken off (added for a short sale), so that a rising market is no merit. A trade needs 21 further sessions of data.
+**Daily candles**: entered at the next day's opening price, held up to 20 sessions, one trade a stock at a time; B leaves at the open after the close; stop between 0.5% and 12% away; a day that opens beyond the stop is left there. Cost 0.40% for both ways. What the average of all these stocks did over the same days is taken off (added for a short sale), so that a rising market is no merit. A trade needs 21 further sessions of data. Because of these and of the first 50 days, the daily versions are counted and judged on the 33 months from April 2022 to December 2024.
 
-## Judged, once, all 90 together
-The mean result of a month's trades after cost (month of the entry), 37 months. **TOO FEW**: a month under 20 trades; that version is not judged. **CANDIDATE** needs all of:
-1. chance that the best of all judged versions, if all were worth nothing, looks this good at most **0.00008%** (0.05 / 2^16; `test_lab.chance_of_luck`, 1,500,000 draws). Part 16 of the lab's error budget;
+## Judged, once
+The 72 versions within the day together (37 months), and the 18 daily ones together (33 months), each group with half of the lab's part. The mean result of a month's trades after cost (month of the entry). **TOO FEW**: a month under 20 trades; that version is not judged. **CANDIDATE** needs all of:
+1. chance that the best of the group's judged versions, if all were worth nothing, looks this good at most **0.00004%** (0.05 / 2^16 / 2; `test_lab.chance_of_luck`, 3,000,000 draws). Part 16 of the lab's error budget;
 2. above 0 to June 2023 and from July 2023;
 3. the critic, above 0 each: entered one candle later (daily: one day); twice the cost; the average of 5 and of 14 closes in place of 9; without the stock that gave most; without the best 5% of the months.
 
@@ -41,3 +41,5 @@ Candidate: forward with pretend money first. Not shown: said in the app under wh
 
 ## Before the look
 `--check` counts stocks and trades of November 2024 to January 2025, no result. Nothing is changed after it but a plain mistake of the program, and that is written here. Outside market hours only.
+
+Before the first run the program was corrected in eight places reviewers had found (PR 393), among them the months of the daily versions, the full day for a held trade, and the exit of a trade entered one candle later. On invented random prices (160 stocks of 250 days, 30 steps a minute) the first version gave a mean t of -0.14 over the 90 versions, spread 0.92: it makes no gain out of nothing. The corrected one: -0.15 and 0.92.

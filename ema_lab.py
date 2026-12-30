@@ -8,7 +8,8 @@ Failure model (written before the code):
 - Leaving "when a candle closes across the average" may not use that candle's own prices: it is left one minute after its end (daily: at the next open), and never later than the end.
 - 90 versions: the best one looks good by luck. All are judged together, and the log says every one, not the best.
 - Daily trades rise with the market: the average stock over the same days is taken off.
-- A trade of the last days of a stretch has no end: daily trades need HOLD + 1 further sessions.
+- A trade of the last days of a stretch has no end: daily trades need HOLD + 1 further sessions, and the averages 50 candles before the first one. So daily trades are missing at both ends of the period and are judged on DAILY_MONTHS.
+- A session one stock did not have must not turn its move over two days into one of the average's days (`Market`).
 - The log is public: counts, shares and means only, no stock."""
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ import ranked_lists as rl
 import test_lab as tl
 
 log = logging.getLogger("ema_lab")
-VERSION, LEVEL, DRAWS = "prereg36-v1", 0.05 / 2**16, 1_500_000
+VERSION, LEVEL, DRAWS = "prereg36-v1", 0.05 / 2**16 / 2, 3_000_000          # half of the lab's part for the versions within the day, half for the daily ones
 LENGTH, OTHERS, TREND = 9, (5, 14), (21, 50)
 SIZES, DAILY = (3, 5, 15, 60), pl.DAY          # minutes of a candle; a whole session
 ENTRIES = ("touch", "touch and candle", "touch in a trend", "cross", "break and return", "turn")
@@ -41,6 +42,7 @@ SLOPE, RECENT, REWARD = 3, 12, 2.0
 COST, DAILY_COST, DAILY_RISK, HOLD = pl.COST, 0.40, (0.005, 0.12), 20
 LEAST_A_MONTH, LEAST_STOCKS = pl.LEAST_A_MONTH, 150
 MONTHS = pd.period_range(pl.FIRST, pl.LAST, freq="M")
+DAILY_MONTHS = pd.period_range("2022-04", "2024-12", freq="M")          # before it the averages have no 50 days, after it a trade has no 21 further sessions
 Array = np.ndarray
 Version = tuple[int, str, str]          # minutes of the candle, entry, exit
 VERSIONS: tuple[Version, ...] = tuple((size, entry, way) for size in (*SIZES, DAILY) for entry in ENTRIES for way in EXITS)
@@ -150,9 +152,10 @@ def within_day(days: pl.Days, size: int, length: int, lot: Array) -> dict[tuple[
         end, across = np.full(len(day), pl.OUT), np.where(side > 0, left[1][n], left[-1][n])
         for way in EXITS:
             goal, until = (price + side * REWARD * far if way == EXITS[0] else side * np.inf), across if way == EXITS[1] else end
-            late = np.minimum(begun + size, pl.OUT)
-            out[entry, way] = {"day": day, "side": side, "made": leave(days, day, begun, side, stop, goal, until), "later": leave(days, day, late, side, stop, goal, until),
-                               "lot": leave(days, day, begun, drawn, price - drawn * far, price + drawn * REWARD * far if way == EXITS[0] else drawn * np.inf, until)}
+            late, late_until = np.minimum(begun + size, pl.OUT), np.where(side > 0, left[1][n + 1], left[-1][n + 1]) if way == EXITS[1] else end          # no signal is in a day's last candle
+            lot_until = np.where(drawn > 0, left[1][n], left[-1][n]) if way == EXITS[1] else end
+            out[entry, way] = {"day": day, "side": side, "made": leave(days, day, begun, side, stop, goal, until), "later": leave(days, day, late, side, stop, goal, late_until),
+                               "lot": leave(days, day, begun, drawn, price - drawn * far, price + drawn * REWARD * far if way == EXITS[0] else drawn * np.inf, lot_until)}
     return out
 
 
@@ -181,7 +184,7 @@ def one_daily(d: Mapping[str, Array], across: Array, begun: int, side: int, stop
 def over_days(days: pl.Days, length: int, lot: Array) -> dict[tuple[str, str], list[tuple]]:
     """{(entry, exit): [(session of the entry, side, result, its end, at the open?, the same one day later, with a side by lot)]}, one trade at a time."""
     k = pl.candles(days, DAILY)
-    d = {"O": days["O"][:, 1], "H": days["H"][:, 1:].max(axis=1), "L": days["L"][:, 1:].min(axis=1)}
+    d = {"O": days["O"][:, 0], "H": days["H"].max(axis=1), "L": days["L"].min(axis=1)}
     found, across, stops = {}, {}, {}
     for side in (1, -1):
         turned = pl.turned(k, side)
@@ -216,7 +219,7 @@ def stock(stretches: Sequence[tuple[pl.Days, Sequence[dt.date]]], name: str) -> 
     for part, (days, dates) in enumerate(stretches):
         lot = np.random.default_rng([pl.SEED, part, *name.encode()]).choice([1, -1], size=len(dates))
         when = np.array(dates, dtype="datetime64[D]")
-        prices.append(pd.DataFrame({"open": days["O"][:, 1], "close": days["C"][:, -1], "part": part}, index=when))
+        prices.append(pd.DataFrame({"open": days["O"][:, 0], "close": days["C"][:, -1], "part": part}, index=when))
         for length in (LENGTH, *OTHERS):
             for size in SIZES:
                 for (entry, way), t in within_day(days, size, length, lot).items():
@@ -230,13 +233,10 @@ class Market:
     """What the average of all stocks did from one opening price to another, or to a close."""
 
     def __init__(self, prices: Mapping[str, pd.DataFrame]) -> None:
-        """From each stock's opening and closing prices; a step over a break between two stretches is no move."""
-        steps, within = {}, {}
-        for name, p in prices.items():
-            steps[name] = (p["open"].shift(-1) / p["open"] - 1.0).where(p["part"].shift(-1) == p["part"])
-            within[name] = p["close"] / p["open"] - 1.0
-        step = pd.DataFrame(steps).mean(axis=1).fillna(0.0)
-        self.level, self.within = (1.0 + step).cumprod().shift(1, fill_value=1.0), pd.DataFrame(within).mean(axis=1)
+        """From each stock's opening and closing prices; a step over a missing session or a break between two stretches is no move."""
+        opened, closed, part = (pd.DataFrame({name: p[what] for name, p in prices.items()}).sort_index() for what in ("open", "close", "part"))          # one calendar for all
+        step = (opened.shift(-1) / opened - 1.0).where(part.shift(-1) == part).mean(axis=1).fillna(0.0)
+        self.level, self.within = (1.0 + step).cumprod().shift(1, fill_value=1.0), (closed / opened - 1.0).mean(axis=1)
 
     def moved(self, begun: Any, end: Any, at_open: bool) -> float:
         """The average's move in % from the open of `begun` to the open of `end`, or to its close."""
@@ -286,9 +286,9 @@ def cost_of(version: Version) -> float:
     return DAILY_COST if version[0] == DAILY else COST
 
 
-def by_month(t: pd.DataFrame, what: str = "made") -> pd.DataFrame:
-    """Mean and number of the trades of every month."""
-    return t[what].groupby(pd.PeriodIndex(t["day"], freq="M")).agg(["mean", "count"]).reindex(MONTHS)
+def by_month(t: pd.DataFrame, months: pd.PeriodIndex, what: str = "made") -> pd.DataFrame:
+    """Mean and number of the trades of every one of these months."""
+    return t[what].groupby(pd.PeriodIndex(t["day"], freq="M")).agg(["mean", "count"]).reindex(months)
 
 
 def name_of(version: Version) -> str:
@@ -305,29 +305,39 @@ def described(t: pd.DataFrame, cost: float) -> dict[str, Any]:
             "stocks_with_gain_pct": round(float((a_stock > 0).mean() * 100), 1), "years": {str(y): round(float(v), 3) for y, v in t["made"].groupby(pd.DatetimeIndex(t["day"]).year).mean().items()}}
 
 
-def look(trades: Mapping[tuple[int, Version], pd.DataFrame]) -> dict[str, Any]:
-    """The registered look at all versions together."""
-    out, months = {}, {}
-    for version in VERSIONS:
-        t, cost = trades.get((LENGTH, version), pd.DataFrame(columns=("stock", *COLUMNS))), cost_of(version)
-        counted = by_month(t) if len(t) else pd.DataFrame({"mean": np.nan, "count": 0}, index=MONTHS)
+def judge(trades: Mapping[tuple[int, Version], pd.DataFrame], versions: Sequence[Version], months: pd.PeriodIndex) -> dict[Version, dict[str, Any]]:
+    """The versions of one group, judged together on the same months; what is described uses those months too."""
+    kept = {(n, v): t[pd.PeriodIndex(t["day"], freq="M").isin(months)] for (n, v), t in trades.items() if v in versions and len(t)}
+    out, series = {}, {}
+    for version in versions:
+        t = kept.get((LENGTH, version))
+        if t is None or t.empty:
+            out[version] = {"status": "TOO FEW", "trades": 0, "fewest_a_month": 0}
+            continue
+        counted = by_month(t, months)
         fewest = int(counted["count"].fillna(0).min())
-        out[version] = {"status": "TOO FEW", "trades": len(t), "fewest_a_month": fewest}
+        out[version] = {"status": "TOO FEW", "fewest_a_month": fewest} | described(t, cost_of(version))
         if fewest >= LEAST_A_MONTH:
-            months[version], out[version] = counted["mean"] - cost, described(t, cost)
-    if not months:
-        return {name_of(v): x for v, x in out.items()}
-    x = np.column_stack([m.to_numpy(dtype=float) for m in months.values()])
-    luck, t_value, early = tl.chance_of_luck(x, DRAWS), tl.t_of(x), MONTHS <= pd.Period(pl.HALF)
-    for n, (version, m) in enumerate(months.items()):
-        t, cost = trades[LENGTH, version], cost_of(version)
+            series[version] = counted["mean"] - cost_of(version)
+    if not series:
+        return out
+    x = np.column_stack([m.to_numpy(dtype=float) for m in series.values()])
+    luck, t_value, early = tl.chance_of_luck(x, DRAWS), tl.t_of(x), months <= pd.Period(pl.HALF)
+    for n, (version, m) in enumerate(series.items()):
+        t, cost = kept[LENGTH, version], cost_of(version)
         halves = [float(m[early].mean()), float(m[~early].mean())]
         best = t.groupby("stock")["made"].sum().idxmax()
-        other = {f"the average of {k}": by_month(trades[k, version])["mean"] - cost for k in OTHERS if len(trades.get((k, version), ()))}
-        second = critic.review(m, {"one candle later": by_month(t, "later")["mean"] - cost, "twice the cost": m - cost, "without its best stock": by_month(t[t["stock"] != best])["mean"] - cost, **other})
+        other = {f"the average of {k}": by_month(kept[k, version], months)["mean"] - cost for k in OTHERS if (k, version) in kept}
+        second = critic.review(m, {"one candle later": by_month(t, months, "later")["mean"] - cost, "twice the cost": m - cost, "without its best stock": by_month(t[t["stock"] != best], months)["mean"] - cost, **other})
         good = luck[n] <= LEVEL and min(halves) > 0 and second["holds"] and len(other) == len(OTHERS)
-        out[version] = {"status": "CANDIDATE" if good else "NOT SHOWN", "month_after_cost": round(float(m.mean()), 3), "t": round(float(t_value[n]), 2), "chance_of_luck": round(float(luck[n]), 7), "halves": [round(h, 3) for h in halves], "critic": critic.shown(second)} | out[version]
-    return {name_of(v): x for v, x in out.items()}
+        out[version] |= {"status": "CANDIDATE" if good else "NOT SHOWN", "month_after_cost": round(float(m.mean()), 3), "t": round(float(t_value[n]), 2), "chance_of_luck": round(float(luck[n]), 7), "halves": [round(h, 3) for h in halves], "critic": critic.shown(second)}
+    return out
+
+
+def look(trades: Mapping[tuple[int, Version], pd.DataFrame]) -> dict[str, Any]:
+    """The registered look: the versions within the day together, the daily ones together."""
+    inner = judge(trades, [v for v in VERSIONS if v[0] != DAILY], MONTHS)
+    return {name_of(v): x for v, x in (inner | judge(trades, [v for v in VERSIONS if v[0] == DAILY], DAILY_MONTHS)).items()}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
