@@ -5,12 +5,21 @@ import json
 from pathlib import Path
 from threading import Lock
 
+from types import SimpleNamespace
+
 import pytest
 
 import equity_request_campaign as campaign
 
 TOKEN = 'SYNTHETIC_CAMPAIGN_NOT_A_REAL_TOKEN'
 COMMIT = 'a' * 40
+
+
+@pytest.fixture(autouse=True)
+def reviewed_versions(monkeypatch):
+    """The finished study runs only with the versions it was reviewed with; today's pyarrow is newer (PYARROW_26_0_1_2026-12-30.md)."""
+    installed = campaign.acq.metadata.version
+    monkeypatch.setattr(campaign.acq, "metadata", SimpleNamespace(version=lambda name: "24.0.0" if name == "pyarrow" else installed(name)))
 
 
 @pytest.fixture

@@ -24,7 +24,7 @@ PINS = {
     'google-auth': '2.57.0', 'pyasn1_modules': '0.4.2', 'pyasn1': '0.6.5',
     'numpy': '2.4.6', 'pandas': '2.3.3', 'python-dateutil': '2.9.0.post0',
     'six': '1.17.0', 'pytz': '2026.3.post1', 'tzdata': '2026.3',
-    'pyarrow': '24.0.0', 'requests': '2.34.2', 'urllib3': '2.8.0',
+    'pyarrow': '26.0.1', 'requests': '2.34.2', 'urllib3': '2.8.0',
     'certifi': '2026.10.23', 'charset-normalizer': '3.5.1', 'idna': '3.19',
 }
 

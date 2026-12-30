@@ -14,6 +14,13 @@ import equity_private_acquire as acq
 TOKEN = 'SYNTHETIC_HIDDEN_TOKEN_NOT_REAL'
 
 
+@pytest.fixture(autouse=True)
+def reviewed_versions(monkeypatch):
+    """The finished study runs only with the versions it was reviewed with; today's pyarrow is newer (PYARROW_26_0_1_2026-12-30.md)."""
+    installed = acq.metadata.version
+    monkeypatch.setattr(acq, "metadata", SimpleNamespace(version=lambda name: "24.0.0" if name == "pyarrow" else installed(name)))
+
+
 def candle(window):
     return json.dumps({'status': 'success', 'data': {'candles': [
         [window.start[:4] + '-01-03T00:00:00+05:30', 100, 103, 99, 102, 1000, 0]]}}).encode()
@@ -397,3 +404,10 @@ def test_generated_batch_to_real_report_html_and_parquet_without_network(tmp_pat
     assert '<table' in (root / 'report.html').read_text()
     for descriptor in result['files']:
         assert hashlib.sha256((root / descriptor['name']).read_bytes()).hexdigest() == descriptor['sha256']
+
+
+def test_a_newer_pyarrow_is_refused(monkeypatch):
+    """The study was reviewed with one exact version; another one stops it."""
+    monkeypatch.setattr(acq, "metadata", SimpleNamespace(version=lambda name: "26.0.1"))
+    with pytest.raises(acq.StudyBlocked, match="STUDY_RUNTIME_PROFILE_REVIEW"):
+        acq._runtime_profile()
