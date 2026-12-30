@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-30 (#390): small lines and fund bars visible, front page filled before the open
+# deploy-restart 2026-12-30 (#391): no empty spot between the boxes of the front page
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.
