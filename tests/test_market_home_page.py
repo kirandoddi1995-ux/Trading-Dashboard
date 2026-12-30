@@ -56,6 +56,10 @@ class FakeRepo:
                 """The rows."""
                 return self._rows
 
+            def fetchone(self):
+                """The first row or None."""
+                return self._rows[0] if self._rows else None
+
         class Conn:
             """Conn."""
             def execute(self, sql, params=None):

@@ -55,6 +55,7 @@ FIGURES = ("entry", "stop", "target", "risk")
 KINDS = ("delivery", "same day", "futures", "option")
 PAGES = {
     "pages/Home.py": "the start page: the indices, one stock looked up, notes that wait, ten large stocks that may be weak", "pages/AI_Helper.py": "this helper",
+    "pages/Live_Board.py": "every F&O stock on one line: the day's range, gap and whether it is filled, how busy, RSI, pivot levels, distance from the 50- and 200-day averages, labels such as opened at the low or new one-year high; and an estimate of which sectors money goes into and out of",
     "pages/Market_Map.py": "the heatmap of all F&O stocks by sector, futures groups (long and short build-up, short covering, long unwinding), and the lists of the day: new one-year highs and lows, breaks, gaps, much more traded than usual, RSI", "pages/Market_Home.py": "what moves now (gainers and losers, sectors, news on file), the scanner's stocks of today, what foreign and Indian funds (FII, DII) bought, the intraday table, all lists by how long one holds, futures and options figures of each stock, big deals and filings",
     "app.py": "option chains with the greeks, futures of stocks (shares in a lot, margin needed) and of indices, the equity screener, commodities (gold, silver, crude oil), what is proven, and the settings (capital, risk for one trade)",
     "pages/Fundamentals.py": "companies: one company on one page, a screen by profit, debt and growth, banks, quarterly results, owners, pledges, and the owner's notes on why he holds a stock",

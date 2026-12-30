@@ -21,7 +21,7 @@ BOX, CHOSEN = "menu_stock", "menu_stock_chosen"
 SEEN = "menu_seen"                                    # set once any page was shown in this visit: the main file then no longer sends the visitor home
 GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
     ("", ((HOME, "Home", "home"), (HELPER, "Ask the app (AI)", "forum"))),
-    ("Today", (("pages/Market_Home.py", "Market today", "today"), ("pages/Market_Map.py", "Heatmap and lists", "grid_view"), (TERMINAL, "Options, futures, screener", "candlestick_chart"))),
+    ("Today", (("pages/Market_Home.py", "Market today", "today"), ("pages/Live_Board.py", "Live board", "view_list"), ("pages/Market_Map.py", "Heatmap and lists", "grid_view"), (TERMINAL, "Options, futures, screener", "candlestick_chart"))),
     ("Find stocks", ((COMPANIES, "Companies and my notes", "domain"), ("pages/Technical_Analysis.py", "Charts", "show_chart"), ("pages/Swing_Radar.py", "Swing setups", "radar"),
                      ("pages/Momentum_List.py", "Momentum list", "trending_up"))),
     ("Protect money", (("pages/Risk_Management.py", "Risk calculators", "shield"), ("pages/Price_Alerts.py", "Phone alerts", "notifications"))),
