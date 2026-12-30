@@ -597,7 +597,7 @@ with fo_tab:
                 share = fop.index_long_share(positions)
                 if len(share) > 1:
                     st.write("Index futures: share of each group's contracts that are long (%)")
-                    st.line_chart(share)
+                    page_charts.line(st, share, "% long", decimals=0)
 
 with filings_tab:
     st.caption("What the exchange published and companies filed. A description, not a signal: stocks are listed by name, click a column to sort it.")
