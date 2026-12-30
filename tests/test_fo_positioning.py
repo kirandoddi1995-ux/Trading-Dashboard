@@ -80,6 +80,20 @@ def test_on_the_day_of_an_expiry_there_is_no_build_up():
     assert word()["futures"] is None and word()["put/call"] == 0.5 and given["chain"][0]["detail"]["buildup"] == "short build-up"
 
 
+def test_the_future_is_compared_with_the_last_normal_price():
+    """30 December 2026: 435 in normal trading, 426 in the auction, future 434.2. The file said +1.9%. A push of 2% leaves the figure blank; one of 0.5% gives future against the normal price. Without the auction's row, or with another day's, blank; an index keeps the file's."""
+    given = stored(future=101.0, basis_pct=9.0)
+    given["chain"][1]["detail"]["basis_pct"] = 0.6
+    row = lambda name="AAA": fop.chain_table(given)[0].set_index("underlying").loc[name]          # noqa: E731
+    assert pd.isna(row()["future vs spot %"]) and row("NIFTY")["future vs spot %"] == 0.6
+    given["auction"] = [{"trade_date": D3, "detail": {"AAA": [99.0, 100.0, 99.5, 1.0, 2.0]}}]
+    assert round(row()["future vs spot %"], 6) == 1.0 and round(row()["closing auction %"], 6) == -0.5
+    given["auction"][0]["detail"]["AAA"][2] = 98.0
+    assert pd.isna(row()["future vs spot %"]) and round(row()["closing auction %"], 6) == -2.0
+    given["auction"][0]["trade_date"] = D2
+    assert pd.isna(row()["closing auction %"]) and given["chain"][0]["detail"]["basis_pct"] == 9.0
+
+
 def test_cash_flows_side_by_side():
     """FII -7, DII +5; with one group missing there is no table."""
     t = fop.cash_table(stored())
@@ -87,8 +101,8 @@ def test_cash_flows_side_by_side():
 
 
 def test_the_chain_reader_is_checked_and_read_only():
-    """Role check, READ ONLY, three SELECTs: the newest day, a year of volatility, ten weeks of flows."""
+    """Role check, READ ONLY, four SELECTs: the newest day, its closing auction, a year of volatility, ten weeks of flows."""
     repo = Repo()
     fop.read_chain(repo, D3)
-    assert repo.log == ["checked", ("SET TRANSACTION READ ONLY", None), (fop.CHAIN_SQL, ()), (fop.IV_SQL, (dt.date(2025, 12, 22),)), (fop.CASH_SQL, (dt.date(2026, 10, 13),))]
-    assert all(q.startswith(("SELECT", "WITH newest AS (SELECT")) for q in (fop.CHAIN_SQL, fop.IV_SQL, fop.CASH_SQL))
+    assert repo.log == ["checked", ("SET TRANSACTION READ ONLY", None), (fop.CHAIN_SQL, ()), (fop.AUCTION_SQL, ()), (fop.IV_SQL, (dt.date(2025, 12, 22),)), (fop.CASH_SQL, (dt.date(2026, 10, 13),))]
+    assert all(q.startswith(("SELECT", "WITH newest AS (SELECT")) for q in (fop.CHAIN_SQL, fop.AUCTION_SQL, fop.IV_SQL, fop.CASH_SQL))

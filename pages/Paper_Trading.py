@@ -13,6 +13,7 @@ import hashlib  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
 
+import page_charts  # noqa: E402
 import paper_models as pm  # noqa: E402
 import paper_models_view as view  # noqa: E402
 
@@ -97,7 +98,7 @@ else:
 progress = view.forward_look(days)
 if progress["days"]:
     st.subheader("Running account of each model, rupees")
-    st.line_chart(view.running(days))
+    page_charts.line(st, view.running(days), "rupees", decimals=0)
 if progress["status"] == "COUNTING":
     st.caption(f"{progress['days']} of {progress['needed']} counted days. Until then a leading model is probably only lucky; the verdict is worked out once, at {progress['needed']}.")
 else:
