@@ -158,7 +158,7 @@ def test_a_price_exactly_on_the_limit_counts_everywhere_and_a_full_return_is_one
         day = ca.after(day)
     found = [(d, {"A": push, "B": 0.0}, {"A": move, "B": 0.0}) for d in days]
     said = ca.look(found, dt.date(2027, 3, 31))
-    assert push > -ca.PUSH and said["nights"] == said["cases"] == ca.READY and said["described"]["share_come_back"] == pytest.approx(1.0)
+    assert push > -ca.PUSH and said["nights"] == said["cases"] == said["on_the_limit"] == ca.READY and said["described"]["share_come_back"] == pytest.approx(1.0)
 
 
 def test_nights_after_the_last_day_never_count():

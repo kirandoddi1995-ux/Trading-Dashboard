@@ -31,4 +31,4 @@ SHOWN: a list at 15:41 is of no use, because the auction is over; the app would 
 Only the number of nights and stocks may be read. No mean of what came after, here or anywhere.
 
 ## Limits
-A stock that closes exactly on the limit counts as bought in full. Prices move in steps, so this is rare. A few heavy days (the end of a month, changes of an index) will hold most of the cases; each night counts once. All stocks of a night are taken to be bought with equal money, on a heavy day dozens at once. The exchange may change the auction again: the times stand at the top of the program, and a day without an auction is not stored.
+A stock that closes exactly on the limit counts as bought in full. Prices move in steps, so this should be rare; the look says how many closed on the limit or within 0.01% of it. A few heavy days (the end of a month, changes of an index) will hold most of the cases; each night counts once. All stocks of a night are taken to be bought with equal money, on a heavy day dozens at once. The exchange may change the auction again: the times stand at the top of the program, and a day without an auction is not stored.

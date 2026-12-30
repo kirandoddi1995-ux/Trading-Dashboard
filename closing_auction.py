@@ -158,7 +158,7 @@ def look(found: Sequence[tuple[dt.date, Mapping[str, float], Mapping[str, float]
     mean = lambda y: round(float(np.mean(list(y.values()))), 3) if y else None          # noqa: E731
     back = [move[s] / 100.0 * (1.0 + p) / -p for _, push, move in then for s, p in push.items() if pushed(p)]          # both as shares of the last normal price
     heaviest = max(judged, key=lambda d: next(sum(map(pushed, push.values())) for day, push, _ in then if day == d))
-    return {"version": VERSION, "status": "SHOWN" if low > 0 and min(halves) > 0 else "NOT SHOWN", "nights": len(x), "cases": len(back), "a_night_after_cost": round(float(x.mean()), 3), "low": round(low, 3), "high": round(high, 3), "halves": [round(h, 3) for h in halves],
+    return {"version": VERSION, "status": "SHOWN" if low > 0 and min(halves) > 0 else "NOT SHOWN", "nights": len(x), "cases": len(back), "on_the_limit": sum(pushed(p) and p >= -PUSH - 0.0001 for _, push, _ in then for p in push.values()), "a_night_after_cost": round(float(x.mean()), 3), "low": round(low, 3), "high": round(high, 3), "halves": [round(h, 3) for h in halves],
             "described": {"before_cost": mean(figures(then, cost=0.0)), "average_not_taken_off": mean(figures(then, against=False)), "pushed_up": mean(figures(then, side=1)), "limit_1.0": mean(figures(then, 0.010)), "limit_2.5": mean(figures(then, 0.025)),
                           "share_come_back": round(float(np.median(back)), 3), "without_heaviest_night": mean({d: v for d, v in judged.items() if d != heaviest})}}
 
