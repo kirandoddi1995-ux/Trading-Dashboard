@@ -40,13 +40,13 @@ def test_the_address_that_worked_is_asked_first_and_one_failure_costs_one_stock(
         if "BAD" in path:
             raise OSError("x")
         return minutes() if path.startswith("intraday/") else pd.DataFrame()
-    found = ca.read("T", {"A": "NSE_EQ|A", "B": "NSE_EQ|BAD", "C": "NSE_EQ|C"}, DAY, ask=ask, sleep=lambda s: None)
-    assert sorted(found) == ["A", "C"] and len(asked) == 5 and asked[0] == f"NSE_EQ%7CA/minutes/1/{DAY}/{DAY}" and asked[-1] == "intraday/NSE_EQ%7CC/minutes/1"
+    found = ca.read("T", {"A": "NSE_EQ|A", "B": "NSE_EQ|BAD", "C": "NSE_EQ|C"}, DAY, NOW, ask=ask, sleep=lambda s: None)
+    assert sorted(found) == ["A", "C"] and len(asked) == 5 and asked[0].startswith(f"NSE_EQ%7CA/minutes/1/{DAY}/") and not asked[0].endswith(str(DAY)) and asked[-1] == "intraday/NSE_EQ%7CC/minutes/1"
 
     def refuse(path):
         raise PermissionError("no")
     with pytest.raises(PermissionError):
-        ca.read("T", {"A": "K"}, DAY, ask=refuse, sleep=lambda s: None)
+        ca.read("T", {"A": "K"}, DAY, NOW, ask=refuse, sleep=lambda s: None)
 
 
 class Repo:
