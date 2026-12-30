@@ -85,10 +85,13 @@ def files(drive):
     return {f["name"]: f for f in drive.files.values()}
 
 
-def test_the_whole_day_is_written_read_and_not_twice(market):
+def test_the_whole_day_is_written_read_and_not_twice(market, monkeypatch):
     """Three files in the month's folder; the words say what happened, the candles are judged for the day only."""
-    drive = Drive()
+    drive, shared = Drive(), []
+    monkeypatch.setattr(dd.day_minutes, "store", lambda repo, day, bars, minutes: shared.append((day, bars, minutes)))
     out = dd.make(Repo(), "t", drive, DAY, DAY, kept=1)
+    (day, kept, minutes), = shared          # the F&O stocks' whole day for the pages, without the indices
+    assert day == DAY and set(kept) == set(FNO) and minutes == 375 and set(kept["S001"]) == set(range(375)) and len(kept["S001"][0]) == 5
     assert out == {"status": "WRITTEN", "day": "2026-12-29", "trades": 21, "day_prices": 69, "minute_stocks": 23, "missing": 0}
     there = files(drive)
     assert set(there) == {"Market diary (private)", "2026-12", "2026-12-29 Trades and prices.xlsx", "2026-12-29 One-minute prices.zip", "2026-12-29 Market diary"}
@@ -122,8 +125,11 @@ def test_it_waits_in_the_evening_and_writes_what_there_is_the_next_morning(marke
     history = pd.DataFrame([[1.0, 2.0, 0.5, 100.0, 5.0], [99.0, 104.0, 98.0, 103.0, 7.0]], columns=["Open", "High", "Low", "Close", "Volume"], index=pd.to_datetime(["2026-12-28", "2026-12-29"]))
     reach = []
     monkeypatch.setattr(dd, "fetch_daily_candles", lambda _c, _t, _k, days, **k: reach.append(days) or history)
+    shared = []
+    monkeypatch.setattr(dd.day_minutes, "store", lambda *a: shared.append(a))
     out = dd.make(Repo(some, live={}, days=[]), "t", drive, DAY, DAY + dt.timedelta(days=1))
     text = files(drive)["2026-12-29 Market diary"]["data"].decode()
+    assert not shared          # the table takes the running day only
     assert out["status"] == "WRITTEN" and out["missing"] == 3 and out["trades"] == 0 and set(reach) == {16} and not market.quotes
     assert "Missing in this diary:</b> what foreign and Indian funds bought and sold, the end of the program&#x27;s trading day, the copy of the kept price files" in text and "The program made no trade that day" in text and "Candles that gained:</b> none" in text and "of 70 stocks 70 rose" in text
     assert dd.from_history(history.iloc[1:], DAY) is None and dd.from_history(history, dt.date(2026, 12, 30)) is None

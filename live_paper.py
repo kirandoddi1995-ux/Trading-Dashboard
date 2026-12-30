@@ -11,6 +11,7 @@ Failure model (written before the code):
 - Two runs at once: the workflow lets one run at a time.
 - A day that began late or was half read is stored with its counts and does not count (`COUNTS`).
 - The self-changing account may use finished days only: its weights of a day are worked out from the days before it.
+- The pages want the day in quarter hours (`day_minutes`): written at most once a quarter, after the trades, and whatever goes wrong there is only a line in the log. No rule reads it.
 - The public log gets counts, never a price, a stock or a result.
 """
 from __future__ import annotations
@@ -31,6 +32,7 @@ import numpy as np
 import pandas as pd
 
 import alert_rule_study as past
+import day_minutes
 import intraday_view as iv
 import market_home as mh
 import momentum_paper as fees
@@ -465,7 +467,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 session.bars[stock] |= {(at.hour * 60 + at.minute - 555): tuple(map(float, row)) for at, row in zip(bars.index, bars[["Open", "High", "Low", "Close", "Volume"]].to_numpy(), strict=True)}          # type: ignore[misc]
         if minute_of(clock()) > 0:
             catch_up(list(keys), tries=2)
-        over = run(session, minutes=lambda before: last_minutes(token, keys, day, before), books=lambda: iv.fetch(token, keys), catch_up=catch_up, save=lambda models: keep(repo, session, sorted(models)), clock=clock, sleep=time.sleep)
+        shared = [-1]          # the last quarter hour that was given to the pages
+
+        def save(models: set[str]) -> None:
+            """The trades first, then the quarter hours for the pages."""
+            keep(repo, session, sorted(models))
+            if (quarter := minute_of(clock()) // day_minutes.QUARTER) > shared[0]:
+                shared[0] = quarter
+                day_minutes.store(repo, day, session.bars, quarter * day_minutes.QUARTER)
+        over = run(session, minutes=lambda before: last_minutes(token, keys, day, before), books=lambda: iv.fetch(token, keys), catch_up=catch_up, save=save, clock=clock, sleep=time.sleep)
         if not over:
             log.info("making room for the next run")
             return 0

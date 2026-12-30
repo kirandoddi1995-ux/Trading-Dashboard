@@ -492,7 +492,7 @@ def test_the_whole_run_reads_the_day_so_far_goes_on_and_stores_the_day(monkeypat
     session = seen["session"]
     assert session.bars == {"AAA": {m: (100.0, 101.0, 99.5, 100.5, 7.0) for m in range(3)}, "BBB": {}} and session.trades["hammer"] == [opened] and session.count["candles"] == 20 and session.yesterday["AAA"] is pm.UNKNOWN
     asked = [w[0] for w in db.wrote if w != "commit"]
-    assert lp.rl.INSERT_SQL in asked and asked.count(lp.KEEP_SQL) == 2 + len(pm.MODELS) + 1 and "STORED" in caplog.text
+    assert lp.rl.INSERT_SQL in asked and asked.count(lp.KEEP_SQL) == 2 + len(pm.MODELS) + 1 + 1 and [w[1][1] for w in db.wrote if w[0] == lp.KEEP_SQL][:3] == ["hammer", lp.DAY, lp.day_minutes.MODEL] and "STORED" in caplog.text
     db.wrote, seen["over"] = [], False
     assert lp.main([]) == 0 and "making room" in caplog.text and lp.rl.INSERT_SQL not in [w[0] for w in db.wrote]
     Db.stored = True
