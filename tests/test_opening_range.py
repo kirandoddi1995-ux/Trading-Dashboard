@@ -146,13 +146,22 @@ def candle(stamp):
     return [stamp, 100, 101, 99, 100, 5, 0]
 
 
+def test_an_early_empty_answer_never_sticks():
+    """A recent day is asked together with one to five days before it, never alone and never twice alike at the job's hours; an old day alone; nothing before the history begins."""
+    path = lambda day, now: orb.history_path("K", day, now).removeprefix("K/minutes/1/")
+    day = dt.date(2026, 12, 30)
+    asked = [path(day, dt.datetime(2026, 12, 30, 19, 14)), path(day, dt.datetime(2026, 12, 30, 21, 18)), path(day, dt.datetime(2026, 12, 31, 7, 18))]
+    assert len(set(asked)) == 3 and f"{day}/{day}" not in asked and all(x.startswith(f"{day}/2026-12-2") for x in asked)
+    assert path(day, dt.datetime(2027, 2, 1, 9)) == f"{day}/{day}" and path(orb.FIRST_DAY, dt.datetime(2022, 1, 4, 10)) == "2022-01-03/2022-01-03"
+
+
 def test_only_finished_minutes_of_the_session_are_kept():
     """A past day by its date; today from the intraday address, without the minute still running, pre-open bars or another day."""
     body = {"data": {"candles": [candle(f"2026-12-22T{t}:00+05:30") for t in ("12:00", "11:59", "09:15", "09:14", "15:30")] + [candle("2026-12-21T10:00:00+05:30")]}}
     client = Client(body=body)
     bars = orb.fetch_minutes(client, "T", "NSE_EQ|A", NOW.date(), now=NOW)
     assert [f"{t:%H:%M}" for t in bars.index] == ["09:15", "11:59"] and client.url.endswith("/intraday/NSE_EQ%7CA/minutes/1")
-    assert len(orb.fetch_minutes(client, "T", "NSE_EQ|A", DAY, now=NOW)) == 1 and client.url.endswith("/NSE_EQ%7CA/minutes/1/2026-12-21/2026-12-21")
+    assert len(orb.fetch_minutes(client, "T", "NSE_EQ|A", DAY, now=NOW)) == 1 and client.url.endswith(orb.history_path("/NSE_EQ%7CA", DAY, NOW))
     past = Client(body={"data": {"candles": [candle(f"2026-12-21T{t}:00+05:30") for t in ("15:29", "15:30")]}})
     assert [f"{t:%H:%M}" for t in orb.fetch_minutes(past, "T", "K", DAY, now=NOW).index] == ["15:29"]
     assert orb.fetch_minutes(Client(body={"data": {"candles": []}}), "T", "K", DAY, now=NOW).empty
