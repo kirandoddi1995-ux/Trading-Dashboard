@@ -24,11 +24,12 @@ UP, DOWN, INK, SOFT, LINE, CARD, MARK = "#4FC58F", "#F27A72", "#E9E5DA", "#A9B3A
 OTHER = "Other"
 GAP, SAME, MUCH, NEAR_END, NEAR_YEAR, MIN_SECTOR = 0.1, 0.0005, 1.5, 98.0, 2.0, 3
 ZONES = ("below S2", "S2 to S1", "S1 to pivot", "pivot to R1", "R1 to R2", "above R2")
-FIGURES = ["stock", "sector", "price", "open", "high", "low", "change", "gap", "filled", "place", "busy", "crore", "rsi", "line", "S2", "S1", "P", "R1", "R2", "zone", "from50", "from200", "year", "high_before", "low_before"]
+FIGURES = ["stock", "sector", "price", "open", "high", "low", "change", "gap", "filled", "place", "busy", "crore", "rsi", "line", "S2", "S1", "P", "R1", "R2", "zone", "from50", "from200", "year", "high_before", "low_before", "rsi15", "rsi60", "from1015", "from1445", "first_high", "first_low", "money"]
+WHOLE = 0.8          # of the stocks must have their money counted by the minute, or the rougher estimate serves all
 
 
-def rows(quotes: Mapping[str, Mapping[str, Any]], stocks: Sequence[str], normal: Mapping[str, float], industry: Mapping[str, str], facts: Mapping[str, Mapping[str, Any]], day: dt.date) -> tuple[pd.DataFrame, dict[str, list[str]]]:
-    """(one row a stock by name, {why: stocks left out}). `place` is 0 at the day's low and 100 at its high; `year` says "new high", "new low" or "near high"."""
+def rows(quotes: Mapping[str, Mapping[str, Any]], stocks: Sequence[str], normal: Mapping[str, float], industry: Mapping[str, str], facts: Mapping[str, Mapping[str, Any]], day: dt.date, quarters: Mapping[str, Mapping[str, Any]] | None = None) -> tuple[pd.DataFrame, dict[str, list[str]]]:
+    """(one row a stock by name, {why: stocks left out}). `place` is 0 at the day's low and 100 at its high; `year` says "new high", "new low" or "near high". `quarters`: `day_minutes.figures`."""
     table, left_out = iv.table(quotes, stocks, normal, day)
     out = []
     for r in table.to_dict("records"):
@@ -36,6 +37,8 @@ def rows(quotes: Mapping[str, Mapping[str, Any]], stocks: Sequence[str], normal:
         gap, before = r["gap %"], f["before"]
         row = dict.fromkeys(FIGURES) | {"stock": r["stock"], "sector": industry.get(r["stock"], OTHER), "price": f["last"], "open": f["open"], "high": f["high"], "low": f["low"], "change": r["change %"], "gap": gap,
                                         "filled": None if abs(gap) < GAP else bool(f["low"] <= before if gap > 0 else f["high"] >= before), "place": r["price in range"], "busy": r["busy"], "crore": r["traded crore"]}
+        if short := (quarters or {}).get(r["stock"]):
+            row |= {k: short[k] for k in ("rsi15", "rsi60", "from1015", "from1445", "money")} | dict(zip(("first_high", "first_low"), short["first"] or (None, None), strict=True))
         fact = facts.get(r["stock"])
         if fact and stock_facts.fits(fact, before):
             p, width = (fact["h"] + fact["l"] + fact["c"]) / 3.0, fact["h"] - fact["l"]
@@ -54,6 +57,8 @@ LABELS: dict[str, tuple[str, Callable[[pd.DataFrame], pd.Series]]] = {          
     "Opened at the high": ("The day's high is its first price.", lambda t: (t["open"] >= t["high"] * (1 - SAME)) & (t["price"] < t["open"])),
     "At the day's high": ("The price is in the top 2% of the day's range.", lambda t: t["place"] >= NEAR_END),
     "At the day's low": ("The price is in the bottom 2% of the day's range.", lambda t: t["place"] <= 100 - NEAR_END),
+    "Above the first 15 minutes": ("The price is above everything traded from 9:15 to 9:30.", lambda t: t["price"] > t["first_high"]),
+    "Below the first 15 minutes": ("The price is under everything traded from 9:15 to 9:30.", lambda t: t["price"] < t["first_low"]),
     "Above the day before": ("The price is above the high of the session before.", lambda t: t["price"] > t["high_before"]),
     "Below the day before": ("The price is under the low of the session before.", lambda t: t["price"] < t["low_before"]),
     "New one-year high": ("Today's high is above every price of the last year.", lambda t: t["year"] == "new high"),
@@ -65,7 +70,7 @@ LABELS: dict[str, tuple[str, Callable[[pd.DataFrame], pd.Series]]] = {          
 
 def labels(table: pd.DataFrame) -> dict[str, pd.Series]:
     """{label: which rows carry it}; a blank figure never carries one."""
-    numbers = table.assign(**{c: pd.to_numeric(table[c]) for c in ("place", "high_before", "low_before", "busy")})
+    numbers = table.assign(**{c: pd.to_numeric(table[c]) for c in ("place", "high_before", "low_before", "busy", "first_high", "first_low")})
     return {name: rule(numbers).fillna(False).astype(bool) for name, (_, rule) in LABELS.items()}
 
 
@@ -96,6 +101,7 @@ LOOK = f"""<style>
 .tag{{display:inline-block;padding:.08rem .45rem;border-radius:.6rem;border:1px solid {LINE};font-size:.72rem;margin-right:.25rem}} .hot{{background:#352B14;color:#F3CF86;border-color:#5a4720}}
 .bdp{{position:relative;width:6rem;height:.4rem;border-radius:.2rem;background:#2B3834;display:inline-block;vertical-align:middle}} .bdp i{{position:absolute;top:-.2rem;width:.25rem;height:.8rem;border-radius:.12rem;background:{MARK};transform:translateX(-50%)}}
 </style>"""
+NONE = "<span class='s'>–</span>"
 words = lambda x: html.escape(str(x))          # noqa: E731
 
 
@@ -116,7 +122,7 @@ def _blank(x: Any) -> bool:
 
 def _signed(x: Any, unit: str = "%", decimals: int = 1) -> str:
     """A signed figure in its colour, or a dash."""
-    return "<span class='s'>–</span>" if _blank(x) else f"<span class='{_side(x)}'>{x:+.{decimals}f}{unit}</span>"
+    return NONE if _blank(x) else f"<span class='{_side(x)}'>{x:+.{decimals}f}{unit}</span>"
 
 
 def spark(line: Sequence[float] | None, name: str = "", wide: int = 72, high: int = 22) -> str:
@@ -141,7 +147,9 @@ def _place(x: Any) -> str:
 
 
 def _page(head: Sequence[str], body: Sequence[Sequence[str]], left: Sequence[int] = ()) -> str:
-    """A table with a fixed head and first column."""
+    """A table with a fixed head and first column. A column without a single figure is left out."""
+    full = [i for i in range(len(head)) if any(r[i] not in ("", NONE) for r in body)]
+    head, body, left = [head[i] for i in full], [[r[i] for i in full] for r in body], [n for n, i in enumerate(full) if i in left]
     side = lambda i: " class='w'" if i in left else ""          # noqa: E731
     return LOOK + "<div class='bd bdt'><table><thead><tr>" + "".join(f"<th{side(i)}>{words(h)}</th>" for i, h in enumerate(head)) + "</tr></thead><tbody>" + "".join("<tr>" + "".join(f"<td{side(i)}>{c}</td>" for i, c in enumerate(r)) + "</tr>" for r in body) + "</tbody></table></div>"
 
@@ -151,17 +159,17 @@ def prices(table: pd.DataFrame) -> str:
     body = []
     for r in table.to_dict("records"):
         filled = "" if r["filled"] is None else "<span class='tag'>filled</span>" if r["filled"] else "<span class='tag hot'>open</span>"
-        busy = "<span class='s'>–</span>" if _blank(r["busy"]) else f"<span class='tag hot'>{r['busy']:.1f}×</span>" if round(r["busy"], 1) >= MUCH else f"{r['busy']:.1f}×"
+        busy = NONE if _blank(r["busy"]) else f"<span class='tag hot'>{r['busy']:.1f}×</span>" if round(r["busy"], 1) >= MUCH else f"{r['busy']:.1f}×"
         body.append([f"<b>{words(r['stock'])}</b><small>{words(r['sector'])}</small>", _change(r["change"]), f"<b>{_money(r['price'])}</b>", spark(r["line"], r["stock"]), f"<span class='s'>{_money(r['low'])}</span> {_place(r['place'])} <span class='s'>{_money(r['high'])}</span>",
-                     _money(r["open"]), _signed(r["gap"], decimals=2), filled, busy, "<span class='s'>–</span>" if _blank(r["rsi"]) else f"{r['rsi']:.0f}", f"<span class='tag hot'>{words(r['year'])}</span>" if r["year"] in ("new high", "new low") else words(r["year"] or "")])
-    return _page(["Stock", "Change", "Price", "Last 15 days", "Low, now, high", "Open", "Gap", "Gap filled?", "Traded", "RSI", "One year"], body, (10,))
+                     _money(r["open"]), _signed(r["gap"], decimals=2), filled, _signed(r["from1015"], decimals=2), _signed(r["from1445"], decimals=2), busy, *(NONE if _blank(r[k]) else f"{r[k]:.0f}" for k in ("rsi15", "rsi60", "rsi")), f"<span class='tag hot'>{words(r['year'])}</span>" if r["year"] in ("new high", "new low") else words(r["year"] or "")])
+    return _page(["Stock", "Change", "Price", "Last 15 days", "Low, now, high", "Open", "Gap", "Gap filled?", "Since 10:15", "Since 14:45", "Traded", "RSI 15 min", "RSI 1 hour", "RSI day", "One year"], body, (14,))
 
 
 def levels(table: pd.DataFrame) -> str:
     """View two: the pivots made from the session before, the averages, and the labels."""
     marked, body = labels(table), []
     for i, r in table.iterrows():
-        cell = lambda x: "<span class='s'>–</span>" if _blank(x) else _money(x)          # noqa: E731
+        cell = lambda x: NONE if _blank(x) else _money(x)          # noqa: E731
         body.append([f"<b>{words(r['stock'])}</b><small>{words(r['sector'])}</small>", _change(r["change"]), f"<b>{_money(r['price'])}</b>", f"<span class='tag'>{words(r['zone'])}</span>" if r["zone"] else "", *(cell(r[k]) for k in ("S2", "S1", "P", "R1", "R2")),
                      _signed(r["from50"]), _signed(r["from200"]), "".join(f"<span class='tag'>{words(name)}</span>" for name, on in marked.items() if on[i])])
     return _page(["Stock", "Change", "Price", "Stands", "S2", "S1", "Pivot", "R1", "R2", "From 50-day average", "From 200-day average", "Labels"], body, (3, 11))
@@ -253,9 +261,16 @@ def mood(table: pd.DataFrame, vix: Sequence[float]) -> str:
     return card("Mood of the market", "".join(f"<div style='margin-top:.55rem'>{words(name)}<div class='bdm' role='img' aria-label='{x:.0f} of 100'><i style='left:{min(max(x, 1), 99):.0f}%'></i></div><small>{words(note)}</small></div>" for name, x, note in parts) + "<p><small>Left: fearful. Right: confident. It describes today and does not say what comes next.</small></p>")
 
 
+def by_minute(table: pd.DataFrame) -> bool:
+    """Whether the money was counted minute by minute for enough stocks."""
+    return len(table) > 0 and pd.to_numeric(table["money"]).notna().mean() >= WHOLE
+
+
 def money(table: pd.DataFrame) -> pd.DataFrame:
-    """sector, net (crore, estimated), traded (crore), into and out of (the three stocks with the most each way); the biggest inflow first. A stock's share: what was traded times where the price stands, -1 at the low to +1 at the high."""
-    part = table[pd.to_numeric(table["place"]).notna()].assign(net=lambda t: t["crore"] * (pd.to_numeric(t["place"]) / 50.0 - 1.0))
+    """sector, net (crore, estimated), traded (crore), into and out of (the three stocks with the most each way); the biggest inflow first.
+    A stock's share is counted by the minute (`day_minutes.flow`); without that it is what was traded times where the price stands, -1 at the low to +1 at the high. Never a mix of both."""
+    part = table.assign(net=pd.to_numeric(table["money"]) if by_minute(table) else table["crore"] * (pd.to_numeric(table["place"]) / 50.0 - 1.0))
+    part = part[part["net"].notna()]
     out = []
     for name, g in part.groupby("sector"):
         ranked = g.sort_values(["net", "stock"], ascending=[False, True])

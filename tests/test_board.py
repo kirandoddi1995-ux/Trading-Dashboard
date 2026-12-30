@@ -8,6 +8,7 @@ import pytest
 
 import board
 import board_view
+import day_minutes
 import exchange_view as xv
 import fo_positioning as fop
 import intraday_view as iv
@@ -60,7 +61,20 @@ def test_figures_of_another_basis_are_not_used():
     young = table({"AAA": fact(a200=None, y=None, g=None)}).loc["AAA"]
     assert board._blank(young["from200"]) and board._blank(young["year"]) and board._blank(young["rsi"]) and young["P"] == 100.0
     for picture in (board.prices, board.levels):
-        assert "nan" not in picture(bare) and "None" not in picture(bare)
+        assert "nan" not in picture(bare) and "None" not in picture(bare) and "RSI" not in picture(bare) and "Pivot" not in picture(bare)
+
+
+def test_the_quarter_hours():
+    """RSI, the move since 10:15 and the first quarter's range; the money by the minute only when enough stocks have it, never a mix."""
+    short = {s: {"rsi15": 61.0, "rsi60": None, "from1015": 1.25, "from1445": None, "first": (103.0, 101.0), "money": 7.0} for s in QUOTES}
+    t = board.rows(QUOTES, list(QUOTES), {}, SECTOR, FACTS, DAY, short)[0]
+    on = {name: list(t["stock"][marked]) for name, marked in board.labels(t).items()}
+    assert on["Above the first 15 minutes"] == ["AAA"] and on["Below the first 15 minutes"] == ["BBB", "CCC", "M&M"]
+    page = board.prices(t)
+    assert "RSI 15 min" in page and "RSI 1 hour" not in page and "Since 10:15" in page and "+1.25%" in page and "Since 14:45" not in page
+    assert board.by_minute(t) and board.money(t).set_index("sector")["net"].to_dict() == {"Banks": 21.0, "Cars": 7.0}
+    few = board.rows(QUOTES, list(QUOTES), {}, SECTOR, FACTS, DAY, {s: v | {"first": None} for s, v in short.items() if s in ("AAA", "BBB")})[0]
+    assert not board.by_minute(few) and board.money(few).equals(board.money(table())) and board.labels(few)["Above the first 15 minutes"].sum() == 0
 
 
 def test_labels_and_orders():
@@ -137,6 +151,7 @@ def world_of(monkeypatch, *, of=BEFORE, error=None, quotes=None, broken=(), toke
     monkeypatch.setattr(iv, "fetch", fetch)
     FakeRepo.rows, FakeRepo.fail, FakeRepo.filings, FakeRepo.latest = [], None, [], []
     FakeRepo.extra = {iv.STOCKS_SQL: (("symbol",), [("AAA",), ("BBB",), ("M&M",), ("NIFTY",), ("GONE",)]), sf.READ_SQL: (("list_date", "members"), [(of, [{"s": s, **f} for s, f in FACTS.items()])] if of else []),
+                      day_minutes.READ_SQL: (("trade_date", "trades"), [(DAY, [{"s": s, "q": [100.0] * 5, "r": [102.0, 99.0], "f": 3.0} for s in QUOTES])]),
                       fop.CASH_SQL: (("symbol", "trade_date", "value"), [("FII", BEFORE, 500.0), ("DII", BEFORE, -50.0)]), xv.MACRO_SQL: (("series_id", "obs_date", "value"), [("SP500", BEFORE, 100.0), ("SP500", DAY, 101.0), ("OTHER", DAY, 1.0)]),
                       board_view.VIX_SQL: (("trade_date", "vix"), [(DAY - dt.timedelta(days=100 - i), "14.5") for i in range(70)])} | {sql: RuntimeError("secret detail") for sql in broken}
     for module in (production_repository, board_view):
@@ -212,7 +227,7 @@ def test_the_choices_of_the_page(monkeypatch):
     assert ">AAA<" in drawn(out) and ">BBB<" not in drawn(out) and "has not come back" in said(out)
     assert "above R2" in drawn(run({"board_view": "Levels and labels"}, monkeypatch=monkeypatch))
     out = run({"board_view": "Where the money goes"}, monkeypatch=monkeypatch)
-    assert "The whole board" in drawn(out) and "rough estimate" in said(out) and not out.selectbox(key="board_stock").value
+    assert "every minute up to 10:30" in said(out) and "The whole board" in drawn(out) and "rough estimate" in said(out) and not out.selectbox(key="board_stock").value
 
 
 def test_what_is_missing_is_said(monkeypatch):
@@ -225,6 +240,9 @@ def test_what_is_missing_is_said(monkeypatch):
     world_of(monkeypatch, broken=(sf.READ_SQL,))
     out = run(monkeypatch=monkeypatch)
     assert "could not be read (RuntimeError)" in said(out) and "secret detail" not in said(out) and ">AAA<" in drawn(out)
+    world_of(monkeypatch, broken=(day_minutes.READ_SQL,))
+    out = run({"board_view": "Where the money goes"}, monkeypatch=monkeypatch)
+    assert "by the quarter hour could not be read (RuntimeError)" in said(out) and "where the price stands" in said(out) and "The whole board" in drawn(out)
     world_of(monkeypatch, error="HTTP_500")
     assert "Prices could not be read (HTTP_500)" in said(run(monkeypatch=monkeypatch))
     world_of(monkeypatch, quotes={})
@@ -244,7 +262,10 @@ def test_the_front_page_boxes(monkeypatch):
     assert all(x in picture for x in ("4 large and middle stocks", "Biggest rises", "Mood of the market", "Calm (India VIX)", "bought ₹500 crore", "S&amp;P 500")) and line == "Read at 11:00 IST." and len(asked) == 1
     world_of(monkeypatch, broken=(fop.CASH_SQL, board_view.VIX_SQL))
     picture, line = board_view.front(FAKE_URL, "t", now)
-    assert "Biggest rises" in picture and "What the big funds did" not in picture and "Could not be read just now: the funds' flows and India VIX." in line
+    assert "Biggest rises" in picture and "What the big funds did" not in picture and "Not there just now: the funds' flows, India VIX." in line
+    world_of(monkeypatch)
+    FakeRepo.extra[xv.MACRO_SQL] = (("series_id", "obs_date", "value"), [])          # read, but empty: said as well
+    assert "Not there just now: prices from outside India." in board_view.front(FAKE_URL, "t", now)[1]
     world_of(monkeypatch, error="HTTP_500")
     assert board_view.front(FAKE_URL, "t", now) == ("", "Prices could not be read (HTTP_500).")
     world_of(monkeypatch, quotes={})

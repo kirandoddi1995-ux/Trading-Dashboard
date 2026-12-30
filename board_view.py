@@ -3,6 +3,7 @@
 Failure model (written before the code):
 - Two pages must not ask twice: every read is kept here, the quotes a minute in a session and ten minutes outside it, and counts in the pages' share around a scan (`scan_guard`).
 - The daily figures must be of the session just before the one shown. Anything else would call an older high "the day before's": then they are left out and `note` says so.
+- The quarter hours (`day_minutes`) are up to 20 minutes behind and missing until the first is written: their columns are then blank, and `until` says how far they reach.
 - One table that cannot be read must not take the others down: each read fails alone, and what is missing is named.
 """
 from __future__ import annotations
@@ -15,6 +16,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+import day_minutes
 import exchange_view as xv
 import fo_positioning as fop
 import intraday_view as iv
@@ -69,6 +71,16 @@ def _facts(identity: str, day_iso: str, _url: str) -> tuple:
         return stock_facts.read(conn, dt.date.fromisoformat(day_iso))
 
 
+@st.cache_data(ttl=120, show_spinner=False)
+def _quarters(identity: str, day_iso: str, _url: str) -> dict:
+    """The quarter hours of the last sessions up to that day."""
+    repo = ProductionRepository(_url, schema_mode="validate", enforce_restricted_role=True)
+    repo.ensure_schema()
+    with repo.connect() as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        return day_minutes.read(conn, dt.date.fromisoformat(day_iso))
+
+
 @st.cache_data(ttl=900, show_spinner=False)
 def _around(identity: str, today_iso: str, _url: str) -> dict:
     """{"cash": FII and DII by day, "world": {name: [(day, value)]}, "vix": a year of closes}; a part that cannot be read is None."""
@@ -112,7 +124,7 @@ def around(url: str, now: dt.datetime) -> dict[str, Any]:
 
 
 def load(url: str, token: str, now: dt.datetime) -> dict[str, Any]:
-    """{"error": words} or {"day", "when": what moment the prices show, "note": what is missing or "", "all": rows of the NIFTY 500, "fo": rows of the F&O stocks, "left_out": of the F&O stocks}."""
+    """{"error": words} or {"day", "when": what moment the prices show, "note": what is missing or "", "all": rows of the NIFTY 500, "fo": rows of the F&O stocks, "left_out": of the F&O stocks, "until": the minute of the session the quarter hours reach}."""
     if not token:
         return {"error": "There is no Upstox token on this server."}
     members, day, note = page_stocks.members(url), session_day(now), []
@@ -139,12 +151,20 @@ def load(url: str, token: str, now: dt.datetime) -> dict[str, Any]:
     except Exception as exc:
         LOGGER.warning("daily figures not read (%s)", type(exc).__name__)
         note.append(f"The daily figures could not be read ({type(exc).__name__}).")
+    short, until = {}, 0
+    try:
+        quarters = _quarters(_identity(url), day.isoformat(), url)
+        prices = {s: float(q["last_price"]) for s, q in live["quotes"].items() if s in futures and isinstance(q.get("last_price"), (int, float)) and q["last_price"] > 0}
+        short, until = day_minutes.figures(quarters, day, before, prices), day_minutes.reaches(quarters, day)
+    except Exception as exc:
+        LOGGER.warning("quarter hours not read (%s)", type(exc).__name__)
+        note.append(f"The figures by the quarter hour could not be read ({type(exc).__name__}).")
     import board
     industry = {s: row.get("industry", board.OTHER) for s, row in members.items()}
     whole, _ = board.rows(live["quotes"], list(members), stored["normal"], industry, facts, day)
-    own, left_out = board.rows(live["quotes"], futures, stored["normal"], industry, facts, day)
+    own, left_out = board.rows(live["quotes"], futures, stored["normal"], industry, facts, day, short)
     read = f"{dt.datetime.fromtimestamp(live['read_at'], IST):%H:%M} IST"
-    return {"day": day, "when": f"Read at {read}." if day == now.date() and now.time() < orb.CLOSE else f"Prices at the close of {day:%A, %d %B}.", "note": " ".join(note), "all": whole, "fo": own, "left_out": left_out}
+    return {"day": day, "when": f"Read at {read}." if day == now.date() and now.time() < orb.CLOSE else f"Prices at the close of {day:%A, %d %B}.", "note": " ".join(note), "all": whole, "fo": own, "left_out": left_out, "until": until}
 
 
 def front(url: str, token: str, now: dt.datetime) -> tuple[str, str]:
@@ -156,7 +176,7 @@ def front(url: str, token: str, now: dt.datetime) -> tuple[str, str]:
     if found["all"].empty:
         return "", "No stock has a price for this session yet: this fills from 9:15 IST."
     more, table = around(url, now), found["all"]
-    missing = [words for key, words in (("cash", "the funds' flows"), ("world", "prices from outside India"), ("vix", "India VIX")) if more[key] is None]
+    missing = [words for key, words in (("cash", "the funds' flows"), ("world", "prices from outside India"), ("vix", "India VIX")) if more[key] is None or not len(more[key])]
     picture = board.cards([board.breadth(table)], [board.movers(table, True), board.movers(table, False), board.mood(table, more["vix"] or [])], [board.sectors(table)],
                           [board.flows(more["cash"] if more["cash"] is not None else pd.DataFrame()), board.world(more["world"] or {})])
-    return picture, " ".join(x for x in (found["when"], found["note"], f"Could not be read just now: {' and '.join(missing)}." if missing else "") if x)
+    return picture, " ".join(x for x in (found["when"], found["note"], f"Not there just now: {', '.join(missing)}." if missing else "") if x)

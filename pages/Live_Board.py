@@ -70,8 +70,9 @@ def _board() -> None:
     st.markdown(f"**{len(table)}** stocks: :green[▲ {up} up], :red[▼ {down} down]. {found['when']}")
     if view == "Where the money goes":
         st.html(board.money_picture(board.money(table)))
-        st.caption("A rough estimate, not a count: every share that was bought was also sold by somebody. For each stock it takes the rupees traded today and asks where the price stands: at the day's high all of it counts as buying, at the low as selling, "
-                   "in the middle as nothing. It says who had the upper hand so far; whether that goes on has not been tested here.")
+        how = (f"For every minute up to {(555 + found['until']) // 60}:{(555 + found['until']) % 60:02d} it takes the rupees traded and asks where the minute closed: at its high all of it counts as buying, at its low as selling, in the middle as nothing."
+               if board.by_minute(table) else "For each stock it takes the rupees traded today and asks where the price stands: at the day's high all of it counts as buying, at the low as selling, in the middle as nothing.")
+        st.caption(f"A rough estimate, not a count: every share that was bought was also sold by somebody. {how} It says who had the upper hand so far; whether that goes on has not been tested here.")
         return
     marked = board.labels(table)
     where, how, name = st.columns([2, 2, 2])
@@ -91,7 +92,7 @@ def _board() -> None:
     st.html(board.prices(shown) if view == "Prices" else board.levels(shown))
     if view == "Prices":
         st.caption(f"{len(shown)} shown. 'Gap filled?': whether the price came back to the last close after a jump at the open; blank under {board.GAP}%. 'Traded' 2.0× = twice as busy as usual for this time of day, measured against the middle F&O stock. "
-                   "RSI is the 14-day one with today's price as its last day; above 70 the stock rose fast, under 30 it fell fast.")
+                   "RSI day is the 14-day one with today's price as its last day; above 70 the stock rose fast, under 30 it fell fast. The RSI of 15 minutes and of 1 hour need some days of stored prices first: they appear by themselves.")
     else:
         st.caption(f"{len(shown)} shown. Pivot, R1, R2 (above) and S1, S2 (below) are worked out from the high, low and close of the session before; many traders watch them, none has passed a test here.")
     if found["left_out"]:
