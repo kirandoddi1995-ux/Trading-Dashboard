@@ -90,7 +90,7 @@ def order(table: pd.DataFrame, by: str) -> pd.DataFrame:
 LOOK = f"""<style>
 .bd{{color:{INK};font-variant-numeric:tabular-nums;font-size:.86rem;line-height:1.35}} .bd *{{box-sizing:border-box}} .bd small,.bd .s{{color:{SOFT};font-size:.76rem}}
 .bd .u{{color:{UP}}} .bd .d{{color:{DOWN}}} .bd h3{{margin:0 0 .55rem;font-size:.95rem;font-weight:600;padding:0}} .bd p{{margin:.45rem 0 0}}
-.bdg{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:.8rem;margin-bottom:.8rem}} .bdc{{background:{CARD};border:1px solid {LINE};border-radius:.8rem;padding:.9rem 1rem;min-width:0}} .bdw{{grid-column:1/-1}}
+.bdg{{display:flex;flex-wrap:wrap;gap:.8rem;margin-bottom:.8rem}} .bdc{{background:{CARD};border:1px solid {LINE};border-radius:.8rem;padding:.9rem 1rem;min-width:0;flex:1 1 19rem}} .bdw{{flex-basis:100%}}
 .bdb{{display:flex;gap:2px;height:.8rem;margin:.5rem 0}} .bdb i{{display:block;min-width:2px}} .bdb i:first-child{{border-radius:.4rem 0 0 .4rem}} .bdb i:last-child{{border-radius:0 .4rem .4rem 0}}
 .bdr{{display:grid;grid-template-columns:minmax(0,1fr) 60px minmax(4.3rem,auto);gap:.6rem;align-items:center;padding:.26rem 0;border-top:1px solid {LINE}}} .bdr:first-of-type{{border-top:0}} .bdr>*{{text-align:right;white-space:nowrap}} .bdr>:first-child{{text-align:left;overflow:hidden;text-overflow:ellipsis}}
 .bdh{{display:grid;grid-template-columns:minmax(0,11.5rem) minmax(0,1fr) 5.2rem;gap:.6rem;align-items:center;padding:.18rem 0;break-inside:avoid}} .bd2{{columns:26rem 2;column-gap:2.2rem}} .bdh>:last-child{{text-align:right;white-space:nowrap}}
