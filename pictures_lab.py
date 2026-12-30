@@ -4,7 +4,7 @@
 Failure model (written before the code):
 - A drawn line knows its turning points at once; a trader knows them two days later. A top or bottom counts only from the second evening after it.
 - A gap, zone or level "holds" in a picture because the picture was drawn afterwards: only the first return is taken, and only on its own evening.
-- A pattern without fixed numbers can be made to fit anything: every number stands in the rules file, and halving or raising each must not turn the result.
+- A pattern without fixed numbers can be made to fit anything: every number stands in the rules file, and halving or raising each length must not turn the result (RULES holds them; the fixed shares, such as 10% or 61.8%, belong to what the pattern is).
 - A volume average with today in it hides a burst: today is left out.
 - Buying and selling volume apart ("delta") is not in daily bars. The absorption rule is a stand-in and is called one.
 - Shares cannot be sold short over night: a pattern of a fall is a warning, judged on doing less than the average stock.
@@ -128,7 +128,7 @@ def five_yes(b: Bars, short: int, long: int, length: int) -> Signal:
     a, z = ti.ema(b["c"], short), ti.ema(b["c"], long)
     paid = sl._mean((b["h"] + b["l"] + b["c"]) / 3 * b["v"], short) / sl._mean(b["v"], short)
     yes = (b["c"] > paid) & (ti.rsi(b["c"], length) > 50.0) & (b["c"] > a) & (a > z) & (ti.adx(b["h"], b["l"], b["c"], length)[f"ADX_{length}"] > 25.0)
-    return _begins(yes.to_numpy() & busy(b, short, 1.0)), (b["c"] < z).to_numpy()
+    return _begins((yes & (b["v"] > sl._mean(b["v"], short).shift())).to_numpy()), (b["c"] < z).to_numpy()
 
 
 def flag(b: Bars, pole: int, rest: int, **_: int) -> Signal:
@@ -172,7 +172,7 @@ def structure(b: Bars, window: int, **_: int) -> Signal:
 def value_gap(b: Bars, keep: int, **_: int) -> Signal:
     """Fair value gap: the low stands above the high of two sessions ago, by 0.5% or more; bought at the first return into the gap."""
     under = b["h"].shift(2)
-    return first_return(b, (b["l"] > 1.005 * under).to_numpy(), under.to_numpy(), b["l"].to_numpy(), keep), _never(b)
+    return first_return(b, (b["l"] >= 1.005 * under).to_numpy(), under.to_numpy(), b["l"].to_numpy(), keep), _never(b)
 
 
 def demand(b: Bars, keep: int, usual: int, **_: int) -> Signal:
@@ -189,13 +189,15 @@ def sweep(b: Bars, window: int, mean: int, **_: int) -> Signal:
 
 
 def fibonacci(b: Bars, window: int, **_: int) -> Signal:
-    """The highest price of the window came after its lowest and lies 10% or more above it; the low comes back to between half and 61.8% of that rise, for the first evening, and the day closes green above the 61.8% line."""
+    """The highest price of the window came after its lowest and lies 10% or more above it; the low comes back to between half and 61.8% of that rise, for the first time since that highest price, and the day closes green above the 61.8% line."""
     h, l = b["h"].shift(), b["l"].shift()
     top, foot = h.rolling(window, min_periods=window).max(), l.rolling(window, min_periods=window).min()
     after = h.rolling(window, min_periods=window).apply(np.argmax, raw=True) > l.rolling(window, min_periods=window).apply(np.argmin, raw=True)
     half, deep = top - 0.5 * (top - foot), top - 0.618 * (top - foot)
     reached = after & (top >= 1.10 * foot) & (b["l"] <= half)
-    return _begins(reached) & (b["c"] > deep).to_numpy() & green(b), _never(b)
+    swing = (top != top.shift()).cumsum()          # another highest price is another rise; a first return that was not bought uses it up
+    first = reached & (reached.astype(int).groupby(swing).cumsum() == 1)
+    return (first & (b["c"] > deep)).to_numpy() & green(b), _never(b)
 
 
 def busiest_price(b: Bars, window: int, bins: int = 24) -> Array:
@@ -211,7 +213,7 @@ def busiest_price(b: Bars, window: int, bins: int = 24) -> Array:
     place = np.clip(((price - low[:, None]) / step[:, None]).astype(int), 0, bins - 1)
     rows = np.arange(len(place))[:, None]
     total = np.bincount((rows * bins + place).ravel(), weights=np.nan_to_num(volume).ravel(), minlength=len(place) * bins).reshape(-1, bins)
-    out[window:] = low + (total.argmax(axis=1) + 0.5) * step
+    out[window:] = np.where(high > low, low + (total.argmax(axis=1) + 0.5) * step, low)
     return out
 
 

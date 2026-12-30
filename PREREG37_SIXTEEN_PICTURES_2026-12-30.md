@@ -25,7 +25,7 @@ Kept 20 sessions:
 10. **Fair value gap**: a low 0.5% or more above the high of two sessions before; bought at the first return into the gap within 20 sessions, if that day closes green and above the gap's bottom. A newer gap replaces an older one.
 11. **Demand zone (order block)**: the red candle before a green one whose body is at least twice the average body of 20 sessions and which closes above the red one's high; bought at the first return into the red candle's range within 40 sessions, as in 10.
 12. **Liquidity sweep**: above the 200-day average, the low dips under the lowest low of the last 20 sessions and the day closes green above that low.
-13. **Fibonacci 50 to 61.8%**: in the last 60 sessions the highest price came after the lowest and is 10% or more above it; the first evening the low is back at half of the rise or deeper, if the day closes green above the 61.8% line.
+13. **Fibonacci 50 to 61.8%**: in the last 60 sessions the highest price came after the lowest and is 10% or more above it; the first evening since that highest price on which the low is back at half of the rise or deeper, bought if the day closes green above the 61.8% line.
 14. **Volume profile**: coming from above, the low reaches the price at which most was traded in the last 60 sessions (each session's volume at its middle price, 24 steps), and the day closes green above it.
 15. **Volume-weighted band with absorption, a stand-in**: the low is two spreads below the volume-weighted price of 20 sessions, on heavy volume, with a body of at most a third of the day's range and a close in its upper half. The picture asks for buying and selling volume apart, which daily bars do not have. A "no" here says nothing certain about the picture's own rule.
 
@@ -43,7 +43,7 @@ The stops and targets of the pictures are not used: asked is whether the pattern
 Months January 2016 to January 2025 (109). **CANDIDATE** needs all of:
 1. chance of luck at most **0.000038%** (0.05 / 2^17, the lab's seventeenth part; `test_lab.chance_of_luck`, 4,000,000 draws, so that the level can be reached);
 2. above 0 to June 2020 and from July 2020;
-3. the critic, above 0 each: twice the cost; one day later; each setting halved and raised by half; without the stock that gave most; without the best 5% of the months.
+3. the critic, above 0 each: twice the cost; one day later; each length in sessions halved and raised by half (the numbers in `RULES`: lengths of averages, RSI, ADX, windows, how long a zone counts, how long a stock is kept); without the stock that gave most; without the best 5% of the months. The fixed shares (1.5 times the volume, 10%, half, 61.8%, 0.5%, twice the body, 24 steps) say what a pattern is and are not varied; a candidate would be tried with others before anything is counted forward.
 
 **NOT SHOWN**: anything else, and closed on these years.
 

@@ -127,6 +127,10 @@ def test_fibonacci_and_the_busiest_price():
     assert on(pl.fibonacci(b, 60)[0]) == [65]
     b["c"][65], b["o"][65] = 136.0, 135.0
     assert not pl.fibonacci(b, 60)[0].any()
+    c = np.r_[np.linspace(100, 200, 50), np.linspace(199, 160, 15), 150.0, 165.0, 152.0]          # a red first return, up, and back again
+    b = stock(c, o=np.r_[c[0], c[:-2], 151.0])
+    assert not pl.fibonacci(b, 60)[0].any()
+    assert pl.busiest_price(stock(np.full(70, 100.0), h=np.full(70, 100.0), l=np.full(70, 100.0)), 60)[65] == 100.0
     c = np.r_[np.linspace(100, 150, 61), 126.0]
     v = np.r_[np.full(61, 1000.0), 1000.0]
     v[30] = 50_000.0
