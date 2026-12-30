@@ -28,7 +28,7 @@ RETRY_WAIT = 20                                                     # seconds
 READY = dt_time(11, 0)                                              # IST
 WEEKLY_AGE = timedelta(days=8)
 # kind in exchange_daily_facts: the fewest rows a session has. Seen on 37 sessions to 24 Dec 2026: delivery 495, fo_chain 222, participant_oi 48, surveillance 6, the others 1 or 2. "notice" (company news): about 60 a day in December 2026.
-FACTS = {"delivery": 400, "fo_chain": 150, "participant_oi": 48, "surveillance": 6, "price_band": 1, "mwpl": 1, "lending": 1, "fo_ban_file": 1, "index_close": 1, "cash_flow": 2, "margin": 2, "pre_open": 1, "notice": 1, "currency": 1}
+FACTS = {"delivery": 400, "fo_chain": 150, "participant_oi": 48, "surveillance": 6, "price_band": 1, "mwpl": 1, "lending": 1, "fo_ban_file": 1, "index_close": 1, "cash_flow": 2, "margin": 2, "pre_open": 1, "notice": 1, "currency": 1, "closing_auction": 1}
 EVENING = {("swing", "prereg5-v1"): "evening swing list", ("sectors", "prereg5-v1"): "evening sector list", ("models", "prereg8-v2"): "paper models", ("models", "prereg9-v1"): "reason guesses", ("models", "prereg17-live-v1"): "ranges",
            ("models", "prereg23-v1"): "ten that may be weak", ("models", "live-paper-v1"): "live paper trades"}
 BEFORE_OPEN = {("models", "prereg18-v1"): "the AI's morning (or no company filed anything that counts)"}          # stored before the open, under the day of the last close

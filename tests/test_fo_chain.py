@@ -40,10 +40,16 @@ def option(strike, right, oi, **kw):
 
 
 def test_futures_basis_rollover_and_build_up():
-    """Near 101 against a spot of 100 is 1%; 200 of 1,000 contracts in the later month is 20%; price up with open interest up (+50 +20) is a long build-up."""
-    f = fc.facts(pack([future(), future(expiry=FAR, close=102.0, oi=200, change=20)]), DAY)["AAA"]
+    """Near 101 against an index of 100 is 1%; 200 of 1,000 contracts in the later month is 20%; price up with open interest up (+50 +20) is a long build-up."""
+    f = fc.facts(pack([line("IDF", close=101.0, prev=100.0, oi=800, change=50), line("IDF", expiry=FAR, close=102.0, oi=200, change=20)]), DAY)["AAA"]
     assert (f["basis_pct"], f["rollover_pct"], f["future_oi"], f["buildup"], f["future_oi_change"], f["spot"]) == (1.0, 20.0, 1000.0, "long build-up", 70.0, 100.0)
     assert f["future_expiry"] == "2026-12-29" and "pcr" not in f
+
+
+def test_a_stock_that_closes_by_auction_gets_no_basis_from_the_file():
+    """The auction's price and the future's close are of different moments since 3 August 2026; the day before they were not."""
+    day, eve = fc.AUCTION_FROM, fc.AUCTION_FROM - dt.timedelta(days=3)
+    assert "basis_pct" not in fc.facts(pack([future(day=day)]), day)["AAA"] and fc.facts(pack([future(day=eve)]), eve)["AAA"]["basis_pct"] == 1.0
 
 
 @pytest.mark.parametrize("close,change,word", [(99.0, 5, "short build-up"), (101.0, -5, "short covering"), (99.0, -5, "long unwinding"), (100.0, 5, None), (101.0, 0, None)])
