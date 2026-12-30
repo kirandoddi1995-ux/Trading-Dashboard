@@ -98,7 +98,7 @@ def test_position_limit_used_is_a_percentage_of_the_limit():
 def test_chain_rows_carry_the_figures_and_a_bad_file_is_a_fact_error():
     """One row per underlying."""
     row, = ex.parse_chain(pack([future(), option(100, "CE", 5)]), DAY, observed_at=NOW)
-    assert row["kind"] == "fo_chain" and row["symbol"] == "AAA" and detail(row)["basis_pct"] == 1.0
+    assert row["kind"] == "fo_chain" and row["symbol"] == "AAA" and detail(row)["future"] == 101.0
     with pytest.raises(ed.FactError, match="F&O file"):
         ex.parse_chain(b"x", DAY, observed_at=NOW)
 
@@ -340,7 +340,7 @@ def test_the_command_checks_its_input_and_its_exit_code(monkeypatch, capsys):
 def test_the_database_list_and_the_code_allow_the_same_kinds():
     """The applied SQL names exactly the kinds the code may write."""
     import re
-    sql = (Path(__file__).resolve().parents[1] / "sql" / "exchange_daily_facts_owner_trade_kind_applied_2026-12-27.sql").read_text(encoding="utf-8")
+    sql = (Path(__file__).resolve().parents[1] / "sql" / "exchange_daily_facts_closing_auction_kind_applied_2026-12-31.sql").read_text(encoding="utf-8")
     assert set(re.findall(r"'([a-z_]+)'", sql)) == set(ed.KINDS)
 
 

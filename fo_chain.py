@@ -6,6 +6,8 @@ Failure model (written before the code):
 - Wrong day, changed header, unreadable or negative number, not one CSV in the zip, or a zip that unpacks past MAX_BYTES -> ChainError, nothing stored.
 - An underlying with no live future or no open options gets only the parts that can be worked out; a part that cannot is left out, never zero.
 - A contract that expires on the file's own day is finished: it is left out of every figure (its open interest is about to vanish).
+- Two prices of different moments make no basis: on 30 December 2026 the closing auction moved 56 stocks by more than 1.5%, and "future vs spot" showed that move. So a stock gets no `basis_pct` from this file since AUCTION_FROM; the page works it out from the last normal price (`closing_auction.py`).
+  The volatility is not touched by it: its forward is the future of the same expiry.
 - Dealer gamma: nobody publishes who holds what. `gamma_crore` ASSUMES dealers are long every call and short every put (the usual convention). The sign can be wrong.
 """
 from __future__ import annotations
@@ -22,6 +24,7 @@ import numpy as np
 from scipy.special import ndtr
 
 RATE = 0.06
+AUCTION_FROM = dt.date(2026, 8, 3)          # since then a stock with futures closes by auction, minutes away from the prices its future's close is made of
 MAX_BYTES = 60_000_000
 NEEDED = ("TradDt", "FinInstrmTp", "TckrSymb", "FininstrmActlXpryDt", "StrkPric", "OptnTp", "ClsPric", "PrvsClsgPric", "UndrlygPric", "SttlmPric", "OpnIntrst", "ChngInOpnIntrst")
 FUTURES, OPTIONS = ("STF", "IDF"), ("STO", "IDO")
@@ -79,7 +82,7 @@ def read(raw: bytes, day: dt.date) -> dict[str, dict[str, list[dict[str, Any]]]]
         if expiry <= day:
             continue
         item = {"expiry": expiry, "close": _num(r["ClsPric"], name), "prev": _num(r["PrvsClsgPric"], name), "settle": _num(r["SttlmPric"], name),
-                "spot": _num(r["UndrlygPric"], name), "oi": _num(r["OpnIntrst"], name), "oi_change": _num(r["ChngInOpnIntrst"], name, signed=True)}
+                "spot": _num(r["UndrlygPric"], name), "oi": _num(r["OpnIntrst"], name), "oi_change": _num(r["ChngInOpnIntrst"], name, signed=True), "stock": kind in ("STF", "STO")}
         if kind in OPTIONS:
             if r["OptnTp"] not in ("CE", "PE"):
                 raise ChainError(f"{name}: option type {r['OptnTp']!r}")
@@ -90,14 +93,14 @@ def read(raw: bytes, day: dt.date) -> dict[str, dict[str, list[dict[str, Any]]]]
     return out
 
 
-def futures_part(futures: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
-    """Nearest future against the spot (basis %), share of open interest already in later months (rollover %), total open interest, and the price / open-interest build-up word."""
+def futures_part(futures: Iterable[Mapping[str, Any]], *, basis: bool = True) -> dict[str, Any]:
+    """Nearest future against the spot (basis %, only when both are of the same moment), share of open interest already in later months (rollover %), total open interest, and the price / open-interest build-up word."""
     live = sorted((f for f in futures if f["close"] > 0), key=lambda f: f["expiry"])
     if not live:
         return {}
     near, total = live[0], sum(f["oi"] for f in live)
     out: dict[str, Any] = {"future": near["close"], "future_oi": total, "future_expiry": near["expiry"].isoformat()}
-    if near["spot"] > 0:
+    if basis and near["spot"] > 0:
         out["basis_pct"] = round((near["close"] / near["spot"] - 1.0) * 100.0, 3)
     if total > 0:
         out["rollover_pct"] = round((total - near["oi"]) / total * 100.0, 2)
@@ -181,7 +184,7 @@ def facts(raw: bytes, day: dt.date) -> dict[str, dict[str, Any]]:
         spot = max((c["spot"] for part in held.values() for c in part), default=0.0)
         nearest = min((o["expiry"] for o in held["options"] if o["strike"] > 0), default=None)
         forward = next((f["settle"] for f in held["futures"] if f["expiry"] == nearest and f["settle"] > 0), None)
-        figures = futures_part(held["futures"]) | options_part(held["options"], day, forward)
+        figures = futures_part(held["futures"], basis=day < AUCTION_FROM or not any(f["stock"] for f in held["futures"])) | options_part(held["options"], day, forward)
         if figures:
             out[name] = ({"spot": spot} if spot > 0 else {}) | figures
     return out

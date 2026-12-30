@@ -43,3 +43,16 @@ Candidate: forward with pretend money first. Not shown: said in the app under wh
 `--check` counts stocks and trades of November 2024 to January 2025, no result. Nothing is changed after it but a plain mistake of the program, and that is written here. Outside market hours only.
 
 Before the first run the program was corrected in eight places reviewers had found (PR 393), among them the months of the daily versions, the full day for a held trade, and the exit of a trade entered one candle later. On invented random prices (160 stocks of 250 days, 30 steps a minute) the first version gave a mean t of -0.14 over the 90 versions, spread 0.92: it makes no gain out of nothing. The corrected one: -0.15 and 0.92.
+
+---
+# The look, 30 December 2026 (run 52730684884, once)
+214 stocks, 154,868 stock days, no month unread. **All 90 versions NOT SHOWN**, closed on these years.
+
+| | trades | before cost, % a trade | after cost | with a gain after cost |
+|---|---|---|---|---|
+| 72 within the day | 8.67 million | -0.009 to +0.037 | -0.209 to -0.163 | 15 to 38% |
+| 18 on daily candles, against the average stock | 156,000 | -0.179 to +0.172 | -0.568 to -0.226 | 30 to 40% |
+
+Within the day not one version made as much as half of the cheapest cost we measured (0.10% a trade).
+
+**Can the program find a pattern at all?** Checked on 31 December 2026 (invented prices only): a gain of 0.3% hidden in the hour after a touch was found (t 19.7 after cost, the 15-minute touches on top), one of 0.6% too (t 63), and with nothing hidden none of the 72 was above zero. 13,719 trades worked out a second time by a plain loop were the same to the last digit.

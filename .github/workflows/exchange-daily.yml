@@ -139,6 +139,12 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
         run: python ranked_lists.py
+      - name: Closing auction of every F&O stock (one row a day, from Upstox's minutes; after the F&O figures, which hold the exchange's own close)
+        if: ${{ !cancelled() && env.REAL_RUN == 'true' && steps.admission.outcome == 'success' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python closing_auction.py
       - name: Macro load (runs even if the exchange load failed, never without storage admission)
         if: ${{ !cancelled() && env.REAL_RUN == 'true' && steps.admission.outcome == 'success' }}
         env:
