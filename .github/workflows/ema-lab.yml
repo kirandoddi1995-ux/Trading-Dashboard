@@ -1,0 +1,45 @@
+name: The 9 EMA with price action (PREREG36)
+
+# ema_lab.py: the 9 EMA with price action, 6 entries x 3 exits x 5 candle sizes, on about 210 F&O stocks, January 2022 to January 2025. Upstox one-minute bars (about 7,800 requests, two to four hours).
+# MANUAL ONLY, outside market hours (the live jobs share the provider's limit). Reads the database only to know which stocks are the most traded; bars are neither stored nor printed.
+# `check` = how many stocks and trades: no result. `study` = the registered look, ONCE.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check (no result) or study (the registered look, once)
+        required: true
+        default: check
+        type: choice
+        options: [check, study]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ema-lab
+  cancel-in-progress: false
+
+jobs:
+  ema:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Check or look
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python ema_lab.py "--$MODE"
