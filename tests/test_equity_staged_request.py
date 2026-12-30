@@ -17,6 +17,13 @@ COMMIT = 'a' * 40
 TOKEN = 'SYNTHETIC_STAGE_ONLY_NOT_REAL'
 
 
+@pytest.fixture(autouse=True)
+def reviewed_versions(monkeypatch):
+    """The finished study runs only with the versions it was reviewed with; today's pyarrow is newer (PYARROW_26_0_1_2026-12-30.md)."""
+    installed = stage.acq.metadata.version
+    monkeypatch.setattr(stage.acq, "metadata", SimpleNamespace(version=lambda name: "24.0.0" if name == "pyarrow" else installed(name)))
+
+
 @pytest.fixture
 def context(tmp_path, monkeypatch):
     local = tmp_path / 'local'

@@ -75,7 +75,7 @@ def test_previous_record_missing_or_changed_is_rejected(tmp_path, changed):
     root = Path(__file__).resolve().parents[1]
     raw = (root / s.RECORD).read_bytes()
     (tmp_path / s.RECORD).write_bytes(raw)
-    for name in (s.FILELOCK_PREVIOUS_RECORD, s.OTEL_PREVIOUS_RECORD, s.PYASN1_PREVIOUS_RECORD, 'constraints.txt'):
+    for name in (s.ARROW_PREVIOUS_RECORD, s.FILELOCK_PREVIOUS_RECORD, s.OTEL_PREVIOUS_RECORD, s.PYASN1_PREVIOUS_RECORD, 'constraints.txt'):
         (tmp_path / name).write_bytes((root / name).read_bytes())
     if changed:
         (tmp_path / s.PREVIOUS_RECORD).write_bytes((root / s.PREVIOUS_RECORD).read_bytes() + b' ')
@@ -119,6 +119,7 @@ OTEL_BUMP = ((b'opentelemetry-api==1.45.1', b'opentelemetry-api==1.45.2'),
 
 
 FILELOCK_BUMP = ((b'filelock==4.2.1', b'filelock==4.3.3'),)
+ARROW_BUMP = ((b'pyarrow==24.0.0', b'pyarrow==26.0.1'),)
 
 
 def _revert(raw, pairs):
@@ -129,8 +130,9 @@ def _revert(raw, pairs):
     return raw
 
 
-def test_filelock_otel_and_pyasn1_patches_each_change_only_their_lines_and_one_record_digest():
-    """Current constraints minus the filelock bump = the PRE_FILELOCK successor; minus the OTel bump too =
+def test_arrow_filelock_otel_and_pyasn1_patches_each_change_only_their_lines_and_one_record_digest():
+    """Current constraints minus the pyarrow bump = the PRE_ARROW successor; minus the filelock bump too = the
+    PRE_FILELOCK successor; minus the OTel bump too =
     the PRE_OTEL successor; minus pyasn1 too = the PRE_PYASN1 successor. Each record equals the next with
     only the constraints digest changed."""
     root = Path(__file__).resolve().parents[1]
@@ -143,11 +145,13 @@ def test_filelock_otel_and_pyasn1_patches_each_change_only_their_lines_and_one_r
     assert s.FILELOCK_PREVIOUS_RECORD_SHA256 == '6c127bd1fbdc5cf58f22adc9e7c3474b0ee008872e954e0f9a0fac29ef4f008e'
     assert s.OTEL_PREVIOUS_RECORD_SHA256 == '84ba96fe008b64b1b7a9a616118217ecc97b07755ce66862a4755cb6ccbb4d52'
     assert s.PYASN1_PREVIOUS_RECORD_SHA256 == '3c207fca4ad1917e093c3b67af5e541194249ae477d24befa7da7dad930b36d1'
-    pre_filelock = _revert(current, FILELOCK_BUMP)
+    assert s.ARROW_PREVIOUS_RECORD_SHA256 == '51c2530c2e18106040df5588c2a011fdf0535866fe8f4e0d2bbafd50f1a8ec7a'
+    pre_arrow = _revert(current, ARROW_BUMP)
+    pre_filelock = _revert(pre_arrow, FILELOCK_BUMP)
     pre_otel = _revert(pre_filelock, OTEL_BUMP)
     pre_pyasn1 = _revert(pre_otel, [(b'pyasn1==0.6.4', b'pyasn1==0.6.5')])
-    assert len(records) == 5   # current + 4 snapshots; the oldest (PRE_AUTHLIB) is checked by its own test
-    for record, raw in zip(records, (current, pre_filelock, pre_otel, pre_pyasn1)):
+    assert len(records) == 6   # current + 5 snapshots; the oldest (PRE_AUTHLIB) is checked by its own test
+    for record, raw in zip(records, (current, pre_arrow, pre_filelock, pre_otel, pre_pyasn1)):
         assert record['files']['constraints.txt']['successor_raw_sha256'] == hashlib.sha256(raw).hexdigest()
     for newer, older in zip(records, records[1:]):
         older = json.loads(json.dumps(older))
@@ -169,21 +173,22 @@ def test_otel_previous_record_missing_or_changed_is_rejected(pyasn1_transition_r
         s.regression_hash(pyasn1_transition_root, 'constraints.txt', predecessor)
 
 
+@pytest.mark.parametrize('step', ['ARROW', 'FILELOCK'])
 @pytest.mark.parametrize('changed', [False, True])
-def test_filelock_previous_record_missing_or_changed_is_rejected(pyasn1_transition_root, changed):
-    """The PRE_FILELOCK snapshot is required and pinned byte for byte."""
-    snapshot = pyasn1_transition_root / s.FILELOCK_PREVIOUS_RECORD
+def test_arrow_or_filelock_previous_record_missing_or_changed_is_rejected(pyasn1_transition_root, changed, step):
+    """Both snapshots are required and pinned byte for byte."""
+    snapshot = pyasn1_transition_root / getattr(s, step + '_PREVIOUS_RECORD')
     if changed:
         snapshot.write_bytes(snapshot.read_bytes() + b' ')
     else:
         snapshot.unlink()
     predecessor = json.loads((pyasn1_transition_root / s.RECORD).read_bytes())['files']['constraints.txt']['predecessor_raw_sha256']
     code = 'CHANGED' if changed else 'REQUIRED'
-    with pytest.raises(ValueError, match='^SECURITY_TRANSITION_FILELOCK_PREVIOUS_RECORD_' + code + '$'):
+    with pytest.raises(ValueError, match='^SECURITY_TRANSITION_' + step + '_PREVIOUS_RECORD_' + code + '$'):
         s.regression_hash(pyasn1_transition_root, 'constraints.txt', predecessor)
 
 
-@pytest.mark.parametrize('pairs', [FILELOCK_BUMP, FILELOCK_BUMP + OTEL_BUMP])
+@pytest.mark.parametrize('pairs', [ARROW_BUMP, ARROW_BUMP + FILELOCK_BUMP, ARROW_BUMP + FILELOCK_BUMP + OTEL_BUMP])
 def test_pre_filelock_constraints_are_not_a_fallback(pyasn1_transition_root, pairs):
     current = (pyasn1_transition_root / 'constraints.txt').read_bytes()
     (pyasn1_transition_root / 'constraints.txt').write_bytes(_revert(current, pairs))
@@ -248,7 +253,7 @@ def test_supersession_tampering_is_refused(tmp_path, change):
 def test_a_lineage_step_changing_more_than_the_constraints_digest_is_rejected(pyasn1_transition_root, monkeypatch, field):
     """Even with a re-pinned snapshot, a step that changes anything but the constraints successor
     digest (another file's entry, the constraints predecessor, a top-level field) breaks the lineage."""
-    snapshot = pyasn1_transition_root / s.FILELOCK_PREVIOUS_RECORD
+    snapshot = pyasn1_transition_root / s.ARROW_PREVIOUS_RECORD
     value = json.loads(snapshot.read_bytes())
     if field == 'other_file':
         other = next(name for name in value['files'] if name != 'constraints.txt')
@@ -259,7 +264,7 @@ def test_a_lineage_step_changing_more_than_the_constraints_digest_is_rejected(py
         value['purpose'] = 'CHANGED'
     snapshot.write_bytes(json.dumps(value).encode())
     lineage = list(s.LINEAGE)
-    lineage[0] = (s.FILELOCK_PREVIOUS_RECORD, hashlib.sha256(snapshot.read_bytes()).hexdigest(), 'FILELOCK_PREVIOUS_RECORD')
+    lineage[0] = (s.ARROW_PREVIOUS_RECORD, hashlib.sha256(snapshot.read_bytes()).hexdigest(), 'ARROW_PREVIOUS_RECORD')
     monkeypatch.setattr(s, 'LINEAGE', tuple(lineage))
     predecessor = json.loads((pyasn1_transition_root / s.RECORD).read_bytes())['files']['constraints.txt']['predecessor_raw_sha256']
     with pytest.raises(ValueError, match='^SECURITY_TRANSITION_LINEAGE_DIFFERS$'):

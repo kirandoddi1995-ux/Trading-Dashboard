@@ -181,7 +181,7 @@ def test_public_recipe_and_inactive_workflow_are_bounded() -> None:
     assert '--require-hashes' in dockerfile and 'USER 65534:65534' in dockerfile
     assert 'COPY .' not in dockerfile and 'VOLUME' not in dockerfile
     requirements = (root / 'docker/outcomes-private.requirements.txt').read_text()
-    assert requirements.strip() == 'pyarrow==24.0.0 --hash=sha256:6f066b179d68c413374294bc1735f68475457c933258df594443bb9d88ddc2a0'
+    assert requirements.strip() == 'pyarrow==26.0.1 --hash=sha256:f71221bbc7707e3fad920d0478db9350791d4714ec445299ee0d56559fbc156c'
     workflow = (root / '.github/workflows/outcomes-private-conformance.yml').read_text()
     assert "inputs.confirm_disposable && vars.OUTCOMES_PRIVATE_CONFORMANCE_ENABLED == 'true'" in workflow
     assert 'default: false' in workflow and 'contents: read' in workflow

@@ -14,6 +14,13 @@
         "successor_raw_sha256": "ad52dddb2bf47a7f5e222b6b079788869e5025b30ed5649d7f34ed80a095d1fe"
       }
     ],
+    "docker/outcomes-private.requirements.txt": [
+      {
+        "predecessor_legacy_sha256": "430df71779f7eecd816c5171d0d35d31133aaa21f017e364169a0e8a1ab1694b",
+        "reason": "PYARROW_26_0_1_2026-12-30.md",
+        "successor_raw_sha256": "18e2ab57aa7eee5ff915a42b18ee98da2e18c94891b5381d2186d6c83d6439a3"
+      }
+    ],
     "drive_archive.py": [
       {
         "predecessor_legacy_sha256": "47bae109d49a43408fbe2cd3176a974d49e997442ddf1f1f9adcb8161caea38f",
@@ -26,6 +33,13 @@
         "predecessor_legacy_sha256": "b6274191ca3399d65314d238194589482ff88c7599e52bce2517c1c0212a935b",
         "reason": "NSE_CALENDAR_2027_2026-12-23.md",
         "successor_raw_sha256": "e573db2f602caa8e6e41376a813c9c7adbe135d6f90ab59c56882f5e75c4f9ae"
+      }
+    ],
+    "requirements-archive.txt": [
+      {
+        "predecessor_legacy_sha256": "9c21fb56692035e7ce6bce156a589eff9e7135fe27884d7513356da62f564af4",
+        "reason": "PYARROW_26_0_1_2026-12-30.md",
+        "successor_raw_sha256": "db6eacdd92d1c0390101ef576831934b3c3fea724cdf65d72ecb4e5c7938fd6b"
       }
     ],
     "scheduled_collector.py": [
