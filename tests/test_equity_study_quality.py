@@ -67,5 +67,5 @@ def test_isolated_study_profile_includes_acquisition_imports_at_reviewed_pins():
         assert requirement in direct
         assert requirement in constraints.splitlines()
     assert direct == {"-c constraints.txt", "pip==26.2.2", "mypy==2.4.0",
-                      "pandas-stubs==2.3.3.260113", "types-pytz==2026.5.0.20261006",
+                      "pandas-stubs==2.3.3.260113", "types-pytz==2026.5.0.20261006", "pyarrow-stubs==26.0.1.20261216",
                       "certifi==2026.10.23", "pyarrow==26.0.1"}
