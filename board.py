@@ -6,10 +6,12 @@ Failure model (written before the code):
 - The daily figures (`stock_facts`) can be missing, of another session or on another basis (a split today): then the columns that need them are blank for that stock, never wrong.
 - "The gap is filled" needs a gap: under GAP % there is none to fill, and the box is blank.
 - Rupees that flow "in" and "out" are a rough estimate: every share bought was sold by somebody. It weighs what was traded by where the price stands between the day's low and high, and the page says so.
+- `st.html` throws every drawing (svg) out of a piece of page without a word (seen live on 30 December 2026): a drawing is handed over as a picture (`_image`), with its words beside it.
 - One stock at +20% must not press all other bars flat: bars end at the figure of the 95th in a hundred, the number beside them is the true one.
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import html
 from collections.abc import Callable, Mapping, Sequence
@@ -90,7 +92,7 @@ LOOK = f"""<style>
 .bd .u{{color:{UP}}} .bd .d{{color:{DOWN}}} .bd h3{{margin:0 0 .55rem;font-size:.95rem;font-weight:600;padding:0}} .bd p{{margin:.45rem 0 0}}
 .bdg{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:.8rem;margin-bottom:.8rem}} .bdc{{background:{CARD};border:1px solid {LINE};border-radius:.8rem;padding:.9rem 1rem;min-width:0}} .bdw{{grid-column:1/-1}}
 .bdb{{display:flex;gap:2px;height:.8rem;margin:.5rem 0}} .bdb i{{display:block;min-width:2px}} .bdb i:first-child{{border-radius:.4rem 0 0 .4rem}} .bdb i:last-child{{border-radius:0 .4rem .4rem 0}}
-.bdr{{display:grid;grid-template-columns:minmax(0,1fr) 4.4rem 4.6rem 4.4rem;gap:.5rem;align-items:center;padding:.26rem 0;border-top:1px solid {LINE}}} .bdr:first-of-type{{border-top:0}} .bdr>*{{text-align:right;white-space:nowrap}} .bdr>:first-child{{text-align:left;overflow:hidden;text-overflow:ellipsis}}
+.bdr{{display:grid;grid-template-columns:minmax(0,1fr) 60px minmax(4.3rem,auto);gap:.6rem;align-items:center;padding:.26rem 0;border-top:1px solid {LINE}}} .bdr:first-of-type{{border-top:0}} .bdr>*{{text-align:right;white-space:nowrap}} .bdr>:first-child{{text-align:left;overflow:hidden;text-overflow:ellipsis}}
 .bdh{{display:grid;grid-template-columns:minmax(0,11.5rem) minmax(0,1fr) 5.2rem;gap:.6rem;align-items:center;padding:.18rem 0;break-inside:avoid}} .bd2{{columns:26rem 2;column-gap:2.2rem}} .bdh>:last-child{{text-align:right;white-space:nowrap}}
 .bdx{{position:relative;height:.72rem;background:linear-gradient({LINE},{LINE}) 50% 0/1px 100% no-repeat}} .bdx i{{position:absolute;top:0;bottom:0}} .bdx .r{{left:calc(50% + 1px);background:{UP};border-radius:0 4px 4px 0}} .bdx .l{{right:calc(50% + 1px);background:{DOWN};border-radius:4px 0 0 4px}}
 .bdn{{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5rem,1fr));gap:.7rem 1rem;margin-top:.8rem}} .bdn b{{display:block;font-size:1.3rem;font-weight:600;line-height:1.2}}
@@ -125,6 +127,11 @@ def _signed(x: Any, unit: str = "%", decimals: int = 1) -> str:
     return NONE if _blank(x) else f"<span class='{_side(x)}'>{x:+.{decimals}f}{unit}</span>"
 
 
+def _image(drawing: str, says: str, style: str) -> str:
+    """A drawing as a picture."""
+    return f"<img alt='{words(says)}' style='{style}' src='data:image/svg+xml;base64,{base64.b64encode(drawing.encode()).decode()}'>"
+
+
 def spark(line: Sequence[float] | None, name: str = "", wide: int = 72, high: int = 22) -> str:
     """The last closes as a small line with a dot at today's price, green when it stands above the first."""
     if not isinstance(line, (list, tuple)) or len(line) < 3:
@@ -132,8 +139,8 @@ def spark(line: Sequence[float] | None, name: str = "", wide: int = 72, high: in
     low, span = min(line), (max(line) - min(line)) or 1.0
     at = [(2 + i * (wide - 6) / (len(line) - 1), high - 3 - (v - low) / span * (high - 6)) for i, v in enumerate(line)]
     colour = UP if line[-1] >= line[0] else DOWN
-    return (f"<svg width='{wide}' height='{high}' viewBox='0 0 {wide} {high}' role='img' aria-label='{words(name)} last {len(line)} days: {(line[-1] / line[0] - 1) * 100:+.1f}%'><polyline fill='none' stroke='{colour}' stroke-width='1.5' stroke-linejoin='round' "
-            f"points='{' '.join(f'{x:.1f},{y:.1f}' for x, y in at)}'/><circle cx='{at[-1][0]:.1f}' cy='{at[-1][1]:.1f}' r='2.2' fill='{colour}'/></svg>")
+    return _image(f"<svg xmlns='http://www.w3.org/2000/svg' width='{wide}' height='{high}' viewBox='0 0 {wide} {high}'><polyline fill='none' stroke='{colour}' stroke-width='1.5' stroke-linejoin='round' "
+            f"points='{' '.join(f'{x:.1f},{y:.1f}' for x, y in at)}'/><circle cx='{at[-1][0]:.1f}' cy='{at[-1][1]:.1f}' r='2.2' fill='{colour}'/></svg>", f"{name} last {len(line)} days: {(line[-1] / line[0] - 1) * 100:+.1f}%", f"width:{wide}px;height:{high}px;display:inline-block;vertical-align:middle")
 
 
 def _change(x: float) -> str:
@@ -207,7 +214,7 @@ def breadth(table: pd.DataFrame) -> str:
 def movers(table: pd.DataFrame, rising: bool, most: int = 6) -> str:
     """The biggest rises or falls, each with its last days."""
     part = order(table[table["change"] > 0] if rising else table[table["change"] < 0], "Biggest rise" if rising else "Biggest fall").head(most)
-    lines = "".join(f"<div class='bdr'><span><b>{words(r['stock'])}</b><br><small>{words(r['sector'])}</small></span>{spark(r['line'], r['stock']) or '<span></span>'}<span>{_money(r['price'])}</span><span class='{_side(r['change'])}'>{'▲' if rising else '▼'} {abs(r['change']):.2f}%</span></div>" for r in part.to_dict("records"))
+    lines = "".join(f"<div class='bdr'><span><b>{words(r['stock'])}</b><br><small>{words(r['sector'])}</small></span>{spark(r['line'], r['stock'], 60) or '<span></span>'}<span><span class='{_side(r['change'])}'>{'▲' if rising else '▼'} {abs(r['change']):.2f}%</span><br><small>{_money(r['price'])}</small></span></div>" for r in part.to_dict("records"))
     return card("Biggest rises" if rising else "Biggest falls", lines or "<small>None.</small>")
 
 
@@ -227,10 +234,11 @@ def flows(cash: pd.DataFrame, most: int = 16) -> str:
         if days.empty:
             continue
         full, wide = max(days.abs().max(), 1.0), 100.0 / most
-        bars = "".join(f"<rect x='{(most - len(days) + i) * wide + .6:.1f}' width='{wide - 1.2:.1f}' y='{20 - max(v, 0) / full * 18:.1f}' height='{max(abs(v) / full * 18, .4):.1f}' fill='{UP if v > 0 else DOWN}'><title>{d:%d %b}: {v:+,.0f} crore</title></rect>" for i, (d, v) in enumerate(days.items()))
+        bars = "".join(f"<rect x='{(most - len(days) + i) * wide + .6:.1f}' width='{wide - 1.2:.1f}' y='{20 - max(v, 0) / full * 18:.1f}' height='{max(abs(v) / full * 18, .4):.1f}' fill='{UP if v > 0 else DOWN}'/>" for i, v in enumerate(days))
         last = float(days.iloc[-1])
-        out += (f"<div style='margin-top:.35rem'>{name}: <b class='{_side(last)}'>{'bought' if last > 0 else 'sold'} ₹{abs(last):,.0f} crore</b> <small>net on {days.index[-1]:%d %b}</small><svg width='100%' height='44' viewBox='0 0 100 40' preserveAspectRatio='none' role='img' "
-                f"aria-label='{name}, last {len(days)} days'>{bars}<line x1='0' x2='100' y1='20' y2='20' stroke='{SOFT}' stroke-width='.3'/></svg><small>{len(days)} stored days together: {days.sum():+,.0f} crore</small></div>")
+        out += (f"<div style='margin-top:.35rem'>{name}: <b class='{_side(last)}'>{'bought' if last > 0 else 'sold'} ₹{abs(last):,.0f} crore</b> <small>net on {days.index[-1]:%d %b}</small>"
+                + _image(f"<svg xmlns='http://www.w3.org/2000/svg' width='100' height='40' viewBox='0 0 100 40' preserveAspectRatio='none'>{bars}<line x1='0' x2='100' y1='20' y2='20' stroke='{SOFT}' stroke-width='.3'/></svg>", f"{name}, in crore: " + ", ".join(f"{d:%d %b} {v:+,.0f}" for d, v in days.items()), "width:100%;height:44px;display:block")
+                + f"<small>{len(days)} stored days together: {days.sum():+,.0f} crore</small></div>")
     return card("What the big funds did", out) if out else ""
 
 
@@ -242,7 +250,7 @@ def world(series: Mapping[str, Sequence[tuple[dt.date, float]]]) -> str:
             continue
         (_, before), (day, now) = points[-2:]
         rate = "%" in name          # a yield moves in points
-        lines += f"<div class='bdr'><span title='{day:%d %b %Y}'>{words(name)}</span>{spark([v for _, v in points[-15:]], name) or '<span></span>'}<span>{now:,.2f}</span><span>{_signed(now - before if rate else (now / before - 1) * 100, ' pt' if rate else '%', 2)}</span></div><small>on {day:%d %b}</small>"
+        lines += f"<div class='bdr'><span>{words(name)}<br><small>on {day:%d %b}</small></span>{spark([v for _, v in points[-15:]], name, 60) or '<span></span>'}<span>{now:,.2f}<br>{_signed(now - before if rate else (now / before - 1) * 100, ' pt' if rate else '%', 2)}</span></div>"
     return card("Outside India", lines + "<p><small>Last stored closes, some days old: the source publishes late.</small></p>") if lines else ""
 
 
@@ -257,7 +265,7 @@ def mood(table: pd.DataFrame, vix: Sequence[float]) -> str:
         parts.append(("New highs against new lows", high / (high + low) * 100, f"{high} new one-year highs, {low} new lows"))
     if len(vix) >= 60:
         calmer = sum(v > vix[-1] for v in vix[:-1]) / (len(vix) - 1) * 100
-        parts.append(("Calm (India VIX)", calmer, f"VIX {vix[-1]:.1f}: {calmer:.0f} in 100 of the last {len(vix) - 1} days were more nervous"))
+        parts.append(("Calm (India VIX)", calmer, f"VIX {vix[-1]:.1f} at the last close: {calmer:.0f} in 100 of the last {len(vix) - 1} days were more nervous"))
     return card("Mood of the market", "".join(f"<div style='margin-top:.55rem'>{words(name)}<div class='bdm' role='img' aria-label='{x:.0f} of 100'><i style='left:{min(max(x, 1), 99):.0f}%'></i></div><small>{words(note)}</small></div>" for name, x, note in parts) + "<p><small>Left: fearful. Right: confident. It describes today and does not say what comes next.</small></p>")
 
 

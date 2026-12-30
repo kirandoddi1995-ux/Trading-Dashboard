@@ -94,7 +94,7 @@ def test_the_pictures_escape_names_and_say_signs():
     for picture in (board.prices(bad), board.levels(bad), board.money_picture(board.money(bad)), board.cards([board.breadth(bad), board.movers(bad, True), board.sectors(bad.assign(sector="<script>x"))])):
         assert "<script>" not in picture and "&lt;script&gt;" in picture
     page = board.prices(t)
-    assert "M&amp;M" in page and "▲ 4.00%" in page and "▼ 3.00%" in page and "+1.00%" in page and page.count("<svg") == 3 and "new high" in page
+    assert "M&amp;M" in page and "▲ 4.00%" in page and "▼ 3.00%" in page and "+1.00%" in page and page.count("<img alt=") == 3 and "<svg" not in page and "new high" in page
     assert "above R2" in board.levels(t) and "Gap still open" in board.levels(t)
 
 
@@ -106,7 +106,7 @@ def test_the_boxes():
     assert "AAA" in board.movers(t, True) and "BBB" not in board.movers(t, True) and board.movers(t, False).index("BBB") < board.movers(t, False).index("M&amp;M") and "None." in board.movers(t[t["change"] > 0], False)
     assert "Banks" in board.sectors(t) and "Cars" not in board.sectors(t) and board.sectors(t.head(2)) == ""
     cash = pd.DataFrame({"FII": [-100.0, 250.0], "DII": [10.0, -20.0]}, index=[BEFORE, DAY])
-    assert "bought ₹250 crore" in board.flows(cash) and "sold ₹20 crore" in board.flows(cash) and "+150 crore" in board.flows(cash) and board.flows(pd.DataFrame()) == ""
+    assert "bought ₹250 crore" in board.flows(cash) and "sold ₹20 crore" in board.flows(cash) and "+150 crore" in board.flows(cash) and "<svg" not in board.flows(cash) and "in crore: 29 Dec -100, 30 Dec +250" in board.flows(cash) and board.flows(pd.DataFrame()) == ""
     out = board.world({"S&P 500": [(BEFORE, 100.0), (DAY, 101.0)], "A yield (%)": [(BEFORE, 4.0), (DAY, 4.1)], "One": [(DAY, 1.0)]})
     assert "S&amp;P 500" in out and "+1.00%" in out and "+0.10 pt" in out and "One" not in out and board.world({}) == ""
     mood = board.mood(t, [20.0] * 60 + [10.0])
@@ -269,7 +269,8 @@ def test_the_front_page_boxes(monkeypatch):
     world_of(monkeypatch, error="HTTP_500")
     assert board_view.front(FAKE_URL, "t", now) == ("", "Prices could not be read (HTTP_500).")
     world_of(monkeypatch, quotes={})
-    assert board_view.front(FAKE_URL, "t", now)[0] == ""
+    picture, line = board_view.front(FAKE_URL, "t", now)
+    assert "What the big funds did" in picture and "Biggest rises" not in picture and "come from 9:15" in line
     evening = dt.datetime(2026, 12, 30, 20, 0, tzinfo=IST)
     world_of(monkeypatch, at=evening)
     assert board_view.front(FAKE_URL, "t", evening)[1] == "Prices at the close of Wednesday, 30 December."
