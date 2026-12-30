@@ -6,7 +6,7 @@ Failure model (written before the code):
 - A split today: the page's price has another basis than these figures. `fits` compares the provider's close before with ours; when they differ, nothing is compared.
 - A stock that did not trade on the last session would bring an older day's high and low as yesterday's: it is left out.
 - A young stock has no 200-day average or year: None, never an average of what there is.
-- The figures end with the last finished session: `read` gives that day, and the page says it when it is old.
+- From the morning job until the open, prices and figures would be of the same session, and its own high would pass for the day before's: `read` takes the newest row BEFORE the session shown and gives its day; the page checks that it is the session just before.
 """
 from __future__ import annotations
 
@@ -19,11 +19,11 @@ import pandas as pd
 VERSION, LANE = "stock-facts-v1", "models"
 CLOSES, SHORT, LONG, YEAR, RSI = 14, 50, 200, 252, 14
 JUMP, SAME_CLOSE = (0.74, 1.35), 0.02
-READ_SQL = "SELECT list_date, members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s ORDER BY list_date DESC LIMIT 1"
+READ_SQL = "SELECT list_date, members FROM quant_app.ranked_lists WHERE lane = %s AND version = %s AND list_date < %s ORDER BY list_date DESC LIMIT 1"
 
 
 def one(bars: pd.DataFrame) -> dict[str, Any]:
-    """The figures of one stock from its finished daily bars: o, h, l, c of the last; x the last closes, oldest first; a50, a200; y (low, high) of the year, that session included; r RSI."""
+    """The figures of one stock from its finished daily bars: o, h, l, c of the last; x the last closes, oldest first; a50, a200; y (low, high) of the year, that session included; g the average rise and fall behind RSI."""
     o, h, l, c = (bars[n].astype(float) for n in ("Open", "High", "Low", "Close"))
     before = c.shift()
     step = pd.concat([c / before, o / before], axis=1)
@@ -36,7 +36,7 @@ def one(bars: pd.DataFrame) -> dict[str, Any]:
     gain, loss = (mean(move.clip(lower=0.0).iloc[1:]), mean(-move.clip(upper=0.0).iloc[1:])) if whole > RSI else (0.0, 0.0)
     return {"o": figure(o.iloc[-1]), "h": figure(h.iloc[-1]), "l": figure(l.iloc[-1]), "c": figure(c.iloc[-1]), "x": [figure(v) for v in c.iloc[-min(whole, CLOSES):]],
             "a50": figure(c.iloc[-SHORT:].mean()) if whole >= SHORT else None, "a200": figure(c.iloc[-LONG:].mean()) if whole >= LONG else None,
-            "y": [figure(l.iloc[-YEAR:].min()), figure(h.iloc[-YEAR:].max())] if whole >= YEAR else None, "r": round(100.0 * gain / (gain + loss), 1) if gain + loss > 0 else None}
+            "y": [figure(l.iloc[-YEAR:].min()), figure(h.iloc[-YEAR:].max())] if whole >= YEAR else None, "g": [round(gain, 4), round(loss, 4)] if gain + loss > 0 else None}
 
 
 def make(bars: Mapping[str, pd.DataFrame], day: dt.date) -> list[dict[str, Any]]:
@@ -49,12 +49,23 @@ def make(bars: Mapping[str, pd.DataFrame], day: dt.date) -> list[dict[str, Any]]
     return out
 
 
+def rsi(fact: Mapping[str, Any], price: float | None = None) -> float | None:
+    """The RSI of the last finished session, or with today's price as the next close: what a daily chart shows during the day."""
+    if not fact.get("g"):
+        return None
+    gain, loss = fact["g"]
+    if price is not None:
+        move = price - fact["c"]
+        gain, loss = (gain * (RSI - 1) + max(move, 0.0)) / RSI, (loss * (RSI - 1) + max(-move, 0.0)) / RSI
+    return 100.0 * gain / (gain + loss)
+
+
 def fits(fact: Mapping[str, Any], before: float) -> bool:
     """Whether today's prices have the basis of these figures: the provider's close before is ours."""
     return abs(before / fact["c"] - 1.0) <= SAME_CLOSE
 
 
-def read(conn: Any) -> tuple[dt.date | None, dict[str, dict[str, Any]]]:
-    """(the session the figures end with, {stock: its figures}); (None, {}) when nothing is stored."""
-    row = conn.execute(READ_SQL, (LANE, VERSION)).fetchone()
+def read(conn: Any, shown: dt.date) -> tuple[dt.date | None, dict[str, dict[str, Any]]]:
+    """(the last stored session before the one `shown`, {stock: its figures}); (None, {}) when nothing is stored."""
+    row = conn.execute(READ_SQL, (LANE, VERSION, shown)).fetchone()
     return (row[0], {m["s"]: m for m in row[1]}) if row else (None, {})

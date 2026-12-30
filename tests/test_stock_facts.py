@@ -31,7 +31,8 @@ def test_the_figures_by_hand():
     assert found["a50"] == pytest.approx(c[-50:].mean(), abs=0.01) and found["a200"] == pytest.approx(c[-200:].mean(), abs=0.01)
     assert found["y"] == [round(b["Low"][-252:].min(), 2), round(b["High"][-252:].max(), 2)] and found["x"] == [round(v, 2) for v in c[-14:]]
     assert (found["o"], found["h"], found["l"], found["c"]) == tuple(round(float(b[n].iloc[-1]), 2) for n in ("Open", "High", "Low", "Close"))
-    assert found["r"] == pytest.approx(float(ti.rsi(b["Close"], 14).iloc[-1]), abs=0.1)
+    assert sf.rsi(found) == pytest.approx(float(ti.rsi(b["Close"], 14).iloc[-1]), abs=0.1)
+    assert sf.rsi(sf.one(b.iloc[:-1]), c[-1]) == pytest.approx(sf.rsi(found), abs=0.1)
 
 
 def test_a_split_bends_nothing():
@@ -41,15 +42,15 @@ def test_a_split_bends_nothing():
     far[-60:] /= 2
     near[-5:] /= 2
     found = sf.one(bars(far))
-    assert found["a50"] == pytest.approx(far[-50:].mean(), abs=0.01) and found["a200"] is None and found["y"] is None and found["r"] == pytest.approx(sf.one(bars(far[-60:]))["r"])
+    assert found["a50"] == pytest.approx(far[-50:].mean(), abs=0.01) and found["a200"] is None and found["y"] is None and found["g"] == sf.one(bars(far[-60:]))["g"]
     found = sf.one(bars(near))
-    assert len(found["x"]) == 5 and found["a50"] is None and found["r"] is None and found["c"] == round(near[-1], 2)
+    assert len(found["x"]) == 5 and found["a50"] is None and sf.rsi(found) is None and found["c"] == round(near[-1], 2)
 
 
 def test_young_silent_and_later_days():
     """100 days: no long average. No trade on the day: left out. A day after the asked one is not looked at."""
     young = sf.one(bars(walk(100)))
-    assert young["a50"] and young["a200"] is None and young["y"] is None and sf.one(bars(walk(3)))["r"] is None
+    assert young["a50"] and young["a200"] is None and young["y"] is None and sf.one(bars(walk(3)))["g"] is None
     silent = bars(walk())
     silent.iloc[-1, silent.columns.get_loc("Volume")] = 0
     assert [m["s"] for m in sf.make({"B": bars(walk()), "A": silent}, LAST)] == ["B"]
@@ -68,11 +69,11 @@ def test_reading_and_fitting():
 
         def execute(self, sql, params):
             """The one statement."""
-            assert (sql, params) == (sf.READ_SQL, ("models", "stock-facts-v1"))
+            assert (sql, params) == (sf.READ_SQL, ("models", "stock-facts-v1", dt.date(2026, 12, 30)))
             return self
 
         def fetchone(self):
             """It."""
             return self.row
-    assert sf.read(Conn((dt.date(2026, 12, 29), [{"s": "A", "c": 100.0}]))) == (dt.date(2026, 12, 29), {"A": {"s": "A", "c": 100.0}}) and sf.read(Conn(None)) == (None, {})
+    assert sf.read(Conn((dt.date(2026, 12, 29), [{"s": "A", "c": 100.0}])), dt.date(2026, 12, 30)) == (dt.date(2026, 12, 29), {"A": {"s": "A", "c": 100.0}}) and sf.read(Conn(None), dt.date(2026, 12, 30)) == (None, {})
     assert sf.fits({"c": 100.0}, 101.0) and not sf.fits({"c": 100.0}, 50.0)
