@@ -112,6 +112,7 @@ class MemoryDrive:
 def test_failed_remote_verification_never_acknowledges_or_deletes(failure):
     repo = Mock()
     repo.select.return_value = [exact_json(nav())]
+    repo.recorded.return_value = None
     with pytest.raises(ArchiveError):
         maintenance.run_batch(repo, MemoryDrive(failure), 'mf_nav', dt.date(2026, 9, 13), delete=True)
     repo.acknowledge.assert_not_called()
@@ -125,6 +126,7 @@ def test_export_only_and_retry_after_upload_crash_reuse_files():
     assert first == second and len(drive.data) == 2
     repo = Mock()
     repo.select.return_value = texts
+    repo.recorded.return_value = None
     repo.acknowledge.return_value = 0
     result = maintenance.run_batch(repo, drive, 'mf_nav', dt.date(2026, 9, 13))
     assert result['verified'] == 1 and result['deleted'] == 0
@@ -268,6 +270,7 @@ def test_enabled_delete_verifies_before_acknowledging(monkeypatch):
     repo = Mock()
     repo.preview.return_value = 1
     repo.select.side_effect = [[exact_json(nav())], []]
+    repo.recorded.return_value = None
     repo.acknowledge.return_value = 1
     drive = MemoryDrive()
     drive.check_folder = Mock()

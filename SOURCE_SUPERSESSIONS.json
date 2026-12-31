@@ -11,7 +11,7 @@
       {
         "predecessor_legacy_sha256": "7715add8c1c9893a875dc54db75110aa3be5d17f9b6f6ae6aec20bbce6baf46f",
         "reason": "STORAGE_RETENTION_2026-12-24.md",
-        "successor_raw_sha256": "ad52dddb2bf47a7f5e222b6b079788869e5025b30ed5649d7f34ed80a095d1fe"
+        "successor_raw_sha256": "8199973c559281a265c74551ed2778304e0a977afe210ad4a0db989a4fc0dc29"
       }
     ],
     "drive_archive.py": [
@@ -77,7 +77,7 @@
       {
         "predecessor_legacy_sha256": "dcaeb0056b5b34dc81a235779f260e4e13feb3fc82cfdd0b8b4e56a2d1ae20d2",
         "reason": "STORAGE_RETENTION_2026-12-24.md",
-        "successor_raw_sha256": "51f8e15f9223dd79ec01db272b13bf46020551a5c70b1762f2dcf484baf66a0e"
+        "successor_raw_sha256": "09d0c5882eb8dcba32f46f74645fb11b21a104b231142f26f17bc9e8b317a35c"
       }
     ],
     "tests/test_research_forward_cohort.py": [

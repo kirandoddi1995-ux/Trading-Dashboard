@@ -98,6 +98,9 @@ def test_run_batch_hands_a_custody_check_to_the_deleting_transaction(monkeypatch
     class Repo:
         url = 'postgres://x'
 
+        def recorded(self, batch_id):
+            return None
+
         def select(self, table, cutoff, limit):
             return [exact_json(nav())]
 
@@ -354,6 +357,9 @@ def test_export_run_probes_custody_on_real_drive_without_deleting(monkeypatch):
     class Repo:
         url = 'postgres://x'
 
+        def recorded(self, batch_id):
+            return None
+
         def select(self, table, cutoff, limit):
             return [exact_json(nav())]
 
@@ -472,6 +478,9 @@ def test_run_batch_runs_the_full_check_before_acknowledge_and_no_download_under_
 
     class Repo:
         url = 'postgres://x'
+
+        def recorded(self, batch_id):
+            return None
 
         def select(self, table, cutoff, limit):
             return [exact_json(nav())]

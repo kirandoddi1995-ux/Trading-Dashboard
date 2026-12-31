@@ -28,3 +28,12 @@ database, only to pass over pages already on Drive. That was the biggest repeate
 transfer. It now starts behind the last exported event, taken from the newest exported file on Drive
 (`archive_maintenance.last_exported`). Batches made by pruning are passed over. With no exported file found it starts at
 the first event, as before. The restore proof, the retention periods and the deletion guards are unchanged.
+
+## 31 December 2026: a library update no longer makes old copies look damaged
+
+pyarrow 26.0.1 writes the same rows as other bytes than 24.0.0 did. A batch copied to Drive by the old version and pruned
+after the update was compared with a file written now, and refused (`ARCHIVE_CHECKSUM_MISMATCH`, 30 and 31 December; no
+row was lost, the ledger's old events only stayed). A batch that is already in the catalog is now read back and held to
+the checksum recorded when it was stored (`archive_maintenance.stored_copy`), its rows must be exactly the selected ones,
+and nothing is uploaded again. The restore proof, the custody check and the deletion guards are unchanged. A file on
+Drive that no record vouches for (a run that died between upload and record) is still refused after a library update.

@@ -21,7 +21,7 @@ import psycopg
 import archive_restore_check as restore_check
 
 from drive_archive import (APPEND_ONLY, ArchiveError, DriveArchive, RELATIONS, SPECS, batch_identity,
-                           credentials, upload_verified)
+                           credentials, exact_json, upload_verified)
 
 ROLE = 'quant_archive_worker'
 UTC = dt.timezone.utc
@@ -343,10 +343,12 @@ class ArchiveRepository:
         return int(count), fingerprint
 
     def recorded(self, batch_id):
-        """Whether this content-addressed batch is already in the catalog."""
+        """The catalog record of this content-addressed batch, None when it was never archived."""
+        names = ('batch_id', 'source_table', 'row_count', 'file_sha256', 'drive_file_id', 'drive_manifest_id')
         with self.connection(readonly=True) as conn:
-            return conn.execute('SELECT 1 FROM quant_app.archive_manifests WHERE batch_id=%s',
-                                (batch_id,)).fetchone() is not None
+            row = conn.execute(f"""SELECT {','.join(names)} FROM quant_app.archive_manifests
+                WHERE batch_id=%s""", (batch_id,)).fetchone()
+        return dict(zip(names, row)) if row else None
 
     def newest_batches(self, table):
         """The table's latest catalog records, newest first."""
@@ -500,9 +502,30 @@ def run_batch(repo, drive, table, cutoff, limit=1000, delete=False):
     return archive_texts(repo, drive, table, texts, cutoff, delete)
 
 
+def stored_copy(drive, table, texts, record):
+    """The upload record and rows of a batch archived on an earlier night, read back from Drive.
+
+    Its file is held to the checksum recorded when it was stored, not to a file written now: another
+    version of the Parquet library writes the same rows as other bytes, so every batch archived before a
+    library update would look damaged. Nothing is trusted that was trusted less before: the file must be
+    byte for byte the recorded one (whose columns were compared when it was stored), and its rows must be
+    exactly the selected ones."""
+    if record['source_table'] != table:
+        raise ArchiveError('DATABASE_MANIFEST_CONFLICT')
+    verified = restore_check.archived_rows(drive.download(record['drive_file_id']), record)
+    if verified != [exact_json(row) for row in batch_identity(table, texts)[1]]:
+        raise ArchiveError('ARCHIVE_ROWS_DIFFER')
+    return {'batch_id': record['batch_id'], 'source_table': table, 'rows': record['row_count'],
+            'sha256': record['file_sha256'], 'drive_file_id': record['drive_file_id'],
+            'drive_manifest_id': record['drive_manifest_id']}, verified
+
+
 def archive_texts(repo, drive, table, texts, cutoff, delete):
-    """Upload one selected batch, verify it, record it, and (when deleting) delete it."""
-    manifest, verified = upload_verified(drive, table, texts)
+    """Upload one selected batch (or read back the copy an earlier night stored), verify it, record it,
+    and (when deleting) delete it."""
+    record = repo.recorded(batch_identity(table, texts)[0])
+    manifest, verified = (stored_copy(drive, table, texts, record) if record
+                          else upload_verified(drive, table, texts))
     custody = None
     if delete:
         # Building the check runs the full byte comparison and pins revision ids before any
