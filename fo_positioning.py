@@ -28,8 +28,9 @@ AUCTION_SQL = """SELECT trade_date, detail FROM quant_app.exchange_daily_facts W
 AND trade_date = (SELECT max(trade_date) FROM quant_app.exchange_daily_facts WHERE kind = 'fo_chain')"""          # {stock: opening price, last normal price, auction's price, its shares, the day's shares}, written by closing_auction.py on main
 AUCTION_FROM = dt.date(2026, 8, 3)          # since then a stock with futures closes by auction
 MOVED = 1.0          # %: beyond it the future itself traded on after the auction, and no pair of prices is of the same moment
-AUCTION_NOTE = (f"Future vs spot is worked out from each stock's last price in normal trading, not from the closing auction. It is blank where the auction moved the stock by more than {MOVED:g}%: the two prices then belong to different moments. "
+AUCTION_NOTE = (f"Future vs spot is worked out from each stock's last price in normal trading, not from the closing auction. It is blank where the auction moved the stock by more than {MOVED:g}%: the two prices then belong to different moments. It is also blank for the few stocks whose auction could not be read. "
                 "For an index the exchange gives only the close with the auction in it, so it can be a few tenths of a percent off.")
+AUCTION_WAITS = "The closing auction of this day is not stored yet, so 'closing auction %' and 'future vs spot %' of all stocks are blank. It is tried again at 21:17 and 7:17 IST."
 EXPIRY_NOTE = "On the day of the monthly expiry there are no futures groups: all contracts move to the next month then, and would look like new ones."
 IV_SQL = """SELECT symbol, trade_date, (detail->>'atm_iv')::float AS iv FROM quant_app.exchange_daily_facts
 WHERE kind = 'fo_chain' AND trade_date >= %s AND detail ? 'atm_iv' ORDER BY trade_date"""
@@ -39,7 +40,7 @@ IV_DAYS = 365
 MIN_IV_DAYS = 20                # earlier days needed before a volatility is placed against its own past
 CHAIN_COLUMNS = {"spot": "spot", "auction_pct": "closing auction %", "basis_pct": "future vs spot %", "buildup": "futures", "rollover_pct": "rolled over %", "pcr": "put/call", "max_pain": "max pain", "put_wall": "heaviest put strike",
                  "call_wall": "heaviest call strike", "atm_iv": "volatility %", "gamma_crore": "dealer gamma (cr per 1%)"}
-INDICES = ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50")
+INDICES = ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "NIFTYFPI")
 
 
 def _read(repo: Any, queries: Mapping[str, tuple[str, tuple]]) -> dict[str, list[dict[str, Any]]]:

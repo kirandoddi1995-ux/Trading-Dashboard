@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2026-12-31 (#401): a recent day's minutes no longer come back empty
+# deploy-restart 2026-12-31 (#404): F&O table: every index keeps its future vs spot, and a missing auction is said
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

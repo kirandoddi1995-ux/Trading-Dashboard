@@ -80,6 +80,16 @@ def test_on_the_day_of_an_expiry_there_is_no_build_up():
     assert word()["futures"] is None and word()["put/call"] == 0.5 and given["chain"][0]["detail"]["buildup"] == "short build-up"
 
 
+def test_every_index_keeps_its_future_vs_spot():
+    """Nifty's FPI index has futures too and closes by no auction (seen 31 December 2026: taken for a stock, its figure was blanked). The programs that name the indices name the same ones."""
+    import ranked_lists
+    import span_margin
+    assert set(fop.INDICES) == set(span_margin.INDICES) == set(ranked_lists.INDEX_NAMES)
+    given = stored(basis_pct=0.9)
+    given["chain"][0]["symbol"] = "NIFTYFPI"
+    assert fop.chain_table(given)[0].set_index("underlying").loc["NIFTYFPI", "future vs spot %"] == 0.9
+
+
 def test_the_future_is_compared_with_the_last_normal_price():
     """30 December 2026: 435 in normal trading, 426 in the auction, future 434.2. The file said +1.9%. A push of 2% leaves the figure blank; one of 0.5% gives future against the normal price. Without the auction's row, or with another day's, blank; an index keeps the file's."""
     given = stored(future=101.0, basis_pct=9.0)
