@@ -2668,6 +2668,8 @@ if primary_section == "Settings":
     max_risk_pct = _money.slider("Most I lose on one trade (%)", 0.5, 10.0, step=0.5, key="sb_max_risk_pct")
     max_position_pct = _money.slider("Most money in one trade (%)", 1.0, 100.0, step=1.0, key="sb_max_position_pct")
     max_sector_exposure_pct = _money.slider("Most money in one sector (%)", 5.0, 100.0, step=5.0, key="sb_max_sector_pct")
+    _money.slider("Stop for the day when I have lost (%)", 0.5, 20.0, step=0.5, key="sb_max_day_loss_pct", help="Of the money for trading. The app then says 'stop for today' on Home and in the risk calculators. It cannot hold back an order at your broker.")
+    _money.slider("Stop for the week when I have lost (%)", 0.5, 40.0, step=0.5, key="sb_max_week_loss_pct")
     _ideas.markdown("**Ideas and refresh**")
     options_no_trade_threshold = _ideas.slider(
         "Options: how far apart up and down must be", 5, 50, step=5, key="sb_options_notrade_threshold",

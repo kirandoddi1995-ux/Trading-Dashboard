@@ -590,7 +590,7 @@ def test_a_view_on_the_page_adds_its_column(monkeypatch):
     a, b = lab_symbols()
     out.multiselect[0].select(a).select(b).run()
     out.checkbox(key="view_on").check().run()
-    out.button[0].click().run()
+    next(b for b in out.button if b.label.startswith("Read daily closes")).click().run()
     assert not out.exception and any("With your view" in d.value.columns for d in out.dataframe)
 
 

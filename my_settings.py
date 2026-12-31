@@ -11,6 +11,7 @@ KEPT = "_choices_kept"          # in the session: what the database holds, or No
 # the usual value, the lowest and the highest
 CHOICES: dict[str, tuple[Any, float, float]] = {
     "sb_investment_capital": (1_000_000.0, 0.0, 1e12), "sb_max_risk_pct": (1.0, 0.5, 10.0), "sb_max_position_pct": (20.0, 1.0, 100.0), "sb_max_sector_pct": (30.0, 5.0, 100.0),
+    "sb_max_day_loss_pct": (3.0, 0.5, 20.0), "sb_max_week_loss_pct": (6.0, 0.5, 40.0),          # the usual values are those of the program's own engine (quant_foundation.PortfolioRiskPolicy)
     "sb_options_notrade_threshold": (15, 5, 50), "sb_require_mtf": (False, 0, 1)}
 
 

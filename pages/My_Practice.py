@@ -17,6 +17,8 @@ import app_menu  # noqa: E402
 import equity_positions as journal  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
 import intraday_view as live  # noqa: E402
+import loss_limit  # noqa: E402
+import my_settings  # noqa: E402
 import page_stocks  # noqa: E402
 import practice  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
@@ -68,7 +70,8 @@ try:
     if not url.startswith(("postgresql://", "postgres://")):
         raise journal.PositionError("The database is not configured on this server, so no practice trade can be kept")
     book = journal.PositionRepository(ProductionRepository(url, schema_mode="validate", enforce_restricted_role=True))
-    capital = float(book.choices(_owner()).get("sb_investment_capital") or 0)
+    stored = book.choices(_owner())
+    capital = float(stored.get("sb_investment_capital") or 0)
     trades = book.practice(_owner())
     for one in trades:          # contracts whose last day is over are settled at the close of what is behind them
         if one["left_at"] is None and practice.ended(one, now) and (close := _close_of(one["behind_key"], one["expiry"])):
@@ -85,6 +88,8 @@ except Exception as exc:
 if done := st.session_state.pop("practice_done", None):
     st.success(done)
 st.markdown(practice.in_words(practice.summary(trades)))
+if capital > 0:
+    loss_limit.practice_line(st, trades, now.date(), {k: usual for k, (usual, _, _) in my_settings.CHOICES.items()} | my_settings.usable(stored))
 session = fv.in_nse_session(now)
 doors = st.container(horizontal=True)
 for words, view in (("Practise with futures", "Futures & Derivatives"), ("Practise with options", "Options & Derivatives Chain")):
