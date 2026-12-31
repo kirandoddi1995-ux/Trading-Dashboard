@@ -117,6 +117,34 @@ def practice_rows(trades: list[Mapping[str, Any]], names: Mapping[str, str]) -> 
     return pd.DataFrame(rows, columns=list(EMPTY)).astype(EMPTY)
 
 
+def unfilled(row: Mapping[str, Any]) -> list[str]:
+    """The fields of a row that are still empty, in the words of the table; a future has no premium."""
+    needed = {"underlying": "stock or index", "what": "what", "I have": "bought or sold", "strike": "strike / price", "price paid or got": "paid or got", "units": "units", "expiry": "expiry"}
+    return [words for field, words in needed.items() if pd.isna(row[field]) and not (field == "price paid or got" and row["what"] == "Future")]
+
+
+def _add(where: Any, table: pd.DataFrame, choices: list[str], today: dt.date) -> None:
+    """Ordinary fields for one position; the button puts it under the rows of the table."""
+    with where.expander("Add a position", expanded=table.empty), st.form("book_form", border=False):
+        a, b, c = st.columns(3)
+        name = a.selectbox("Stock or index", choices, key="book_name")
+        what = b.selectbox("What", list(KIND_NAMES), key="book_what")
+        have = c.radio("I have", list(SIDES), horizontal=True, key="book_side")
+        d, e, f, g = st.columns(4)
+        strike = d.number_input("Strike (future: the price I traded at)", min_value=0.0, value=0.0, step=50.0, key="book_strike")
+        paid = e.number_input("Premium paid or got (future: 0)", min_value=0.0, value=0.0, step=1.0, key="book_paid")
+        units = f.number_input("Units (lots x lot size)", min_value=1, max_value=10_000_000, value=1, step=1, key="book_units")
+        expiry = g.date_input("Expiry", value=None, min_value=today, max_value=today + dt.timedelta(days=5 * 366), key="book_expiry")
+        pressed = st.form_submit_button("Add it")
+        if pressed and (strike <= 0 or expiry is None):
+            st.error("Type the strike (for a future the price you traded at) and choose the expiry day.")
+        elif pressed:
+            new = pd.DataFrame([{"underlying": name, "what": what, "I have": have, "strike": float(strike), "price paid or got": math.nan if what == "Future" else float(paid), "units": float(units), "expiry": pd.Timestamp(expiry), "price now": math.nan}], columns=list(EMPTY)).astype(EMPTY)
+            st.session_state["book_rows"] = new if table.empty else pd.concat([table.astype(EMPTY), new], ignore_index=True)
+            st.session_state["book_turn"] = st.session_state.get("book_turn", 0) + 1
+            st.rerun()
+
+
 def all_options(repo: Any, identity: str, token: str, now: dt.datetime, capital: float, members: Mapping[str, Mapping[str, str]], trades: Callable[[], list[Mapping[str, Any]]]) -> None:
     """Every option and future of the owner in one table, and what a move of everything does to them together."""
     st.write("Put all your open options and futures here, of any stock or index. Each may look small; together they can be one large bet.")
@@ -144,13 +172,19 @@ def all_options(repo: Any, identity: str, token: str, now: dt.datetime, capital:
             if taken.empty:
                 st.info("No practice future or option is open.")
     begin = st.session_state.get("book_rows", pd.DataFrame({c: pd.Series(dtype=t) for c, t in EMPTY.items()}))
+    choices = sorted(market, key=lambda s: (s not in INDEX_KEYS, s))
+    form = st.container()          # above the table, but it adds to what stands in the table
     typed = st.data_editor(begin, num_rows="dynamic", width="stretch", hide_index=True, key=f"book_edit_{st.session_state.get('book_turn', 0)}", column_config={
-        "underlying": st.column_config.SelectboxColumn("Stock or index", options=sorted(market, key=lambda s: (s not in INDEX_KEYS, s))), "what": st.column_config.SelectboxColumn("What", options=list(KIND_NAMES)), "I have": st.column_config.SelectboxColumn("I have", options=list(SIDES)),
+        "underlying": st.column_config.SelectboxColumn("Stock or index", options=choices), "what": st.column_config.SelectboxColumn("What", options=list(KIND_NAMES)), "I have": st.column_config.SelectboxColumn("I have", options=list(SIDES)),
         "strike": st.column_config.NumberColumn("Strike / price", help="For a future: the price you traded at.", min_value=0.0), "price paid or got": st.column_config.NumberColumn("Paid or got", help="The premium of one unit; empty for a future.", min_value=0.0), "units": st.column_config.NumberColumn("Units", help="Lots x lot size.", min_value=1.0),
         "expiry": st.column_config.DateColumn("Expiry"), "price now": st.column_config.NumberColumn("Price now", help="Optional: what the option trades at now. It gives a better volatility than the stored one.", min_value=0.0)})
+    _add(form, typed, choices, now.date())
     rows = [r for r in typed.to_dict("records") if not all(pd.isna(v) for v in r.values())]
     if not rows:
-        st.info("Add a row for each option or future you hold.")
+        st.info("Nothing is in the table yet: add each option or future you hold.")
+        return
+    if missing := [f"row {n}: {', '.join(gone)}" for n, r in enumerate(rows, 1) if (gone := unfilled(r))]:
+        st.info("Still to fill in: " + "; ".join(missing) + ".")
         return
     used, said = {r["underlying"] for r in rows if r["underlying"] in keys}, ""
     if token and used and not guard.blocked(now):
@@ -184,7 +218,7 @@ def all_options(repo: Any, identity: str, token: str, now: dt.datetime, capital:
     shown["most to lose ₹"] = [rupees(None if v is None or pd.isna(v) else v) for v in shown["most to lose ₹"]]
     st.dataframe(shown.round({c: 0 for c in shown.columns[2:6]}), hide_index=True, width="stretch", column_config={c: WHOLE for c in shown.columns[1:6]})
     st.caption("Estimates from the Black-Scholes formula, before charges and without the margin." + said + (f" Volatility of the last stored close is used for {', '.join(found['stored'])}: type the option's price now for a better figure." if found["stored"] else "")
-               + " Real stocks do not all move by the same share, and in a crash volatility can rise by far more than a quarter. Stock options and futures held to expiry are settled in shares.")
+               + " A sudden move is counted from what the positions are worth now, the most to lose at expiry from what you paid or got: so the first can be the larger one. Real stocks do not all move by the same share, and in a crash volatility can rise by far more than a quarter. Stock options and futures held to expiry are settled in shares.")
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
