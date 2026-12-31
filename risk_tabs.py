@@ -138,6 +138,8 @@ def _add(where: Any, table: pd.DataFrame, choices: list[str], today: dt.date) ->
         pressed = st.form_submit_button("Add it")
         if pressed and (strike <= 0 or expiry is None):
             st.error("Type the strike (for a future the price you traded at) and choose the expiry day.")
+        elif pressed and paid <= 0 and what != "Future":
+            st.error("Type the premium you paid or got for one unit: with 0 the loss would look too small.")
         elif pressed:
             new = pd.DataFrame([{"underlying": name, "what": what, "I have": have, "strike": float(strike), "price paid or got": math.nan if what == "Future" else float(paid), "units": float(units), "expiry": pd.Timestamp(expiry), "price now": math.nan}], columns=list(EMPTY)).astype(EMPTY)
             st.session_state["book_rows"] = new if table.empty else pd.concat([table.astype(EMPTY), new], ignore_index=True)
