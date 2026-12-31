@@ -77,7 +77,7 @@
       {
         "predecessor_legacy_sha256": "dcaeb0056b5b34dc81a235779f260e4e13feb3fc82cfdd0b8b4e56a2d1ae20d2",
         "reason": "STORAGE_RETENTION_2026-12-24.md",
-        "successor_raw_sha256": "09d0c5882eb8dcba32f46f74645fb11b21a104b231142f26f17bc9e8b317a35c"
+        "successor_raw_sha256": "b7fc27c456cb9d85da07e25dd0b5c05608c575c93c79a27384769283ba4a9b6d"
       }
     ],
     "tests/test_research_forward_cohort.py": [

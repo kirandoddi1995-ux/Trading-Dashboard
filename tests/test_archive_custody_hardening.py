@@ -93,6 +93,7 @@ def test_confirm_custody_rejects_a_trashed_file_even_though_its_bytes_still_down
 
 
 def test_run_batch_hands_a_custody_check_to_the_deleting_transaction(monkeypatch):
+    """The delete gets a custody check of exactly the uploaded batch."""
     seen = {}
 
     class Repo:
@@ -470,6 +471,7 @@ def test_sql_run_batch_stops_when_content_is_replaced_after_the_full_check(pg):
 
 
 def test_run_batch_runs_the_full_check_before_acknowledge_and_no_download_under_locks(monkeypatch):
+    """All bytes are compared before the transaction; under locks nothing is downloaded."""
     drive = ListedDrive()
     downloads = []
     real_download = drive.download

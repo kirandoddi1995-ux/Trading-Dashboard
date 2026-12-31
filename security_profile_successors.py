@@ -36,7 +36,7 @@ LINEAGE = ((ARROW_PREVIOUS_RECORD, ARROW_PREVIOUS_RECORD_SHA256, "ARROW_PREVIOUS
 # Each entry maps one exact pinned predecessor to one exact current file; the record
 # itself is pinned here, so editing it requires a reviewed code change too.
 SUPERSESSIONS = "SOURCE_SUPERSESSIONS.json"
-SUPERSESSIONS_SHA256 = "a2c198159bc03855ba3bf09588bdbe74789026917549c5a8a94b98aa73b1a9df"
+SUPERSESSIONS_SHA256 = "bb64dfa3b02d1711bee4e7b52458a3e3a6246132d868c7ff267d439765c2d450"
 
 
 def _sha(raw: bytes) -> str:
