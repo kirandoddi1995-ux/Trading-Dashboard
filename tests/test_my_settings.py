@@ -37,7 +37,14 @@ def test_only_a_change_is_stored_and_never_over_unread_ones():
     away = {}
     ms.first(away, lambda: 1 / 0)
     away["sb_max_risk_pct"] = 5.0
-    assert not ms.keep(away, written.append) and len(written) == 2 and ms.current(away, dict)["sb_max_risk_pct"] == 5.0
+    assert not ms.keep(away, written.append) and len(written) == 2
+    for lost in ("sb_max_risk_pct", "sb_max_day_loss_pct"):          # on another page the controls are gone: what was chosen this session stays
+        away[lost] = 1.5
+    ms.keep(away, written.append)
+    elsewhere = {k: v for k, v in away.items() if k not in ms.CHOICES}
+    assert ms.current(elsewhere, dict)["sb_max_day_loss_pct"] == 1.5 == ms.current(elsewhere, dict)["sb_max_risk_pct"]
+    away["sb_max_risk_pct"] = 5.0
+    assert ms.current(away, dict)["sb_max_risk_pct"] == 5.0
 
 
 def test_the_table_lets_an_owner_touch_only_its_own_row():

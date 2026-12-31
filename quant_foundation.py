@@ -782,6 +782,11 @@ def system_kill_switch(
     }
 
 
+def full_kelly_fraction(probability: float, payoff: float) -> float:
+    """The one Kelly formula of the project: the share of the capital to risk at odds `payoff` (gain per rupee lost); 0 without an edge."""
+    return max((payoff * probability - (1.0 - probability)) / payoff, 0.0)
+
+
 def fractional_kelly_weight(
     probability,
     net_reward_risk,
@@ -804,7 +809,7 @@ def fractional_kelly_weight(
     except ValueError as exc:
         return {"status": "UNAVAILABLE", "weight": 0.0, "reason": str(exc)}
     p = min(supplied_probability, float(status["conservative_probability"]))
-    full_kelly = max((payoff * p - (1.0 - p)) / payoff, 0.0)
+    full_kelly = full_kelly_fraction(p, payoff)
     weight = min(full_kelly * configured_fraction, configured_cap)
     return {
         "status": "PASS" if weight > 0 else "NO_TRADE",

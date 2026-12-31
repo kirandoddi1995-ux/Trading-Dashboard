@@ -249,6 +249,9 @@ def run_page(monkeypatch, auth=True, token="TOK", loader=None, in_window=False):
     monkeypatch.setattr(swing_setups, "in_scan_window", lambda now: in_window)
     calls, built = [], []
     monkeypatch.setattr(momentum_paper, "upstox_loader", lambda t, today, days, attempts=2, client=None: (built.append(attempts), lambda key: (calls.append(key), loader(key))[1])[1])
+    import hedge_prices
+    if hedge_prices.read.__module__ == "hedge_prices":          # a test that did not put its own contracts there must not ask the provider
+        monkeypatch.setattr(hedge_prices, "read", lambda *a: (_ for _ in ()).throw(LookupError("OFF")))
     app = AppTest.from_file(str(PAGE), default_timeout=90)
     if auth:
         monkeypatch.setenv("QUANT_ALLOW_INSECURE_LOCAL", "1")
@@ -282,9 +285,9 @@ def test_signed_out_shows_the_sign_in_error_and_nothing_else(monkeypatch):
 
 
 def test_the_default_trade_is_sized_with_its_costs(monkeypatch):
-    """Defaults 1,000,000 / 1% / 20% / entry 100 / stop 95 / 2R, kept overnight: 1,868 shares, so that the loss at the stop with all charges stays within 10,000; six tabs and no price read. One's own cost of 0: 2,000 shares and no cost line. A short: the charges of the same day."""
+    """Defaults 1,000,000 / 1% / 20% / entry 100 / stop 95 / 2R, kept overnight: 1,868 shares, so that the loss at the stop with all charges stays within 10,000; ten tabs and no price read. One's own cost of 0: 2,000 shares and no cost line. A short: the charges of the same day."""
     out = run_page(monkeypatch, loader=lambda k: stock_bars())
-    assert not out.exception and not out.error and len(out.tabs) == 6 and out.calls == []
+    assert not out.exception and not out.error and len(out.tabs) == 10 and out.calls == []
     values = {m.label: m.value for m in out.metric}
     assert values["Shares"] == "1,868" and 9_990 < float(values["Rupees at risk"].replace(",", "")) <= 10_000 and values["Position value"] == "186,800" and values["Target"] == "110.00"
     assert any("Size the trade at 1,868" in s.value for s in out.success)
@@ -465,7 +468,7 @@ def pick_two(out):
     """Choose the first two stocks on the portfolio tab and press its read button."""
     a, b = two_symbols()
     out.multiselect[0].select(a).select(b).run()
-    out.button[0].click().run()
+    next(b for b in out.button if b.label.startswith("Read daily closes")).click().run()
     return a, b
 
 
@@ -812,7 +815,7 @@ def test_the_calculator_shows_the_range_of_the_chosen_stock(monkeypatch, found, 
     out.number_input(key="size_stop").set_value(entry - 3.0)
     out.selectbox(key="size_symbol").set_value(stock).run()
     said = [m.value for m in (*out.warning, *out.info)]
-    assert not out.exception and any(words in s for s in said) and not any("secret" in s for s in said) and asked[-2:] == ["SET TRANSACTION READ ONLY", stock]
+    assert not out.exception and any(words in s for s in said) and not any("secret" in s for s in said) and asked[asked.index(stock) - 1] == "SET TRANSACTION READ ONLY"
     assert any("This range is old" in s for s in said) is (words == "This range is old")
     assert any("usually ends from" in d.value.columns and len(d.value) == rows for d in out.dataframe) is (rows is not None)
 

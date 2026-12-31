@@ -18,6 +18,7 @@ import board_view  # noqa: E402
 import equity_positions as journal  # noqa: E402
 import fundamentals_view as fv  # noqa: E402
 import index_strip  # noqa: E402
+import loss_limit  # noqa: E402
 import not_today  # noqa: E402
 import page_stocks  # noqa: E402
 import safety_filter as safety  # noqa: E402
@@ -174,6 +175,7 @@ state.markdown(f"{now:%a %d %b} · " + (":green-badge[Market open]" if fv.in_nse
 index_strip.show(_secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"))
 
 if database.startswith(("postgresql://", "postgres://")):
+    loss_limit.line(st, database, _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"), now, quiet=True)
     _show_market(database, _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"))
     bigger = st.container(horizontal=True)
     for name, sign, screen, places in (("Every stock on one line", "view_list", "pages/Live_Board.py", {"board_view": "Prices"}), ("Where the money goes", "water", "pages/Live_Board.py", {"board_view": "Where the money goes"}), ("Heatmap", "grid_view", "pages/Market_Map.py", {}), ("News behind the moves", "today", TODAY, {})):

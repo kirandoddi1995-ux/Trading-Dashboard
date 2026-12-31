@@ -22,9 +22,12 @@ import pandas as pd  # noqa: E402
 import intraday_view as live  # noqa: E402
 import opening_range as orb  # noqa: E402
 import option_strategy as strategy  # noqa: E402
+import practice  # noqa: E402
 import page_stocks  # noqa: E402
 import factor_view  # noqa: E402
+import loss_limit  # noqa: E402
 import risk_lab as lab  # noqa: E402
+import risk_tabs  # noqa: E402
 import risk_view as rv  # noqa: E402
 import candle_relay  # noqa: E402
 import scan_guard as guard  # noqa: E402
@@ -386,7 +389,48 @@ def _extras(closes: dict, rets: pd.DataFrame, held: dict, horizon: int, max_loss
                        + (" " + "; ".join(notes) + "." if notes else ""))
 
 
+def _journal() -> tuple:
+    """The journal and the owner's id; an error when there is no database or no owner."""
+    return equity_positions.PositionRepository(_repository(_secret("DATABASE_URL"))), equity_positions.owner_of(st.secrets.get("positions", {}).get("owner_key"))
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _practice_trades(identity: str) -> list:
+    """The owner's practice trades, kept a minute; a failure raises."""
+    book, owner = _journal()
+    return book.practice(owner)
+
+
+def _record() -> tuple[int, int]:
+    """(won, ended) of the practice trades; (0, 0) without a database."""
+    if not has_database:
+        return 0, 0
+    found = practice.summary(_practice_trades(identity))
+    return found["won"], found["trades"]
+
+
+def _take_held() -> None:
+    """Button: put the shares of My positions into the portfolio, at what they cost."""
+    say = lambda text: st.session_state.__setitem__("book_said", text)
+    try:
+        book, owner = _journal()
+        held = {str(p["ticker"]): float(p["entry_price"]) * int(p["quantity"]) for p in book.list_open(owner)}
+    except Exception as exc:
+        LOGGER.warning("positions not read (%s)", type(exc).__name__)
+        return say(f"Your positions could not be read ({type(exc).__name__}).")
+    known = [s for s in held if s in holdable_names][:MAX_STOCKS]
+    if not held:
+        return say("No position is recorded. Record your shares under Settings, My positions (page Options, futures, screener).")
+    for s in known:
+        st.session_state[f"value_{s}"] = round(max(held[s], 1.0), 2)
+    st.session_state["book_picks"] = known
+    left = [s for s in held if s not in known]
+    return say("Taken at the price you paid; change the values if you like." + (f" Left out: {', '.join(left)}." if left else ""))
+
+
 members = page_stocks.members(_secret("DATABASE_URL"))
+has_database = _secret("DATABASE_URL").startswith(("postgresql://", "postgres://"))
+identity = hashlib.sha256(_secret("DATABASE_URL").encode("utf-8")).hexdigest()[:16]
 token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 now = dt.datetime.now(IST)
 today = now.date().isoformat()
@@ -396,11 +440,12 @@ holdable_names = {**{s: f"{row['name']}: {s}" for s, row in page_stocks.FUNDS.it
 
 st.title("Risk management (calculators)")
 st.caption("Arithmetic on the numbers you enter and on the closes you choose to read. No orders, no account access, no signal. Limits such as 1% risk or 6% heat are common conventions, not validated rules.")
-sizing, openrisk, portfolio, exits, options, luck = st.tabs(["Position size", "Open risk (heat)", "Portfolio risk", "Exit rules", "Option strategy", "Backtest check"])
+sizing, limits, streaks, openrisk, portfolio, protect, exits, options, together, luck = st.tabs(["Position size", "Stop for today", "Losing streaks", "Open risk", "Portfolio risk", "Protect shares", "Exit rules", "Option strategy", "All options", "Backtest check"])
 
 mine = my_settings.current(st.session_state, _stored_choices)
 
 with sizing:
+    loss_limit.line(st, _secret("DATABASE_URL"), token, now, mine, quiet=True)
     st.caption("The first three figures come from Settings (page Options, futures, screener). A change here is for this sum only.")
     c1, c2, c3 = st.columns(3)
     capital = c1.number_input("Capital (INR)", min_value=1.0, value=max(1.0, mine["sb_investment_capital"]), step=50_000.0, key="size_capital")
@@ -486,6 +531,12 @@ with sizing:
                         st.caption(measured[3] if fits else "The entry price or the number of shares has changed since the order book was measured: measure again.")
                 _beside_range(against, float(entry), float(stop), r["target"])
 
+with limits:
+    loss_limit.show(_secret("DATABASE_URL"), token, now, mine)
+
+with streaks:
+    risk_tabs.streaks(mine["sb_investment_capital"], mine["sb_max_risk_pct"], _record)
+
 with openrisk:
     st.write("List the open trades: the rupees each puts at risk are the distance to its stop times the quantity.")
     heat_capital = st.number_input("Capital (INR)", min_value=1.0, value=max(1.0, mine["sb_investment_capital"]), step=50_000.0, key="heat_capital")
@@ -509,7 +560,10 @@ with openrisk:
 
 with portfolio:
     st.write(f"Pick 1 to {MAX_STOCKS} stocks and what you hold in each (INR). Daily closes are read from Upstox when you press the button, and the portfolio is treated as long-only with these weights held fixed.")
-    picks = st.multiselect("Stocks", list(holdable_names), format_func=holdable_names.get, max_selections=MAX_STOCKS, help="Gold, silver, government bonds, a NIFTY fund and a US fund are in the list too: see what they do to the falls and to the weights.")
+    st.button("Take the shares I hold (My positions)", on_click=_take_held, key="book_mine")
+    if said := st.session_state.pop("book_said", None):
+        st.info(said)
+    picks = st.multiselect("Stocks", list(holdable_names), key="book_picks", format_func=holdable_names.get, max_selections=MAX_STOCKS, help="Gold, silver, government bonds, a NIFTY fund and a US fund are in the list too: see what they do to the falls and to the weights.")
     x1, x2 = st.columns(2)
     horizon = int(x1.number_input("Look ahead (sessions)", min_value=5, max_value=250, value=20, step=5, key="mc_horizon"))
     max_loss = float(x2.number_input("Loss you could accept in a bad market (% of the book)", min_value=1.0, max_value=100.0, value=10.0, step=1.0, key="stress_limit"))
@@ -518,16 +572,20 @@ with portfolio:
         w1, w2, w3 = st.columns(3)
         view = (w1.selectbox("Stock", picks, key="view_stock"), float(w2.number_input("I expect this return in a year (%)", min_value=-90.0, max_value=300.0, value=15.0, step=1.0, key="view_return")),
                 float(w3.number_input("How sure am I (%)", min_value=5.0, max_value=95.0, value=30.0, step=5.0, key="view_sure")))
-    amounts = {s: st.number_input(f"Value held in {s} (INR)", min_value=1.0, value=100_000.0, step=10_000.0, key=f"value_{s}") for s in picks}
+    for s in picks:
+        st.session_state.setdefault(f"value_{s}", 100_000.0)          # not `value=`: the button above writes these fields
+    amounts = {s: st.number_input(f"Value held in {s} (INR)", min_value=1.0, step=10_000.0, key=f"value_{s}") for s in picks}
     if picks and st.button(f"Read daily closes for {len(picks)} stock(s) and compute") and _ready(token, now):
-        closes, failed, denied, stopped = {}, [], False, False
+        closes, frames, failed, denied, stopped = {}, {}, [], False, False
+        st.session_state.pop("book_read", None)
         for s in picks:
             try:
-                series = pd.to_numeric(_bars("NSE_EQ|" + holdable[s]["isin"], today, token)["Close"], errors="coerce").dropna()     # the scan guard runs inside, before every attempt
+                frame = _bars("NSE_EQ|" + holdable[s]["isin"], today, token)          # the scan guard runs inside, before every attempt
+                series = pd.to_numeric(frame["Close"], errors="coerce").dropna()
                 if series.empty:
                     failed.append(f"{s} (no closes returned)")
                 else:
-                    closes[s] = series
+                    closes[s], frames[s] = series, frame
             except guard.ScanWindowOpen:
                 stopped = True
                 break
@@ -540,33 +598,47 @@ with portfolio:
             st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
         elif stopped:
             st.info("The live scan started while prices were being read, so the read was stopped and nothing was computed. Try again after it ends.")
+        elif closes:
+            st.session_state["book_read"] = {"closes": closes, "frames": frames, "amounts": dict(amounts), "failed": failed, "day": today}
         else:
-            if failed:
-                st.warning("Left out because their closes could not be read: " + ", ".join(failed) + ".")
-            old = [s for s, c in closes.items() if (dt.date.fromisoformat(today) - pd.Timestamp(c.index[-1]).date()).days > STALE_DAYS] if closes else []
-            if old:
-                st.warning("Stale last bar (may be suspended): " + ", ".join(old) + ".")
-            try:
-                rets = rv.returns_frame(closes)
-                out = rv.portfolio_risk(rets, {s: amounts[s] for s in rets.columns})
-            except ValueError as exc:
-                st.error(str(exc))
-            else:
-                st.caption(f"{out['sessions']} common sessions to {rets.index[-1].date()}.")
-                (p1, p2), (p3, p4) = st.columns(2), st.columns(2)  # four in a row cut the paired figures off
-                p1.metric("Volatility (annual)", f"{out['vol_annual_pct']:.1f}%")
-                p2.metric("1-day VaR 95 / 99", f"{out['var95_pct']:.2f}% / {out['var99_pct']:.2f}%")
-                p3.metric("1-day shortfall 95 / 99", f"{out['es95_pct']:.2f}% / {out['es99_pct']:.2f}%")
-                p4.metric("Max drawdown (now)", f"{out['max_drawdown_pct']:.1f}% ({out['current_drawdown_pct']:.1f}%)")
-                st.dataframe(pd.DataFrame({"weight_pct": out["weights"], "stock_vol_annual_pct": out["stock_vol_annual_pct"], "variance_share_pct": out["variance_share_pct"]}).round(1), width="stretch")
-                st.caption(f"Diversification ratio {out['diversification_ratio']:.2f} (1 = no benefit from holding several). VaR is the loss the worst 5% (or 1%) of the stored days equalled or exceeded; "
-                           "shortfall is the average of those days. They come from this history only and say nothing about a day worse than any in it.")
-                pairs = rv.correlation_pairs(out["correlation"])
-                if pairs:
-                    st.warning("Highly correlated pairs (0.8 or more): " + "; ".join(f"{a}-{b} {c:.2f}" for a, b, c in pairs) + ".")
-                st.dataframe(out["correlation"].round(2), width="stretch")
-                _falls(rv.worst_falls(rets, {s: amounts[s] for s in rets.columns}), sum(amounts[s] for s in rets.columns))
-                _extras(closes, rets, {s: amounts[s] for s in rets.columns}, horizon, max_loss, view)
+            st.warning("Left out because their closes could not be read: " + ", ".join(failed) + ".")
+            st.error("There are no closes to work with, so nothing was computed.")
+    read = st.session_state.get("book_read")
+    if read and (read["amounts"] != amounts or read["day"] != today):          # the shares or the day have changed: figures of another portfolio are never shown
+        read = st.session_state.pop("book_read") and None
+    if read:
+        closes, failed = read["closes"], read["failed"]
+        if failed:
+            st.warning("Left out because their closes could not be read: " + ", ".join(failed) + ".")
+        old = [s for s, c in closes.items() if (dt.date.fromisoformat(today) - pd.Timestamp(c.index[-1]).date()).days > STALE_DAYS] if closes else []
+        if old:
+            st.warning("Stale last bar (may be suspended): " + ", ".join(old) + ".")
+        try:
+            rets = rv.returns_frame(closes)
+            out = rv.portfolio_risk(rets, {s: amounts[s] for s in rets.columns})
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            st.caption(f"{out['sessions']} common sessions to {rets.index[-1].date()}.")
+            (p1, p2), (p3, p4) = st.columns(2), st.columns(2)  # four in a row cut the paired figures off
+            p1.metric("Volatility (annual)", f"{out['vol_annual_pct']:.1f}%")
+            p2.metric("1-day VaR 95 / 99", f"{out['var95_pct']:.2f}% / {out['var99_pct']:.2f}%")
+            p3.metric("1-day shortfall 95 / 99", f"{out['es95_pct']:.2f}% / {out['es99_pct']:.2f}%")
+            p4.metric("Max drawdown (now)", f"{out['max_drawdown_pct']:.1f}% ({out['current_drawdown_pct']:.1f}%)")
+            st.dataframe(pd.DataFrame({"weight_pct": out["weights"], "stock_vol_annual_pct": out["stock_vol_annual_pct"], "variance_share_pct": out["variance_share_pct"]}).round(1), width="stretch")
+            st.caption(f"Diversification ratio {out['diversification_ratio']:.2f} (1 = no benefit from holding several). VaR is the loss the worst 5% (or 1%) of the stored days equalled or exceeded; "
+                       "shortfall is the average of those days. They come from this history only and say nothing about a day worse than any in it.")
+            pairs = rv.correlation_pairs(out["correlation"])
+            if pairs:
+                st.warning("Highly correlated pairs (0.8 or more): " + "; ".join(f"{a}-{b} {c:.2f}" for a, b, c in pairs) + ".")
+            st.dataframe(out["correlation"].round(2), width="stretch")
+            risk_tabs.model_and_check(rets, {s: amounts[s] for s in rets.columns})
+            _falls(rv.worst_falls(rets, {s: amounts[s] for s in rets.columns}), sum(amounts[s] for s in rets.columns))
+            _extras(closes, rets, {s: amounts[s] for s in rets.columns}, horizon, max_loss, view)
+            risk_tabs.selling(read["frames"], {s: amounts[s] for s in rets.columns})
+
+with protect:
+    risk_tabs.protect(read, lambda: pd.to_numeric(_bars(NIFTY_KEY, today, token)["Close"], errors="coerce").dropna(), token, now)
 
 with exits:
     st.write("Pick a past day and see how the same trade would have ended under different exit rules. The trade starts at that day's close.")
@@ -668,6 +740,9 @@ with options:
         st.caption("After results or bad news a share can open like this. The volatility is left as it is: after a jump it usually rises, so a sold option often loses more than shown here.")
         if st.checkbox("Estimate the margin", key="opt_margin"):
             _margin(legs, spot, days_left, vol)
+
+with together:
+    risk_tabs.all_options(_repository(_secret("DATABASE_URL")) if has_database else None, identity, token, now, mine["sb_investment_capital"], members, lambda: _practice_trades(identity))
 
 with luck:
     st.write("Upload the daily returns of every rule you tried (one column per rule, one row per day). This asks whether the best one is better than luck.")

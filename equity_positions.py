@@ -317,3 +317,18 @@ class PositionRepository:
             with conn.cursor() as cur:
                 cur.execute('INSERT INTO equity_operations.choices(owner_id,choices) VALUES (%s,%s::jsonb) '
                             'ON CONFLICT (owner_id) DO UPDATE SET choices=excluded.choices,saved_at=clock_timestamp()', (owner, json.dumps(choices, allow_nan=False)))
+
+    def day_results(self, owner, since):
+        """{day: what the owner typed for trades outside this journal} from `since` on."""
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('SELECT day,amount FROM equity_operations.day_results WHERE owner_id=%s AND day>=%s ORDER BY day', (owner, since))
+                return dict(cur.fetchall())
+
+    def keep_day_result(self, owner, day, amount):
+        """Store the result of one day (a loss is negative) in place of an earlier figure for it."""
+        size = money(abs(amount), 'Result', positive=False)
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('INSERT INTO equity_operations.day_results(owner_id,day,amount) VALUES (%s,%s,%s) '
+                            'ON CONFLICT (owner_id,day) DO UPDATE SET amount=excluded.amount,saved_at=clock_timestamp()', (owner, day, -size if amount < 0 else size))
