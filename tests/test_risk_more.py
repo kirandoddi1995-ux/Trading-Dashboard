@@ -60,6 +60,10 @@ def test_simulated_accounts_against_what_must_be():
     assert lost["middle"] == pytest.approx((0.99 ** 10 - 1) * 100) and lost["loss"] == 1 and lost["falls"] == {10: 0.0, 20: 0.0, 30: 0.0, 50: 0.0}
     small, large = more.account_paths(0.4, 2.0, 1.0, 0.1, 50), more.account_paths(0.4, 2.0, 5.0, 0.1, 50)
     assert small == more.account_paths(0.4, 2.0, 1.0, 0.1, 50) and all(large["falls"][k] >= small["falls"][k] for k in more.FALLS) and large["falls"][30] > 0.05
+    wild = more.account_paths(0.99, 20.0, 50.0, 0.1, 1000)          # a product would overflow; money that is all gone stays gone
+    assert wild["middle"] == pytest.approx(more.MOST_GAIN) and wild["loss"] == 0
+    gone = more.account_paths(0.5, 1.0, 100.0, 0.0, 50)
+    assert gone["middle"] == -100 and gone["loss"] == 1.0 and gone["falls"][50] == 1.0
     assert more.expected(0.4, 2.0, 0.1) == pytest.approx(0.1) and more.expected(0.5, 1.0, 0.0) == 0
 
 
@@ -81,7 +85,7 @@ def test_a_hedge_is_whole_lots_and_never_larger_than_asked():
     assert found["moves_like"] == 5_000_000 and found["lot_worth"] == 1_625_000 and found["exact"] == pytest.approx(1.538, abs=0.001) and found["lots"] == 1
     assert more.hedge({"AAA": 50_000.0}, {"AAA": 1.0}, 25_000.0, 65, 100.0)["lots"] == 0 and more.hedge({"AAA": 50_000.0}, {"AAA": -1.0}, 25_000.0, 65, 100.0)["exact"] == 0
     assert more.hedge({"AAA": 1_625_000.0}, {"AAA": 1.0}, 25_000.0, 65, 100.0)["lots"] == 1
-    table = more.hedge_table(1_625_000.0, 25_000.0, 65, 1, (24_000.0, 100.0, 1)).set_index("NIFTY moves %")
+    table = more.hedge_table(1_625_000.0, 25_000.0, 65, 1, (24_000.0, 100.0, 1, 65)).set_index("NIFTY moves %")
     assert (table["with futures sold ₹"].abs() < 1e-6).all() and table.loc[-10, "shares alone ₹"] == -162_500
     assert table.loc[-10, "with puts ₹"] == pytest.approx(-162_500 + 65 * (1_500 - 100)) and table.loc[5, "with puts ₹"] == pytest.approx(81_250 - 6_500)
 

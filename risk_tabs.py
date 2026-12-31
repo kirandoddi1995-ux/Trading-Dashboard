@@ -32,6 +32,12 @@ def rupees(amount: float | None) -> str:
     return "no limit" if amount is None else f"{'-' if round(amount) < 0 else ''}₹{abs(round(amount)):,}"
 
 
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=50)
+def _paths(win: float, reward: float, risk: float, cost: float, trades: int) -> dict[str, Any]:
+    """The simulated accounts, kept: every other field of the page would work them out again."""
+    return more.account_paths(win, reward, risk, cost, trades)
+
+
 def streaks(capital: float, risk_pct: float, record: Callable[[], tuple[int, int]]) -> None:
     """Losing streaks, what they do to the money, and the size a record of trades allows. `record`: (won, ended) of the owner's practice trades."""
     st.write("Even a good method loses several times in a row. This shows how often that happens and what is left of your money then.")
@@ -46,11 +52,12 @@ def streaks(capital: float, risk_pct: float, record: Callable[[], tuple[int, int
     lose, average = 1.0 - win / 100.0, more.expected(win / 100.0, reward, cost)
     st.markdown(f"In **{trades} trades** a run of **{more.usual_streak(lose, trades)} losses in a row** is normal: it comes as often as not.")
     st.dataframe(more.streak_table(lose, trades, money, risk, cost).round({"chance %": 0, "money left ₹": 0, "gain needed to come back %": 1}), hide_index=True, width="stretch", column_config={"money left ₹": WHOLE})
-    paths = more.account_paths(win / 100.0, reward, risk, cost, trades)
+    paths = _paths(win / 100.0, reward, risk, cost, trades)
     st.dataframe(pd.DataFrame([{"at some time my money is down by": f"{k}% (₹{money * k / 100:,.0f})", "chance": "under 1 in 100" if 0 < v < 0.01 else f"{v:.0%}"} for k, v in paths["falls"].items()]), hide_index=True, width="stretch")
     x, y, z = st.columns(3)
-    x.metric("Bad end (1 in 20)", f"{paths['bad']:+.0f}%", rupees(money * paths["bad"] / 100), delta_color="off", delta_arrow="off")
-    y.metric("Middle", f"{paths['middle']:+.0f}%", rupees(money * paths["middle"] / 100), delta_color="off", delta_arrow="off")
+    for place, words, name in ((x, "Bad end (1 in 20)", "bad"), (y, "Middle", "middle")):
+        huge = paths[name] >= more.MOST_GAIN * 0.999
+        place.metric(words, f"over {more.MOST_GAIN:,.0f}%" if huge else f"{paths[name]:+.0f}%", "check the figures above" if huge else rupees(money * paths[name] / 100), delta_color="off", delta_arrow="off")
     z.metric("Chance to end with a loss", f"{paths['loss']:.0%}")
     if average <= 0:
         st.error(f"With these figures each trade loses {-average:.2f} times the risk on average after costs. No size makes that good: more trades only lose more.")
@@ -187,11 +194,17 @@ def _contracts(day_iso: str, _token: str) -> dict[str, Any]:
 
 
 @st.cache_data(ttl=60, show_spinner=False)
-def _put_prices(wanted: tuple[tuple[float, str], ...], _token: str) -> tuple[dict[float, float], bool, dt.datetime]:
+def _put_prices(wanted: tuple[tuple[float, str], ...], _token: str) -> tuple[dict[float, tuple[float, bool]], dt.datetime]:
     """The prices of a few puts and when they were read, kept a minute; a failure raises."""
     at = dt.datetime.now(more.IST)
     guard.note(at)
-    return (*hedge_prices.prices(_token, dict(wanted), at), at)
+    return hedge_prices.prices(_token, dict(wanted), at), at
+
+
+def future_month(days: list[dt.date], today: dt.date) -> dt.date:
+    """The expiry of the NIFTY future to use: the last expiry of a month, the first that is not about to end. Futures of a month have the lot of its last options."""
+    ends = sorted({(d.year, d.month): d for d in sorted(days)}.values())
+    return next((d for d in ends if (d - today).days >= 4), ends[-1])
 
 
 def protect(book: Mapping[str, Any] | None, nifty: Callable[[], pd.Series], token: str, now: dt.datetime) -> None:
@@ -221,19 +234,24 @@ def protect(book: Mapping[str, Any] | None, nifty: Callable[[], pd.Series], toke
         LOGGER.warning("hedge not worked out (%s)", type(exc).__name__)
         st.warning(f"Not worked out: NIFTY or its contracts could not be read ({guard.reason(exc)}).")
         return
-    spot = float(market.iloc[-1])
+    spot, spot_of = float(market.iloc[-1]), f"NIFTY's close of {pd.Timestamp(market.index[-1]):%d %b}, as its price now could not be read"
+    try:
+        if not guard.blocked(now):
+            spot, spot_of = _last_prices((("NIFTY", INDEX_KEYS["NIFTY"]),), token)["NIFTY"], "NIFTY's last price"          # beside puts of this moment yesterday's close would be wrong
+    except Exception as exc:
+        LOGGER.warning("NIFTY's price now not read (%s)", type(exc).__name__)
     x, y = st.columns(2)
     want = float(x.number_input("How much of the market risk to take away (%)", min_value=10.0, max_value=100.0, value=50.0, step=10.0, key="hedge_share"))
     days = list(listed)
     expiry = y.selectbox("Puts that expire on", days, index=next((n for n, d in enumerate(days) if (d - now.date()).days >= 20), len(days) - 1), format_func=lambda d: f"{d:%d %b %Y}", key="hedge_expiry")
-    strikes = listed[expiry]
-    lot = next(iter(strikes.values()))[1]
-    found = more.hedge(held, betas, spot, lot, want)
+    strikes, month = listed[expiry], future_month(days, now.date())
+    lot, put_lot = (next(iter(listed[d].values()))[1] for d in (month, expiry))
+    found, puts = (more.hedge(held, betas, spot, size, want) for size in (lot, put_lot))
     like = found["moves_like"]
     if like <= 0:
         st.info("These holdings did not fall with NIFTY in this history: a NIFTY hedge would add risk, not take it away.")
         return
-    st.markdown(f"Your ₹{total:,.0f} move like **₹{like:,.0f} of NIFTY**. One lot is {lot} x {spot:,.2f} = **₹{found['lot_worth']:,.0f}**. NIFTY explains **{share_of:.0%}** of your ups and downs; the rest no NIFTY hedge takes away.")
+    st.markdown(f"Your ₹{total:,.0f} move like **₹{like:,.0f} of NIFTY**. One lot of the future of {month:%d %b} is {lot} x {spot:,.2f} = **₹{found['lot_worth']:,.0f}**. NIFTY explains **{share_of:.0%}** of your ups and downs; the rest no NIFTY hedge takes away.")
     fewer = total * want / 100.0
     if found["lots"] < 1:
         times = found["lot_worth"] / like
@@ -247,23 +265,23 @@ def protect(book: Mapping[str, Any] | None, nifty: Callable[[], pd.Series], toke
     try:
         if guard.blocked(now):
             raise guard.ScanWindowOpen()
-        prices, fresh, read_at = _put_prices(tuple(offered.items()), token)
+        prices, read_at = _put_prices(tuple(offered.items()), token)
     except guard.ScanWindowOpen:
         st.info(guard.SAID)
-        prices, fresh, read_at = {}, False, now
+        prices, read_at = {}, now
     except Exception as exc:
         LOGGER.warning("put prices not read (%s)", type(exc).__name__)
         st.warning(f"The prices of the puts could not be read ({type(exc).__name__}).")
-        prices, fresh, read_at = {}, False, now
-    lots = max(found["lots"], 1)
+        prices, read_at = {}, now
+    lots = max(puts["lots"], 1)
     if prices:
-        st.dataframe(pd.DataFrame([{"strike": k, "protects beyond a fall of": f"{max(1 - k / spot, 0) * 100:.1f}%", "price": p, f"cost of {lots} {'lot' if lots == 1 else 'lots'} ₹": p * lot * lots, "in % of my shares": 100 * p * lot * lots / total} for k, p in prices.items()]).round(2), hide_index=True, width="stretch", column_config={"strike": WHOLE})
-        st.caption(("The lowest seller's price" if fresh else "The last traded price, not a price of this moment") + f", read at {read_at:%H:%M}. The whole cost is lost when NIFTY stays above the strike.")
+        st.dataframe(pd.DataFrame([{"strike": k, "protects beyond a fall of": f"{max(1 - k / spot, 0) * 100:.1f}%", "price": p, "that is": "a seller's price" if asked else "the last trade", f"cost of {lots} {'lot' if lots == 1 else 'lots'} ₹": p * put_lot * lots, "in % of my shares": 100 * p * put_lot * lots / total} for k, (p, asked) in prices.items()]).round(2), hide_index=True, width="stretch", column_config={"strike": WHOLE})
+        st.caption(f"Read at {read_at:%H:%M}. A last trade can be old: nobody may sell at that price now. The whole cost is lost when NIFTY stays above the strike.")
     if found["lots"] >= 1:
-        chosen = st.selectbox("Show the put with strike", list(prices), format_func=lambda k: f"{k:,.0f}", key="hedge_strike") if prices else None
-        table = more.hedge_table(like, spot, lot, found["lots"], (chosen, prices[chosen], found["lots"]) if chosen else None)
+        chosen = st.selectbox("Show the put with strike", list(prices), format_func=lambda k: f"{k:,.0f}", key="hedge_strike") if prices and puts["lots"] else None
+        table = more.hedge_table(like, spot, lot, found["lots"], (chosen, prices[chosen][0], puts["lots"], put_lot) if chosen else None)
         st.dataframe(table.round(0), hide_index=True, width="stretch", column_config={c: WHOLE for c in table.columns[1:]})
-    st.caption("From how your shares moved with NIFTY in the past; it can change. Sold futures also take away the gain when NIFTY rises, and need margin and daily payments. The future is counted at NIFTY's own price, before charges. A calculation, not advice.")
+    st.caption(f"Counted from {spot_of}, and from how your shares moved with NIFTY in the past; that can change. Sold futures also take away the gain when NIFTY rises, and need margin and daily payments. The future is counted at NIFTY's own price, before charges. A calculation, not advice.")
 
 
 @st.cache_data(ttl=3600, show_spinner=False, max_entries=20)
@@ -286,7 +304,7 @@ def model_and_check(rets: pd.DataFrame, held: Mapping[str, float]) -> None:
         st.info("The volatility model could not be fitted to these prices, so nothing is shown.")
     else:
         a, b, c = st.columns(3)
-        a.metric("Usual move of one day", f"{ahead['vol_pct']:.2f}%", f"{more.yearly(ahead['vol_pct']):.0f}% a year", delta_color="off", delta_arrow="off")
+        a.metric("Expected move tomorrow, up or down", f"{ahead['vol_pct']:.2f}%", f"{more.yearly(ahead['vol_pct']):.0f}% a year", delta_color="off", delta_arrow="off")
         b.metric("Its long-run level", f"{ahead['usual_pct']:.2f}%", "wilder now" if ahead["vol_pct"] > ahead["usual_pct"] * 1.1 else "calmer now" if ahead["vol_pct"] < ahead["usual_pct"] * 0.9 else "about as usual", delta_color="off", delta_arrow="off")
         c.metric("VaR 95 / 99 for tomorrow", f"{ahead['var95_pct']:.2f}% / {ahead['var99_pct']:.2f}%", f"₹{total * ahead['var95_pct'] / 100:,.0f} / ₹{total * ahead['var99_pct'] / 100:,.0f}", delta_color="off", delta_arrow="off")
         st.caption("A GARCH(1,1) model: wild days are followed by wild days. It says how much the shares may move, never which way." + ("" if ahead["checked"] else " Its own checks did not pass for these shares: take it with care."))

@@ -53,12 +53,16 @@ def ended_result(row: Mapping[str, Any]) -> float | None:
 def figures(ended: Iterable[Mapping[str, Any]], held: Iterable[Mapping[str, Any]], typed: Mapping[dt.date, Any], prices: Mapping[str, Mapping[str, float]], today: dt.date) -> dict[str, Any]:
     """{"day", "week": rupees won or lost; "parts": where they come from; "unpriced", "no_price": names that are missing; "typed_today": whether a figure was typed}.
     `prices`: {symbol: {"last", "day", "week"}}, the last price and the closes before each window."""
-    ended, held, starts = list(ended), list(held), windows(today)
+    ended, starts = list(ended), windows(today)
+    known, lacking = [], []
+    for r in held:          # a new listing has no close before the window: none is needed when it was bought inside it
+        usable = r["ticker"] in prices and all(_day(r["recorded_at"]) >= begun or name in prices[r["ticker"]] for name, begun in starts.items())
+        (known if usable else lacking).append(r)
     out: dict[str, Any] = {"parts": {}, "typed_today": today in typed, "unpriced": sorted({r["ticker"] for r in ended if _day(r["closed_at"]) >= starts["week"] and r["exit_price"] is None}),
-                           "no_price": sorted({r["ticker"] for r in held if r["ticker"] not in prices})}
+                           "no_price": sorted({r["ticker"] for r in lacking})}
     for name, begun in starts.items():
         over = sum(result for r in ended if _day(r["closed_at"]) >= begun and (result := ended_result(r)) is not None)
-        still = sum((prices[r["ticker"]]["last"] - (float(r["entry_price"]) if _day(r["recorded_at"]) >= begun else prices[r["ticker"]][name])) * int(r["quantity"]) for r in held if r["ticker"] in prices)
+        still = sum((prices[r["ticker"]]["last"] - (float(r["entry_price"]) if _day(r["recorded_at"]) >= begun else prices[r["ticker"]][name])) * int(r["quantity"]) for r in known)
         other = sum(float(v) for d, v in typed.items() if begun <= d <= today)
         out["parts"][name], out[name] = {"ended": over, "open": still, "typed": other}, over + still + other
     return out
@@ -90,6 +94,8 @@ def words(now: Mapping[str, Any]) -> tuple[str, str]:
                          "Getting out of open trades is always allowed. The app cannot hold back an order at your broker: this is your own rule.")
     text = f"Today {_rupees(now['day'])}, this week {_rupees(now['week'])}. "
     more = f"₹{now['left']:,.0f} are left until your limit: {now['trades_left']} more losing {'trade' if now['trades_left'] == 1 else 'trades'} at ₹{now['risk']:,.0f} each."
+    if unknown := [*now["unpriced"], *now["no_price"]]:
+        return "warning", f"**Not all is known.** Without {', '.join(unknown)}: {text}{more} Look at {'it' if len(unknown) == 1 else 'them'} yourself before the next trade."
     return ("warning", f"**Close to your limit.** {text}{more}") if now["near"] or not now["trades_left"] else ("success", f"**You may trade.** {text}{more}")
 
 
@@ -122,17 +128,21 @@ def practice_line(where: Any, trades: Sequence[Mapping[str, Any]], today: dt.dat
         getattr(where, kind)("Pretend money, ended trades: " + text + " Practise the rule too.")
 
 
-def prices_of(keys: Mapping[str, str], today: dt.date, bars: Callable[[str], Any], quotes: Callable[[Mapping[str, str]], Mapping[str, Any]]) -> dict[str, dict[str, float]]:
-    """{symbol: {"last", "day", "week"}} for {symbol: instrument key}; what cannot be read is missing."""
+def prices_of(keys: Mapping[str, str], today: dt.date, bars: Callable[[str], Any], quotes: Callable[[Mapping[str, str]], Mapping[str, Any]], begun_trading: bool) -> dict[str, dict[str, float]]:
+    """{symbol: {"last", "day", "week"}} for {symbol: instrument key}; what cannot be read is missing. `begun_trading`: today's trading has begun, so without a quote yesterday's close is not the price now."""
     out: dict[str, dict[str, float]] = {}
     found = quotes(keys) if keys else {}
     for symbol, key in keys.items():
         try:
             closes = bars(key)["Close"].dropna()
             days = [d.date() for d in closes.index]
-            before = {name: float(closes[[d < begun for d in days]].iloc[-1]) for name, begun in windows(today).items()}
+            before = {name: float(earlier.iloc[-1]) for name, begun in windows(today).items() if len(earlier := closes[[d < begun for d in days]])}
             last = found.get(symbol, {}).get("last_price")
-            out[symbol] = {"last": float(last) if isinstance(last, (int, float)) and not isinstance(last, bool) and last > 0 else float(closes.iloc[-1]), **before}
+            if not isinstance(last, (int, float)) or isinstance(last, bool) or not last > 0:
+                if begun_trading and days[-1] < today:
+                    continue
+                last = closes.iloc[-1]
+            out[symbol] = {"last": float(last), **before}
         except Exception as exc:
             LOGGER.warning("an open position has no price (%s)", type(exc).__name__)
     return out
@@ -157,6 +167,8 @@ def _read(today_iso: str, identity: str, _url: str, _token: str) -> dict[str, An
     import scan_guard as guard
     today, book, owner = dt.date.fromisoformat(today_iso), _book(_url), _owner()
     held, ended, typed = book.list_open(owner), book.list_closed(owner), book.day_results(owner, windows(today)["week"])
+    over = {r["position_id"] for r in ended}
+    held = [r for r in held if r["position_id"] not in over]          # ended in another tab between the two readings
     keys: dict[str, str] = {}
     if held and _token:
         members = page_stocks.members(_url)
@@ -169,7 +181,13 @@ def _read(today_iso: str, identity: str, _url: str, _token: str) -> dict[str, An
             return {}
         guard.note(at)
         return live.fetch(_token, wanted).get("quotes", {})
-    return figures(ended, held, typed, prices_of(keys, today, lambda key: page_stocks.bars(key, today_iso, _token, _url), quotes), today)
+    clock = dt.datetime.now(IST)
+    return figures(ended, held, typed, prices_of(keys, today, lambda key: page_stocks.bars(key, today_iso, _token, _url), quotes, clock.weekday() < 5 and clock.time() >= dt.time(9, 15)), today)
+
+
+def forget() -> None:
+    """The journal has changed: read it again."""
+    _read.clear()
 
 
 def current(url: str, token: str, now: dt.datetime, choices: Mapping[str, Any]) -> dict[str, Any]:
@@ -188,8 +206,7 @@ def line(where: Any, url: str, token: str, now: dt.datetime, choices: Mapping[st
     except Exception as exc:
         if not isinstance(exc, ValueError):
             LOGGER.warning("loss limits not read (%s)", type(exc).__name__)
-        if not quiet or not isinstance(exc, ValueError):
-            where.caption(f"Loss limits: {exc}." if isinstance(exc, ValueError) else f"Your loss limits could not be read ({type(exc).__name__}): this says nothing about whether you may trade.")
+        where.caption(f"Loss limits: {exc}." if isinstance(exc, ValueError) else f"Your loss limits could not be read ({type(exc).__name__}): this says nothing about whether you may trade.")
         return None
     kind, text = words(found)
     if not quiet or kind != "success":
@@ -224,7 +241,7 @@ def show(url: str, token: str, now: dt.datetime, choices: Mapping[str, Any]) -> 
                 LOGGER.warning("a day's result was not stored (%s)", type(exc).__name__)
                 st.error(str(exc) if isinstance(exc, journal.PositionError) else f"It could not be kept ({type(exc).__name__}).")
             else:
-                _read.clear()
+                forget()
                 st.session_state["limit_said"] = f"Kept for {day:%d %b}: {way} of ₹{amount:,.0f}."
                 st.rerun()
     st.caption("The limits stand in Settings (page Options, futures, screener). Day: trades you ended today, and how open ones moved today. Week: the same since Monday. Taxes and charges of open trades are not in it yet. "

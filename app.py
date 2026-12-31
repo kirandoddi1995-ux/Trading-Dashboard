@@ -2,6 +2,7 @@ import streamlit as st
 import app_menu
 import commodity_view
 import index_strip
+import loss_limit
 import my_settings
 import plain_words
 import technical_indicators as ta
@@ -1419,6 +1420,7 @@ def render_pnl_journal_panel():
 def record_persistent_position(owner, request_id, **values):
     result = PositionRepository(DURABLE_REPOSITORY).record(owner, request_id, **values)
     load_persistent_positions.clear()
+    loss_limit.forget()
     return result
 
 
@@ -1426,6 +1428,7 @@ def close_persistent_position(owner, position_id, **values):
     result = PositionRepository(DURABLE_REPOSITORY).close(owner, position_id, **values)
     load_persistent_positions.clear()
     load_closed_positions.clear()
+    loss_limit.forget()
     return result
 
 

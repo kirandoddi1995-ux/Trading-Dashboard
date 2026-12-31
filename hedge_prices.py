@@ -43,20 +43,19 @@ def near(strikes: Mapping[float, Any], spot: float) -> list[float]:
     return sorted({min(strikes, key=lambda k: abs(k - spot * (1 - away / 100.0))) for away in AWAY}, reverse=True)
 
 
-def prices(token: str, wanted: Mapping[float, str], now: dt.datetime) -> tuple[dict[float, float], bool]:
-    """({strike: price of the put}, whether they are sellers' prices of this moment). A strike without a price is missing."""
+def prices(token: str, wanted: Mapping[float, str], now: dt.datetime) -> dict[float, tuple[float, bool]]:
+    """{strike: (price of the put, whether a seller asks it at this moment; otherwise it is the last traded one)}. A strike without a price is missing."""
     found = live.fetch(token, {str(k): key for k, key in wanted.items()})
     if "error" in found:
         raise LookupError(found["error"])
-    out, fresh = {}, []
+    out = {}
     for strike in wanted:
         quote = found["quotes"].get(str(strike), {})
         asks = [float(x["price"]) for x in (quote.get("depth") or {}).get("sell", ()) if x.get("price") and x.get("quantity")] if live.trading_now(quote, now) else []
         price = min(asks) if asks else quote.get("last_price")
         if isinstance(price, (int, float)) and not isinstance(price, bool) and price > 0:
-            out[strike] = float(price)
-            fresh.append(bool(asks))
-    return out, bool(fresh) and all(fresh)
+            out[strike] = (float(price), bool(asks))
+    return out
 
 
 def read(token: str, today: dt.date, now: dt.datetime) -> dict[str, Any]:

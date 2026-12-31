@@ -29,7 +29,7 @@ def book(monkeypatch):
     nifty["Close"] *= 250
     market = nifty["Close"].pct_change().fillna(0).to_numpy()
 
-    def go(amount=100_000.0, volume=1_000_000.0, listed=None, prices=({24_000.0: 100.0}, True), press=True):
+    def go(amount=100_000.0, volume=1_000_000.0, listed=None, asked=True, now=None, press=True):
         """Choose, type the amounts, press."""
         from daily_candles import NIFTY_KEY
         spot = float(nifty["Close"].iloc[-1])
@@ -41,7 +41,8 @@ def book(monkeypatch):
                 raise listed
             return {"puts": {FAR: strikes}}
         monkeypatch.setattr(hedge_prices, "read", read)
-        monkeypatch.setattr(hedge_prices, "prices", lambda token, wanted, now: ({k: 100.0 for k in wanted}, prices[1]))
+        monkeypatch.setattr(hedge_prices, "prices", lambda token, wanted, at: {k: (100.0, asked) for k in wanted})
+        monkeypatch.setattr(risk_tabs, "_last_prices", lambda keys, token: {"NIFTY": now or spot} if now != 0 else {})
         out = run_page(monkeypatch, loader=lambda k: nifty if k == NIFTY_KEY else history(sum(map(ord, k)) % 97, volume=volume, beta=1.0, market=market))
         a, b = two_symbols()
         out.multiselect(key="book_picks").set_value([a, b]).run()
@@ -63,7 +64,7 @@ def test_the_portfolio_shows_the_model_the_check_and_the_time_to_sell(book):
     out = book()
     assert not out.exception and not out.error
     values = {m.label: m.value for m in out.metric}
-    assert values["Usual move of one day"].endswith("%") and "VaR 95 / 99 for tomorrow" in values
+    assert values["Expected move tomorrow, up or down"].endswith("%") and "VaR 95 / 99 for tomorrow" in values
     checked = next(d.value for d in out.dataframe if "so the figure was" in d.value.columns)
     assert len(checked) == 4 and (checked["days"] == 619 - 250).all()
     sold = next(d.value for d in out.dataframe if "on a quiet day" in d.value.columns)
@@ -88,6 +89,29 @@ def test_other_amounts_or_stocks_take_the_old_figures_away(book):
     assert any(m.label == "Volatility (annual)" for m in out.metric) and any("next 30 sessions" in s.value for s in out.subheader)
     out.number_input(key=f"value_{two_symbols()[0]}").set_value(55_000.0).run()
     assert not out.exception and not any(m.label == "Volatility (annual)" for m in out.metric) and "First choose your shares" in texts(out.info)
+
+
+def test_the_hedge_uses_niftys_price_now_or_says_that_it_is_a_close(book):
+    """A price of this moment changes the lot's worth; without one the close and its day are named; each put says whose price it is."""
+    out = book(now=20_000.0, asked=False)
+    assert not out.exception and "65 x 20,000.00" in texts(out.markdown) and "Counted from NIFTY's last price" in texts(out.caption)
+    assert set(next(d.value for d in out.dataframe if "that is" in d.value.columns)["that is"]) == {"the last trade"}
+    assert "Counted from NIFTY's close of" in texts(book(now=0).caption)
+
+
+def test_the_future_is_the_months_last_expiry_whatever_put_is_chosen():
+    """Weeklies are skipped, and a month about to end."""
+    days = [dt.date(2027, 1, d) for d in (5, 12, 19, 25)] + [dt.date(2027, 2, 2), dt.date(2027, 2, 23)]
+    assert risk_tabs.future_month(days, dt.date(2027, 1, 1)) == dt.date(2027, 1, 25) and risk_tabs.future_month(days, dt.date(2027, 1, 22)) == dt.date(2027, 2, 23) and risk_tabs.future_month(days[:1], dt.date(2027, 1, 4)) == days[0]
+
+
+def test_impossible_figures_do_not_break_the_page(monkeypatch):
+    """Always winning twenty times half the money, a thousand times: said as a slip, and every later tab is still drawn."""
+    out = run_page(monkeypatch, loader=lambda k: history(1))
+    for key, value in (("luck_win", 99.0), ("luck_reward", 20.0), ("luck_risk", 50.0), ("luck_trades", 1000)):
+        out.number_input(key=key).set_value(value)
+    out.run()
+    assert not out.exception and "over 10,000%" in [m.value for m in out.metric] and len(out.tabs) == 10 and any(n.key == "luck_tried" for n in out.number_input)
 
 
 def test_contracts_that_cannot_be_read_are_said(book):
@@ -220,9 +244,9 @@ def test_the_price_of_a_put_is_the_lowest_sellers_while_the_market_is_open(monke
     monkeypatch.setattr(hedge_prices.live, "fetch", lambda token, keys: {"quotes": quotes})
     now, wanted = dt.datetime.now(more.IST), {24_000.0: "a", 23_000.0: "b", 22_000.0: "c"}
     monkeypatch.setattr(hedge_prices.live, "trading_now", lambda q, at: True)
-    assert hedge_prices.prices("T", wanted, now) == ({24_000.0: 95.0, 23_000.0: 40.0}, False) and hedge_prices.prices("T", {24_000.0: "a"}, now)[1] is True
+    assert hedge_prices.prices("T", wanted, now) == {24_000.0: (95.0, True), 23_000.0: (40.0, False)}
     monkeypatch.setattr(hedge_prices.live, "trading_now", lambda q, at: False)
-    assert hedge_prices.prices("T", wanted, now)[0][24_000.0] == 90.0
+    assert hedge_prices.prices("T", wanted, now)[24_000.0] == (90.0, False)
     monkeypatch.setattr(hedge_prices.live, "fetch", lambda token, keys: {"error": "HTTP_500"})
     with pytest.raises(LookupError):
         hedge_prices.prices("T", wanted, now)

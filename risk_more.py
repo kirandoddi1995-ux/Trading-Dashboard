@@ -31,6 +31,7 @@ from risk_view import TRADING_DAYS, _need
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 STREAKS, FALLS = (3, 5, 7, 10), (10, 20, 30, 50)
 PATHS, SEED = 20_000, 7
+MOST_GAIN = 10_000.0          # %: a gain beyond it is no plan but a slip in the figures, and is shown as "over" it
 ENOUGH = 30          # trades before a win rate says anything
 LOW_END = 1.2815515594600038          # one-sided 90%: 1 time in 10 the true win rate is below this end
 HEDGE_MOVES = (-20, -10, -5, 5, 10)
@@ -83,10 +84,11 @@ def account_paths(win_rate: float, reward: float, risk_pct: float, cost_share: f
     if not 1 <= trades <= 1000:
         raise ValueError("1 to 1,000 trades")
     won = np.random.default_rng(SEED).random((PATHS, trades)) < win
-    step = np.maximum(1.0 + risk * np.where(won, reward - cost_share, -(1.0 + cost_share)), 0.0)
-    money = np.cumprod(step, axis=1)
+    with np.errstate(divide="ignore"):          # money that is all gone has the logarithm -inf, and stays there
+        money = np.cumsum(np.log(np.maximum(1.0 + risk * np.where(won, reward - cost_share, -(1.0 + cost_share)), 0.0)), axis=1)          # logarithms: a thousand wins overflow a product
     lowest, last = money.min(axis=1), money[:, -1]
-    return {"falls": {f: float((lowest <= 1.0 - f / 100.0 + 1e-12).mean()) for f in FALLS}, "loss": float((last < 1.0).mean()), **{n: float(np.quantile(last, q)) * 100.0 - 100.0 for n, q in (("bad", 0.05), ("middle", 0.5), ("good", 0.95))}}
+    end = lambda q: 100.0 * math.expm1(min(float(np.quantile(last, q, method="nearest")), math.log1p(MOST_GAIN / 100.0)))
+    return {"falls": {f: float((lowest <= math.log(1.0 - f / 100.0) + 1e-12).mean()) for f in FALLS}, "loss": float((last < -1e-12).mean()), "bad": end(0.05), "middle": end(0.5), "good": end(0.95)}
 
 
 def low_win_rate(wins: int, trades: int) -> float:
@@ -132,15 +134,15 @@ def hedge(amounts: Mapping[str, float], betas: Mapping[str, float], spot: float,
     return {"moves_like": like, "lot_worth": worth, "exact": exact, "lots": int(exact + 1e-9)}
 
 
-def hedge_table(moves_like: float, spot: float, lot: int, lots: int, put: tuple[float, float, int] | None) -> pd.DataFrame:
-    """What the shares, the sold futures and the bought puts (strike, price paid, lots; held to expiry) make when NIFTY moves."""
+def hedge_table(moves_like: float, spot: float, lot: int, lots: int, put: tuple[float, float, int, int] | None) -> pd.DataFrame:
+    """What the shares, the sold futures and the bought puts (strike, price paid, lots, units in a lot; held to expiry) make when NIFTY moves."""
     rows = []
     for m in HEDGE_MOVES:
         shares = moves_like * m / 100.0
         row = {"NIFTY moves %": m, "shares alone ₹": shares, "with futures sold ₹": shares - lots * lot * spot * m / 100.0}
         if put:
-            strike, paid, n = put
-            row["with puts ₹"] = shares + n * lot * (max(strike - spot * (1 + m / 100.0), 0.0) - paid)
+            strike, paid, n, size = put
+            row["with puts ₹"] = shares + n * size * (max(strike - spot * (1 + m / 100.0), 0.0) - paid)
         rows.append(row)
     return pd.DataFrame(rows)
 

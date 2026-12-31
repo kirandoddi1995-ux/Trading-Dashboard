@@ -48,6 +48,8 @@ def test_what_is_missing_is_named_and_an_evening_trade_is_todays():
     found = ll.figures([late], [row("BBB")], {}, {}, WED)
     assert found["unpriced"] == ["AAA"] and found["no_price"] == ["BBB"] and found["day"] == 0.0
     said = ll.gaps(found)
+    kind, text = ll.words(ll.state(found, 50_000.0, 3.0, 6.0, 1.0))
+    assert kind == "warning" and "Not all is known" in text and "AAA, BBB" in text and "You may trade" not in text
     assert "AAA" in said and "BBB" in said and "No result of other trades" in said and ll.gaps(FOUND) == ""
 
 
@@ -76,8 +78,47 @@ def test_prices_come_from_the_closes_before_each_window():
         if key == "bad":
             raise RuntimeError("secret")
         return frame
-    got = ll.prices_of({"A": "a", "B": "bad", "C": "c"}, WED, bars, lambda keys: {"A": {"last_price": 13.5}})
+    got = ll.prices_of({"A": "a", "B": "bad", "C": "c"}, WED, bars, lambda keys: {"A": {"last_price": 13.5}}, True)
+    fresh = ll.prices_of({"A": "a"}, dt.date(2027, 1, 1), bars, lambda keys: {}, True)["A"]          # nothing before that Friday
+    assert fresh == {"last": 13.0} and ll.figures([], [row("A", entry=10, begun=dt.date(2027, 1, 1))], {}, {"A": fresh}, dt.date(2027, 1, 1))["day"] == 30.0
+    older = ll.figures([], [row("A", begun=dt.date(2026, 12, 1))], {}, {"A": fresh}, dt.date(2027, 1, 1))
+    assert older["no_price"] == ["A"] and older["day"] == 0
+    later = WED + dt.timedelta(days=1)          # Thursday without a quote: before the opening Wednesday's close is the price, afterwards it is not known
+    assert ll.prices_of({"A": "a"}, later, bars, lambda keys: {}, False)["A"]["last"] == 13.0 and ll.prices_of({"A": "a"}, later, bars, lambda keys: {}, True) == {}
     assert got == {"A": {"last": 13.5, "day": 12.0, "week": 10.0}, "C": {"last": 13.0, "day": 12.0, "week": 10.0}}
+
+
+def test_a_trade_ended_between_the_two_readings_counts_once(monkeypatch):
+    """It stands in both lists for a moment: only its result counts; after a change of the journal it is read again."""
+    import page_stocks
+    import streamlit as st
+    st.cache_data.clear()
+    asked, today = [], dt.datetime.now(ll.IST).date()
+    same = {**row("AAA", leave=90, begun=today, ended=today), "position_id": "p1"}
+
+    class Book:
+        """The same trade, open and ended."""
+        def list_open(self, owner):
+            """Read first."""
+            asked.append(1)
+            return [{**same, "closed_at": None, "exit_price": None}]
+
+        def list_closed(self, owner):
+            """Read a moment later."""
+            return [same]
+
+        def day_results(self, owner, since):
+            """None typed."""
+            return {}
+    monkeypatch.setattr(ll, "_book", lambda url: Book())
+    monkeypatch.setattr(ll, "_owner", lambda: "me")
+    monkeypatch.setattr(page_stocks, "members", lambda url: {})
+    found = ll._read(today.isoformat(), "id", "postgresql://x", "T")
+    assert found["parts"]["day"]["open"] == 0 and found["day"] == pytest.approx(ll.ended_result(same)) and found["no_price"] == []
+    ll._read(today.isoformat(), "id", "postgresql://x", "T")
+    ll.forget()
+    ll._read(today.isoformat(), "id", "postgresql://x", "T")
+    assert len(asked) == 2
 
 
 def test_practice_trades_follow_the_same_rule():
