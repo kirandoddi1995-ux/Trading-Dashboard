@@ -305,6 +305,16 @@ def test_the_figures_tab_shows_the_newest_day_with_cash_flows_and_survives_a_fai
     assert not out.exception and any("figures could not be read (RuntimeError)" in e.value for e in out.error) and len(top_table(out)) == 2
 
 
+def test_a_missing_closing_auction_is_said_and_not_explained_as_a_large_move(monkeypatch):
+    """Between the F&O file and the auction's row every stock is blank: the page says that it is not stored yet. With the row it explains the blanks."""
+    day = dt.date(2026, 12, 30)
+    chain = {fop.CHAIN_SQL: (("symbol", "trade_date", "detail"), [("AAA", day, {"future": 101.0, "spot": 99.5})])}
+    said = lambda extra: [c.value for c in run_page(monkeypatch, rows=TWO, extra=extra).caption]          # noqa: E731
+    assert fop.AUCTION_WAITS in (without := said(chain)) and fop.AUCTION_NOTE not in without
+    row = {fop.AUCTION_SQL: (("trade_date", "detail"), [(day, {"AAA": [99.0, 100.0, 99.5, 1.0, 2.0]})])}
+    assert fop.AUCTION_NOTE in (stored := said(chain | row)) and fop.AUCTION_WAITS not in stored
+
+
 def test_the_ranked_tab_says_unproven_warns_when_old_and_survives_a_failure(monkeypatch):
     """One stored swing list from December 2025: its table, the old-list warning, a plain note for another one. A failed read: the class name only."""
     import ranked_lists as rl
