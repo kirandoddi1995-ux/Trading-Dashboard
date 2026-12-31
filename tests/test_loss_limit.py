@@ -47,6 +47,7 @@ def test_what_is_missing_is_named_and_an_evening_trade_is_todays():
     late = {**row(leave=None, ended=WED), "closed_at": dt.datetime(2027, 1, 6, 18, 0, tzinfo=dt.timezone.utc)}
     found = ll.figures([late], [row("BBB")], {}, {}, WED)
     assert found["unpriced"] == ["AAA"] and found["no_price"] == ["BBB"] and found["day"] == 0.0
+    assert not ll.figures([], [], {WED: Decimal(0)}, {}, WED)["typed_today"] and "Today ₹0," in ll.words(ll.state(FOUND, 50_000.0, 3.0, 6.0, 1.0))[1]          # a figure taken back is none
     said = ll.gaps(found)
     kind, text = ll.words(ll.state(found, 50_000.0, 3.0, 6.0, 1.0))
     assert kind == "warning" and "Not all is known" in text and "AAA, BBB" in text and "You may trade" not in text

@@ -199,9 +199,42 @@ def test_the_practice_trades_are_taken_and_added_up(options):
     assert not sold.exception and "without limit" in texts(sold.markdown) and "of your ₹50,000" in texts(sold.error) and "At the close of" not in texts(sold.caption)
 
 
+def test_positions_are_added_with_ordinary_fields(options):
+    """A put, then a sold future under it; without a strike nothing is added and it is said."""
+    out = options(press=False)
+    add = lambda: next(b for b in out.button if b.label == "Add it").click().run()
+    out = add()
+    assert "Type the strike" in texts(out.error) and "Nothing is in the table yet" in texts(out.info)
+    out.selectbox(key="book_what").set_value("Put (PE)")
+    out.number_input(key="book_strike").set_value(24_500.0)
+    out.number_input(key="book_units").set_value(65)
+    out = add()
+    assert "choose the expiry day" in texts(out.error)
+    out.date_input(key="book_expiry").set_value(FAR)
+    out = add()
+    assert "Type the premium" in texts(out.error) and "Nothing is in the table yet" in texts(out.info)
+    out.number_input(key="book_paid").set_value(200.0)
+    out = add()
+    assert not out.exception and "₹13,000" in texts(out.markdown) and len(out.metric) == 4
+    out.selectbox(key="book_what").set_value("Future")
+    out.radio(key="book_side").set_value("sold")
+    out.number_input(key="book_strike").set_value(25_100.0)
+    out = add()
+    assert not out.exception and not any("Not worked out" in e.value for e in out.error) and "without limit" in texts(out.markdown) and len(out.session_state["book_rows"]) == 2
+
+
+def test_a_half_typed_row_names_what_is_missing(options):
+    """In the table's own words, without an error; a future needs no premium."""
+    row = dict.fromkeys(risk_tabs.EMPTY, None) | {"underlying": "NIFTY", "strike": 25_000.0}
+    assert risk_tabs.unfilled(row) == ["what", "bought or sold", "paid or got", "units", "expiry"]
+    assert risk_tabs.unfilled(row | {"what": "Future", "I have": "sold", "units": 65.0, "expiry": pd.Timestamp(FAR)}) == []
+    out = options([practice(entry=float("nan"))])
+    assert not out.exception and not out.error and "row 1: paid or got" in texts(out.info) and not out.metric
+
+
 def test_nothing_typed_nothing_stored_and_nothing_taken(options):
     """Each says what is missing."""
-    assert "Add a row for each" in texts(options(press=False).info) and "No practice future or option is open" in texts(options([practice("share")]).info) and "No F&O close" in texts(options(market={}).info)
+    assert "Nothing is in the table yet" in texts(options(press=False).info) and "No practice future or option is open" in texts(options([practice("share")]).info) and "No F&O close" in texts(options(market={}).info)
 
 
 class Answer:

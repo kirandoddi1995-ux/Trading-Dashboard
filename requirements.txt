@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2027-01-01 (#405): Risk calculators: stop for today, losing streaks, hedge, all options, VaR check, volatility model, time to sell
+# deploy-restart 2027-01-01 (#406): Risk calculators: add a position with ordinary fields; a figure taken back is none
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

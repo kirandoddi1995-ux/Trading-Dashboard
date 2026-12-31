@@ -58,7 +58,7 @@ def figures(ended: Iterable[Mapping[str, Any]], held: Iterable[Mapping[str, Any]
     for r in held:          # a new listing has no close before the window: none is needed when it was bought inside it
         usable = r["ticker"] in prices and all(_day(r["recorded_at"]) >= begun or name in prices[r["ticker"]] for name, begun in starts.items())
         (known if usable else lacking).append(r)
-    out: dict[str, Any] = {"parts": {}, "typed_today": today in typed, "unpriced": sorted({r["ticker"] for r in ended if _day(r["closed_at"]) >= starts["week"] and r["exit_price"] is None}),
+    out: dict[str, Any] = {"parts": {}, "typed_today": bool(typed.get(today)), "unpriced": sorted({r["ticker"] for r in ended if _day(r["closed_at"]) >= starts["week"] and r["exit_price"] is None}),
                            "no_price": sorted({r["ticker"] for r in lacking})}
     for name, begun in starts.items():
         over = sum(result for r in ended if _day(r["closed_at"]) >= begun and (result := ended_result(r)) is not None)
@@ -81,8 +81,8 @@ def state(found: Mapping[str, Any], capital: float, day_pct: float, week_pct: fl
 
 
 def _rupees(amount: float) -> str:
-    """+₹1,250 or -₹48."""
-    return f"{'-' if round(amount) < 0 else '+'}₹{abs(round(amount)):,}"
+    """+₹1,250, -₹48 or ₹0."""
+    return f"{'-' if round(amount) < 0 else '+' if round(amount) else ''}₹{abs(round(amount)):,}"
 
 
 def words(now: Mapping[str, Any]) -> tuple[str, str]:
@@ -233,10 +233,11 @@ def show(url: str, token: str, now: dt.datetime, choices: Mapping[str, Any]) -> 
         x, y, z = st.columns(3)
         day = x.date_input("Day", value=today, min_value=today - dt.timedelta(days=7), max_value=today, key="limit_day")
         way = y.radio("My other trades that day ended with a", ["loss", "gain"], horizontal=True, key="limit_way")
-        amount = z.number_input("of ₹ (after costs)", min_value=0.0, max_value=1e9, value=0.0, step=100.0, key="limit_amount", help="All other trades of that day together. A new figure takes the place of the earlier one; 0 removes it.")
+        amount = z.number_input("of ₹ (after costs)", min_value=0.0, max_value=1e9, value=0.0, step=100.0, key="limit_amount", help="All other trades of that day together. A new figure takes the place of the earlier one; 0 takes it back.")
         if st.form_submit_button("Keep this figure"):
             try:
-                _book(url).keep_day_result(_owner(), day, -round(amount, 2) if way == "loss" else round(amount, 2))
+                with st.spinner("Keeping it"):
+                    _book(url).keep_day_result(_owner(), day, -round(amount, 2) if way == "loss" else round(amount, 2))
             except Exception as exc:
                 LOGGER.warning("a day's result was not stored (%s)", type(exc).__name__)
                 st.error(str(exc) if isinstance(exc, journal.PositionError) else f"It could not be kept ({type(exc).__name__}).")
