@@ -62,7 +62,7 @@ On invented random prices (four markets of 120 stocks, 1,000 days) the program g
 
 ---
 # The look, 1 January 2027 (run 53144856490, once)
-109 months, fourteen rules. **All fourteen NOT SHOWN**, closed on these years: none made more than the average large stock after costs.
+109 months, fourteen rules. **All fourteen NOT SHOWN**, closed on these years: none made more than the average stock of the 500 after costs.
 
 | Rule | trades | before cost, % a month against the average stock | after cost | to June 2020 / from July 2020 | rose, % | made a year, % (the average stock: 25) |
 |---|---|---|---|---|---|---|
@@ -81,4 +81,4 @@ On invented random prices (four markets of 120 stocks, 1,000 days) the program g
 | volume profile, busiest price | 2,614 | -0.25 | -0.62 | -0.51 / -0.73 | 54 | 14 |
 | demand zone | 2,543 | -0.29 | -0.66 | -0.70 / -0.61 | 54 | 13 |
 
-The wedge is a warning: its figure is how much *less* than the average stock such shares did. The chance of luck is above 0.99 for every rule. The best one before costs (the pull back, 0.12% a month) is less than half of what its trades cost.
+The wedge is a warning, so its figures are turned round: before cost, +0.03 means that such shares did 0.03% a month *less* than the average stock; after cost, and in both halves, the figure is what using the warning would have been worth, that is this small lead less the cost of acting on it. It does not say that the shares did 0.39% worse. The chance of luck is above 0.99 for every rule. The best one before costs (the pull back, 0.12% a month) is less than half of what its trades cost.
