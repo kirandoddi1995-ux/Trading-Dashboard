@@ -138,7 +138,7 @@ def _day() -> None:
         else:
             st.markdown(f"**{len(table)}** trades. The finished ones made **{made:+.2f}%** of the account ({'-' if made < 0 else ''}₹{abs(made) / 100 * careful_model.CAPITAL:,.0f}) after all costs.")
             st.dataframe(table.round({"rupees": 0}), hide_index=True, width="stretch", column_config=figures | {"stop": st.column_config.NumberColumn(format="%.2f")})
-    st.caption("The guards make losses smaller and more even; they cannot make a losing idea win, and the break itself earned less than its cost in our test of 2024 and 2025. Judged once, on 30 June 2027 (PREREG39).")
+    st.caption("The guards make losses smaller and more even; they cannot make a losing idea win, and on 2022 and 2023 this model lost 93% of its pretend account: a trade made 0.03%, its cost was 0.20%. It runs only to be watched. Judged once, on 30 June 2027 (PREREG39).")
     st.subheader("The account that changes itself")
     share, learnt = view.tomorrow(finished, now.date() + dt.timedelta(days=1) if finished and finished[-1][0] == now.date() else now.date())
     if learnt:
