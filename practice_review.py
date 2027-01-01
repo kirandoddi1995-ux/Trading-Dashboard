@@ -14,7 +14,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 import pandas as pd
@@ -33,7 +33,7 @@ def name_of(trade: Mapping[str, Any]) -> str:
     label = str(trade["label"])
     if trade["kind"] == "option":
         return re.sub(r" \d+(?:\.\d+)? (?:call|put)\b.*$", "", label)
-    return re.split(r"[ ,(]", label)[0] if trade["kind"] == "future" and " " in label else label
+    return re.sub(r"\d\d[A-Z]{3}FUT$", "", re.split(r"[ ,(]", label)[0]) if trade["kind"] == "future" else label
 
 
 def _day(moment: dt.datetime) -> dt.date:
@@ -63,7 +63,12 @@ def line(results: Sequence[float]) -> dict[str, Any]:
 
 def groups(ended: Sequence[Mapping[str, Any]]) -> dict[str, pd.DataFrame]:
     """{way of looking: one line a group}; days and hours in their own order, the rest by the number of trades."""
-    ways = {"Stock": name_of, "Kind": lambda t: KINDS[t["kind"]], "Weekday": lambda t: DAYS[_day(t["entered_at"]).weekday()], "Hour it began": lambda t: f"{t['entered_at'].astimezone(practice.IST):%H}:00", "Way": lambda t: "bought" if t["bought_first"] else "sold first"}
+    ways: dict[str, Callable[[Mapping[str, Any]], str]] = {"Stock": name_of, "Kind": lambda t: KINDS[t["kind"]], "Weekday": lambda t: DAYS[_day(t["entered_at"]).weekday()], "Hour it began": lambda t: f"{t['entered_at'].astimezone(practice.IST):%H}:00", "Way": lambda t: "bought" if t["bought_first"] else "sold first"}
+    behind = lambda t: t["behind_key"] or t["instrument_key"]          # noqa: E731  a share, its futures and its options are one stock
+    named: dict[str, str] = {}
+    for t in ended:
+        named[behind(t)] = min(named.get(behind(t), name_of(t)), name_of(t), key=lambda n: (len(n), n))
+    ways["Stock"] = lambda t: named[behind(t)]
     out = {}
     for way, of in ways.items():
         parts: dict[str, list[float]] = {}

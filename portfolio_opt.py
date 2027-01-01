@@ -163,8 +163,8 @@ def optimise(returns, method: str = "min_variance", *, cap: float = DEFAULT_CAP,
             "risk_contribution": dict(zip(names, map(float, share))), "cap_binding": bool(np.any(w >= cap - 1e-6))}
 
 
-def frontier(returns, *, cap: float, points: int = 15) -> dict:
-    """The efficient frontier of the past: for `points` levels of yearly return, the mix with the smallest yearly volatility. {"status", "line": [(volatility %, return %)], "stocks": {name: (volatility %, return %)}}.
+def frontier(returns, *, cap: float, held=None, points: int = 15) -> dict:
+    """The efficient frontier of the past: for `points` levels of yearly return, the mix with the smallest yearly volatility. {"status", "line": [(volatility %, return %)], "stocks": {name: (volatility %, return %)}, "held": the same of the amounts `held` (one per column), or None}. All points use the same shrunk covariance.
     The returns are simply those of this history, the noisiest guess there is about the next year: for a picture of what was, not for choosing weights."""
     x = np.asarray(returns, dtype=float)
     if x.ndim != 2 or x.shape[1] < 2 or not np.isfinite(x).all() or x.shape[1] * cap < 1.0 - 1e-9:
@@ -190,4 +190,4 @@ def frontier(returns, *, cap: float, points: int = 15) -> dict:
         if found.success:
             line.append(place(found.x))
     names = list(getattr(returns, "columns", range(n)))
-    return {"status": "OK", "line": [*line, place(best)], "stocks": {names[k]: place(np.eye(n)[k]) for k in range(n)}}
+    return {"status": "OK", "line": [*line, place(best)], "stocks": {names[k]: place(np.eye(n)[k]) for k in range(n)}, "held": None if held is None else place(np.asarray(held, dtype=float) / float(np.sum(held)))}

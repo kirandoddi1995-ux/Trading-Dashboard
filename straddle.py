@@ -4,6 +4,7 @@ Failure model (written before the code):
 - An option does not trade every minute: its last price is carried on for at most STALE minutes, after that the sum is blank, never half a straddle.
 - The strike nearest to the price now was not the nearest in the morning: the strike stays the same for the whole line, and the page says which it is.
 - A falling line is read as "sell it, easy money": the words say that a seller's loss has no limit.
+- The minutes of NIFTY, and of its options, since 2025 are sealed for a later study: the page asks this part for stock options only.
 - Reading two contracts on every change of the page: they are read only after the button, and kept a minute.
 """
 from __future__ import annotations

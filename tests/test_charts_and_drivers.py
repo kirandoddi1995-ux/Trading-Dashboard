@@ -77,9 +77,10 @@ def returns(days=300, seed=3):
 
 def test_the_frontier_rises_and_no_mix_beats_it():
     rets = returns()
-    found = opt.frontier(rets, cap=0.6)
+    found = opt.frontier(rets, cap=0.6, held=(1, 1, 2))
     line = np.array(found["line"])
     assert found["status"] == "OK" and len(line) >= 12 and (np.diff(line[:, 1]) > 0).all() and (np.diff(line[:, 0]) > -1e-3).all() and set(found["stocks"]) == {"A", "B", "C"}
+    assert found["held"][0] >= line[0, 0] and found["held"][1] == pytest.approx(float(rets.mean() @ [0.25, 0.25, 0.5]) * 25200) and opt.frontier(rets, cap=0.6)["held"] is None
     cov, _ = opt.shrunk_covariance(rets)
     mean = rets.mean().to_numpy()
     for w in np.random.default_rng(1).dirichlet([1, 1, 1], 300):

@@ -19,17 +19,24 @@ def done(result, entry=100, stop=None, days=0, **more):
 
 def test_the_name_behind_a_trade():
     assert rev.name_of(trade(label="M&M")) == "M&M" and rev.name_of(trade("option", label="NIFTY 50 25000 call 29 Dec 2026")) == "NIFTY 50" and rev.name_of(trade("option", label="AAA 102.5 put 29 Dec 2026")) == "AAA"
-    assert rev.name_of(trade("future", label="BAJAJ-AUTO future 25 Jan 2027")) == "BAJAJ-AUTO" and rev.name_of(trade("future", label="NIFTY25JANFUT")) == "NIFTY25JANFUT"
+    assert rev.name_of(trade("future", label="BAJAJ-AUTO future 25 Jan 2027")) == "BAJAJ-AUTO" and rev.name_of(trade("future", label="NIFTY25JANFUT")) == "NIFTY" and rev.name_of(trade("future", label="NIFTYNXT5027JANFUT")) == "NIFTYNXT50"
 
 
 def test_groups_add_up_and_small_ones_are_called_luck():
-    ended = [done(10), done(-10, label="BBB", days=3), done(5)]
+    ended = [done(10), done(-10, label="BBB", days=3, instrument_key="L"), done(5)]
     found = rev.groups(ended)
     total = sum(rev.after(t) for t in ended)
     for way, table in found.items():
         assert table["trades"].sum() == 3 and table["after costs, ₹"].sum() == pytest.approx(total) and set(table["what it says"]) == {"mostly luck"}, way
     assert found["Stock"]["Stock"].tolist() == ["AAA", "BBB"] and found["Weekday"]["Weekday"].tolist() == ["Monday", "Friday"] and found["Hour it began"]["Hour it began"].tolist() == ["11:00"]
     assert rev.line([10.0, -5.0])["gains for each rupee lost"] == 2.0 and rev.line([10.0])["gains for each rupee lost"] is None and rev.line([0.0])["gains for each rupee lost"] is None and rev.line([1.0] * 30)["what it says"] == "worth a look"
+
+
+def test_a_share_its_future_and_its_option_are_one_stock():
+    """Two months of one index stand on one line too, with the shortest name."""
+    of = {"behind_key": "NSE_EQ|X", "stop": None, "target": None}
+    ended = [done(5, instrument_key="NSE_EQ|X"), trade("option", leave=90, label="AAA 105 call 29 Dec 2026", **of), *(trade("future", leave=101, label=x, behind_key="NSE_INDEX|Nifty 50", stop=None, target=None) for x in ("NIFTY26DECFUT", "NIFTY27JANFUT"))]
+    assert rev.groups(ended)["Stock"][["Stock", "trades"]].to_numpy().tolist() == [["AAA", 2], ["NIFTY", 2]]
 
 
 def test_the_run_goes_by_the_time_of_leaving():

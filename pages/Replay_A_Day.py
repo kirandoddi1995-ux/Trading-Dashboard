@@ -1,4 +1,4 @@
-"""Replay a day: a past session once more, step by step, with what came later hidden (`replay.py`). Practice only; no order, nothing here is a signal."""
+"""Replay a day: a past session once more, step by step, with what came later hidden (`replay.py`). Shares only: the index minutes since 2025 are sealed for a later study (`opening_range.py`). Practice only; no order, nothing here is a signal."""
 import streamlit as st
 
 st.set_page_config(layout="wide", page_title="Replay a day", page_icon=":material/replay:")
@@ -26,7 +26,6 @@ from production_repository import ProductionRepository  # noqa: E402
 
 LOGGER = logging.getLogger("replay_page")
 IST = page_stocks.IST
-INDICES = {"NIFTY 50": "NSE_INDEX|Nifty 50", "BANK NIFTY": "NSE_INDEX|Nifty Bank"}
 BACK, FIRST, STEPS = 365, 30, {"5 minutes": 5, "15 minutes": 15, "30 minutes": 30}          # how many days back; the minutes shown at the start
 
 
@@ -124,13 +123,14 @@ def _guess(rise: bool, move: float) -> None:
 
 with one_tab:
     last = page_stocks.last_session(now)
-    names = [*INDICES, *sorted(members)]
+    names = sorted(members)
     a, b, c, d = st.columns([3, 2, 1, 2], vertical_alignment="bottom")
-    stock = a.selectbox("Stock or index", names, key="replay_stock")
+    stock = a.selectbox("Stock", names, key="replay_stock")
     day = b.date_input("Day", value=last, min_value=now.date() - dt.timedelta(days=BACK), max_value=last, format="DD/MM/YYYY", key="replay_day")
     if c.button("Start", type="primary", width="stretch"):
         _begin(stock, day)
     d.button("Surprise me", icon=":material/casino:", width="stretch", on_click=_surprise, disabled=not members, help="A stock and a day by chance, so that you do not remember what happened.")
+    st.caption("Shares only: the minutes of NIFTY since 2025 stay unread, they are kept for a later test.")
     running = state.get("replay_now")
     if not token:
         st.warning("The Upstox token is not configured on the server: there are no prices.")
@@ -139,7 +139,7 @@ with one_tab:
     elif running != (stock, day):
         st.info("Press Start to replay this one.")
     else:
-        key = INDICES.get(stock) or f"NSE_EQ|{members[stock]['isin']}"
+        key = f"NSE_EQ|{members[stock]['isin']}"
         bars = None
         try:
             bars = _minutes(key, day, token, url)

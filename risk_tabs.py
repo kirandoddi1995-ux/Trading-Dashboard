@@ -346,20 +346,19 @@ def _extremes(book: pd.Series) -> None:
 def frontier(rets: pd.DataFrame, held: Mapping[str, float]) -> None:
     """The efficient frontier of the past beside the owner's mix."""
     cap = lab.weight_cap(rets.shape[1])
-    found = _frontier(rets, cap)
+    found = _frontier(rets, cap, tuple(float(held[s]) for s in rets.columns))
     st.markdown("**The efficient frontier of the past**")
     if found["status"] != "OK":
         st.info(f"Not shown: {found['status'].replace('_', ' ').lower()}.")
         return
-    book = lab.book_returns(rets, held)
-    page_charts.frontier(st, found["line"], {"Your mix": (float(book.std(ddof=1)) * math.sqrt(252) * 100, float(book.mean()) * 252 * 100), **found["stocks"]}, "Your mix")
+    page_charts.frontier(st, found["line"], {"Your mix": found["held"], **found["stocks"]}, "Your mix")
     st.caption(f"The line: for each return the calmest mix of these shares, none above {cap:.0%}. Further left is calmer, further up earned more. It is drawn afterwards, with the returns these days happened to bring: the best mix of the past is rarely the best of the next year, so do not copy weights from it.")
 
 
 @st.cache_data(ttl=3600, show_spinner=False, max_entries=20)
-def _frontier(rets: pd.DataFrame, cap: float) -> dict[str, Any]:
+def _frontier(rets: pd.DataFrame, cap: float, amounts: tuple[float, ...]) -> dict[str, Any]:
     """`portfolio_opt.frontier`, kept an hour."""
-    return portfolio_opt.frontier(rets, cap=cap)
+    return portfolio_opt.frontier(rets, cap=cap, held=amounts)
 
 
 def model_and_check(rets: pd.DataFrame, held: Mapping[str, float]) -> None:

@@ -99,6 +99,15 @@ st.caption("Conventional indicator readings on daily bars. Descriptive only: no 
 members = page_stocks.members(_secret("DATABASE_URL"))
 token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 now = dt.datetime.now(IST)
+def _corrected(symbol: str, found: pd.DataFrame) -> tuple:
+    """(the bars without the steps of splits and bonuses the provider missed, the stored corporate actions, the missed ones) of one stock; a failed read raises."""
+    url = _secret("DATABASE_URL")
+    told, listed = _actions(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
+    stored = [r for r in told if r["isin"] in (members[symbol]["isin"], nse_industry.members().get(symbol, {}).get("isin"))]          # a split may be stored under the old code
+    actions, missed = cav.review(cav.combine(stored, [r for r in listed if r["symbol"] == symbol]), found, today)
+    return cav.correct(found, missed, today), actions, missed
+
+
 today = now.date().isoformat()
 if not token:
     st.warning("The Upstox token is not configured on the server: prices are unavailable.")
@@ -140,10 +149,7 @@ if choice != INDEX_LABEL:
         actions_note = "The database is not configured on this server, so stored corporate actions cannot be checked."
     else:
         try:
-            told, listed = _actions(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
-            stored = [r for r in told if r["isin"] in (members[choice]["isin"], nse_industry.members()[choice]["isin"])]          # a split may be stored under the old code
-            actions, missed = cav.review(cav.combine(stored, [r for r in listed if r["symbol"] == choice]), bars, today)
-            bars = cav.correct(bars, missed, today)
+            bars, actions, missed = _corrected(choice, bars)
             if missed:
                 st.warning("The price history had missed " + ", ".join(f"{a['purpose']} ({a['ex_date']})" for a in missed) + ": earlier prices are corrected on this page.")
         except Exception as exc:     # an extra check: its failure must not take the page down
@@ -341,15 +347,24 @@ with compare_tab:
     beside = st.multiselect("Compare with", [s for s in [INDEX_LABEL, *names] if s != choice], max_selections=4, format_func=lambda s: names.get(s, s), key="chart_beside")
     span = st.segmented_control("Since", list(oc.SPANS), default="1 year", key="chart_beside_span") or "1 year"
     if beside:
-        closes, unread = {choice: oc.usable_bars(bars)[0]["Close"]}, []
+        closes, unread, unchecked = {choice: oc.usable_bars(bars)[0]["Close"]}, [], []
         for other in beside:
             try:
-                found = bench if other == INDEX_LABEL and bench is not None else page_stocks.bars(NIFTY_KEY if other == INDEX_LABEL else "NSE_EQ|" + members[other]["isin"], today, token, _secret("DATABASE_URL"))
-                closes[other] = found if isinstance(found, pd.Series) else oc.usable_bars(found)[0]["Close"]
+                found = page_stocks.bars(NIFTY_KEY if other == INDEX_LABEL else "NSE_EQ|" + members[other]["isin"], today, token, _secret("DATABASE_URL"))
             except guard.ScanWindowOpen:
                 unread.append(f"{other} (the live scan runs)")
+                continue
             except Exception as exc:
                 unread.append(f"{other} ({guard.reason(exc)})")
+                continue
+            if other != INDEX_LABEL:
+                try:
+                    found = _corrected(other, found)[0]
+                except Exception as exc:          # an extra check, as for the stock of this page
+                    unchecked.append(f"{other} ({type(exc).__name__})")
+            closes[other] = oc.usable_bars(found)[0]["Close"]
+        if unchecked:
+            st.caption("Splits could not be checked for " + ", ".join(unchecked) + ".")
         if unread:
             st.warning("Not read: " + "; ".join(unread) + ".")
         side, short = oc.compared(closes, oc.SPANS[span])

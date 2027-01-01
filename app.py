@@ -7262,10 +7262,11 @@ elif selected_tab == "Options & Derivatives Chain":
     if using_live_chain and not using_stale_price:
         import option_lots
         option_lots.show(st, live_chain_data, selected_opt_asset, float(underlying_ltp), lot_size, selected_expiry, datetime.datetime.now(IST).date(), investment_capital, max_risk_pct, is_stock_mode, behind=live_key, practise=lambda choices: practise_box(choices, "opt"))
-        import board_view
-        import straddle
-        straddle_day = board_view.session_day(datetime.datetime.now(IST))
-        straddle.show(st, live_chain_data, selected_opt_asset, float(underlying_ltp), selected_expiry, straddle_day, lambda key: straddle_minutes(key, straddle_day, access_token))
+        if is_stock_mode:          # the minutes of NIFTY and of its options since 2025 are sealed for a later study
+            import board_view
+            import straddle
+            straddle_day = board_view.session_day(datetime.datetime.now(IST))
+            straddle.show(st, live_chain_data, selected_opt_asset, float(underlying_ltp), selected_expiry, straddle_day, lambda key: straddle_minutes(key, straddle_day, access_token))
 
     st.markdown("### What the rules find now (unproven)")
     if is_stock_mode:

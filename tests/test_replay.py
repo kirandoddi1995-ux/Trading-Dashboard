@@ -36,7 +36,7 @@ def test_only_what_was_known_is_given_out():
 
 def test_what_came_after():
     bars = session()
-    assert replay.after(bars, 30) == pytest.approx((105.9 / 102.9 - 1) * 100) and replay.after(bars, 350) is None and replay.after(bars.iloc[:30], 30) is None
+    assert replay.after(bars, 30) == pytest.approx((105.9 / 102.9 - 1) * 100) and replay.after(bars, 350) is None and replay.after(bars.iloc[:30], 30) is None and replay.after(bars.iloc[:31], 30) is None and replay.after(bars.drop(bars.index[56:60]), 30) is not None
     assert "**1 of 2**" in replay.score([True, False]) and "mostly luck" in replay.score([True]) and "luck" not in replay.score([True] * 50) and replay.score([]) == ""
 
 
@@ -100,6 +100,7 @@ def page(monkeypatch):
 
 def test_a_day_is_played_and_a_guess_is_judged(page):
     out = page()
+    assert list(out.selectbox(key="replay_stock").options) == ["AAA"]          # no index: its minutes are sealed
     assert not out.exception and any("press Start" in i.value for i in out.info) and any("1** up" in m.value for m in out.markdown)
     next(b for b in out.button if b.label == "Start").click().run()
     time = lambda: next(m.value for m in out.metric if m.label == "Time")

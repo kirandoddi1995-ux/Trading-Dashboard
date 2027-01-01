@@ -16,9 +16,10 @@ import pandas as pd
 
 import day_minutes
 import heatmap
+import page_charts
 import stock_facts
 
-QUARTER, LENGTH, AHEAD, ENOUGH = day_minutes.QUARTER, 375, 30, 50          # AHEAD: minutes a guess looks forward
+QUARTER, LENGTH, AHEAD, ENOUGH, QUIET = day_minutes.QUARTER, 375, 30, 50, 6          # AHEAD: minutes a guess looks forward; QUIET: a share may not trade for so many minutes
 DAYS_SQL = "SELECT trade_date FROM quant_app.live_paper WHERE model = %s ORDER BY trade_date DESC LIMIT 250"
 ONE_SQL = "SELECT trade_date, trades FROM quant_app.live_paper WHERE model = %s AND trade_date = ANY(%s)"
 OPENED = dt.time(9, 15)
@@ -77,9 +78,12 @@ def average_price(known: pd.DataFrame) -> pd.Series:
 
 
 def after(minutes: pd.DataFrame, until: int, ahead: int = AHEAD) -> float | None:
-    """The move in % of the next `ahead` minutes; None when the session ends before."""
+    """The move in % of the next `ahead` minutes; None when the session, or what is stored of it, ends before."""
     now, then = seen(minutes, until), seen(minutes, until + ahead)
-    return (float(then["Close"].iloc[-1]) / float(now["Close"].iloc[-1]) - 1.0) * 100.0 if len(now) and until + ahead <= LENGTH and len(then) > len(now) else None
+    if not len(now) or until + ahead > LENGTH or len(then) == len(now):
+        return None
+    reached = (then.index[-1] - pd.Timestamp.combine(then.index[0].date(), OPENED)) / pd.Timedelta(minutes=1)
+    return (float(then["Close"].iloc[-1]) / float(now["Close"].iloc[-1]) - 1.0) * 100.0 if reached >= until + ahead - QUIET else None
 
 
 def score(guesses: Sequence[bool]) -> str:
@@ -96,7 +100,7 @@ def figure(known: pd.DataFrame, size: int, before: float | None) -> Any:
     begun = pd.Timestamp.combine(known.index[0].date(), OPENED)
     fig = go.Figure(go.Candlestick(x=shown.index, open=shown["Open"], high=shown["High"], low=shown["Low"], close=shown["Close"], name="Price"))
     if paid.notna().any():
-        fig.add_trace(go.Scatter(x=paid.index, y=paid, name="average price paid (VWAP)", mode="lines", line={"width": 1.5, "color": "#E0A526"}))
+        fig.add_trace(go.Scatter(x=paid.index, y=paid, name="average price paid (VWAP)", mode="lines", line={"width": 1.5, "color": page_charts.ACCENT}))
     low, high = float(shown["Low"].min()), float(shown["High"].max())
     if before:
         fig.add_hline(y=before, line={"width": 1, "dash": "dot"}, annotation_text="close of the day before")

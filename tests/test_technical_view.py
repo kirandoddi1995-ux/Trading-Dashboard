@@ -269,7 +269,7 @@ def test_stocks_beside_each_other(monkeypatch):
             raise RuntimeError("secret")
         return fresh_bars()
     out = run_page(monkeypatch, loader=load)
-    assert set(out.calls) == {"NSE_INDEX|Nifty 50"} and first not in out.multiselect(key="chart_beside").options
+    assert set(out.calls) == {"NSE_INDEX|Nifty 50"} and "NIFTY 50 (index)" not in out.multiselect(key="chart_beside").options and len(out.multiselect(key="chart_beside").options) > 400
     out.multiselect(key="chart_beside").select(second).select(third).run()
     assert not out.exception and any(f"Not read: {third}" in w.value and "secret" not in w.value for w in out.warning) and out.dataframe[-1].value["name"].tolist()[1] == second
 

@@ -5,6 +5,8 @@ from typing import Any
 
 import pandas as pd
 
+ACCENT, MUTED, TEXT = "#F0A93B", "#8A8F98", "#E9E5DA"          # primaryColor and textColor of .streamlit/config.toml, and a grey for what stands beside
+
 
 def line(st: Any, frame: pd.DataFrame, what: str, decimals: int = 2) -> None:
     """Draw every column of `frame` (dates as index) on one chart; `what` names the figures, shown with so many decimals under the mouse."""
@@ -32,7 +34,7 @@ def against_line(st: Any, points: pd.DataFrame) -> None:
     across, up = points.columns
     ends = pd.DataFrame({across: [points[across].min(), points[across].max()], up: [points[across].min(), points[across].max()]})
     x, y = alt.X(f"{across}:Q", title="a normal curve would give, %"), alt.Y(f"{up}:Q", title="what really happened, %")
-    st.altair_chart(alt.Chart(ends).mark_line(color="#8a8f98", strokeDash=[5, 4]).encode(x=x, y=y) + alt.Chart(points).mark_circle(size=34, opacity=0.65).encode(x=x, y=y, tooltip=[alt.Tooltip(f"{across}:Q", format="+.2f"), alt.Tooltip(f"{up}:Q", format="+.2f")]), width="stretch")
+    st.altair_chart(alt.Chart(ends).mark_line(color=MUTED, strokeDash=[5, 4]).encode(x=x, y=y) + alt.Chart(points).mark_circle(size=34, opacity=0.65).encode(x=x, y=y, tooltip=[alt.Tooltip(f"{across}:Q", format="+.2f"), alt.Tooltip(f"{up}:Q", format="+.2f")]), width="stretch")
 
 
 def frontier(st: Any, line: list[tuple[float, float]], marks: dict[str, tuple[float, float]], own: str) -> None:
@@ -42,5 +44,5 @@ def frontier(st: Any, line: list[tuple[float, float]], marks: dict[str, tuple[fl
     dots = pd.DataFrame([{"name": n, "volatility": v, "return": r, "kind": own if n == own else "one stock"} for n, (v, r) in marks.items()])
     x, y = alt.X("volatility:Q", title="ups and downs in a year, %", scale=alt.Scale(zero=False)), alt.Y("return:Q", title="return in a year, %", scale=alt.Scale(zero=False))
     look = alt.Chart(dots).encode(x=x, y=y, tooltip=["name:N", alt.Tooltip("volatility:Q", format=".1f"), alt.Tooltip("return:Q", format="+.1f")])
-    st.altair_chart(alt.Chart(curve).mark_line().encode(x=x, y=y, order="order:Q") + look.mark_point(filled=True, size=80, opacity=1).encode(shape=alt.Shape("kind:N", title=None, legend=alt.Legend(orient="bottom")), color=alt.Color("kind:N", title=None, scale=alt.Scale(domain=[own, "one stock"], range=["#E0A526", "#8a8f98"])))
-                    + look.mark_text(dy=-11, fontSize=11, color="#c9cdd3").encode(text="name:N"), width="stretch")
+    st.altair_chart(alt.Chart(curve).mark_line().encode(x=x, y=y, order="order:Q") + look.mark_point(filled=True, size=80, opacity=1).encode(shape=alt.Shape("kind:N", title=None, legend=alt.Legend(orient="bottom")), color=alt.Color("kind:N", title=None, scale=alt.Scale(domain=[own, "one stock"], range=[ACCENT, MUTED])))
+                    + look.mark_text(dy=-11, fontSize=11, color=TEXT).encode(text="name:N"), width="stretch")
