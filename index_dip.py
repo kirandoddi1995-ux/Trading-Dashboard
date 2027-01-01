@@ -41,7 +41,7 @@ def fills(index: pd.DataFrame, fund: pd.DataFrame) -> tuple[pd.Series, int]:
 
 def trades(index: pd.DataFrame, fund: pd.DataFrame, which=("rsi", "three", "low")) -> pd.DataFrame:
     """The rule's trades on the fund's sessions."""
-    known = signals(index).reindex(fund.index, method="ffill").astype(bool)
+    known = signals(index).reindex(fund.index, method="ffill", fill_value=False)
     dip = known[list(which)].any(axis=1) & known["rise"]
     price, _ = fills(index, fund)
     p, close, dip, above = price.to_numpy(), fund["Close"].to_numpy(), dip.to_numpy(), known["above"].to_numpy()
@@ -64,7 +64,7 @@ def trades(index: pd.DataFrame, fund: pd.DataFrame, which=("rsi", "three", "low"
 
 def chance(index: pd.DataFrame, fund: pd.DataFrame, found: pd.DataFrame, draws: int = DRAWS) -> np.ndarray:
     """The mean gain of each set of random evenings of a rise, held as long as the real trades."""
-    rise = signals(index)["rise"].reindex(fund.index, method="ffill").astype(bool).to_numpy()
+    rise = signals(index)["rise"].reindex(fund.index, method="ffill", fill_value=False).to_numpy()
     price, span = fills(index, fund)[0].to_numpy(), (found["out"] - found["in"]).to_numpy()
     first, last = (0, len(fund) - 1) if found.empty else (found["in"].min() - 1, found["in"].max())
     evenings = np.flatnonzero(rise[:len(fund) - 1 - MOST - 1])

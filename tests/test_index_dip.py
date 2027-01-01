@@ -77,3 +77,10 @@ def test_a_stop_ends_the_trade_and_waits_for_a_close_above_the_mean():
 def test_rsi_by_hand():
     """Two sessions, Wilder: after +1, -0.5, -0.3, +0.7."""
     assert dip.rsi(pd.Series([10.0, 11.0, 10.5, 10.2, 10.9])).iloc[2:].tolist() == pytest.approx([66.67, 47.62, 77.55], abs=0.01)
+
+
+def test_days_before_the_index_begins_give_no_trade():
+    """A fund older than the index's prices: nothing is bought before the index has its 200 sessions."""
+    fund = market(5, n=900)
+    found = dip.trades(fund.iloc[300:], fund)
+    assert len(found) and found["in"].min() >= 500
