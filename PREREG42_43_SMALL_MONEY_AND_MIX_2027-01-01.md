@@ -22,6 +22,24 @@ A question of cost, not a new search: one-year strength was already seen to lead
 
 Made exact while building, before any result: "the best 20" are the best 20 of those one share of which fits into a twentieth of the whole money that day (a stock already held always fits); what was sold today is not bought again today; a stock without a trade on the order day waits; dividends count as if kept in the stock; a move from series EQ to BE looks like a stop here; when the tax is larger than the cash, the weakest stocks kept are sold for it; "only those the tests could see" are the 500 most traded of today's list, as the tests chose them; growth is counted for 108 months, because the month after the review of January 2025 ends in March.
 
+## Change to PREREG42 and to the count of missing companies (2 January 2027, 00:22 IST), written before any result of a rule
+
+**Why:** GitHub has emptied its store of the exchange's old daily files (last used 27 December), and no copy of the years 2011 to March 2025 lies in Drive. Reading them again means about 6,900 downloads from NSE, which has not answered the request for permission. Not done.
+
+**Instead:**
+- **Who was in the NIFTY 500 on each day**: the open history github.com/aditya-jha/nse-historical-membership (data CC0), fixed state 8f763c6e; its list agrees with NSE's own in 20 of 21 checks since 2014 (none between March 2015 and October 2018). This is also nearer to Thakker's rule, which uses the NIFTY 500 of each date.
+- **Prices**: Upstox, daily, adjusted for splits and bonuses. Companies that fell out of the index and still trade are there. Companies that are gone are refused.
+- **First review**: end of January 2014. The second half still begins with July 2018.
+- **Dividends** are not in these prices, but are in the fund beside it: every stock held gets 1.2% a year, spread evenly.
+- Share codes: the newest code per symbol in our own database.
+- A move of more than 35% up or 26% down in one day counts as the average stock's move (a demerger or a fault cannot be told from a real crash). Real crashes of that size are softened by this, again in the rule's favour.
+
+**What this does to the answer (said before it is known):** companies that vanished cannot be bought by the rule; old prices are lowered by later splits, so a dear share looks affordable; 1.2% is rather much for such stocks. All four make the rule look better than it was. So **DOES NOT SURVIVE is a firm answer; SURVIVES would only mean "not refuted"**.
+
+**Count (already taken, from the list alone, no price):** today's NIFTY 500 list, which the chart tests used, held only 256 of the 500 members of 2016 on average, 288 of 2018, 329 of 2021, 398 of 2024. Of 868 companies that were ever a member from 2016 to January 2025, 444 are not on today's list: 349 still trade, 95 have stopped or carry another symbol.
+
+"Only those the tests could see" stays as written; "all" now means every member that has prices. Everything else stays: money, places, fees, tax, slippage, the seven questions.
+
 ## C. PREREG43: a fixed mix of shares, gold and a safe part
 - **Prices**: NIFTYBEES and GOLDBEES (Upstox, daily, 19 March 2007 to 28 February 2025). The bank rate (91-day bills, monthly, library of IIM Ahmedabad release 2026-09) stands for the safe part, like a liquid fund. Described from July 2016: the long government bond fund LTGILTBEES in its place.
 - **Mixes, both from others**: M1 = 70% shares, 15% gold, 15% safe (FundsIndia); M2 = 48% shares, 20% gold, 32% safe (TipSheet). Put right once a year at the first session's close of a month; every one of the twelve months is tried, the middle one counts.
