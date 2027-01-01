@@ -242,6 +242,6 @@ def test_opt_in_self_check_reuses_quality_without_credentials():
     assert "if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && vars.AUTOMATED_SELF_CHECK_ENABLED == 'true')" in active
     assert '  workflow_call:' in quality
     # The limit must be the verify job's own key (a comment or another job does not count).
-    assert '    timeout-minutes: 40' in _verify_job_keys(quality)
+    assert '    timeout-minutes: 60' in _verify_job_keys(quality)
     assert 'secrets:' not in active and 'secrets.' not in active and 'secrets.' not in quality
     assert 'steps:' not in active and 'run:' not in active and 'write' not in active

@@ -10,9 +10,9 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    # The full suite takes 15-25 min on hosted runners (Nov 2026); 25 cut off
-    # healthy runs. 40 leaves headroom while still stopping a hung run.
-    timeout-minutes: 40
+    # The full suite takes 27 to more than 40 min, depending on the hosted runner (Jan 2027);
+    # 40 cut off two healthy runs of one commit at 99%. 60 still stops a hung run.
+    timeout-minutes: 60
     env:
       EQUITY_TEST_PGLITE_MODULE: ${{ github.workspace }}/tests/sql-harness/node_modules/@electric-sql/pglite
     steps:
@@ -62,7 +62,7 @@ jobs:
         run: python -m pip_audit -r requirements-equity-study-tools.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: Real Streamlit boot smoke (offline, synthetic configuration)
         run: python -m pytest -q tests/test_streamlit_boot.py
-      - run: python -m pytest -q
+      - run: python -m pytest -q --durations=25
       - run: python resilience_acceptance.py --game-day
       - run: python deployment_canary.py
       - run: python package_release.py

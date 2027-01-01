@@ -14,6 +14,12 @@ RULES = Path(sm.__file__).with_name("PREREG42_43_SMALL_MONEY_AND_MIX_2027-01-01.
 FREE = sm.Broker(0.0, 0.0)
 
 
+@pytest.fixture(autouse=True)
+def no_dividends(monkeypatch):
+    """The accounts below are counted from plain prices; the dividends have a test of their own."""
+    monkeypatch.setattr(sm, "YIELD", 0.0)
+
+
 def market(sessions=800, names=60, drift=None, seed=3, price=100.0):
     """(step, tables) of stocks that open where they closed."""
     days, rng = pd.bdate_range("2012-01-02", periods=sessions), np.random.default_rng(seed)
@@ -159,6 +165,28 @@ def test_bonus_is_no_loss():
     assert after["end"] == pytest.approx(before["end"], rel=1e-4)
 
 
+def test_a_day_left_out_is_the_average_stocks_day():
+    """A fall of half within the day or overnight: both count as the average stock's day, here and in the average month; what the others do later that day is not known at the open."""
+    got, months = [], []
+    for intraday in (True, False):
+        for later in (1.0, 1.1):
+            step, t = market(names=6)
+            t["close"].iloc[500:, 0] /= 2
+            t["open"].iloc[(501 if intraday else 500):, 0] /= 2
+            t["close"].iloc[500:, 1:] *= later
+            t["open"].iloc[501:, 1:] *= later
+            step.iloc[500, 1:] = (1 + step.iloc[500, 1:]) * later - 1
+            step.iloc[500, 0] = np.nan
+            inside = reviews(t)
+            prices = sm.Prices(step, t["open"], t["close"], inside)
+            got.append((prices.at_open[500, 0] - prices.at_close[499, 0], prices.at_close[500, 0] - prices.at_open[500, 0], np.log1p(step.iloc[500, 1:].mean())))
+            opens = sm.replaced(step, t["open"], t["close"], inside)
+            assert opens.drop(index=opens.index[500]).equals(t["open"].drop(index=opens.index[500]))
+            months.append(mm.month_returns(step, opens, t["close"], inside)["S00"].min())
+    assert all(night == pytest.approx(0, abs=1e-12) and day == pytest.approx(whole) for night, day, whole in got) and got[0][2] != pytest.approx(got[1][2])
+    assert months[0] == pytest.approx(months[2]) and min(months) > -.3
+
+
 def test_stopped_and_waiting_stocks():
     """A stock that never trades again is settled at its last price, or at nothing in the second count; one that pauses waits and keeps its place."""
     step, t = market(names=6, drift=np.array([.004, 0, 0, 0, 0, 0]))
@@ -219,25 +247,64 @@ def test_the_fund_by_hand():
         sm.fund(bars, "2020-01-04", FREE)
 
 
-def test_the_companies_not_seen():
+TABLE = "index_id,symbol,valid_from,valid_to\n"
+
+
+def listed(rows):
+    """The open list's file: (symbol, from, to)."""
+    return TABLE + "".join(f"221,{s},{a},{b}\n" for s, a, b in rows) + "217,OTHERINDEX,2014-01-01,\n"
+
+
+def test_who_was_a_member():
+    """The last day is the day it left; an old symbol counts under its newest name; a wrong number ends the run."""
+    fill = [(f"F{i:03d}", "2014-01-01", "") for i in range(498)]
+    index = sm.Index(listed([*fill, ("OLD", "2014-01-01", "2020-03-27"), ("IN", "2020-03-27", "")]), json.dumps({"renames": [{"old": "OLD", "new": "MID"}, {"old": "MID", "new": "NEW"}]}))
+    assert "NEW" in index.on(pd.Timestamp("2020-03-26")) and "NEW" not in index.on(pd.Timestamp("2020-03-27")) and "IN" in index.on(pd.Timestamp("2020-03-27"))
+    assert "OLD" not in index.ever() and len(index.ever()) == 500 and "OTHERINDEX" not in index.ever()
+    close = pd.DataFrame({"NEW": [1.0, np.nan], "IN": [1.0, 1.0], "NOBODY": [1.0, 1.0]}, index=pd.to_datetime(["2020-03-25", "2020-03-26"]))
+    assert index.frame(close.index, close).to_numpy().tolist() == [[True, False, False], [False, False, False]]
+    with pytest.raises(RuntimeError, match="members on"):
+        sm.Index(listed(fill[:400]), '{"renames": []}').on(pd.Timestamp("2020-01-01"))
+
+
+def test_dividends_are_added_evenly(monkeypatch):
+    """A year of 1.2% more on every stock, whatever its price does."""
+    step, t = market(names=3)
+    plain = sm.Prices(step, t["open"], t["close"], reviews(t))
+    monkeypatch.setattr(sm, "YIELD", 0.012)
+    more = sm.Prices(step, t["open"], t["close"], reviews(t))
+    years = (plain.days[600] - plain.days[300]).days / 365.25
+    assert np.allclose((more.at_open - plain.at_open)[600] - (more.at_open - plain.at_open)[300], np.log(1.012) * years)
+
+
+def world(tmp_path):
+    """A folder as `--read` leaves it: 500 members, 45 of them with prices, the last ten of these rather falling and not on today's list."""
+    rng, days = np.random.default_rng(1), pd.bdate_range("2012-06-01", "2025-02-28")
+    names, drift = [f"F{i:03d}" for i in range(45)], np.r_[np.full(35, .0006), np.full(10, -.0006)]
+    close = pd.DataFrame(50 * np.exp(np.cumsum(rng.normal(0, .01, (len(days), 45)) + drift, axis=0)), index=days, columns=names)
+    close.loc["2020-06-10":, names[40:]] = np.nan
+    bars = {s: pd.DataFrame({"Open": close[s].shift().fillna(50.0), "Close": close[s], "Volume": 1e6}).dropna() for s in names}
+    (tmp_path / "index_membership_history.csv").write_text(listed([(f"F{i:03d}", "2014-01-01", "") for i in range(500)]))
+    (tmp_path / "symbol_renames.json").write_text('{"renames": []}')
+    pd.concat(bars, names=["stock", "day"]).to_parquet(tmp_path / "bars.parquet")
+    pd.DataFrame({"Open": 100.0, "Close": 100.0}, index=days).to_parquet(tmp_path / "fund.parquet")
+    return names
+
+
+def test_the_companies_not_seen(tmp_path):
     """Losers that are not on today's list are counted and lower the average stock; the chart rules run on both groups."""
-    rng, days = np.random.default_rng(1), pd.bdate_range("2013-01-01", "2025-02-28")
-    names, drift = [f"S{i:02d}" for i in range(40)], np.r_[np.full(30, .0006), np.full(10, -.0006)]
-    step = pd.DataFrame(rng.normal(0, .01, (len(days), 40)) + drift, index=days, columns=names)
-    step.iloc[0] = np.nan
-    close = 100 * (1 + step.fillna(0)).cumprod()
-    t = {"open": close.shift().fillna(100), "close": close, "value": close * 0 + 5e7}
-    for k in t:
-        t[k].loc["2020-06-10":, names[35:]] = np.nan
-    step = t["close"].ffill().pct_change(fill_method=None)
-    inside = mm.members(t["close"], t["value"], mm.rankings(days))
-    out = sm.missing(t, step, inside, pd.Index(names[:30]))
-    assert out["companies"] == {"seen": 30, "unseen, still traded": 5, "unseen, stopped": 5} and out["months"] == 109
-    assert out["a_month_by_year"]["unseen, stopped"]["2016"] == 5 and out["a_month_by_year"]["unseen, stopped"]["2022"] == 0
-    assert out["average_stock_a_year"]["only those the tests saw"] > out["average_stock_a_year"]["all 500"] + 2
-    again = sm.rules_again(t, step, inside, pd.Index(names[:30]))
+    names = world(tmp_path)
+    t, step, inside, index, _ = sm.inputs(tmp_path)
+    out = sm.missing(t, step, inside, pd.Index(names[:35]), index)
+    assert out["months"] == 109 and out["a_month_by_year"]["2016"] == {"members": 500, "seen": 35, "unseen, with prices": 10, "no price that day": 455} and out["a_month_by_year"]["2022"]["no price that day"] == 460
+    assert out["average_stock_a_year"]["only those the tests saw"] > out["average_stock_a_year"]["all members with prices"] + 2
+    again = sm.rules_again(t, step, inside, pd.Index(names[:35]))
     assert len(again) == 7 and all(set(x) == {"seen", "all"} and len(x["all"]) == 4 for x in again.values())
     json.dumps([out, again])
+    late = inside.copy()
+    late.loc[:"2023-12-31", names[:20]] = False          # a later member is not bought before it was one
+    fewer = sm.rules_again(t, step, late, pd.Index(names[:35]))
+    assert fewer["averages cross"]["all"][1] < again["averages cross"]["all"][1] and fewer["averages cross"]["seen"] == again["averages cross"]["seen"]
 
 
 def test_a_stopped_stock_leaves_at_its_last_close():
@@ -274,45 +341,80 @@ def test_a_stopped_stock_leaves_at_its_last_close():
 
 
 def test_the_whole_program(tmp_path, monkeypatch, capsys, caplog):
-    """From the stored files to the printed result: today's list is found by share code or symbol, the other review days are made, nothing after the end is read, and a fault is told without its text."""
-    rng, days = np.random.default_rng(5), pd.bdate_range("2013-01-01", "2025-03-07")
-    names = [f"A{i:02d}" for i in range(30)]
-    step = pd.DataFrame(rng.normal(3e-4, .01, (len(days), 30)), index=days, columns=names)
-    step.iloc[0] = np.nan
-    close = 50 * (1 + step.fillna(0)).cumprod()
-    t = {"open": close.shift().fillna(50), "close": close, "value": close * 0 + 5e7}
-    companies = mm.Companies()
-    for day in days:
-        companies.day(str(day.date()), [(f"SYM{n}", n) for n in names])
-    import exchange_probe
-    import nse_fundamental_load
+    """From the folder to the printed result: the other review days are made, and a fault is told without its text."""
+    names = world(tmp_path)
     import nse_industry
-    monkeypatch.setattr(exchange_probe, "make_opener", lambda: None)
-    monkeypatch.setattr(nse_fundamental_load, "make_get", lambda opener: None)          # no test asks the exchange
-    listed = {"SYMA00": {"isin": "A00"}, "SYMA01": {"isin": "NEWCODE"}, "LATER": {"isin": "ZZZ"}}
-    monkeypatch.setattr(nse_industry, "members", lambda: listed)
-    monkeypatch.setattr(mm, "ready", lambda get, folder: (companies, t, step, mm.members(close, t["value"], mm.rankings(days)), {}))
-    assert list(sm.visible(companies, listed, step.columns)) == ["A00", "A01"]
-    monkeypatch.setattr(nse_industry, "members", lambda: {f"SYM{n}": {"isin": n} for n in names[:25]})
-
-    def loader(token, *, today, days):
-        """The provider, in two pieces that overlap by nothing."""
-        index = pd.bdate_range(today - pd.Timedelta(days=days), today)
-        return lambda key: pd.DataFrame({"Open": 100.0, "Close": 100.0}, index=index)
-    monkeypatch.setattr(sm.paper, "upstox_loader", loader)
-    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "T")
-    bars = ["--bars", str(tmp_path / "fund.parquet")]
-    assert sm.main(["--fund", *bars]) == 0 and pd.read_parquet(bars[1]).index[[0, -1]].tolist() == [pd.Timestamp("2012-01-02"), sm.END]
-    assert sm.main(["--check", *bars]) == 0
+    monkeypatch.setattr(nse_industry, "members", lambda: {n: {"isin": n} for n in names[:35]})
+    folder = ["--folder", str(tmp_path)]
+    assert sm.main(["--check", *folder]) == 0
     seen = json.loads(capsys.readouterr().out)
-    assert set(seen) == {"data", "missing"} and seen["data"]["of_them_in_the_old_files"] == 25 and seen["data"]["fund_missing"] == 0
-    assert sm.main(["--study", *bars]) == 0
+    assert set(seen) == {"data", "missing"} and seen["data"]["seen"] == 35 and seen["data"]["stocks_with_prices"] == 45 and seen["data"]["fund_missing"] == 0 and seen["data"]["first_review"] == "2014-01-31" and seen["data"]["jumps"] == 0
+    assert sm.main(["--study", *folder]) == 0
     found = json.loads(capsys.readouterr().out)
     assert set(found) == {"data", "missing", "look", "rules_again"} and set(found["look"]) == {"version", *sm.BROKERS}
-    later = [found["look"]["Upstox"]["asked"][f"{k} sessions later"]["mine"]["from"] for k in sm.SHIFTS]
-    assert len(set(later)) == 3
-    monkeypatch.setattr(mm, "ready", lambda get, folder: {}["a secret"])
-    assert sm.main(["--check", *bars]) == 1 and "secret" not in capsys.readouterr().out + caplog.text and "broke off: KeyError" in caplog.text
+    assert len({found["look"]["Upstox"]["asked"][f"{k} sessions later"]["mine"]["from"] for k in sm.SHIFTS}) == 3
+    monkeypatch.setattr(sm, "inputs", lambda folder: {}["a secret"])
+    assert sm.main(["--check", *folder]) == 1 and "secret" not in capsys.readouterr().out + caplog.text and "broke off: KeyError" in caplog.text
+
+
+def test_reading(tmp_path, monkeypatch, caplog):
+    """The list is taken only in the state that was looked at; only members with a share code are asked for; the fund has its own file."""
+    import hashlib
+
+    import requests
+
+    import fundamental_load as fl
+    import touch_model as tm
+    table, renames = listed([(f"F{i:03d}", "2014-01-01", "") for i in range(499)] + [("OLD", "2014-01-01", "")]), '{"renames": [{"old": "OLD", "new": "NEW"}]}'
+    sent = {sm.LIST: table, sm.RENAMES: renames}
+
+    class Answer:
+        """A file of the open list."""
+
+        def __init__(self, url, **_):
+            """Found by the end of its address."""
+            self.content, self.status_code = next(v for k, v in sent.items() if url.endswith(k)).encode(), 200
+    monkeypatch.setattr(requests, "get", Answer)
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "T")
+    monkeypatch.setenv("DATABASE_URL", "D")
+    assert sm.main(["--read", "--folder", str(tmp_path / "a")]) == 1 and "not the state" in caplog.text and not (tmp_path / "a").exists()
+
+    class Db:
+        """The share codes."""
+
+        def __init__(self, url):
+            """Nothing to open."""
+
+        def connect(self):
+            """Itself."""
+            return self
+
+        __enter__ = connect
+
+        def __exit__(self, *_):
+            """Nothing to close."""
+
+        def execute(self, sql):
+            """Read only."""
+            assert sql.startswith(("SELECT", "SET TRANSACTION READ ONLY"))
+            return self
+
+        def fetchall(self):
+            """Two members, one also under its old name with its old code, and a stranger."""
+            return [("F001", "INE1", 5), ("NEW", "INE2", 5), ("OLD", "INE0", 3), ("STRANGER", "INE3", 5)]
+    asked = {}
+
+    def bars(keys, load):
+        """Every key answers with two days."""
+        asked.update(keys)
+        return {k: pd.DataFrame({"Open": 1.0, "Close": 1.0, "Volume": 1.0}, index=pd.DatetimeIndex(["2020-01-01", "2020-01-02"], name="Date")) for k in keys}
+    monkeypatch.setattr(fl, "Db", Db)
+    monkeypatch.setattr(tm, "read", bars)
+    monkeypatch.setattr(sm, "LIST_SUM", hashlib.sha256(table.encode()).hexdigest())
+    monkeypatch.setitem(sm.large_then.FILES, sm.RENAMES, hashlib.sha256(renames.encode()).hexdigest())
+    assert sm.main(["--read", "--folder", str(tmp_path / "b")]) == 0
+    assert asked == {"F001": "NSE_EQ|INE1", "NEW": "NSE_EQ|INE2", "": sm.FUND}
+    assert set(pd.read_parquet(tmp_path / "b" / "bars.parquet").index.get_level_values("stock")) == {"F001", "NEW"} and len(pd.read_parquet(tmp_path / "b" / "fund.parquet")) == 2
 
 
 def test_the_rules_are_those_written_down():
