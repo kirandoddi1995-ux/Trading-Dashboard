@@ -4,7 +4,7 @@ The first part holds the rules, pure; `careful_lab.py` asks the same functions a
 Failure model (written before the code):
 - PREREG27's count must never suffer: nothing of `Desk` that `live_paper` calls raises; it reads that run's candles and writes only rows of its own.
 - A confirmation seen late is not traded: only the candle that has just finished may confirm, also after a restart.
-- A run that takes over must know the open trades and the day's losses: both are stored with the trades.
+- A run that takes over must know the open trades and the day's losses: both are stored with the trades, in the minute they are made.
 - Unknown is no: without 15 sessions, yesterday's close, three other stocks of the sector or both sides of the order book there is no trade.
 - A stop nobody takes: the trade stays open and is tried again each minute; a day with a trade left open does not count.
 - The public log gets the kind of an error, never a price, a stock or a result.
@@ -123,6 +123,7 @@ class Desk:
         self.count: Counter[str] = Counter(kept.get("count", {}))
         self.orders: list[tuple[int, str, int, float]] = []          # minute, stock, side, stop
         self.done = -1
+        self.written = self._made()
 
     def minute(self, now: int, bars: Mapping[str, Mapping[int, lp.Bar]], quotes: Mapping[str, Mapping[str, Any]]) -> None:
         """One round: fill, leave, look. Raises nothing."""
@@ -132,6 +133,14 @@ class Desk:
             except Exception as exc:          # noqa: BLE001 - see the failure model
                 self.count["errors"] += 1
                 log.warning("the careful model missed a step (%s)", type(exc).__name__)
+
+    def _made(self) -> tuple[int, int]:
+        """(trades, those that were left)."""
+        return len(self.trades), sum("out" in t for t in self.trades)
+
+    def unsaved(self) -> bool:
+        """Whether a trade was made or left since the day was last written."""
+        return self._made() != self.written
 
     def is_open(self) -> bool:
         """Whether a trade still has to be left."""
@@ -208,6 +217,7 @@ class Desk:
                 with conn.cursor() as cur:
                     cur.execute(lp.KEEP_SQL, (self.day, MODEL, self._row()))
                 conn.commit()
+            self.written = self._made()
             return True
         except Exception as exc:          # noqa: BLE001 - see the failure model
             log.warning("the careful model was not written (%s)", type(exc).__name__)

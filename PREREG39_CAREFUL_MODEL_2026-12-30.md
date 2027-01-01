@@ -29,7 +29,7 @@ Fewer than 200 trades: TOO FEW, no verdict. **NOT SHOWN**: anything else, and cl
 Described only: trades, share with a gain, mean win and mean loss, largest loss, deepest fall of the account, cost at 0.10%, and the account with each guard left out in turn (without the confirming candle, sector, chance, size by risk, limit of a day). From this no version may be chosen.
 
 ## Live, with pretend money
-In the same run as PREREG27, with its prices, but with trades, account and rows of its own; nothing of PREREG27 changes and none of its figures uses this model. 4 January 2027 is a trial; days count from 5 January 2027 when that run followed the day as PREREG27 asks (90% of the candles, 80% of the stocks) and every trade of this model was left. Judged once, on 30 June 2027, with at least 80 counted days: the same t over the weeks and the same level. SHOWN or NOT SHOWN.
+In the same run as PREREG27, with its prices, but with trades, account and rows of its own; nothing of PREREG27 changes and none of its figures uses this model. 4 January 2027 is a trial; days count from 5 January 2027 when that run followed the day as PREREG27 asks (90% of the candles, 80% of the stocks) every trade of this model was left, and no step of its program failed. Judged once, on 30 June 2027, with at least 80 counted days: the same t over the weeks and the same level. SHOWN or NOT SHOWN.
 It runs whatever the past years say, because it is asked for as an observation; if they say NOT SHOWN the page says so.
 
 ## Limits

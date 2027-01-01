@@ -94,6 +94,30 @@ def test_an_order_whose_minute_is_over_is_dropped_and_a_dear_one_refused():
     assert desk.trades == [] and desk.count["cost too large"] == 1
 
 
+def test_a_trade_is_written_in_its_own_minute():
+    """Made or left: unsaved until it is stored; a database that is away leaves it so."""
+    class Away:
+        """Takes what it is given."""
+        def connect(self):
+            """Itself."""
+            return self
+        cursor = connect
+        __enter__ = connect
+
+        def __exit__(self, *gone):
+            """Nothing."""
+
+        def execute(self, *asked):
+            """Nothing."""
+        commit = execute
+    desk = _desk(["A"])
+    assert not desk.unsaved()
+    desk.trades = [{"s": "A", "side": 1, "in": 60, "entry": 1000.0, "shares": 100, "stop": 990.0}]
+    assert desk.unsaved() and not desk.store(_Broken()) and desk.unsaved() and desk.store(Away()) and not desk.unsaved()
+    desk.trades[0]["out"] = 70
+    assert desk.unsaved()
+
+
 def test_a_stop_nobody_takes_is_tried_again():
     """The trade stays open until somebody is there."""
     desk = _desk(["A"])
@@ -186,6 +210,10 @@ def test_the_run_asks_the_desk_and_waits_for_its_open_trades(monkeypatch):
         def minute(self, now, bars, quotes):
             """Remember."""
             self.asked.append(now)
+
+        def unsaved(self):
+            """Never."""
+            return False
 
         def is_open(self):
             """Until 15:12."""

@@ -83,7 +83,7 @@ def stock_days(parts: Sequence[pd.DataFrame | None]) -> tuple[dict[dt.date, tupl
             else:
                 k, usual = pm.candles(day), cm.usual_of(ranges)
                 found[when] = (k["C"] / k["O"][0] - 1.0, case(day, k, usual, before), case(day, k, usual, before, bar=False))
-            whole = raw.index[-1].time() >= pm.FULL
+            whole = raw.index[-1].time() >= pm.FULL          # a day with too many missing minutes to trade on still has its high, low and close: live the daily bars hold it too
             before = float(raw["Close"].iloc[-1]) if whole else None
             if whole:
                 ranges.append(float((raw["High"].max() - raw["Low"].min()) / raw["Close"].iloc[-1]))

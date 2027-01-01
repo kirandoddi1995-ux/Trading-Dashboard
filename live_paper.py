@@ -403,7 +403,7 @@ def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, 
         session.look(here)
         if desk is not None:
             desk.minute(here, session.bars, answer["quotes"])
-        if unsaved or here % pm.FIVE == 0:          # the page sees that it runs, also when nothing happens
+        if unsaved or here % pm.FIVE == 0 or (desk is not None and desk.unsaved()):          # the page sees that it runs, also when nothing happens
             try:
                 save(unsaved)
                 unsaved = set()
@@ -497,8 +497,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not over:
             log.info("making room for the next run")
             return 0
+        log.info("careful model: %s", desk.close(repo, clock(), followed(session, len(keys))))          # first: once the day below is stored no later run comes here again
         log.info("%s, %s", close_day(repo, session, clock(), len(keys)), json.dumps(dict(session.count), sort_keys=True))
-        log.info("careful model: %s", desk.close(repo, clock(), followed(session, len(keys))))
     except NoTrading as exc:
         log.error("broke off: %s", exc)
         return 1
