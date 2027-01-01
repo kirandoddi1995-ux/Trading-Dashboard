@@ -168,7 +168,7 @@ def frontier(returns, *, cap: float, held=None, points: int = 15) -> dict:
     The returns are simply those of this history, the noisiest guess there is about the next year: for a picture of what was, not for choosing weights."""
     x = np.asarray(returns, dtype=float)
     names = list(getattr(returns, "columns", range(x.shape[-1] if x.ndim else 0)))
-    if x.ndim != 2 or x.shape[1] < 2 or not np.isfinite(x).all() or x.shape[1] * cap < 1.0 - 1e-9 or len(set(names)) != len(names):
+    if x.ndim != 2 or x.shape[1] < 2 or not np.isfinite(x).all() or x.shape[1] * cap < 1.0 - 1e-9 or len(set(names)) != len(names) or (held is not None and not float(np.sum(held)) > 0):
         return {"status": "BAD_INPUT"}
     if len(x) < MIN_DAYS:
         return {"status": "INSUFFICIENT_HISTORY"}
