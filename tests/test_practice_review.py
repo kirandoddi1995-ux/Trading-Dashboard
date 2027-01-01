@@ -39,6 +39,24 @@ def test_a_share_its_future_and_its_option_are_one_stock():
     assert rev.groups(ended)["Stock"][["Stock", "trades"]].to_numpy().tolist() == [["AAA", 2], ["NIFTY", 2]]
 
 
+def test_how_long_it_was_held_and_whether_it_followed_a_loss():
+    """Ten minutes and more is the next line; a loss taken 30 minutes before counts, one taken later or a gain does not; two at once are not "after" each other."""
+    span = lambda **x: done(5) | {"entered_at": NOW - dt.timedelta(**x)}          # noqa: E731
+    assert [rev.held(span(**x)) for x in ({"minutes": 9}, {"minutes": 10}, {"hours": 1}, {"days": 1}, {"days": 7}, {"days": 8})] == ["under 10 minutes", "10 minutes to an hour", "longer, the same day", "1 to 7 days", "1 to 7 days", "over a week"]
+    lost, won = done(-5), done(5)
+    later = lambda n: won | {"entered_at": NOW + dt.timedelta(minutes=n), "left_at": NOW + dt.timedelta(minutes=n + 5)}          # noqa: E731
+    assert rev.after_loss(later(30), [lost]) == rev.RUSHED and rev.after_loss(later(31), [lost]) == rev.CALM and rev.after_loss(later(-1), [lost]) == rev.CALM and rev.after_loss(later(5), [won]) == rev.CALM and rev.after_loss(lost, [lost]) == rev.CALM
+    assert rev.groups([lost, later(5)])["After a loss"]["After a loss"].tolist() == [rev.CALM, rev.RUSHED]
+
+
+def test_what_cost_the_most_needs_enough_trades():
+    """Six losers in BBB against six winners in AAA: BBB is named, with the sum without it. Four are too few, and a table of one line says nothing."""
+    good, bad = [done(10) for _ in range(6)], [done(-10, label="BBB", instrument_key="L") for _ in range(6)]
+    said = rev.costliest({"Stock": rev.groups(good + bad)["Stock"]})
+    assert "stock, BBB" in said and "6 of 12 trades" in said and pr.rupees(6 * rev.after(good[0])) in said and "bad luck" in said
+    assert rev.costliest({"Stock": rev.groups(good + bad[:4])["Stock"]}) == "" and rev.costliest({"Kind": rev.groups(bad)["Kind"]}) == "" and rev.costliest(rev.groups(good)) == ""
+
+
 def test_the_run_goes_by_the_time_of_leaving():
     ended = [done(r) | {"left_at": NOW + dt.timedelta(hours=n)} for n, r in enumerate([20, -5, -5, -5, 20, -5])]
     found = rev.run(list(reversed(ended)))

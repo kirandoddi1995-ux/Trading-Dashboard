@@ -21,6 +21,8 @@ import pandas as pd  # noqa: E402
 
 import intraday_view as live  # noqa: E402
 import opening_range as orb  # noqa: E402
+import one_company as oc  # noqa: E402
+import one_trade  # noqa: E402
 import option_strategy as strategy  # noqa: E402
 import practice  # noqa: E402
 import page_stocks  # noqa: E402
@@ -290,6 +292,51 @@ def _verdict(content: bytes, tried: int, taxed: float) -> dict:
     return found | lab.yearly(best, taxed) | {"too_little": lab.too_little(best)}
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _replayed(_past, entry: float, stop: float, target: float, sessions: int, units: int, kind: str, slip: float, own: float, marker: str) -> dict:
+    """The replays of one plan in figures. `marker` names the stock and its newest day; the past days themselves are left out of the cache key."""
+    side = "long" if stop < entry else "short"
+    cost = (lambda leave: own) if kind == costs.OWN else (lambda leave: costs.per_unit(kind, side, entry, leave, units, slip))
+    return one_trade.told(one_trade.play(_past, entry, stop, target, sessions), entry, side == "long", units, cost)
+
+
+def _play(symbol: str, entry: float, stop: float, target: float, units: int, kind: str, slip: float, own: float) -> None:
+    """Plays the trade above 10,000 times on the stock's own past days, once asked."""
+    st.markdown("**This trade, played 10,000 times**")
+    if kind.startswith("Option"):
+        st.caption("Not for options: the price of an option does not move like its stock.")
+        return
+    if units <= 0:
+        st.caption("Needs a trade of at least one share.")
+        return
+    same_day = kind == costs.KINDS_OF_SHARES[1]
+    sessions = 1 if same_day else int(st.number_input("Leave at the latest after this many sessions", min_value=1, max_value=60, value=10, step=1, key="play_sessions"))
+    asked = (symbol, entry, stop, target, units, kind, slip, own, sessions)
+    if st.button("Play it", key="play_go", help="Uses the stock's own daily prices of about two years. Nothing is bought.") and _ready(token, now):
+        st.session_state["played"] = asked
+    if st.session_state.get("played") != asked:
+        st.caption("Shows how often the stop came first, how often the target, and what was left after costs.")
+        return
+    try:
+        bars, _ = oc.usable_bars(_bars("NSE_EQ|" + members[symbol]["isin"], today, token))
+        past = one_trade.moves(bars, same_day)
+        last = float(bars["Close"].iloc[-1])
+        if abs(entry / last - 1.0) > one_trade.FAR:
+            st.warning(f"{symbol} closed at {last:,.2f}, far from the entry of {entry:,.2f} typed above: type the prices of {symbol}.")
+            return
+        found = _replayed(past, entry, stop, target, sessions, units, kind, slip, own, f"{symbol} {bars.index[-1]}")
+    except guard.ScanWindowOpen:
+        st.info(guard.SAID)
+    except PermissionError:
+        st.error("Upstox rejected the server's token: prices are unavailable until it is renewed.")
+    except ValueError as exc:
+        st.warning(f"Not played: {exc}.")
+    except Exception as exc:
+        st.error(f"Daily prices could not be read for {symbol} ({guard.reason(exc)}).")
+    else:
+        one_trade.show(st, found, sessions, same_day)
+
+
 def _ready(token: str, now: dt.datetime) -> bool:
     """True when prices may be read now; otherwise says why on the page (no token, or the live scan holds the shared Upstox quota)."""
     if not token:
@@ -531,6 +578,7 @@ with sizing:
                         fits = measured[1] == float(entry) and r["qty"] * int(lot) <= measured[2] * 1.1
                         st.caption(measured[3] if fits else "The entry price or the number of shares has changed since the order book was measured: measure again.")
                 _beside_range(against, float(entry), float(stop), r["target"])
+                _play(against, float(entry), float(stop), float(r["target"]), r["qty"] * int(lot), kind, float(slip), float(cost))
 
 with limits:
     loss_limit.show(_secret("DATABASE_URL"), token, now, mine)

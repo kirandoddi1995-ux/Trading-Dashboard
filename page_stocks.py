@@ -138,6 +138,12 @@ def _quotes(keys: Sequence[str], token: str) -> dict[str, dict]:
     return out
 
 
+def quotes(listed: dict[str, dict[str, str]], token: str) -> dict[str, dict]:
+    """{stock: its quote of now} for `members`; what cannot be read, or falls into a scan, is missing. Kept five minutes, two requests for 500 stocks."""
+    keys = {f"NSE_EQ|{row['isin']}": name for name, row in sorted(listed.items())}
+    return {keys[key]: quote for key, quote in _quotes(list(keys), token).items()} if token else {}
+
+
 def with_newest(load: Callable[[str], pd.DataFrame], keys: Sequence[str], token: str, url: str, now: dt.datetime | None = None) -> Callable[[str], pd.DataFrame]:
     """`load` with the newest finished session put on.
     The provider adds a session to its history only the next morning. Until then one quote request gives it for up to 500 of `keys`; an index, or a lone stock without a usable quote, is made from its minutes.

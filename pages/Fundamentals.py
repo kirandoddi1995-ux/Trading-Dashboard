@@ -34,6 +34,7 @@ import page_charts  # noqa: E402
 import page_stocks  # noqa: E402
 import safety_filter as safety  # noqa: E402
 import scan_guard as guard  # noqa: E402
+import stock_days  # noqa: E402
 import stock_ranges  # noqa: E402
 import touch_chance  # noqa: E402
 from daily_candles import NIFTY_KEY  # noqa: E402
@@ -86,6 +87,12 @@ def _quarters(_repo: ProductionRepository, identity: str) -> tuple:
     """(the screen of newest quarters, all stored rows): worked out once for every viewer."""
     rows = fv.read_quarters(_repo)
     return fv.quarter_screen(rows, dt.datetime.now(dt.timezone.utc), _financial()), rows
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _announced(_repo: ProductionRepository, identity: str) -> dict:
+    """{stock: when its quarterly results were filed}, cached like `_filings`."""
+    return fv.read_announced(_repo)
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -331,6 +338,18 @@ def _company_bars(symbol: str) -> tuple:
         return bars, None, ""
 
 
+def _show_results_days(symbol: str, bars: pd.DataFrame) -> None:
+    """How far it moved around its results. A failed read is said and stops nothing else."""
+    st.subheader("Around its results", anchor="results")
+    try:
+        announced = _announced(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]).get(symbol, [])
+    except Exception as exc:
+        LOGGER.exception("results dates not read")
+        st.warning(f"The dates of its results could not be read ({type(exc).__name__}).")
+        return
+    stock_days.show_results(st, bars, announced)
+
+
 def _show_screen() -> None:
     """Every company's ratios by industry, then its place inside its industry."""
     group = st.selectbox("Ratios", list(fv.GROUPS))
@@ -525,7 +544,7 @@ def _show_against(symbol: str, before: list) -> None:
 
 def _show_company(symbol: str) -> None:
     """Everything stored about one stock on one page. Each part that cannot be read says so and stops no other."""
-    st.markdown("  ·  ".join(f"[{words}](#{anchor})" for words, anchor in (("How far it moves", "range"), ("Good and bad", "good-and-bad"), ("Figures", "figures"), ("What the price assumes", "assumes"), ("Price", "price"), ("What moves this business", "business"), ("Similar companies", "similar"), ("Quarters", "quarters"),
+    st.markdown("  ·  ".join(f"[{words}](#{anchor})" for words, anchor in (("Today", "today"), ("How far it moves", "range"), ("Results days", "results"), ("Good and bad", "good-and-bad"), ("Figures", "figures"), ("What the price assumes", "assumes"), ("Price", "price"), ("What moves this business", "business"), ("Similar companies", "similar"), ("Quarters", "quarters"),
                                                                      ("Owners", "owners"), ("Deals", "deals"), ("News", "news"), ("Years", "years"))))
     day, key = dt.datetime.now(IST).date(), "NSE_EQ|" + page_stocks.members(url).get(symbol, {}).get("isin", "")
     bars, bench, no_price = _company_bars(symbol)
@@ -570,7 +589,12 @@ def _show_company(symbol: str) -> None:
     else:
         st.info(no_price or "No usable daily prices for this stock.")
 
+    st.subheader("The stock, its sector or the whole market?", anchor="today")
+    listed = page_stocks.members(url)
+    stock_days.show_today(st, symbol, page_stocks.quotes(listed, token), {s: m["industry"] for s, m in listed.items()}, bars, dt.datetime.now(IST))
+
     _show_range(symbol, place and pd.Timestamp(place["day"]).date())
+    _show_results_days(symbol, bars)
 
     st.subheader("Good and bad", anchor="good-and-bad")
     lender = symbol in finance.index

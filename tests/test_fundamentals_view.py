@@ -592,6 +592,8 @@ class FakeRepo:
                     if FakeRepo.quarters_fail:
                         raise FakeRepo.quarters_fail
                     return FakeCursor([tuple(r[c] for c in QUARTER_COLS) for r in FakeRepo.quarters], QUARTER_COLS)
+                if sql == fv.ANNOUNCED_SQL:
+                    return FakeCursor([], ("symbol", "period_end", "announced"))
                 if sql == fv.EX_DATES_SQL:
                     if FakeRepo.ex_dates_fail:
                         raise FakeRepo.ex_dates_fail
@@ -755,6 +757,24 @@ def test_the_company_tab_flags_the_indebted_company_and_charts_its_years(monkeyp
     out.selectbox[1].select(names[-1]).run()
     assert any(t.value.startswith("• Debt / equity: ") for t in out.text) and out.metric[0].label == "ROCE %" and any(c.value.startswith("middle: ") and c.value != "middle: n/a" for c in out.caption)
     assert {"Good and bad", "Figures", "Price", "What moves this business", "Similar companies", "Quarters", "Owners", "Deals", "Years"} <= {s.value for s in out.subheader} and any("5 on file), blank when fewer than 5 have it" in c.value for c in out.caption)
+
+
+def test_the_company_tab_says_where_todays_move_came_from_and_how_results_moved_it(monkeypatch):
+    """One of a real industry up 4% on a day when all others stood still: the stock itself. Five results: the usual move around them. Without quotes the page says so and stays."""
+    import page_stocks
+    import stock_days
+    from tests.test_stock_days import at, quote
+    _, names = one_industry(6)
+    moment = datetime.now(stock_days.iv.IST).replace(hour=11, minute=0)
+    days = pd.bdate_range(end=moment.date() - timedelta(days=1), periods=200)
+    close = pd.Series([100.0 * (1.01 if k % 2 else 1.0) for k in range(200)], index=days)
+    prices = pd.DataFrame({"Open": close, "High": close + 1, "Low": close - 1, "Close": close, "Volume": 1000.0})
+    monkeypatch.setattr("fundamentals_view.read_announced", lambda repo: {names[0]: [at(days[k], 19) for k in (20, 60, 100, 140, 180)]})
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], token="T", company=names[0], prices=lambda key: prices)
+    assert not out.exception and any("Not known just now" in c.value for c in out.caption) and any("Around its results it usually moved **1.0%**" in m.value for m in out.markdown)
+    monkeypatch.setattr(page_stocks, "_quotes", lambda keys, token: {k: quote(104.0 if n == 0 else 100.0, 100.0, moment) for n, k in enumerate(sorted(keys, key=lambda k: k != "NSE_EQ|" + page_stocks.members("")[names[0]]["isin"]))})
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], token="T", company=names[0], prices=lambda key: prices)
+    assert not out.exception and any("Mostly the stock itself" in m.value for m in out.markdown) and next(m.value for m in out.metric if m.label == names[0]) == "+4.00%"
 
 
 def test_standalone_with_no_standalone_rows_says_so(monkeypatch):
@@ -925,7 +945,7 @@ def test_a_schema_or_role_refusal_stops_the_page_before_any_filing_is_read(monke
     out = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)], schema_fail=RepositoryUnavailable("runtime role is privileged"))
     assert any("runtime role is privileged" in e.value for e in out.error) and FakeRepo.events == ["ensure_schema"] and not out.dataframe
     ok = run_page(monkeypatch, rows=[r for s in one_industry(5)[1] for r in rows_for(s)])
-    assert FakeRepo.events == ["ensure_schema", "connect"] * 10 and not ok.error   # filings, pledges, ex-dates, share codes, quarters, the chosen company's exchange facts, ranges, its promoters' trades, news and what the AI made of them
+    assert FakeRepo.events == ["ensure_schema", "connect"] * 11 and not ok.error   # filings, pledges, ex-dates, share codes, quarters, the chosen company's exchange facts, ranges, results dates, its promoters' trades, news and what the AI made of them
 
 
 def test_the_company_shows_its_news_and_says_when_there_is_none_or_it_failed(monkeypatch):
