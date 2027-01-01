@@ -46,7 +46,7 @@ def test_was_the_plan_kept():
     short = trade("future", long=False, leave=103, stop=102, target=None)
     assert rev.planned_loss(short) > 20 and rev.plan_kept(short, 0) in ([rev.KEPT], [rev.LOST_MORE])
     bought = trade("option", entry=5, leave=0, stop=None, target=None)
-    assert rev.planned_loss(bought) == pytest.approx(-rev.after(bought)) and rev.plan_kept(bought, 1000) == [rev.NO_STOP]
+    assert rev.planned_loss(bought) == pytest.approx(-rev.after(bought)) and rev.plan_kept(bought, 1000) == [rev.NO_STOP] and rev.plan_kept(bought, 20) == [rev.NO_STOP, rev.TOO_LARGE]
     said = rev.plan_words([done(-20, stop=95), done(5, stop=95), done(5)], 500)
     assert "**1 of 3** went by the plan." in said and "it lost more than planned (1)" in said and "cost you ₹" in said and rev.plan_words([], 1) == ""
 

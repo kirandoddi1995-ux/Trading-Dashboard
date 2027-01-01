@@ -91,10 +91,11 @@ def run(ended: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 def plan_kept(trade: Mapping[str, Any], limit: float) -> list[str]:
     """What was not as planned in an ended trade, or [KEPT]. `limit`: the rupees one trade may lose, 0 when not known."""
-    if trade.get("stop") is None:
-        return [NO_STOP]
-    planned = planned_loss(trade) or 0.0
-    found = [TOO_LARGE] if 0 < limit * 1.02 < planned else []
+    found, planned = [NO_STOP] if trade.get("stop") is None else [], planned_loss(trade)
+    if planned is None:
+        return found
+    if 0 < limit * 1.02 < planned:
+        found.append(TOO_LARGE)
     if -after(trade) > planned * MORE:
         found.append(LOST_MORE)
     return found or [KEPT]
