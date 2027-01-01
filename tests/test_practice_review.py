@@ -6,7 +6,10 @@ import pytest
 import equity_positions as journal
 import practice as pr
 import practice_review as rev
-from tests.test_practice import NOW, Book, page, trade  # noqa: F401  the fixture
+from tests import test_practice
+from tests.test_practice import NOW, Book, trade
+
+page = test_practice.page          # the fixture that opens the page
 
 
 def done(result, entry=100, stop=None, days=0, **more):
@@ -62,7 +65,7 @@ def test_a_plan_on_the_wrong_side_is_refused():
             pr.plan(100.0, *bad)
 
 
-def test_the_page_keeps_the_plan_and_shows_the_review(page):  # noqa: F811
+def test_the_page_keeps_the_plan_and_shows_the_review(page):
     """The stop is stored with the trade; a wrong one begins nothing; the review stands once a trade has ended."""
     out = page()
     out.number_input(key="share_stop").set_value(150.0).run()
