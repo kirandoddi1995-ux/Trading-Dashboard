@@ -46,7 +46,7 @@ YIELD = 0.012                                                                # d
 START, INDEX = pd.Timestamp("2014-01-31"), 221                               # the first review; NIFTY 500 in the open list
 LIST, LIST_SUM = "index_history/data/index_membership_history.csv", "e0d13dcbe33342cf41d3c895e62543fa481a933672959490a894bfe2d080d8f7"
 RENAMES = "index_history/data/manual_overrides/symbol_renames.json"
-CODES_SQL = "SELECT DISTINCT ON (trading_symbol) trading_symbol, isin FROM quant_app.universe_membership WHERE exchange = 'NSE' AND isin IS NOT NULL ORDER BY trading_symbol, snapshot_date DESC"
+CODES_SQL = "SELECT DISTINCT ON (trading_symbol) trading_symbol, isin, snapshot_date FROM quant_app.universe_membership WHERE exchange = 'NSE' AND isin IS NOT NULL ORDER BY trading_symbol, snapshot_date DESC"
 SEEN = (pd.Timestamp("2016-01-01"), pd.Timestamp("2025-01-31"))              # the months the chart tests judged
 STILL = 10                                                                   # sessions before the end of the files within which a living stock has traded
 Frame, Array = pd.DataFrame, np.ndarray
@@ -69,16 +69,23 @@ class Broker:
 BROKERS = {"Upstox": Broker(20.0, 20.0 * 1.18), "no delivery brokerage": Broker(0.0, 15.34)}
 
 
+def replaced(step: Frame, opens: Frame, close: Frame, inside: Frame) -> Frame:
+    """The opening prices for returns (not for purchases): on a day whose move was left out (`inputs`), one that makes the time from open to close the average member's. Its night is made the average one by whoever uses `step`, so nothing at the open knows the close."""
+    now = inside.reindex(step.index).shift().ffill().eq(True)
+    odd = step.isna() & close.notna() & close.ffill().shift().notna()
+    usual = (close / opens - 1.0).where(now & ~odd).mean(axis=1)
+    return opens.where(~odd, close.div(1.0 + usual, axis=0))
+
+
 class Prices:
     """The stocks as plain arrays, one row a session: raw opening price, and two running levels (logarithms) with bonuses, splits and YIELD worked in, at the open and at the close."""
 
     def __init__(self, step: Frame, opens: Frame, close: Frame, inside: Frame) -> None:
         """A day whose move was left out (`inputs`) counts as the average member's."""
         now = inside.reindex(step.index).shift().ffill().eq(True)
-        in_day = np.log(close / opens).fillna(0.0)
+        in_day = np.log(close / replaced(step, opens, close, inside)).fillna(0.0)
         night = np.log1p(step) - in_day
-        odd = step.isna() & close.notna() & close.ffill().shift().notna()          # the whole day counts as the average stock's, not only its night
-        night, in_day = night.where(~odd, np.log1p(step.where(now).mean(axis=1)), axis=0), in_day.where(~odd, 0.0)
+        night = night.where(night.notna() | close.ffill().isna(), np.log1p(np.expm1(night).where(now).mean(axis=1)), axis=0)
         level = (night + in_day).cumsum().ffill().add(np.log1p(YIELD) * (step.index - step.index[0]).days.to_numpy() / 365.25, axis=0)
         self.days, self.names = step.index, step.columns
         self.open, self.at_close, self.at_open = opens.to_numpy(float), level.to_numpy(float), (level - in_day).to_numpy(float)
@@ -291,8 +298,9 @@ def missing(t: Mapping[str, Frame], step: Frame, inside: Frame, seen: pd.Index, 
     days = inside.loc[SEEN[0]:SEEN[1]].index
     now, known = inside.loc[days], pd.Series(inside.columns.isin(seen), index=inside.columns)
     table = pd.DataFrame([{"members": len(who := index.on(day)), "seen": int((now.loc[day] & known).sum()), "unseen, with prices": int((now.loc[day] & ~known).sum()), "no price that day": len(who) - int(now.loc[day].sum())} for day in days], index=days)
+    opens = replaced(step, t["open"], t["close"], inside)
     mine = mm.members(t["close"][seen], t["value"][seen], inside.index)
-    after, after_seen = (mm.month_returns(step[x.columns], t["open"][x.columns], t["close"][x.columns], x) for x in (inside, mine))
+    after, after_seen = (mm.month_returns(step[x.columns], opens[x.columns], t["close"][x.columns], x) for x in (inside, mine))
     grown = lambda r: round(float((np.prod(1 + r) ** (12 / len(r)) - 1) * 100), 2)          # noqa: E731
     judged = [d for d in days if d in after.index]
     every, some = after.where(inside).loc[judged].mean(axis=1), after_seen.where(mine).loc[judged].mean(axis=1)
@@ -359,7 +367,7 @@ def read(folder: Path) -> None:
     index, token = Index(texts[LIST], texts[RENAMES]), os.environ["UPSTOX_ANALYTICS_TOKEN"].strip()
     with fl.Db(os.environ["DATABASE_URL"]).connect() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
-        codes = {index.name(symbol): isin for symbol, isin in conn.execute(CODES_SQL).fetchall()}
+        codes = {index.name(symbol): isin for symbol, isin, _ in sorted(conn.execute(CODES_SQL).fetchall(), key=lambda r: r[2])}          # the newest code of a company, whatever it was called then
     wanted = index.ever()
     keys = {s: "NSE_EQ|" + codes[s] for s in wanted if s in codes}
     log.info("%s companies were members, %s have a share code today", len(wanted), len(keys))

@@ -166,17 +166,25 @@ def test_bonus_is_no_loss():
 
 
 def test_a_day_left_out_is_the_average_stocks_day():
-    """A fall of half within the day or overnight: both count as the average stock's day."""
-    got = []
+    """A fall of half within the day or overnight: both count as the average stock's day, here and in the average month; what the others do later that day is not known at the open."""
+    got, months = [], []
     for intraday in (True, False):
-        step, t = market(names=6)
-        t["close"].iloc[500:, 0] /= 2
-        t["open"].iloc[(501 if intraday else 500):, 0] /= 2
-        step.iloc[500, 0] = np.nan
-        prices = sm.Prices(step, t["open"], t["close"], reviews(t))
-        got.append(prices.at_close[500, 0] - prices.at_close[499, 0])
-        assert prices.at_open[501, 0] == pytest.approx(prices.at_close[500, 0])
-    assert got == pytest.approx([np.log1p(step.iloc[500, 1:].mean())] * 2)
+        for later in (1.0, 1.1):
+            step, t = market(names=6)
+            t["close"].iloc[500:, 0] /= 2
+            t["open"].iloc[(501 if intraday else 500):, 0] /= 2
+            t["close"].iloc[500:, 1:] *= later
+            t["open"].iloc[501:, 1:] *= later
+            step.iloc[500, 1:] = (1 + step.iloc[500, 1:]) * later - 1
+            step.iloc[500, 0] = np.nan
+            inside = reviews(t)
+            prices = sm.Prices(step, t["open"], t["close"], inside)
+            got.append((prices.at_open[500, 0] - prices.at_close[499, 0], prices.at_close[500, 0] - prices.at_open[500, 0], np.log1p(step.iloc[500, 1:].mean())))
+            opens = sm.replaced(step, t["open"], t["close"], inside)
+            assert opens.drop(index=opens.index[500]).equals(t["open"].drop(index=opens.index[500]))
+            months.append(mm.month_returns(step, opens, t["close"], inside)["S00"].min())
+    assert all(night == pytest.approx(0, abs=1e-12) and day == pytest.approx(whole) for night, day, whole in got) and got[0][2] != pytest.approx(got[1][2])
+    assert months[0] == pytest.approx(months[2]) and min(months) > -.3
 
 
 def test_stopped_and_waiting_stocks():
@@ -392,8 +400,8 @@ def test_reading(tmp_path, monkeypatch, caplog):
             return self
 
         def fetchall(self):
-            """Two members under today's names and a stranger."""
-            return [("F001", "INE1"), ("NEW", "INE2"), ("STRANGER", "INE3")]
+            """Two members, one also under its old name with its old code, and a stranger."""
+            return [("F001", "INE1", 5), ("NEW", "INE2", 5), ("OLD", "INE0", 3), ("STRANGER", "INE3", 5)]
     asked = {}
 
     def bars(keys, load):
