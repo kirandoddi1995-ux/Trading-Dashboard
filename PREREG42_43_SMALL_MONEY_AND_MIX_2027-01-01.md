@@ -20,7 +20,7 @@ A question of cost, not a new search: one-year strength was already seen to lead
 - Described only: 5 and 10 places; Rs 5 lakh and Rs 50 lakh; fees and tax; deepest fall; stocks kept until they leave the best 40.
 - Uses none of the tests with an own budget: it can only take away.
 
-Made exact while building, before any result: "the best 20" are the best 20 of those one share of which fits into a twentieth of the whole money that day (a stock already held always fits); what was sold today is not bought again today; a stock without a trade on the order day waits; dividends count as if kept in the stock; a move from series EQ to BE looks like a stop here.
+Made exact while building, before any result: "the best 20" are the best 20 of those one share of which fits into a twentieth of the whole money that day (a stock already held always fits); what was sold today is not bought again today; a stock without a trade on the order day waits; dividends count as if kept in the stock; a move from series EQ to BE looks like a stop here; when the tax is larger than the cash, the weakest stocks kept are sold for it; "only those the tests could see" are the 500 most traded of today's list, as the tests chose them; growth is counted for 108 months, because the month after the review of January 2025 ends in March.
 
 ## C. PREREG43: a fixed mix of shares, gold and a safe part
 - **Prices**: NIFTYBEES and GOLDBEES (Upstox, daily, 19 March 2007 to 28 February 2025). The bank rate (91-day bills, monthly, library of IIM Ahmedabad release 2026-09) stands for the safe part, like a liquid fund. Described from July 2016: the long government bond fund LTGILTBEES in its place.

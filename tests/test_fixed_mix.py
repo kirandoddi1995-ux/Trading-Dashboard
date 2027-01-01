@@ -50,3 +50,16 @@ def test_finds_a_mix_that_helps_and_not_one_that_does_not():
     assert fm.look(p, fm.MIXES["M2"])["PROTECTS"]
     assert not fm.look(p.assign(gold=p["shares"]), fm.MIXES["M2"])["PROTECTS"]
     assert not fm.look(p.assign(gold=p["shares"]), fm.MIXES["M2"])["PAYS"]
+
+
+def test_each_of_the_twelve_is_judged_by_itself():
+    """The middle of twelve summaries, not a summary of middles; a day on which one fund has no price does not count."""
+    p = _prices()
+    out = fm.look(p, fm.MIXES["M2"])
+    month = lambda x: np.log(x.groupby(x.index.to_period("M")).last()).diff().dropna()          # noqa: E731
+    leads = [month(fm.line(p, fm.MIXES["M2"], k)) - month(p["shares"]) for k in range(1, 13)]
+    cut = fm.HALF.to_period("M")
+    assert out["halves, % a month"][0] == pytest.approx(np.median([x[x.index < cut].mean() * 100 for x in leads]))
+    q = p.copy()
+    q.iloc[700, 1] = np.nan
+    assert fm.look(q, fm.MIXES["M2"]) == fm.look(p.drop(p.index[700]), fm.MIXES["M2"])

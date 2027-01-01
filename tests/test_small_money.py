@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import indicator_lab as il
 import month_model as mm
 import small_money as sm
 
@@ -38,34 +39,37 @@ def made(step, t, inside=None):
 def by_hand(t, inside, broker, money, places, slip, end):
     """The same account with share numbers and a dictionary of lots; no bonuses and no dividends, so raw prices are enough."""
     opens, close, days = t["open"], t["close"], t["close"].index
-    last, cash, lots, gains, kept, paid = days[days <= end][-1], money, {}, 0.0, 0.0, 0.0
+    last, cash, lots, tax, paid = days[days <= end][-1], money, {}, sm.Taxes(), 0.0          # the tax of a year has its own test by hand
     fiscal = None
 
     def settle():
-        nonlocal gains, kept, cash, paid
-        net = gains - kept
-        kept, gains = max(-net, 0), 0.0
-        cash, paid = cash - .208 * max(net, 0), paid + .208 * max(net, 0)
+        nonlocal cash, paid
+        due = tax.due()
+        cash, paid = cash - due, paid + due
 
     def sell(s, day):
-        nonlocal cash, gains
-        units, cost = lots.pop(s)
+        nonlocal cash
+        units, cost, since = lots.pop(s)
         value = units * opens.at[day, s]
         fee, stt = broker.cost(value, "SELL", slip)
-        cash, gains = cash + value - fee, gains + value - fee + stt - cost
+        cash += value - fee
+        tax.sold(value - fee + stt - cost, since, day)
     for day in inside.index:
         d = days.get_loc(day)
         at = days[d + 1] if d + 1 < len(days) else last
         if at >= last:
             break
-        whole = cash + sum(u * opens.at[at, s] for s, (u, _) in lots.items())
-        order = (close.iloc[d] / close.iloc[d - 252]).sort_values(ascending=False, kind="stable").index
-        fits = [s for s in order if s in lots or opens.at[at, s] <= whole / places]
         if fiscal not in (None, at.year - (at.month < 4)):
             settle()
+        whole = cash + sum(u * opens.at[at, s] for s, (u, *_) in lots.items())
+        order = (close.iloc[d] / close.iloc[d - 252]).sort_values(ascending=False, kind="stable").index
+        fits = [s for s in order if s in lots or opens.at[at, s] <= whole / places]
         fiscal, before = at.year - (at.month < 4), set(lots)
         for s in before - set(fits[:places]):
             sell(s, at)
+        for s in fits[::-1]:
+            if cash < 0 and s in lots:
+                sell(s, at)
         for s in fits:
             if s in before or len(lots) == places:
                 continue
@@ -75,7 +79,7 @@ def by_hand(t, inside, broker, money, places, slip, end):
             if units:
                 fee, stt = broker.cost(units * opens.at[at, s], "BUY", slip)
                 cash -= units * opens.at[at, s] + fee
-                lots[s] = (units, units * opens.at[at, s] + fee - stt)
+                lots[s] = (units, units * opens.at[at, s] + fee - stt, at)
     for s in list(lots):
         sell(s, last)
     settle()
@@ -84,7 +88,7 @@ def by_hand(t, inside, broker, money, places, slip, end):
 
 @pytest.mark.parametrize("broker", list(sm.BROKERS))
 def test_the_account_counted_twice(broker):
-    """Two ways of counting give the same rupees, tax included (no stock is held a year here)."""
+    """Two ways of counting give the same rupees, tax included."""
     step, t = market(price=400.0)
     inside = reviews(t)
     prices, ranks = made(step, t, inside)
@@ -104,18 +108,30 @@ def test_what_an_order_costs():
 
 def test_tax_of_a_year():
     """Losses first, kept ones too; a short loss lowers a long gain; long gains are free up to 1.25 lakh."""
-    tax = sm.Taxes()
-    tax.sold(-1000, 30)
+    tax, day = sm.Taxes(), pd.Timestamp
+    soon, later = (day("2019-04-01"), day("2020-04-01")), (day("2019-04-01"), day("2020-04-02"))          # twelve months to the day are short, in a leap year too
+    tax.sold(-1000, *soon)
     assert tax.due() == 0 and tax.kept_short == 1000
-    tax.sold(3000, 365)
+    tax.sold(3000, *soon)
     assert tax.due() == pytest.approx(.208 * 2000) and tax.kept_short == 0
-    tax.sold(-25_000, 10)
-    tax.sold(250_000, 366)
+    tax.sold(-25_000, *soon)
+    tax.sold(250_000, *later)
     assert tax.due() == pytest.approx(.13 * 100_000) and tax.kept_short == tax.kept_long == 0
-    tax.sold(-500, 400)
-    tax.sold(500, 5)
+    tax.sold(-500, *later)
+    tax.sold(500, *soon)
     assert tax.due() == pytest.approx(104) and tax.kept_long == 500
     assert [sm.tax_year(pd.Timestamp(d)) for d in ("2020-03-31", "2020-04-01")] == [2019, 2020]
+
+
+def test_tax_is_paid_out_of_the_account():
+    """A large tax with little cash: something is sold for it, and money is never borrowed."""
+    drift = np.zeros((1000, 6))
+    drift[:300, 0], drift[300:, 1:3], drift[300:, 0] = .008, .006, -.01
+    step, t = market(sessions=1000, names=6, drift=drift)
+    prices, ranks = made(step, t)
+    cash, paid = by_hand(t, reviews(t), FREE, 1e6, 2, 0, t["close"].index[-5])
+    mine = sm.play(prices, ranks, FREE, money=1e6, places=2, slip=0, end=t["close"].index[-5])
+    assert mine["tax"] > 1e5 and mine["end"] == pytest.approx(cash, abs=1) and mine["tax"] == pytest.approx(paid, abs=1)
 
 
 def test_whole_shares_only_and_a_dear_stock_is_passed_over():
@@ -224,7 +240,40 @@ def test_the_companies_not_seen():
     json.dumps([out, again])
 
 
-def test_the_whole_program(tmp_path, monkeypatch, capsys):
+def test_a_stopped_stock_leaves_at_its_last_close():
+    """After its last close the market's next night is not added: what the chart rules earn on it ends there."""
+    days = pd.bdate_range("2013-01-01", "2025-02-28")
+    step = pd.DataFrame(np.random.default_rng(2).normal(0, .002, (len(days), 30)) + .001, index=days, columns=[f"S{i:02d}" for i in range(30)])
+    step.iloc[0] = np.nan
+    close = 100 * (1 + step.fillna(0)).cumprod()
+    last = days.get_loc(pd.Timestamp("2020-06-10"))
+    plain = {"open": close.shift().fillna(100), "close": close, "value": close * 0 + 5e7}
+    got = []
+    for night in (0.0, 0.1):          # the others open 10% higher on the day after the stop
+        t = {k: v.copy() for k, v in plain.items()}
+        for k in ("open", "close"):
+            t[k].iloc[last + 1:, 1:] *= 1 + night
+        for k in t:
+            t[k].iloc[last + 1:, 0] = np.nan
+        now = t["close"].ffill().pct_change(fill_method=None)
+        found = {}
+        whole = il.returns
+
+        def noted(market, keep=found, whole=whole):
+            """The steps of the stopped stock around its stop."""
+            out = whole(market)
+            keep.setdefault("step", out[0][last - 1:last + 3, 0].tolist())
+            return out
+        il.returns = noted
+        try:
+            sm.rules_again(t, now, mm.members(t["close"], t["value"], mm.rankings(days)), pd.Index(close.columns))
+        finally:
+            il.returns = whole
+        got.append(found["step"])
+    assert got[0] == pytest.approx(got[1]) and got[0][0] == pytest.approx(step.iat[last, 0]) and got[0][1:] == [0, 0, 0]
+
+
+def test_the_whole_program(tmp_path, monkeypatch, capsys, caplog):
     """From the stored files to the printed result: today's list is found by share code or symbol, the other review days are made, nothing after the end is read, and a fault is told without its text."""
     rng, days = np.random.default_rng(5), pd.bdate_range("2013-01-01", "2025-03-07")
     names = [f"A{i:02d}" for i in range(30)]
@@ -263,7 +312,7 @@ def test_the_whole_program(tmp_path, monkeypatch, capsys):
     later = [found["look"]["Upstox"]["asked"][f"{k} sessions later"]["mine"]["from"] for k in sm.SHIFTS]
     assert len(set(later)) == 3
     monkeypatch.setattr(mm, "ready", lambda get, folder: {}["a secret"])
-    assert sm.main(["--check", *bars]) == 1 and "secret" not in capsys.readouterr().out
+    assert sm.main(["--check", *bars]) == 1 and "secret" not in capsys.readouterr().out + caplog.text and "broke off: KeyError" in caplog.text
 
 
 def test_the_rules_are_those_written_down():

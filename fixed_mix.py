@@ -62,16 +62,18 @@ def fall(x: pd.Series) -> float:
 
 def look(prices: pd.DataFrame, mix: Mapping[str, float]) -> dict[str, object]:
     """The registered look at one mix; every figure is the middle one of the twelve months of the year."""
+    prices = prices.dropna()
     alone, plain = prices["shares"] / prices["shares"].iloc[0], {"shares": mix["shares"], "safe": 1 - mix["shares"]}
     halves = (prices.index < HALF, prices.index >= HALF)
     mine, other = ([line(prices, m, k) for k in range(1, 13)] for m in (mix, plain))
     mid = lambda f, lines: float(np.median([f(x) for x in lines]))          # noqa: E731
     monthly = lambda x: np.log(x.groupby(x.index.to_period("M")).last()).diff().dropna()          # noqa: E731
-    lead = pd.concat([monthly(x) for x in mine], axis=1).median(axis=1) - monthly(alone)
-    low = ranked_lists.interval(lead.to_numpy() * 100, BLOCKS, SEED, (1.0, 99.0))[0]
+    leads = [monthly(x) - monthly(alone) for x in mine]          # each of the twelve by itself: a median month by month would be a mix nobody can hold
+    low = mid(lambda x: ranked_lists.interval(x.to_numpy() * 100, BLOCKS, SEED, (1.0, 99.0))[0], leads)
     cut = HALF.to_period("M")
+    parts = (mid(lambda x: x[x.index < cut].mean() * 100, leads), mid(lambda x: x[x.index >= cut].mean() * 100, leads))
     falls = [[mid(lambda x, h=h: fall(x[h]), lines) for lines in (mine, other)] + [fall(alone[h])] for h in halves]
     growth = mid(a_year, mine)
     return {"growth": growth, "growth range": (min(map(a_year, mine)), max(map(a_year, mine))), "shares alone": a_year(alone), "without gold": mid(a_year, other), "fall": mid(fall, mine), "fall range": (min(map(fall, mine)), max(map(fall, mine))),
-            "fall, shares alone": fall(alone), "fall, without gold": mid(fall, other), "falls by half (mix, without gold, shares alone)": falls, "lowest point, % a month": low, "halves, % a month": (float(lead[lead.index < cut].mean() * 100), float(lead[lead.index >= cut].mean() * 100)),
-            "PROTECTS": all(m <= 0.75 * s and m < o for m, o, s in falls) and growth >= a_year(alone) - 1.0, "PAYS": growth > a_year(alone) and low > 0 and min(lead[lead.index < cut].mean(), lead[lead.index >= cut].mean()) > 0}
+            "fall, shares alone": fall(alone), "fall, without gold": mid(fall, other), "falls by half (mix, without gold, shares alone)": falls, "lowest point, % a month": low, "halves, % a month": parts,
+            "PROTECTS": all(m <= 0.75 * s and m < o for m, o, s in falls) and growth >= a_year(alone) - 1.0, "PAYS": growth > a_year(alone) and low > 0 and min(parts) > 0}

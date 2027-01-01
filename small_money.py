@@ -35,7 +35,7 @@ log = logging.getLogger("small_money")
 VERSION, MONEY, PLACES, SLIP = "prereg42-v1", 50_000.0, 20, 0.0025
 END, HALF = pd.Timestamp("2025-02-28"), pd.Timestamp("2018-06-30")          # the second half begins with the review at the end of June 2018
 SHIFTS, YEAR = (5, 10, 15), 252
-SHORT, LONG, FREE, LONG_AFTER = 0.208, 0.13, 125_000.0, 365                  # today's income tax with cess; gains on shares held more than a year above FREE
+SHORT, LONG, FREE = 0.208, 0.13, 125_000.0                                   # today's income tax with cess; gains on shares held more than a year above FREE
 FUND = "NSE_EQ|INF204KB14I2"
 SEEN = (pd.Timestamp("2016-01-01"), pd.Timestamp("2025-01-31"))              # the months the chart tests judged
 STILL = 10                                                                   # sessions before the end of the files within which a living stock has traded
@@ -83,9 +83,9 @@ class Taxes:
         """No gain yet, no loss kept."""
         self.short = self.long = self.kept_short = self.kept_long = 0.0
 
-    def sold(self, gain: float, days: int) -> None:
-        """One sale."""
-        if days > LONG_AFTER:
+    def sold(self, gain: float, bought: pd.Timestamp, sold: pd.Timestamp) -> None:
+        """One sale; more than twelve months counts by the calendar, a leap year too."""
+        if sold > bought + pd.DateOffset(years=1):
             self.long += gain
         else:
             self.short += gain
@@ -150,7 +150,7 @@ def play(prices: Prices, ranks: Mapping[int, Array], broker: Broker, *, money: f
         value = 0.0 if gone and lost else worth(s, d, prices.at_open)
         cost, stt = broker.cost(value, "SELL", slip) if value else (0.0, 0.0)
         h = held.pop(s)
-        tax.sold(value - cost + stt - h.paid, (prices.days[d] - prices.days[h.day]).days)
+        tax.sold(value - cost + stt - h.paid, prices.days[h.day], prices.days[d])
         cash, fees, orders, stopped = cash + value - cost, fees + cost, orders + 1, stopped + gone
 
     for d in reviews + [stop - 1]:
@@ -164,21 +164,26 @@ def play(prices: Prices, ranks: Mapping[int, Array], broker: Broker, *, money: f
                 value = worth(s, at, prices.at_open)
                 cost, stt = broker.cost(value, "SELL", slip)
                 h = held.pop(s)
-                tax.sold(value - cost + stt - h.paid, (prices.days[at] - prices.days[h.day]).days)
+                tax.sold(value - cost + stt - h.paid, prices.days[h.day], prices.days[at])
                 cash, fees, orders = cash + value - cost, fees + cost, orders + 1
             last = tax.due()
             taxed, cash = taxed + last, cash - last
             path[at] = cash
             break
-        whole = cash + sum(worth(s, at, prices.at_open) for s in held)
-        can = [int(s) for s in ranks[d] if s in held or (prices.trades[at, s] and prices.open[at, s] <= whole / places)]
-        stays = set(can[:keep])
         if tax_year(prices.days[at]) != year:
             last, year = tax.due(), tax_year(prices.days[at])
             taxed, cash = taxed + last, cash - last
+        whole = cash + sum(worth(s, at, prices.at_open) for s in held)
+        can = [int(s) for s in ranks[d] if s in held or (prices.trades[at, s] and prices.open[at, s] <= whole / places)]
+        stays = set(can[:keep])
         before = set(held)          # what is sold today is not bought again today
         for s in [s for s in held if s not in stays or prices.last[s] < at]:
             sell(s, at)
+        for s in reversed(can):          # the tax is larger than the cash: the weakest of what stays is sold too, nobody lends
+            if cash >= 0:
+                break
+            if s in held:
+                sell(s, at)
         for s in can:
             empty = places - len(held)
             if empty <= 0:
@@ -212,7 +217,7 @@ def fund(bars: Frame, day: str, broker: Broker, money: float = MONEY, slip: floa
         units -= 1
     (into, stt_in), (out, stt_out) = broker.cost(units * first, "BUY", slip), broker.cost(units * last, "SELL", slip)
     tax = Taxes()
-    tax.sold(units * (last - first) - into - out + stt_in + stt_out, (bars.index[-1] - bars.index[0]).days)
+    tax.sold(units * (last - first) - into - out + stt_in + stt_out, bars.index[0], bars.index[-1])
     left = money + units * (last - first) - into - out - tax.due()
     close = money - units * first - into + units * bars["Close"]
     return {"end": round(left, 0), "a_year": round(((left / money) ** (365.25 / (bars.index[-1] - bars.index[0]).days) - 1) * 100, 2), "fall": round(float((1 - close / close.cummax()).max() * 100), 1)}
@@ -242,7 +247,7 @@ def visible(companies: mm.Companies, listed: Mapping[str, Mapping[str, str]], co
 
 
 def missing(t: Mapping[str, Frame], step: Frame, inside: Frame, seen: pd.Index) -> dict[str, Any]:
-    """By year: of a month's stocks, how many the tests could see, how many still traded at the end of the files unseen, how many had stopped; and the growth a year of the average stock with and without them."""
+    """By year: of a month's stocks, how many the tests could see, how many still traded at the end of the files unseen, how many had stopped; and the growth a year of the average stock with and without them. "Seen" is the 500 most traded of the listed companies, as the tests chose them, not the seen part of the true 500."""
     days = inside.loc[SEEN[0]:SEEN[1]].index
     now, last = inside.loc[days], t["close"].apply(pd.Series.last_valid_index)
     alive = last >= step.index[-STILL]
@@ -275,8 +280,10 @@ def rules_again(t: Mapping[str, Frame], step: Frame, inside: Frame, seen: pd.Ind
             rows = pd.DataFrame({"Open": level * t["open"][s] / close, "High": level, "Low": level, "Close": level, "Volume": t["value"][s] / level}).dropna()
             bars[s] = rows
         market = cl.Market(bars)
-        moved, average = il.returns(market)
         traded = np.isfinite(market.c)
+        for s, last in enumerate(len(traded) - 1 - np.argmax(traded[::-1], axis=0)):          # a stock that stops leaves at its last close, without the market's next night
+            market.moves.level[last + 1:, s] = market.moves.level[last, s] * (1.0 + market.moves.day[last, s])
+        moved, average = il.returns(market)
         gone = np.arange(len(market.index))[:, None] >= len(market.index) - 1 - np.argmax(traded[::-1], axis=0)[None, :]          # from a stock's last session on it is no longer held
         held = {name: (sl.KEPT[name][1], sl.held(market, sl.KEPT[name][0], sl.KEPT[name][2])) for name in names}
         held["averages cross"] = (1, il.holdings(market, "averages cross", il.RULES["averages cross"]))
