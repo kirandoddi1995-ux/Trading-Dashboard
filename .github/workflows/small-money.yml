@@ -1,0 +1,53 @@
+name: The strongest stocks with 50,000 rupees, and the missing companies (PREREG42)
+
+# small_money.py: reads the price files the month model keeps, the exchange's list of ex-dates as before, and NIFTYBEES' daily bars from Upstox (two requests).
+# MANUAL ONLY. No database, no order, no schedule; the log gets counts, means and sums of pretend money, never a price or a name.
+# `check` = the data and how many companies were missing: as often as needed. `study` = the registered look, ONCE.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check (no result of a rule) or study (the registered look, once)
+        required: true
+        default: check
+        type: choice
+        options: [check, study]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: small-money
+  cancel-in-progress: false
+
+jobs:
+  money:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PYTHONUNBUFFERED: '1'
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Price files read by the month model
+        uses: actions/cache/restore@v5
+        with:
+          path: old_days
+          key: old-days-only-restored
+          restore-keys: old-days-
+          fail-on-cache-miss: true
+      - name: The index fund
+        env:
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python small_money.py --fund
+      - name: Check or look
+        run: python small_money.py "--$MODE"
