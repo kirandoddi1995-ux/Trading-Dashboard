@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2027-01-01 (#411): results of the fourteen picture rules and of the careful model on past years
+# deploy-restart 2027-01-01 (#412): one trade played 10,000 times, results days, where the move of the day came from, habits in practice trades
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

@@ -1,4 +1,4 @@
-"""What the owner's ended practice trades say about the way he trades: by stock, kind, weekday and hour, the longest losing run, the fall from his own top, and whether he kept to the plan he wrote when he began. Pure arithmetic on `practice.result`; no order, no forecast.
+"""What the owner's ended practice trades say about the way he trades: by stock, kind, weekday and hour, how long it was held, whether it began right after a loss, the longest losing run, the fall from his own top, and whether he kept to the plan he wrote when he began. Pure arithmetic on `practice.result`; no order, no forecast.
 
 Failure model (written before the code):
 - A group of three trades looks like a discovery ("I win on Tuesdays"): every group under ENOUGH trades says "mostly luck", and with many groups one of them looks good by chance alone; the page says so.
@@ -6,6 +6,8 @@ Failure model (written before the code):
 - The plan is judged after the fact with a plan that was changed: it cannot be, the database never changes a written stop.
 - A trade without a stop is not "plan kept": it is its own line.
 - A stop that is hit costs a little more than planned (the next seller, the charges): only a loss beyond MORE times the planned one counts as not kept.
+- A trade begun while another was still open is not "after a loss": only a loss already taken, at most SOON before, counts, and never the trade itself.
+- The line that cost the most is picked from many lines, so luck alone would always find one: it needs FEW_LINE trades, a loss, and it is not the whole list, nor "every other trade", which is no habit; the page says that luck may have made it.
 - The size is judged by today's settings, since the settings of that day are not stored: the page says so.
 - An option bought without a stop can lose all it cost: that is the planned loss then, not unknown.
 """
@@ -23,6 +25,10 @@ import practice
 import risk_more
 
 ENOUGH, MORE, SAME = practice.ENOUGH, 1.25, 3          # SAME: so many open trades the same way in one sector are one large bet
+SOON, FEW_LINE = dt.timedelta(minutes=30), 5
+HELD = ((dt.timedelta(minutes=10), "under 10 minutes"), (dt.timedelta(hours=1), "10 minutes to an hour"))
+HELD_LONGER = ("longer, the same day", "1 to 7 days", "over a week")
+RUSHED, CALM = "within 30 minutes of a loss", "every other trade"
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 KINDS = {"share": "Shares", "future": "Futures", "option": "Options"}
 NO_STOP, TOO_LARGE, LOST_MORE, KEPT = "no stop was written", "the size was over the limit", "it lost more than planned", "kept"
@@ -55,6 +61,17 @@ def planned_loss(trade: Mapping[str, Any]) -> float | None:
     return -practice.result(trade, leave, day)["after"]
 
 
+def held(trade: Mapping[str, Any]) -> str:
+    """How long an ended trade was held, in words."""
+    span, days = trade["left_at"] - trade["entered_at"], (_day(trade["left_at"]) - _day(trade["entered_at"])).days
+    return next((words for top, words in HELD if span < top), HELD_LONGER[0 if not days else 1 if days <= 7 else 2])
+
+
+def after_loss(trade: Mapping[str, Any], others: Iterable[Mapping[str, Any]]) -> str:
+    """Did it begin soon after another trade was left with a loss?"""
+    return RUSHED if any(t is not trade and dt.timedelta(0) <= trade["entered_at"] - t["left_at"] <= SOON and after(t) < 0 for t in others) else CALM
+
+
 def line(results: Sequence[float]) -> dict[str, Any]:
     """One group of results in rupees after costs."""
     won, lost = [r for r in results if r > 0], [r for r in results if r <= 0]
@@ -63,7 +80,9 @@ def line(results: Sequence[float]) -> dict[str, Any]:
 
 def groups(ended: Sequence[Mapping[str, Any]]) -> dict[str, pd.DataFrame]:
     """{way of looking: one line a group}; days and hours in their own order, the rest by the number of trades."""
-    ways: dict[str, Callable[[Mapping[str, Any]], str]] = {"Stock": name_of, "Kind": lambda t: KINDS[t["kind"]], "Weekday": lambda t: DAYS[_day(t["entered_at"]).weekday()], "Hour it began": lambda t: f"{t['entered_at'].astimezone(practice.IST):%H}:00", "Way": lambda t: "bought" if t["bought_first"] else "sold first"}
+    lost = [t for t in ended if after(t) < 0]
+    ways: dict[str, Callable[[Mapping[str, Any]], str]] = {"Stock": name_of, "Kind": lambda t: KINDS[t["kind"]], "Weekday": lambda t: DAYS[_day(t["entered_at"]).weekday()], "Hour it began": lambda t: f"{t['entered_at'].astimezone(practice.IST):%H}:00", "Way": lambda t: "bought" if t["bought_first"] else "sold first",
+                                                            "How long held": held, "After a loss": lambda t: after_loss(t, lost)}
     behind = lambda t: t["behind_key"] or t["instrument_key"]          # noqa: E731  a share, its futures and its options are one stock
     named: dict[str, str] = {}
     for t in ended:
@@ -75,9 +94,21 @@ def groups(ended: Sequence[Mapping[str, Any]]) -> dict[str, pd.DataFrame]:
         for t in ended:
             parts.setdefault(of(t), []).append(after(t))
         lines = sorted(({way: k, **line(results)} for k, results in parts.items()), key=lambda r: str(r[way]))
-        lines.sort(key=(lambda r: DAYS.index(r["Weekday"])) if way == "Weekday" else (lambda r: 0) if way.startswith("Hour") else lambda r: -r["trades"])
+        order = DAYS if way == "Weekday" else [words for _, words in HELD] + list(HELD_LONGER) if way == "How long held" else ()
+        lines.sort(key=(lambda r, order=order, way=way: order.index(r[way])) if order else (lambda r: 0) if way.startswith("Hour") else lambda r: -r["trades"])
         out[way] = pd.DataFrame(lines)
     return out
+
+
+def costliest(found: Mapping[str, pd.DataFrame]) -> str:
+    """The line of the tables that lost the most rupees, in a sentence; "" when no line with enough trades lost."""
+    lines = [(r["after costs, ₹"], way, r[way], r["trades"], table["trades"].sum(), table["after costs, ₹"].sum()) for way, table in found.items() for r in table.to_dict("records")
+             if r["trades"] >= FEW_LINE and r["after costs, ₹"] < 0 and len(table) > 1 and r[way] != CALM]
+    if not lines:
+        return ""
+    lost, way, name, trades, every, total = min(lines, key=lambda x: x[0])
+    return f"**What cost you the most: {way.lower()}, {name}.** {trades} of {every} trades, ₹{-lost:,.0f} lost. Without them the sum would be {practice.rupees(total - lost)}. " + (
+        "So few trades can be plain bad luck: watch it, do not act on it yet." if trades < ENOUGH else "Look at these trades one by one: is there a habit behind them?")
 
 
 def run(ended: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -154,6 +185,8 @@ def show(st: Any, trades: Sequence[Mapping[str, Any]], capital: float, risk_pct:
     b.metric("Losses in a row, the most", row["longest"], f"{row['usual']} are normal by chance" if row["usual"] is not None else f"{row['now']} now", delta_color="off", delta_arrow="off")
     c.metric("Below my own top now", f"₹{row['fall']:,.0f}", f"deepest ₹{row['deepest']:,.0f}", delta_color="off", delta_arrow="off")
     found = groups(ended)
+    if said := costliest(found):
+        st.markdown(said)
     way = st.pills("Look by", list(found), default=next(iter(found)), key="review_way") or next(iter(found))
     number = st.column_config.NumberColumn
     st.dataframe(found[way], hide_index=True, width="stretch", column_config={"won %": number(format="%.0f"), "after costs, ₹": number(format="%,.0f"), "a trade, ₹": number(format="%,.0f"), "gains for each rupee lost": number(format="%.2f")})
