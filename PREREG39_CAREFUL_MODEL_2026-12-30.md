@@ -37,3 +37,21 @@ With half a year or two years only a very steady gain can reach this level; a sm
 
 ## Before the look
 `careful_lab.py --check` counts stocks, days and trades of October to December 2023, no result. Nothing is changed after it but a plain mistake of the program, and that is written here.
+
+---
+# The past years, looked at on 1 January 2027 (run 53127968633, once)
+213 stocks, 491 sessions, no month unread, 2,578 trades on 476 days. **NOT SHOWN**, closed on these years: the weeks' mean over its error is -5.98.
+
+| | account over two years, % (a fixed account, added up) | a trade before cost, % | won, % | largest single loss, % of the account |
+|---|---|---|---|---|
+| The model | -92.7 | +0.033 | 36 | 0.27 |
+| cost 0.10% instead of 0.20% | -39.8 | +0.032 | 39 | 0.25 |
+| without the confirming candle | -86.4 | +0.040 | 38 | 0.28 |
+| without the sector | -90.0 | +0.044 | 37 | 0.26 |
+| without the chance of earning the cost | -94.4 | +0.032 | 36 | 0.27 |
+| without size by risk | -102.7 | +0.033 | 36 | 0.55 |
+| without the limit of a day | -92.6 | +0.039 | 37 | 0.27 |
+
+What the guards did: the size by risk halved the largest single loss. What they did not do: a trade gave 0.03% before a cost of 0.20%, with each guard and without it. The honest expectation written above ("a small loss") was too kind: about 5 trades a day, each paying its cost on up to a quarter of the account, take nearly half of the account a year. From this table no version may be chosen.
+
+The live part runs from 5 January 2027 as written, as an observation, and the page says what the past years said.

@@ -59,3 +59,26 @@ Candidate: forward with pretend money first. Not shown: said in the app under wh
 On invented random prices (four markets of 120 stocks, 1,000 days) the program gives a mean t of -0.13 over all rules before cost, spread 0.98: it makes no gain out of nothing.
 
 **Written change of 1 January 2027, before any result.** The check counted 434 trades of rule 6, *flag or pennant*, fewer than the 500 asked for above: it is left out and gets no verdict. The other fourteen had 1,604 to 17,438 trades; the demands on the data were met (109 months, never fewer than 99 large stocks). Nothing else is changed: same rules, same level, same draws.
+
+---
+# The look, 1 January 2027 (run 53144856490, once)
+109 months, fourteen rules. **All fourteen NOT SHOWN**, closed on these years: none made more than the average stock of the 500 after costs.
+
+| Rule | trades | before cost, % a month against the average stock | after cost | to June 2020 / from July 2020 | rose, % | made a year, % (the average stock: 25) |
+|---|---|---|---|---|---|---|
+| 20 over 50 average on heavy volume | 2,255 | +0.09 | -0.05 | -0.21 / +0.10 | 39 | 23 |
+| pull back in a strong rise | 5,515 | +0.12 | -0.18 | -0.25 / -0.12 | 37 | 20 |
+| five indicators say yes | 6,430 | +0.01 | -0.25 | -0.62 / +0.11 | 39 | 18 |
+| Fibonacci 50 to 61.8% | 1,604 | -0.08 | -0.34 | -0.27 / -0.40 | 51 | 8 |
+| 9 over 21 average with RSI | 15,706 | +0.02 | -0.37 | -0.62 / -0.12 | 36 | 20 |
+| rising wedge breaks down | 11,185 | +0.03 | -0.39 | -0.49 / -0.30 | 56 | 18 |
+| volume-weighted band with absorption (stand-in) | 2,717 | -0.05 | -0.40 | -0.32 / -0.48 | 54 | 13 |
+| triangle | 13,461 | -0.01 | -0.43 | -0.45 / -0.40 | 55 | 19 |
+| fair value gap | 6,647 | -0.03 | -0.43 | -0.45 / -0.42 | 55 | 19 |
+| break of structure | 13,322 | -0.09 | -0.51 | -0.66 / -0.37 | 55 | 17 |
+| 9, 21 weighted, 21 volume-weighted average | 17,438 | +0.02 | -0.53 | -0.58 / -0.48 | 41 | 18 |
+| liquidity sweep | 4,488 | -0.20 | -0.57 | -0.06 / -1.08 | 55 | 13 |
+| volume profile, busiest price | 2,614 | -0.25 | -0.62 | -0.51 / -0.73 | 54 | 14 |
+| demand zone | 2,543 | -0.29 | -0.66 | -0.70 / -0.61 | 54 | 13 |
+
+The wedge is a warning, so its figures are turned round: before cost, +0.03 means that such shares did 0.03% a month *less* than the average stock; after cost, and in both halves, the figure is what using the warning would have been worth, that is this small lead less the cost of acting on it. It does not say that the shares did 0.39% worse. The chance of luck is above 0.99 for every rule. The best one before costs (the pull back, 0.12% a month) is less than half of what its trades cost.
