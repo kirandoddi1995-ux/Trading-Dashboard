@@ -1,5 +1,5 @@
 # PREREG41: buy the NIFTY when it dips in a rise (v1, 1 January 2027; result below)
-Program: `index_dip.py`. The rules were written at 21:35 IST in the project's document `claude/PREREG41_buy_the_nifty_dip_2027-01-01.md`, before any price was looked at for them (only the number and the dates of the bars were known); this is their copy with the result.
+Program: `index_dip.py`. The rules were written at 21:30 IST in the project's document `claude/PREREG41_buy_the_nifty_dip_2027-01-01.md`, before any price was looked at for them (only the number and the dates of the bars were known); this is their copy with the result.
 
 ## Why
 The owner sent a Reddit post (r/algotrading 1x2owmo, about 700 versions tested on US shares). One of three rules that held up there buys the whole index after a dip. It picks no stock. The author says himself that over his last ten years it beat only 78 of 100 sets of random days. India rose over these years, so nearly any purchase gained: the question is whether these days gain more than other days of a rise.

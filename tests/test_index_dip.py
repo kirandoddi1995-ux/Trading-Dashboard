@@ -38,6 +38,7 @@ def plainly(bars):
 
 
 def test_a_second_program_finds_the_same_trades_and_the_future_changes_none():
+    """Over a hundred trades, one by one; trades that had ended when the prices stop are the same with and without what came later."""
     bars = market(1)
     found = dip.trades(bars, bars)
     assert len(found) > 100 and found[["in", "out"]].to_numpy().tolist() == plainly(bars)
@@ -46,6 +47,7 @@ def test_a_second_program_finds_the_same_trades_and_the_future_changes_none():
 
 
 def test_a_hidden_gain_is_found_and_nothing_is_made_out_of_nothing():
+    """A gain of 0.6% hidden on the day after a low close is shown; the same market without it is not."""
     plain, hidden = market(2), market(2, 0.006)
     assert dip.look(plain, plain)["verdict"] == "NOT SHOWN"
     found = dip.look(hidden, hidden)
@@ -53,6 +55,7 @@ def test_a_hidden_gain_is_found_and_nothing_is_made_out_of_nothing():
 
 
 def test_a_wrong_opening_price_is_replaced_by_the_close():
+    """An opening 5% off: that day's close is the price; all other days keep their opening."""
     index = market(3, n=300)
     fund = index / 100
     fund.iloc[100, fund.columns.get_loc("Open")] *= 1.05
