@@ -67,6 +67,14 @@ def test_the_figures_by_hand():
     assert none["won"] == 1.0 and none["loss"] == 0.0 and none["row"] is None and none["needed"] == 0.0
 
 
+def test_a_cost_that_jumps_at_a_price_is_not_smoothed():
+    """18 paise of gain against a cost of 30 from ₹250 on, 10 below it: a loss stays a loss."""
+    played = {"leave": np.array([249.0, 250.01, 260.0]), "how": np.zeros(3, int), "gap": np.zeros(3, bool), "both": np.zeros(3, bool)}
+    asked = []
+    found = ot.told(played, 249.83, True, 1, lambda leave: asked.append(leave) or (0.1 if leave < 250 else 0.3))
+    assert found["won"] == pytest.approx(1 / 3) and asked == [249.0, 250.01, 260.0]
+
+
 @pytest.mark.parametrize("plan", [(100.0, 101.0, 110.0, 5), (100.0, 95.0, 99.0, 5), (100.0, 0.0, 110.0, 5), (100.0, 95.0, 110.0, 0)])
 def test_a_plan_that_is_none_is_refused(plan):
     with pytest.raises(ValueError, match="between"):

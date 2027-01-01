@@ -769,12 +769,16 @@ def test_the_company_tab_says_where_todays_move_came_from_and_how_results_moved_
     days = pd.bdate_range(end=moment.date() - timedelta(days=1), periods=200)
     close = pd.Series([100.0 * (1.01 if k % 2 else 1.0) for k in range(200)], index=days)
     prices = pd.DataFrame({"Open": close, "High": close + 1, "Low": close - 1, "Close": close, "Volume": 1000.0})
+    monkeypatch.setattr("intraday_view.fetch", fake_quotes())
     monkeypatch.setattr("fundamentals_view.read_announced", lambda repo: {names[0]: [at(days[k], 19) for k in (20, 60, 100, 140, 180)]})
     out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], token="T", company=names[0], prices=lambda key: prices)
     assert not out.exception and any("Not known just now" in c.value for c in out.caption) and any("Around its results it usually moved **1.0%**" in m.value for m in out.markdown)
     monkeypatch.setattr(page_stocks, "_quotes", lambda keys, token: {k: quote(104.0 if n == 0 else 100.0, 100.0, moment) for n, k in enumerate(sorted(keys, key=lambda k: k != "NSE_EQ|" + page_stocks.members("")[names[0]]["isin"]))})
     out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], token="T", company=names[0], prices=lambda key: prices)
     assert not out.exception and any("Mostly the stock itself" in m.value for m in out.markdown) and next(m.value for m in out.metric if m.label == names[0]) == "+4.00%"
+    monkeypatch.setattr("fundamentals_view.read_announced", lambda repo: (_ for _ in ()).throw(OSError("marker-db-host")))
+    out = run_page(monkeypatch, rows=[r for s in names for r in rows_for(s)], token="T", company=names[0], prices=lambda key: prices)
+    assert not out.exception and any("The days of its results could not be read (OSError)" in w.value for w in out.warning) and "Good and bad" in {s.value for s in out.subheader}
 
 
 def test_standalone_with_no_standalone_rows_says_so(monkeypatch):

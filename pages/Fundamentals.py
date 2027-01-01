@@ -343,11 +343,10 @@ def _show_results_days(symbol: str, bars: pd.DataFrame) -> None:
     st.subheader("Around its results", anchor="results")
     try:
         announced = _announced(_repository(url), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]).get(symbol, [])
+        stock_days.show_results(st, bars, announced)
     except Exception as exc:
-        LOGGER.exception("results dates not read")
-        st.warning(f"The dates of its results could not be read ({type(exc).__name__}).")
-        return
-    stock_days.show_results(st, bars, announced)
+        LOGGER.exception("results days not shown")
+        st.warning(f"The days of its results could not be read ({type(exc).__name__}).")
 
 
 def _show_screen() -> None:

@@ -6,7 +6,7 @@ Failure model (written before the code):
 - A sector of two companies is no sector: fewer than LEAST others leave it out, and the page says so.
 - The exchange's time is that of the company's data file, not of the announcement: results told during a session are filed that evening. So the day of the file AND the next session are looked at, and the larger move counts. An ordinary pair of days is measured in the same way; one day alone against the larger of two would invent a difference.
 - A file that came days late shows the wrong days: the middle one is taken, not the average, and the page says it.
-- Seven results are few: no word on up or down beyond the count.
+- A handful of results can show a usual size (from FEW on), but not a direction: ups and downs are only counted.
 """
 from __future__ import annotations
 

@@ -7,7 +7,7 @@ Failure model (written before the code):
 - A trade without a stop is not "plan kept": it is its own line.
 - A stop that is hit costs a little more than planned (the next seller, the charges): only a loss beyond MORE times the planned one counts as not kept.
 - A trade begun while another was still open is not "after a loss": only a loss already taken, at most SOON before, counts, and never the trade itself.
-- The line that cost the most is picked from many lines, so luck alone would always find one: it needs FEW_LINE trades, a loss, and it is not the whole list; the page says that luck may have made it.
+- The line that cost the most is picked from many lines, so luck alone would always find one: it needs FEW_LINE trades, a loss, and it is not the whole list, nor "every other trade", which is no habit; the page says that luck may have made it.
 - The size is judged by today's settings, since the settings of that day are not stored: the page says so.
 - An option bought without a stop can lose all it cost: that is the planned loss then, not unknown.
 """
@@ -67,9 +67,9 @@ def held(trade: Mapping[str, Any]) -> str:
     return next((words for top, words in HELD if span < top), HELD_LONGER[0 if not days else 1 if days <= 7 else 2])
 
 
-def after_loss(trade: Mapping[str, Any], ended: Iterable[Mapping[str, Any]]) -> str:
+def after_loss(trade: Mapping[str, Any], others: Iterable[Mapping[str, Any]]) -> str:
     """Did it begin soon after another trade was left with a loss?"""
-    return RUSHED if any(t is not trade and dt.timedelta(0) <= trade["entered_at"] - t["left_at"] <= SOON and after(t) < 0 for t in ended) else CALM
+    return RUSHED if any(t is not trade and dt.timedelta(0) <= trade["entered_at"] - t["left_at"] <= SOON and after(t) < 0 for t in others) else CALM
 
 
 def line(results: Sequence[float]) -> dict[str, Any]:
@@ -80,8 +80,9 @@ def line(results: Sequence[float]) -> dict[str, Any]:
 
 def groups(ended: Sequence[Mapping[str, Any]]) -> dict[str, pd.DataFrame]:
     """{way of looking: one line a group}; days and hours in their own order, the rest by the number of trades."""
+    lost = [t for t in ended if after(t) < 0]
     ways: dict[str, Callable[[Mapping[str, Any]], str]] = {"Stock": name_of, "Kind": lambda t: KINDS[t["kind"]], "Weekday": lambda t: DAYS[_day(t["entered_at"]).weekday()], "Hour it began": lambda t: f"{t['entered_at'].astimezone(practice.IST):%H}:00", "Way": lambda t: "bought" if t["bought_first"] else "sold first",
-                                                            "How long held": held, "After a loss": lambda t: after_loss(t, ended)}
+                                                            "How long held": held, "After a loss": lambda t: after_loss(t, lost)}
     behind = lambda t: t["behind_key"] or t["instrument_key"]          # noqa: E731  a share, its futures and its options are one stock
     named: dict[str, str] = {}
     for t in ended:

@@ -7,7 +7,8 @@ Failure model (written before the code):
 - A day on which both prices were reached does not say which came first: it counts as the stop, and the share of such days is shown.
 - A stop does not hold overnight: a day that opens beyond it ends the trade at that open. The same for the target.
 - One wild day is followed by others: the days are drawn in short runs, not one by one.
-- A same-day trade has no night: each past day begins at its open.
+- A same-day trade has no night: each past day begins at its open, and it lasts one session.
+- Costs jump at some prices (the smallest price step is larger from ₹250 on): each ending is charged at its own price.
 - A split inside the history would be a crash that never was: the caller gives bars cleaned by `one_company.usable_bars`.
 """
 from __future__ import annotations
@@ -63,8 +64,8 @@ def play(past: np.ndarray, entry: float, stop: float, target: float, sessions: i
 def told(played: dict[str, np.ndarray], entry: float, bought: bool, units: int, cost: Callable[[float], float]) -> dict[str, Any]:
     """The replays in figures. `cost`: rupees for one unit when the trade ends at a price. Shares are 0 to 1; "win", "loss", "each", "bad" (the worst 1 in 100) are rupees after costs; "needed": the share of wins at which these wins and losses come out even."""
     leave = played["leave"]
-    grid = np.unique(np.linspace(leave.min(), leave.max(), 60))          # the cost runs in nearly a straight line between two of these prices
-    after = ((leave - entry) * (1 if bought else -1) - np.interp(leave, grid, [cost(float(p)) for p in grid])) * units
+    at, which = np.unique(np.round(leave, 2), return_inverse=True)
+    after = ((leave - entry) * (1 if bought else -1) - np.array([cost(float(p)) for p in at])[which]) * units
     won = after > 0
     win, loss = float(after[won].mean()) if won.any() else 0.0, float(after[~won].mean()) if not won.all() else 0.0
     lost = float(1 - won.mean())
