@@ -30,3 +30,6 @@ Described: won 58%, worst trade -15.9%, 6 stopped, held on 29% of the days. Grow
 
 ## Limits
 On invented prices the program finds a hidden gain of 0.3% a day after the dip in 19 of 20 cases, of 0.2% only in 8 of 20: a small lead would be missed. Here the rule was behind, not a little ahead. The fund traded thinly in early years.
+
+## After the look
+The review found five edge cases of the program (days before the index begins, a close before a missing day, no trade at all, random days at the end of a stretch). They were repaired the same evening and the same rule was run once more: every figure above is the same.

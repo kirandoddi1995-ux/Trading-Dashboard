@@ -34,7 +34,7 @@ def signals(index: pd.DataFrame) -> pd.DataFrame:
 def fills(index: pd.DataFrame, fund: pd.DataFrame) -> tuple[pd.Series, int]:
     """(the fund's price for an order of the evening before, by session; how many openings were replaced)."""
     both = fund.join(index[["Open", "Close"]].add_prefix("i"), how="left")
-    told = both["Close"].shift(1) * both["iOpen"] / index["Close"].shift(1).reindex(both.index)
+    told = both["Close"].shift(1) * both["iOpen"] / both["iClose"].shift(1)
     wrong = (both["Open"] / told - 1).abs() > THIN
     return both["Open"].where(~wrong, both["Close"]), int(wrong.sum())
 
@@ -56,7 +56,7 @@ def trades(index: pd.DataFrame, fund: pd.DataFrame, which=("rsi", "three", "low"
         wait = wait and not above[t]
         if dip[t] and not wait:
             held = t + 1
-    found = pd.DataFrame(out, columns=["in", "out", "stopped"])
+    found = pd.DataFrame(out, columns=["in", "out", "stopped"]).astype({"in": int, "out": int, "stopped": bool})
     found["gain"] = p[found["out"]] / p[found["in"]] - 1
     found["day"] = fund.index[found["in"]]
     return found
@@ -66,12 +66,11 @@ def chance(index: pd.DataFrame, fund: pd.DataFrame, found: pd.DataFrame, draws: 
     """The mean gain of each set of random evenings of a rise, held as long as the real trades."""
     rise = signals(index)["rise"].reindex(fund.index, method="ffill", fill_value=False).to_numpy()
     price, span = fills(index, fund)[0].to_numpy(), (found["out"] - found["in"]).to_numpy()
-    first, last = (0, len(fund) - 1) if found.empty else (found["in"].min() - 1, found["in"].max())
-    evenings = np.flatnonzero(rise[:len(fund) - 1 - MOST - 1])
-    evenings = evenings[(evenings >= first) & (evenings <= last)]
+    evenings = np.flatnonzero(rise)
+    evenings = evenings[(evenings >= found["in"].min() - 1) & (evenings < found["in"].max())]
     rng, total = np.random.default_rng(SEED), np.zeros(draws)
     for n in span:
-        at = rng.choice(evenings, draws) + 1
+        at = rng.choice(evenings[evenings + 1 + n < len(fund)], draws) + 1
         total += price[at + n] / price[at] - 1
     return total / len(span)
 
@@ -80,6 +79,8 @@ def look(index: pd.DataFrame, fund: pd.DataFrame) -> dict[str, float | int | boo
     """The registered look: every figure the verdict needs, in % a trade or a month, and the verdict."""
     found = trades(index, fund)
     first = found["day"] < HALF
+    if not first.any() or first.all():
+        return {"trades": len(found), "verdict": "NOT SHOWN"}          # a half without a trade cannot meet the demands
     months = (found["gain"] - COST).groupby(found["day"].dt.to_period("M")).sum()
     months = months.reindex(pd.period_range(months.index[0], months.index[-1], freq="M"), fill_value=0.0)
     low = ranked_lists.interval(months.to_numpy(), BLOCKS, SEED, (1.0, 99.0))[0]

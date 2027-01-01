@@ -84,3 +84,13 @@ def test_days_before_the_index_begins_give_no_trade():
     fund = market(5, n=900)
     found = dip.trades(fund.iloc[300:], fund)
     assert len(found) and found["in"].min() >= 500
+
+
+def test_no_trade_is_an_answer_and_a_short_history_has_random_days():
+    """A flat market gives an empty table and NOT SHOWN. 210 rising days that close near their low: trades of one session, and random days to hold them against."""
+    flat = pd.DataFrame(100.0, index=pd.bdate_range("2006-01-02", periods=300), columns=["Open", "High", "Low", "Close"])
+    assert dip.trades(flat, flat).empty and dip.look(flat, flat) == {"trades": 0, "verdict": "NOT SHOWN"}
+    close = pd.Series(np.arange(100.0, 310.0), index=pd.bdate_range("2006-01-02", periods=210))
+    rising = pd.DataFrame({"Open": close, "High": close + 10, "Low": close - 1, "Close": close})
+    found = dip.trades(rising, rising)
+    assert len(found) == 5 and np.isfinite(dip.chance(rising, rising, found, 50)).all()
