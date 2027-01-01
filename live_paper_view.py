@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+import careful_model
 import live_paper as lp
 import paper_models as pm
 from paper_models_view import NAMES
@@ -49,6 +50,20 @@ def standing(trades: Mapping[str, Sequence[Mapping[str, Any]]], quotes: Mapping[
                          "_price": None if leave is None else (leave / t["entry"] - 1.0) * t["side"] * 100.0})
     columns = ["in", "stock", "model", "way", "result %", "rupees", "left", "price in", "price out or now", "shares", *HIDDEN]          # what matters stands first: a small screen cuts the right side off
     return pd.DataFrame(rows, columns=columns).sort_values(["in", "stock"], ascending=[False, True], kind="stable").reset_index(drop=True)
+
+
+def careful(stored: Sequence[Mapping[str, Any]] | None, quotes: Mapping[str, Mapping[str, Any]]) -> tuple[pd.DataFrame, list[str], float]:
+    """PREREG39's account: (one row a trade, the newest first; the stocks of its open trades; what the finished trades made in % of the account). It is no part of the thirteen models' figures."""
+    trades = (stored[0].get("trades") or []) if stored else []
+    rows = []
+    for t in sorted(trades, key=lambda t: (-t["in"], t["s"])):
+        is_open = "out" not in t
+        leave = lp.fill(quotes.get(t["s"]), t["shares"], t["side"] < 0) if is_open else t["exit"]
+        pct = None if leave is None else lp.result(t, leave)
+        rows.append({"in": _clock(t["in"]), "stock": t["s"], "way": "bought" if t["side"] > 0 else "sold first", "result %": pct, "rupees": None if pct is None else pct / 100.0 * t["entry"] * t["shares"], "left": "open" if is_open else f"{_clock(t['out'])}, {WHY.get(t['why'], t['why'])}",
+                     "price in": t["entry"], "stop": t["stop"], "shares": t["shares"]})
+    made = sum(t["pct"] / 100.0 * t["entry"] * t["shares"] for t in trades if "out" in t) / careful_model.CAPITAL * 100.0
+    return pd.DataFrame(rows), sorted({t["s"] for t in trades if "out" not in t}), made
 
 
 def models(rows: pd.DataFrame) -> pd.DataFrame:
