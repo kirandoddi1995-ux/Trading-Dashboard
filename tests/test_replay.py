@@ -37,7 +37,7 @@ def test_only_what_was_known_is_given_out():
 def test_what_came_after():
     bars = session()
     assert replay.after(bars, 30) == pytest.approx((105.9 / 102.9 - 1) * 100) and replay.after(bars, 350) is None and replay.after(bars.iloc[:30], 30) is None and replay.after(bars.iloc[:31], 30) is None and replay.after(bars.drop(bars.index[56:60]), 30) is not None
-    assert "**1 of 2**" in replay.score([True, False]) and "mostly luck" in replay.score([True]) and "luck" not in replay.score([True] * 50) and replay.score([]) == ""
+    assert "**1 of 2**" in replay.score([True, False]) and "mostly luck" in replay.score([True]) and "luck" not in replay.score([True] * 50) and replay.score([]) == "" and replay.seen(bars.iloc[:0], 30).empty and replay.after(bars.iloc[:0], 30) is None
 
 
 def stock(name, quarters):

@@ -63,7 +63,7 @@ def market(stored: Mapping[str, Mapping[str, Any]], earlier: Mapping[str, Mappin
 
 def seen(minutes: pd.DataFrame, until: int) -> pd.DataFrame:
     """The minute bars that were over `until` minutes after 9:15."""
-    return minutes[minutes.index < pd.Timestamp.combine(minutes.index[0].date(), OPENED) + pd.Timedelta(minutes=until)]
+    return minutes if minutes.empty else minutes[minutes.index < pd.Timestamp.combine(minutes.index[0].date(), OPENED) + pd.Timedelta(minutes=until)]
 
 
 def candles(known: pd.DataFrame, size: int) -> pd.DataFrame:

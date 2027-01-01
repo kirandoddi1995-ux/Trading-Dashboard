@@ -272,6 +272,8 @@ def test_stocks_beside_each_other(monkeypatch):
     assert set(out.calls) == {"NSE_INDEX|Nifty 50"} and "NIFTY 50 (index)" not in out.multiselect(key="chart_beside").options and len(out.multiselect(key="chart_beside").options) > 400
     out.multiselect(key="chart_beside").select(second).select(third).run()
     assert not out.exception and any(f"Not read: {third}" in w.value and "secret" not in w.value for w in out.warning) and out.dataframe[-1].value["name"].tolist()[1] == second
+    out.selectbox(key="chart_stock").set_value(first).run()
+    assert not out.exception and any("Splits could not be checked for" in c.value and first in c.value and second in c.value for c in out.caption)          # no database here: also said for the stock of the page
 
 
 def test_the_index_reads_only_nifty_and_has_no_swing_setup(monkeypatch):

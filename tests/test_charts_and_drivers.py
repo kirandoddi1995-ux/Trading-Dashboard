@@ -87,7 +87,7 @@ def test_the_frontier_rises_and_no_mix_beats_it():
         ret = w @ mean * 25200
         if w.max() <= 0.6 and line[0, 1] <= ret <= line[-1, 1]:
             assert np.sqrt(w @ cov @ w * 252) * 100 >= np.interp(ret, line[:, 1], line[:, 0]) - 0.15
-    assert opt.frontier(rets.iloc[:20], cap=0.6)["status"] == "INSUFFICIENT_HISTORY" and opt.frontier(rets, cap=0.2)["status"] == "BAD_INPUT" and opt.frontier(rets[["A"]], cap=1.0)["status"] == "BAD_INPUT"
+    assert opt.frontier(rets.iloc[:20], cap=0.6)["status"] == "INSUFFICIENT_HISTORY" and opt.frontier(rets, cap=0.2)["status"] == "BAD_INPUT" and opt.frontier(rets[["A"]], cap=1.0)["status"] == "BAD_INPUT" and opt.frontier(rets[["A", "B", "B"]], cap=0.6)["status"] == "BAD_INPUT"
 
 
 def test_bad_days_beside_the_normal_curve():

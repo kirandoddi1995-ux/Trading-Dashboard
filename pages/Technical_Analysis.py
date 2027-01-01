@@ -141,12 +141,13 @@ if choice != INDEX_LABEL:
 if len(bars) < tv.MIN_BARS:
     st.info(f"Only {len(bars)} daily bars are available (at least {tv.MIN_BARS} are needed).")
     st.stop()
-actions, actions_note = pd.DataFrame(), "Not applicable to an index."
+actions, actions_note, unsure = pd.DataFrame(), "Not applicable to an index.", []          # unsure: this stock when its splits could not be checked
 if choice != INDEX_LABEL:
     actions_note = "No corporate action is stored for this stock inside its price history."
     url = _secret("DATABASE_URL")
     if not url.startswith(("postgresql://", "postgres://")):
         actions_note = "The database is not configured on this server, so stored corporate actions cannot be checked."
+        unsure = [choice]
     else:
         try:
             bars, actions, missed = _corrected(choice, bars)
@@ -154,7 +155,7 @@ if choice != INDEX_LABEL:
                 st.warning("The price history had missed " + ", ".join(f"{a['purpose']} ({a['ex_date']})" for a in missed) + ": earlier prices are corrected on this page.")
         except Exception as exc:     # an extra check: its failure must not take the page down
             LOGGER.exception("corporate action check failed")
-            actions, actions_note = pd.DataFrame(), f"Stored corporate actions could not be checked ({type(exc).__name__}). See the server log."
+            actions, actions_note, unsure = pd.DataFrame(), f"Stored corporate actions could not be checked ({type(exc).__name__}). See the server log.", [f"{choice} ({type(exc).__name__})"]
 last_day = pd.Timestamp(bars.index[-1]).date()
 if (dt.date.fromisoformat(today) - last_day).days > STALE_DAYS:
     st.warning(f"The last bar is from {last_day}: the stock may be suspended, so every reading below is stale.")
@@ -347,7 +348,7 @@ with compare_tab:
     beside = st.multiselect("Compare with", [s for s in [INDEX_LABEL, *names] if s != choice], max_selections=4, format_func=lambda s: names.get(s, s), key="chart_beside")
     span = st.segmented_control("Since", list(oc.SPANS), default="1 year", key="chart_beside_span") or "1 year"
     if beside:
-        closes, unread, unchecked = {choice: oc.usable_bars(bars)[0]["Close"]}, [], []
+        closes, unread, unchecked = {choice: oc.usable_bars(bars)[0]["Close"]}, [], list(unsure)
         for other in beside:
             try:
                 found = page_stocks.bars(NIFTY_KEY if other == INDEX_LABEL else "NSE_EQ|" + members[other]["isin"], today, token, _secret("DATABASE_URL"))
