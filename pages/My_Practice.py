@@ -21,6 +21,7 @@ import loss_limit  # noqa: E402
 import my_settings  # noqa: E402
 import page_stocks  # noqa: E402
 import practice  # noqa: E402
+import practice_review as review  # noqa: E402
 from production_repository import ProductionRepository  # noqa: E402
 
 LOGGER = logging.getLogger("my_practice_page")
@@ -88,15 +89,17 @@ except Exception as exc:
 if done := st.session_state.pop("practice_done", None):
     st.success(done)
 st.markdown(practice.in_words(practice.summary(trades)))
+mine = {k: usual for k, (usual, _, _) in my_settings.CHOICES.items()} | my_settings.usable(stored)
+risk_pct = float(mine["sb_max_risk_pct"])
 if capital > 0:
-    loss_limit.practice_line(st, trades, now.date(), {k: usual for k, (usual, _, _) in my_settings.CHOICES.items()} | my_settings.usable(stored))
+    loss_limit.practice_line(st, trades, now.date(), mine)
 session = fv.in_nse_session(now)
 doors = st.container(horizontal=True)
 for words, view in (("Practise with futures", "Futures & Derivatives"), ("Practise with options", "Options & Derivatives Chain")):
     if doors.button(words, key=f"practice_{view[:3]}"):
         app_menu.go(st, app_menu.TERMINAL, **{"primary_section": "Today's Picks", "subpage_Today's Picks": view})
 practice.offer(st, choices={f"{s}: {row['name']}": {"kind": "share", "label": s, "instrument_key": f"NSE_EQ|{row['isin']}", "lot": 1} for s, row in sorted(members.items())}, fetch=_fetch, book=book, owner=_owner,
-               now=now, open_now=session, capital=capital, key="share", expanded=True)
+               now=now, open_now=session, capital=capital, key="share", expanded=True, risk_pct=risk_pct)
 
 going = [t for t in trades if t["left_at"] is None]
 st.subheader(f"Open ({len(going)})")
@@ -106,12 +109,14 @@ else:
     tied = practice.tied_up(going)
     if capital > 0 and tied > capital:
         st.warning(f"Pretend money in open shares and options: ₹{tied:,.0f}, more than your real ₹{capital:,.0f}. With your own account you could not hold all of them.")
+    for words in review.one_bet(going, {f"NSE_EQ|{row['isin']}": row["industry"] for row in members.values()}):
+        st.warning(words)
     answer = _fetch({str(t["trade_id"]): t["instrument_key"] for t in going if not practice.ended(t, now)})
     if "error" in answer:
         st.warning(f"The prices could not be read ({answer['error']}).")
     for t in going:
         left, right = st.columns([5, 1], vertical_alignment="center")
-        begun = f"**{t['label']}** · {'bought' if t['bought_first'] else 'sold first'} {t['units']} at ₹{float(t['entry']):,.2f} on {t['entered_at'].astimezone(IST):%d %b, %H:%M}"
+        begun = f"**{t['label']}** · {'bought' if t['bought_first'] else 'sold first'} {t['units']} at ₹{float(t['entry']):,.2f} on {t['entered_at'].astimezone(IST):%d %b, %H:%M}" + "".join(f", {name} ₹{float(t[name]):,.2f}" for name in ("stop", "target") if t[name] is not None)
         if practice.ended(t, now):
             left.markdown(begun + " · ended, waiting for the closing price")
             continue
@@ -128,6 +133,8 @@ else:
             continue
         found = practice.result(t, price, now.date())
         left.markdown(begun + f" · {said} ₹{price:,.2f}: **{practice.rupees(found['after'])}** after ₹{found['costs']:,.0f} of costs")
+        if review.stop_reached(t, price):
+            left.error(f"Your stop of ₹{float(t['stop']):,.2f} is reached. Your plan says: leave now.")
         if right.button("Leave", key=f"practice_off_{t['trade_id']}", disabled=not session, help=None if session else practice.CLOSED):
             try:
                 price, enough = practice.fill(quote, t["units"], not t["bought_first"])
@@ -140,6 +147,7 @@ else:
                 LOGGER.exception("practice trade not ended")
                 st.error(f"It could not be ended ({type(exc).__name__}). See the server log.")
 
+review.show(st, trades, capital, risk_pct)
 if over := [t for t in trades if t["left_at"] is not None]:
     st.subheader("Ended")
     rows = []

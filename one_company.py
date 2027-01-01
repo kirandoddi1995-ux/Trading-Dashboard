@@ -202,3 +202,18 @@ def options_beside(now: Mapping[str, Any], figures: Mapping[str, Any], today: dt
     wide = 2 * theirs / (ours[1] - ours[0])
     says = "less movement than our range" if wide < ALIKE[0] else "more movement than our range" if wide > ALIKE[1] else "about as much movement as our range"
     return {"until": until, "sessions": sessions, "options": tuple(now["price"] * float(np.exp(x)) for x in (-theirs, theirs)), "ours": tuple(now["price"] * float(np.exp(x)) for x in ours), "says": says}
+
+
+def compared(closes: dict[str, pd.Series], span: pd.DateOffset) -> tuple[pd.DataFrame, list[str]]:
+    """(every close on the days all have, 100 on the first one shown; the names whose prices begin too late for the whole span)."""
+    both = pd.concat(closes, axis=1, join="inner").dropna()
+    if both.empty:
+        return both, []
+    start = both.index[-1] - span
+    shown = both[both.index >= start]
+    return shown / shown.iloc[0] * 100.0, [n for n, c in closes.items() if (c.dropna().index[0] - start).days > START_SLACK]
+
+
+def compared_table(side: pd.DataFrame) -> pd.DataFrame:
+    """One line a name: change, deepest fall from a top and yearly volatility over the days shown; in the order chosen."""
+    return pd.DataFrame({"name": side.columns, "change %": (side.iloc[-1] - 100.0).to_numpy(), "deepest fall %": ((side / side.cummax() - 1.0).min() * 100.0).to_numpy(), "ups and downs in a year %": (side.pct_change().std(ddof=1) * np.sqrt(252) * 100.0).to_numpy()})

@@ -102,7 +102,7 @@ def owner_of(key):
 
 
 MOST_ALERTS = 100
-PRACTICE = ('trade_id', 'kind', 'label', 'instrument_key', 'bought_first', 'units', 'entry', 'entered_at', 'behind_key', 'expiry', 'strike', 'is_call', 'leave', 'left_at')
+PRACTICE = ('trade_id', 'kind', 'label', 'instrument_key', 'bought_first', 'units', 'entry', 'entered_at', 'behind_key', 'expiry', 'strike', 'is_call', 'leave', 'left_at', 'stop', 'target')
 
 
 class PositionRepository:
@@ -289,7 +289,7 @@ class PositionRepository:
 
     def begin_practice(self, owner, **trade):
         """Store the beginning of one; the database checks that its fields fit its kind."""
-        fields = ('kind', 'label', 'instrument_key', 'bought_first', 'units', 'entry', 'behind_key', 'expiry', 'strike', 'is_call')
+        fields = ('kind', 'label', 'instrument_key', 'bought_first', 'units', 'entry', 'behind_key', 'expiry', 'strike', 'is_call', 'stop', 'target')
         if set(trade) != set(fields):
             raise PositionError('The practice trade is not complete')
         with self._connection(owner) as conn:

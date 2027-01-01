@@ -25,7 +25,7 @@ def quote(bid=99.0, ask=101.0, size=100, last=100.0):
 
 def trade(kind="share", entry=100, units=10, long=True, leave=None, days=0, **more):
     """One stored trade, begun so many days ago."""
-    extra = {"behind_key": None, "expiry": None, "strike": None, "is_call": None}
+    extra = {"behind_key": None, "expiry": None, "strike": None, "is_call": None, "stop": None, "target": None}
     if kind != "share":
         extra |= {"behind_key": "NSE_EQ|X", "expiry": dt.date(2026, 12, 29)}
     if kind == "option":
@@ -189,7 +189,7 @@ def test_futures_and_options_hand_over_what_a_practice_trade_needs(monkeypatch):
     out.radio(key="x_side").set_value("fall (sell first)").run()
     out.number_input(key="x_lots").set_value(2).run()
     out.button(key="x_go").click().run()
-    assert not out.exception and Book.done[0] == {k: v for k, v in one.items() if k != "lot"} | {"bought_first": False, "units": 200, "entry": 99.0} and "Sold 200 AAA future at ₹99.00" in out.success[0].value and not out.warning
+    assert not out.exception and Book.done[0] == {k: v for k, v in one.items() if k != "lot"} | {"bought_first": False, "units": 200, "entry": 99.0, "stop": None, "target": None} and "Sold 200 AAA future at ₹99.00" in out.success[0].value and not out.warning
     out.selectbox(key="x_what").set_value("AAA 105 call").run()
     assert not out.radio
 
@@ -215,7 +215,7 @@ def test_an_open_trade_shows_its_result_and_can_be_left(page):
     out = page([trade()])
     assert any("if left now at ₹99.00" in m.value for m in out.markdown)
     out.button(key="practice_off_t1").click().run()
-    assert not out.exception and Book.done == [("t1", 99.0)] and "left at ₹99.00" in out.success[0].value and out.dataframe[0].value["out at"].tolist() == [99.0]
+    assert not out.exception and Book.done == [("t1", 99.0)] and "left at ₹99.00" in out.success[0].value and out.dataframe[-1].value["out at"].tolist() == [99.0]
     empty = page([trade()], answer={"quotes": {"t1": {"last_price": 100.0, "depth": {"buy": [], "sell": []}}}})
     assert not empty.exception and any("cannot be left now; at the last price of ₹100.00" in m.value for m in empty.markdown) and not any("if left now" in m.value for m in empty.markdown)
     dark = page([trade()], answer={"error": "DOWN"})
@@ -243,10 +243,10 @@ def test_the_store_names_the_owner_and_takes_only_whole_trades():
     """Read, begin and end inside the owner's transaction."""
     from tests.test_equity_positions import OWNER, repo
     book, conn, _ = repo()
-    fields = {"kind": "share", "label": "AAA", "instrument_key": "K", "bought_first": True, "units": 1, "entry": 5.0, "behind_key": None, "expiry": None, "strike": None, "is_call": None}
+    fields = {"kind": "share", "label": "AAA", "instrument_key": "K", "bought_first": True, "units": 1, "entry": 5.0, "behind_key": None, "expiry": None, "strike": None, "is_call": None, "stop": 4.0, "target": None}
     book.begin_practice(OWNER, **fields)
     sql, params = conn.calls[-1]
-    assert sql.count("%s") == 11 == len(params) and params[:3] == (OWNER, "share", "AAA") and conn.commits == 1
+    assert sql.count("%s") == 13 == len(params) and params[:3] == (OWNER, "share", "AAA") and conn.commits == 1
     with pytest.raises(journal.PositionError):
         repo()[0].begin_practice(OWNER, kind="share")
     book, conn, _ = repo()
@@ -254,7 +254,7 @@ def test_the_store_names_the_owner_and_takes_only_whole_trades():
     assert book.end_practice(OWNER, "t1", leave=5.0) is True and conn.calls[-1][1] == (5.0, OWNER, "t1")
     book, conn, _ = repo()
     conn.fetchall_values = [[tuple(range(len(journal.PRACTICE)))]]
-    assert book.practice(OWNER)[0]["left_at"] == len(journal.PRACTICE) - 1
+    assert book.practice(OWNER)[0]["target"] == len(journal.PRACTICE) - 1
 
 
 @pytest.mark.skipif(not os.environ.get("EQUITY_TEST_PGLITE_MODULE") or not shutil.which("node"), reason="needs PGlite")
@@ -272,6 +272,10 @@ const {PGlite}=require(process.argv[1]);let input='';process.stdin.on('data',c=>
  await denied(()=>db.query(add,share));await own(me);
  for(const v of [share,future,option])await db.query(add,v);
  for(const v of [[other,...share.slice(1)],[me,'share',false,null,null,null,null],[me,'share',true,'NSE_EQ|X','2027-01-25',null,null],[me,'future',true,null,null,null,null],[me,'option',true,'NSE_EQ|X','2027-01-25',null,null],[me,'option',false,'NSE_EQ|X','2027-01-25',105,true]])await denied(()=>db.query(add,v));
+ const plan=(b,s,t)=>db.query(`INSERT INTO ${T}(owner_id,kind,label,instrument_key,bought_first,units,entry,behind_key,expiry,stop,target) VALUES ($1,'future','PLAN','NSE_FO|1',$2,10,100,'NSE_EQ|X','2027-01-25',$3,$4)`,[me,b,s,t]);
+ await plan(true,95,110);await plan(false,105,90);await plan(true,null,110);
+ for(const v of [[true,100,null],[true,105,null],[false,95,null],[true,95,99],[false,null,101],[true,0,null]])await denied(()=>plan(...v));
+ await denied(()=>db.exec(`UPDATE ${T} SET stop=1`));
  await denied(()=>db.exec(`UPDATE ${T} SET entry=1`));await denied(()=>db.exec(`DELETE FROM ${T}`));await denied(()=>db.exec(`UPDATE ${T} SET leave=5`));
  const end=async()=>(await db.query(`UPDATE ${T} SET leave=0,left_at=clock_timestamp() WHERE kind='option' AND left_at IS NULL RETURNING 1`)).rows.length;
  if(await end()!==1||await end()!==0)throw Error('Ended more than once');
@@ -279,5 +283,5 @@ const {PGlite}=require(process.argv[1]);let input='';process.stdin.on('data',c=>
  await own(other);if((await db.query(`SELECT * FROM ${T}`)).rows.length)throw Error('Owner leak');
  await db.exec('RESET ROLE;SET ROLE anon');await denied(()=>db.exec(`SELECT * FROM ${T}`));
  console.log('PRACTICE_SQL_PASS');}catch(e){console.error(e.message);process.exitCode=1;}finally{await db.close();}});"""
-    out = subprocess.run(["node", "-e", script, os.environ["EQUITY_TEST_PGLITE_MODULE"]], input=(ROOT / "sql" / "practice_trades.sql").read_text(encoding="utf-8"), capture_output=True, text=True, timeout=90)
+    out = subprocess.run(["node", "-e", script, os.environ["EQUITY_TEST_PGLITE_MODULE"]], input="".join((ROOT / "sql" / f"practice_{n}.sql").read_text(encoding="utf-8") for n in ("trades", "plan")), capture_output=True, text=True, timeout=90)
     assert "PRACTICE_SQL_PASS" in out.stdout, out.stderr

@@ -248,14 +248,30 @@ def test_signed_out_no_token_and_a_running_scan_each_stop_before_any_price_is_re
     assert any("their share of prices" in i.value for i in out.info) and out.calls == []
 
 
-def test_a_stock_shows_nine_tabs_the_chart_and_the_readings(monkeypatch):
-    """The first NIFTY 500 stock: nine tabs, one chart, the readings table with RSI 14, the benchmark was read too."""
+def test_a_stock_shows_its_tabs_the_chart_and_the_readings(monkeypatch):
+    """The first NIFTY 500 stock: ten tabs, one chart, the readings table with RSI 14, the benchmark was read too."""
     first = sorted(nse_industry.members())[0]
     out = run_page(monkeypatch, loader=lambda k: fresh_bars())
     out.selectbox[0].select(first).run()
-    assert not out.exception and not out.error and len(out.tabs) == 9 and len(out.get("plotly_chart")) == 1
+    assert not out.exception and not out.error and len(out.tabs) == 10 and len(out.get("plotly_chart")) == 1
     assert any("RSI 14" in set(d.value.get("indicator", [])) for d in out.dataframe) and out.metric[0].label == "Last close"
     assert any(k.startswith("NSE_EQ|") for k in out.calls) and "NSE_INDEX|Nifty 50" in out.calls
+
+
+def test_stocks_beside_each_other(monkeypatch):
+    """Nothing more is read before a name is chosen; one that cannot be read is named and the others stay."""
+    first, second, third = sorted(nse_industry.members())[:3]
+    bad = "NSE_EQ|" + nse_industry.members()[third]["isin"]
+
+    def load(key):
+        """One share has no answer."""
+        if key == bad:
+            raise RuntimeError("secret")
+        return fresh_bars()
+    out = run_page(monkeypatch, loader=load)
+    assert set(out.calls) == {"NSE_INDEX|Nifty 50"} and first not in out.multiselect(key="chart_beside").options
+    out.multiselect(key="chart_beside").select(second).select(third).run()
+    assert not out.exception and any(f"Not read: {third}" in w.value and "secret" not in w.value for w in out.warning) and out.dataframe[-1].value["name"].tolist()[1] == second
 
 
 def test_the_index_reads_only_nifty_and_has_no_swing_setup(monkeypatch):
@@ -297,7 +313,7 @@ def test_a_rejected_token_a_read_failure_and_a_short_history_each_end_the_page_p
 def test_stale_bars_raise_a_warning_but_still_show(monkeypatch):
     """Bars that end a month ago: a stale warning naming the date, and the tabs still render."""
     out = run_page(monkeypatch, loader=lambda k: bars(400, end=(pd.Timestamp.now().normalize() - pd.Timedelta(days=30)).date()))
-    assert not out.exception and any("may be suspended" in w.value for w in out.warning) and len(out.tabs) == 9
+    assert not out.exception and any("may be suspended" in w.value for w in out.warning) and len(out.tabs) == 10
 
 
 def test_a_scan_window_that_opens_before_the_benchmark_read_skips_only_the_benchmark(monkeypatch):

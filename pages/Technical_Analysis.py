@@ -21,7 +21,9 @@ import app_menu  # noqa: E402
 import corporate_actions_view as cav  # noqa: E402
 import candle_relay  # noqa: E402
 import nse_industry  # noqa: E402
+import one_company as oc  # noqa: E402
 import opening_range as orb  # noqa: E402
+import page_charts  # noqa: E402
 import page_stocks  # noqa: E402
 import price_picture  # noqa: E402
 import research_labels as rl  # noqa: E402
@@ -157,7 +159,7 @@ left.metric("Last close", f"{bars['Close'].iloc[-1]:,.2f}", f"{change:+.2f}%")
 mid.metric("Bar date", str(last_day))
 right.metric("Daily bars read", f"{len(bars):,}")
 
-chart, read, level, frames, extras, opening_tab, volume_tab, regime_tab, actions_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Opening range", "Volume by price", "Calm or stress", "Corporate actions"])
+chart, read, level, frames, extras, opening_tab, volume_tab, regime_tab, actions_tab, compare_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Opening range", "Volume by price", "Calm or stress", "Corporate actions", "Compare"])
 with chart:
     span = st.radio("One candle is", ["a day", "a week"], horizontal=True)
     try:
@@ -334,3 +336,28 @@ with actions_tab:
         st.dataframe(actions.round(4), hide_index=True, width="stretch")
         st.caption("Stored bonus, split, dividend and rights records. A bonus or split counts as missed only when the ex-date price sits where an uncorrected history would put it. "
                    "Price factor multiplies the prices before the ex-date. Dividends are never adjusted into prices.")
+with compare_tab:
+    st.write("Up to five on one chart, all starting at 100 on the same day: what ₹100 in each became, without dividends.")
+    beside = st.multiselect("Compare with", [s for s in [INDEX_LABEL, *names] if s != choice], max_selections=4, format_func=lambda s: names.get(s, s), key="chart_beside")
+    span = st.segmented_control("Since", list(oc.SPANS), default="1 year", key="chart_beside_span") or "1 year"
+    if beside:
+        closes, unread = {choice: oc.usable_bars(bars)[0]["Close"]}, []
+        for other in beside:
+            try:
+                found = bench if other == INDEX_LABEL and bench is not None else page_stocks.bars(NIFTY_KEY if other == INDEX_LABEL else "NSE_EQ|" + members[other]["isin"], today, token, _secret("DATABASE_URL"))
+                closes[other] = found if isinstance(found, pd.Series) else oc.usable_bars(found)[0]["Close"]
+            except guard.ScanWindowOpen:
+                unread.append(f"{other} (the live scan runs)")
+            except Exception as exc:
+                unread.append(f"{other} ({guard.reason(exc)})")
+        if unread:
+            st.warning("Not read: " + "; ".join(unread) + ".")
+        side, short = oc.compared(closes, oc.SPANS[span])
+        if len(side) < 2:
+            st.info("These have no two days in common.")
+        else:
+            page_charts.line(st, side, "100 = first day shown", decimals=1)
+            st.dataframe(oc.compared_table(side), hide_index=True, width="stretch", column_config={"change %": st.column_config.NumberColumn(format="%+.1f"), "deepest fall %": st.column_config.NumberColumn(format="%.1f"), "ups and downs in a year %": st.column_config.NumberColumn(format="%.0f")})
+            if short:
+                st.caption(f"The chart begins on {side.index[0]:%d %b %Y}: {', '.join(short)} has no comparable price before.")
+            st.caption("Who was ahead in the past need not stay ahead: no rule here that buys the strongest has passed a test.")

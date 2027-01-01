@@ -754,7 +754,7 @@ def test_the_company_tab_flags_the_indebted_company_and_charts_its_years(monkeyp
     out = run_page(monkeypatch, rows=rows)
     out.selectbox[1].select(names[-1]).run()
     assert any(t.value.startswith("• Debt / equity: ") for t in out.text) and out.metric[0].label == "ROCE %" and any(c.value.startswith("middle: ") and c.value != "middle: n/a" for c in out.caption)
-    assert {"Good and bad", "Figures", "Price", "Similar companies", "Quarters", "Owners", "Deals", "Years"} <= {s.value for s in out.subheader} and any("5 on file), blank when fewer than 5 have it" in c.value for c in out.caption)
+    assert {"Good and bad", "Figures", "Price", "What moves this business", "Similar companies", "Quarters", "Owners", "Deals", "Years"} <= {s.value for s in out.subheader} and any("5 on file), blank when fewer than 5 have it" in c.value for c in out.caption)
 
 
 def test_standalone_with_no_standalone_rows_says_so(monkeypatch):
