@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-UPDATED = "31 December 2026"
+UPDATED = "1 January 2027"
 ANSWER = "Two forecasts have passed their tests: how FAR a stock moves, and how often a price is TOUCHED within a week. No idea that says WHICH WAY has passed. Use the app to study and to protect your money; do not put real money behind a list or signal."
 TESTED = (
     ("How far a stock moves in a day, a week and a month: a range that should hold 8 times in 10", "500 stocks a day, 2016 to February 2025, 1.1 million cases each", "Yes. It held 80% of the time, for calm and for wild stocks. It does not say up or down, and in a crash it is wrong half of the time. On each company's page."),
@@ -62,6 +62,7 @@ COUNTING = (
     ("The ten o'clock list", "a first look after 125 list days that judges nothing; the verdict after 250"),
     ("The day-trading models and the reasons, on new days", "from 28 December 2026, 125 sessions"),
     ("The same models trading with pretend money while the market is open, and one account that changes its own weights", "every trading day from 29 December 2026; after 120 days, at the latest on 30 June 2027"),
+    ("The careful model: a confirmed break with six guards against large losses, with pretend money", "every trading day from 5 January 2027; one look on 30 June 2027"),
     ("What the order book says at 09:20", "every trading day from 29 December 2026; after 120 days, at the latest on 30 June 2027"),
     ("Two monthly lists of 50 stocks", "first list on 31 December 2026; the verdict after 48 months"),
     ("The momentum list, beside the Nifty 200", "monthly from January 2027, 36 months"),

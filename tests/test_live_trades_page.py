@@ -203,3 +203,15 @@ def test_the_page_signs_in_first_and_cannot_write():
     """The gate stands before everything else; no write and no order in the source."""
     text = PAGE.read_text(encoding="utf-8")
     assert text.index("require_streamlit_auth(st)\n") < text.index("import app_menu") and not any(w in text for w in ("INSERT", "UPDATE ", "DELETE", "place_order", "import requests", "import app\n"))
+
+
+def test_the_careful_model_has_its_own_part(monkeypatch):
+    """Not running, nothing passed, and trades: words each time; the thirteen models' figures do not change."""
+    now = dt.datetime.now(IST)
+    rows = [(m, t, now) for m, t in TRADES.items()]
+    assert "It was not running on this day" in run(monkeypatch, rows=rows, newest=now.date())[1]
+    page, text = run(monkeypatch, rows=[*rows, ("careful", [{"trades": [], "count": {}}], now)], newest=now.date())
+    assert "nothing passed all six guards" in text and "**2** trades today" in text
+    trade = {"s": "AAA", "side": 1, "in": 40, "entry": 100.0, "shares": 2500, "stop": 98.0, "cost": 0.1, "chance": 0.9, "sector": "X"}
+    page, text = run(monkeypatch, rows=[*rows, ("careful", [{"trades": [trade | {"s": "BBB", "out": 60, "exit": 98.0, "why": "stop", "pct": -2.1}, trade], "count": {}}], now)], newest=now.date())
+    assert "**2** trades. The finished ones made **-0.53%** of the account (-₹5,250)" in text and "**2** trades today" in text and any("stop" in d.value and len(d.value) == 2 for d in page.dataframe)

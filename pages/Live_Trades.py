@@ -12,6 +12,7 @@ import logging  # noqa: E402
 import os  # noqa: E402
 
 import app_menu  # noqa: E402
+import careful_model  # noqa: E402
 import intraday_view as live  # noqa: E402
 import live_paper as lp  # noqa: E402
 import live_paper_view as view  # noqa: E402
@@ -98,7 +99,7 @@ def _day() -> None:
     counts, verdict = view.counted(day, next((stats[0] for d, _, stats in finished if d == day and stats), None))
     if verdict:
         (st.caption if counts else st.warning)(verdict)
-    quotes, wanted = {}, view.needed(trades)
+    quotes, wanted = {}, sorted({*view.needed(trades), *view.careful(trades.get(careful_model.MODEL), {})[1]})
     if today and wanted and token:
         members = page_stocks.members(url)
         answer = _quotes(tuple((s, f"NSE_EQ|{members[s]['isin']}") for s in wanted if s in members), token)
@@ -126,6 +127,18 @@ def _day() -> None:
         only = st.selectbox("Show", ["all models", *view.models(rows).query("trades > 0")["model"]], key="live_model")
         shown = rows if only == "all models" else rows[rows["model"] == only]
         st.dataframe(shown.drop(columns=view.HIDDEN).round({"price out or now": 2, "rupees": 0}), hide_index=True, width="stretch", column_config=figures)
+    st.subheader("The careful model")
+    st.write("Six guards in one pretend account of ₹10,00,000: a break of the first 15 minutes that the next candle and the sector confirm, a stop made from how far this stock usually moves, costs that are small beside that, 0.25% of the account at risk in a trade, at most four trades at once, and an end for the day after a loss of 0.75%.")
+    if careful_model.MODEL not in trades:
+        st.caption("It was not running on this day. It begins on 4 January 2027 as a trial and is counted from 5 January.")
+    else:
+        table, _, made = view.careful(trades[careful_model.MODEL], quotes)
+        if table.empty:
+            st.info("No trade: nothing passed all six guards. That is normal, it is meant to trade seldom.")
+        else:
+            st.markdown(f"**{len(table)}** trades. The finished ones made **{made:+.2f}%** of the account ({'-' if made < 0 else ''}₹{abs(made) / 100 * careful_model.CAPITAL:,.0f}) after all costs.")
+            st.dataframe(table.round({"rupees": 0}), hide_index=True, width="stretch", column_config=figures | {"stop": st.column_config.NumberColumn(format="%.2f")})
+    st.caption("The guards make losses smaller and more even; they cannot make a losing idea win, and the break itself earned less than its cost in our test of 2024 and 2025. Judged once, on 30 June 2027 (PREREG39).")
     st.subheader("The account that changes itself")
     share, learnt = view.tomorrow(finished, now.date() + dt.timedelta(days=1) if finished and finished[-1][0] == now.date() else now.date())
     if learnt:
