@@ -58,8 +58,8 @@ def test_a_pull_back_needs_a_rise_that_gets_stronger():
 
 
 def test_a_flag_breaks_out_once():
-    assert len(pl.RULES) == 14 and "flag or pennant" not in pl.RULES          # left out before the look: too few trades
     """10 sessions up, 10 at rest, a close above the rest; without the pole nothing."""
+    assert len(pl.RULES) == 14 and "flag or pennant" not in pl.RULES          # left out before the look: too few trades
     c = np.r_[np.full(30, 100.0), np.linspace(101, 120, 10), np.linspace(119, 116, 10), 122.0, 123.0]
     assert on(pl.flag(stock(c), 10, 10)[0]) == [50]
     flat = np.r_[np.full(50, 100.0), 103.0, 104.0]
