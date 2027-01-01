@@ -59,6 +59,7 @@ TESTED = (
     ("Pictures with chart patterns: triangle, break of structure, and the rising wedge as a warning", "the same, 37,968 trades", "No, none of the three: 0.4% to 0.5% a month behind after costs. After a broken wedge shares did as well as others, so it is no warning."),
     ("Pictures with 'smart money' zones: liquidity sweep, fair value gap, demand zone", "the same, 13,678 trades", "No, none of the three: 0.4% to 0.7% a month behind the average stock after costs, and behind before costs too."),
     ("Pictures with levels: Fibonacci 50 to 61.8%, the busiest price of the volume profile, a volume-weighted band", "the same, 6,935 trades", "No, none of the three: 0.3% to 0.6% a month behind the average stock after costs, and behind before costs too."),
+    ("Buy the whole NIFTY (its fund) when it dips in a rising market: two-day RSI under 10, three falls in a row, or a close near the day's low", "January 2002 to February 2025, 524 trades", "No. A trade lost 0.05% after costs. Random days of the same rise did better in 88 of 100 tries. It won 58 trades in 100, but the losses were larger. In the USA the same rule earned about 0.25% a trade."),
 )
 COUNTING = (
     ("A stock that the closing auction pushed down by 1.5% or more: does it come back at the next open?", "every night from 31 December 2026; after 40 nights with such a stock, at the latest on 30 June 2027"),
