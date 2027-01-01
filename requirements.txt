@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2027-01-01 (#412): one trade played 10,000 times, results days, where the move of the day came from, habits in practice trades
+# deploy-restart 2027-01-01 (#413): the NIFTY dip rule did not work here; no minus before zero
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.

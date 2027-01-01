@@ -75,3 +75,7 @@ def test_results_told_by_day_and_by_night_are_both_found():
     weekend = sd.results_days(found, [at(days[friday] + pd.Timedelta(days=1), 18)])
     assert weekend["results"] is None and weekend["table"][["session before %", "session after %"]].iloc[0].tolist() == pytest.approx([steps[friday - 1], steps[friday]])
     assert sd.results_days(found, [])["table"].empty
+
+
+def test_almost_nothing_has_no_minus():
+    assert [sd.percent(v) for v in (-0.004, 0.004, -0.02, 1.256)] == ["+0.00%", "+0.00%", "-0.02%", "+1.26%"]

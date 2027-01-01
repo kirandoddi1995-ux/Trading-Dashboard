@@ -25,6 +25,11 @@ QUIET = 1.0          # a move under this many usual days needs no reason
 OPENS = pd.Timedelta(hours=9, minutes=15)
 
 
+def percent(value: float) -> str:
+    """+0.25%; almost nothing is +0.00%, never -0.00%."""
+    return f"{round(value, 2) + 0.0:+.2f}%"
+
+
 def newest_day(quotes: Mapping[str, Mapping[str, Any]]) -> dt.date | None:
     """The last day on which one of the stocks traded."""
     days = []
@@ -81,9 +86,9 @@ def show_today(st: Any, symbol: str, quotes: Mapping[str, Mapping[str, Any]], in
         st.caption("Not known just now: the prices of today could not be read, or this stock has not traded yet.")
         return
     a, b, c = st.columns(3)
-    a.metric(symbol, f"{found['stock']:+.2f}%", None if found["times"] is None else f"{found['times']:.1f} times its usual day", delta_color="off", delta_arrow="off")
-    b.metric(f"Its sector: {industry[symbol]}" if found["sector"] is not None else "Its sector", "n/a" if found["sector"] is None else f"{found['sector']:+.2f}%", f"the middle of {found['others']} others" if found["sector"] is not None else "too few companies", delta_color="off", delta_arrow="off")
-    c.metric("The whole market", f"{found['market']:+.2f}%", "the middle stock of the NIFTY 500", delta_color="off", delta_arrow="off")
+    a.metric(symbol, percent(found['stock']), None if found["times"] is None else f"{found['times']:.1f} times its usual day", delta_color="off", delta_arrow="off")
+    b.metric(f"Its sector: {industry[symbol]}" if found["sector"] is not None else "Its sector", "n/a" if found["sector"] is None else percent(found['sector']), f"the middle of {found['others']} others" if found["sector"] is not None else "too few companies", delta_color="off", delta_arrow="off")
+    c.metric("The whole market", percent(found['market']), "the middle stock of the NIFTY 500", delta_color="off", delta_arrow="off")
     st.markdown(found["says"])
     st.caption(f"{'So far today' if day == now.date() and now.time() < iv.CLOSE else 'Session of'} {day:%d %b %Y}, prices up to five minutes old. 'Usual day': the middle size of its last {USUAL_DAYS} daily moves. It says where the move came from, not where the price goes next.")
 
