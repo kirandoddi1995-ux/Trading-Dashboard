@@ -73,11 +73,12 @@ class Prices:
     """The stocks as plain arrays, one row a session: raw opening price, and two running levels (logarithms) with bonuses, splits and YIELD worked in, at the open and at the close."""
 
     def __init__(self, step: Frame, opens: Frame, close: Frame, inside: Frame) -> None:
-        """On a day whose ex-date cannot be read, the step from the last close to the open counts as the average stock's, as in PREREG12."""
+        """A day whose move was left out (`inputs`) counts as the average member's."""
         now = inside.reindex(step.index).shift().ffill().eq(True)
         in_day = np.log(close / opens).fillna(0.0)
         night = np.log1p(step) - in_day
-        night = night.where(night.notna() | close.ffill().isna(), np.log1p(np.expm1(night).where(now).mean(axis=1)), axis=0)
+        odd = step.isna() & close.notna() & close.ffill().shift().notna()          # the whole day counts as the average stock's, not only its night
+        night, in_day = night.where(~odd, np.log1p(step.where(now).mean(axis=1)), axis=0), in_day.where(~odd, 0.0)
         level = (night + in_day).cumsum().ffill().add(np.log1p(YIELD) * (step.index - step.index[0]).days.to_numpy() / 365.25, axis=0)
         self.days, self.names = step.index, step.columns
         self.open, self.at_close, self.at_open = opens.to_numpy(float), level.to_numpy(float), (level - in_day).to_numpy(float)
@@ -286,10 +287,10 @@ class Index:
 
 
 def missing(t: Mapping[str, Frame], step: Frame, inside: Frame, seen: pd.Index, index: Index) -> dict[str, Any]:
-    """By year: of a month's 500 members, how many the chart tests could see, how many have prices although the tests could not see them, and how many have none; and what the average stock made with and without the unseen. "Seen" is the 500 most traded of today's list, as the tests chose them."""
+    """By year: of a month's 500 members, how many the chart tests could see, how many have prices although the tests could not see them, and how many have none that day; and what the average stock made with and without the unseen. "Seen" is the 500 most traded of today's list, as the tests chose them."""
     days = inside.loc[SEEN[0]:SEEN[1]].index
     now, known = inside.loc[days], pd.Series(inside.columns.isin(seen), index=inside.columns)
-    table = pd.DataFrame([{"members": len(who := index.on(day)), "seen": int((now.loc[day] & known).sum()), "unseen, with prices": int((now.loc[day] & ~known).sum()), "no prices": len(who) - int(now.loc[day].sum())} for day in days], index=days)
+    table = pd.DataFrame([{"members": len(who := index.on(day)), "seen": int((now.loc[day] & known).sum()), "unseen, with prices": int((now.loc[day] & ~known).sum()), "no price that day": len(who) - int(now.loc[day].sum())} for day in days], index=days)
     mine = mm.members(t["close"][seen], t["value"][seen], inside.index)
     after, after_seen = (mm.month_returns(step[x.columns], t["open"][x.columns], t["close"][x.columns], x) for x in (inside, mine))
     grown = lambda r: round(float((np.prod(1 + r) ** (12 / len(r)) - 1) * 100), 2)          # noqa: E731
@@ -316,6 +317,8 @@ def rules_again(t: Mapping[str, Frame], step: Frame, inside: Frame, seen: pd.Ind
             rows = pd.DataFrame({"Open": level * t["open"][s] / close, "High": level, "Low": level, "Close": level, "Volume": t["value"][s] / level}).dropna()
             bars[s] = rows
         market = cl.Market(bars)
+        if who == "all":          # the members of each date; "seen" stays as the tests chose: the most traded of today's list
+            market.all = inside.reindex(columns=market.f["C"].columns).reindex(market.index, method="ffill").eq(True).to_numpy()
         traded = np.isfinite(market.c)
         for s, last in enumerate(len(traded) - 1 - np.argmax(traded[::-1], axis=0)):          # a stock that stops leaves at its last close, without the market's next night
             market.moves.level[last + 1:, s] = market.moves.level[last, s] * (1.0 + market.moves.day[last, s])

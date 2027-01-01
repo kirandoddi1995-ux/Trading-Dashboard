@@ -165,6 +165,20 @@ def test_bonus_is_no_loss():
     assert after["end"] == pytest.approx(before["end"], rel=1e-4)
 
 
+def test_a_day_left_out_is_the_average_stocks_day():
+    """A fall of half within the day or overnight: both count as the average stock's day."""
+    got = []
+    for intraday in (True, False):
+        step, t = market(names=6)
+        t["close"].iloc[500:, 0] /= 2
+        t["open"].iloc[(501 if intraday else 500):, 0] /= 2
+        step.iloc[500, 0] = np.nan
+        prices = sm.Prices(step, t["open"], t["close"], reviews(t))
+        got.append(prices.at_close[500, 0] - prices.at_close[499, 0])
+        assert prices.at_open[501, 0] == pytest.approx(prices.at_close[500, 0])
+    assert got == pytest.approx([np.log1p(step.iloc[500, 1:].mean())] * 2)
+
+
 def test_stopped_and_waiting_stocks():
     """A stock that never trades again is settled at its last price, or at nothing in the second count; one that pauses waits and keeps its place."""
     step, t = market(names=6, drift=np.array([.004, 0, 0, 0, 0, 0]))
@@ -274,11 +288,15 @@ def test_the_companies_not_seen(tmp_path):
     names = world(tmp_path)
     t, step, inside, index, _ = sm.inputs(tmp_path)
     out = sm.missing(t, step, inside, pd.Index(names[:35]), index)
-    assert out["months"] == 109 and out["a_month_by_year"]["2016"] == {"members": 500, "seen": 35, "unseen, with prices": 10, "no prices": 455} and out["a_month_by_year"]["2022"]["no prices"] == 460
+    assert out["months"] == 109 and out["a_month_by_year"]["2016"] == {"members": 500, "seen": 35, "unseen, with prices": 10, "no price that day": 455} and out["a_month_by_year"]["2022"]["no price that day"] == 460
     assert out["average_stock_a_year"]["only those the tests saw"] > out["average_stock_a_year"]["all members with prices"] + 2
     again = sm.rules_again(t, step, inside, pd.Index(names[:35]))
     assert len(again) == 7 and all(set(x) == {"seen", "all"} and len(x["all"]) == 4 for x in again.values())
     json.dumps([out, again])
+    late = inside.copy()
+    late.loc[:"2023-12-31", names[:20]] = False          # a later member is not bought before it was one
+    fewer = sm.rules_again(t, step, late, pd.Index(names[:35]))
+    assert fewer["averages cross"]["all"][1] < again["averages cross"]["all"][1] and fewer["averages cross"]["seen"] == again["averages cross"]["seen"]
 
 
 def test_a_stopped_stock_leaves_at_its_last_close():
