@@ -1,6 +1,6 @@
 name: Trading pictures (PREREG37 unproven)
 
-# pictures_lab.py: fifteen rules out of trading pictures (averages, flags, wedges, zones, gaps, sweeps, Fibonacci, volume profile) on daily bars of about 500 stocks, judged once on January 2016 to January 2025. Reads daily bars from Upstox and today's share codes from the database; stores nothing.
+# pictures_lab.py: fourteen rules out of trading pictures (averages, wedges, zones, gaps, sweeps, Fibonacci, volume profile) on daily bars of about 500 stocks, judged once on January 2016 to January 2025. Reads daily bars from Upstox and today's share codes from the database; stores nothing.
 # MANUAL ONLY, outside market hours. No write, no order, no schedule; the log gets counts, shares and means, never a price or a stock's name.
 # `check` = what the data is like, no result: as often as needed. `study` = the registered look, ONCE.
 on:

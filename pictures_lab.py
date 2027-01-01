@@ -132,7 +132,7 @@ def five_yes(b: Bars, short: int, long: int, length: int) -> Signal:
 
 
 def flag(b: Bars, pole: int, rest: int, **_: int) -> Signal:
-    """Flag or pennant: a rise of 10% or more in `pole` sessions, a rest that gives back at most half of it, a close above the rest's highest price."""
+    """Not in RULES: the check of 1 January 2027 found too few trades for a verdict. Flag or pennant: a rise of 10% or more in `pole` sessions, a rest that gives back at most half of it, a close above the rest's highest price."""
     c = b["c"]
     foot, peak = c.shift(rest + pole + 1), c.shift(rest + 1)
     low, high = b["l"].shift().rolling(rest, min_periods=rest).min(), b["h"].shift().rolling(rest, min_periods=rest).max()
@@ -239,7 +239,6 @@ RULES: dict[str, tuple[Callable[..., Signal], int, dict[str, int]]] = {         
     "pull back in a strong rise": (pull_back, 1, {"short": 20, "long": 50, "ago": 5}),
     "9, 21 weighted, 21 volume-weighted average": (three_averages, 1, {"short": 9, "long": 21}),
     "five indicators say yes": (five_yes, 1, {"short": 20, "long": 50, "length": 14}),
-    "flag or pennant": (flag, 1, {"pole": 10, "rest": 10, "sessions": 20}),
     "triangle": (triangle, 1, {"window": 60, "sessions": 20}),
     "rising wedge breaks down": (wedge, -1, {"window": 60, "sessions": 20}),
     "break of structure": (structure, 1, {"window": 60, "sessions": 20}),

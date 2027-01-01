@@ -57,3 +57,5 @@ Candidate: forward with pretend money first. Not shown: said in the app under wh
 `--check`, no result: the demands of PREREG31 and at least 500 trades of each rule. If a rule has fewer, the look is not taken and the rule is left out by a written change here, before any result. Nothing else is changed but a plain mistake of the program, and that is written here. Outside market hours, and not beside the study of PREREG36.
 
 On invented random prices (four markets of 120 stocks, 1,000 days) the program gives a mean t of -0.13 over all rules before cost, spread 0.98: it makes no gain out of nothing.
+
+**Written change of 1 January 2027, before any result.** The check counted 434 trades of rule 6, *flag or pennant*, fewer than the 500 asked for above: it is left out and gets no verdict. The other fourteen had 1,604 to 17,438 trades; the demands on the data were met (109 months, never fewer than 99 large stocks). Nothing else is changed: same rules, same level, same draws.
