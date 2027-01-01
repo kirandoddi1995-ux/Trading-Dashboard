@@ -11,6 +11,7 @@ Failure model (written before the code):
 - Two runs at once: the workflow lets one run at a time.
 - A day that began late or was half read is stored with its counts and does not count (`COUNTS`).
 - The self-changing account may use finished days only: its weights of a day are worked out from the days before it.
+- PREREG39's model (`careful_model`) uses the same minutes with an account of its own: it raises nothing, is asked after this file's trades, and no rule or figure here reads it.
 - The pages want the day in quarter hours (`day_minutes`): written at most once a quarter, after the trades, and whatever goes wrong there is only a line in the log. No rule reads it.
 - The public log gets counts, never a price, a stock or a result.
 """
@@ -328,15 +329,19 @@ def keep(repo: Any, session: Session, models: Sequence[str]) -> None:
         conn.commit()
 
 
+def followed(session: Session, stocks: int) -> bool:
+    """Whether enough candles were looked at, on average with enough usable stocks."""
+    return session.count["candles"] >= WHOLE * (pm.UNTIL - pm.FROM + 1) and session.count["usable"] / max(1, session.count["candles"]) >= COUNTS * stocks
+
+
 def close_day(repo: Any, session: Session, now: dt.datetime, stocks: int) -> str:
     """Store the day's figures once, together with every trade as it ended, so that a trade that could not be written before is never missing beside a stored day: every variant, the account that changes itself, and whether the day counts."""
     rows = day_rows(session.trades)
     today = {r["v"]: r["result"] for r in rows}
     share = weights(finished(repo, session.day))
     usable = session.count["usable"] / max(1, session.count["candles"])
-    whole = session.count["candles"] >= WHOLE * (pm.UNTIL - pm.FROM + 1)
     made, left = sum(len(t) for t in session.trades.values()), session.open_at_the_end()
-    stats = {"counts": bool(session.day >= START and whole and usable >= COUNTS * stocks and left <= LEFT * made), "stocks": stocks, "usable": round(usable, 1), "candles": session.count["candles"], "no_fill": session.count["no_fill"], "trades": made, "left_open": left,
+    stats = {"counts": bool(session.day >= START and followed(session, stocks) and left <= LEFT * made), "stocks": stocks, "usable": round(usable, 1), "candles": session.count["candles"], "no_fill": session.count["no_fill"], "trades": made, "left_open": left,
              "learner": round(learner(share, today), 4), "weights": {n: round(w, 5) for n, w in share.items()}, "market": market(session.bars)}
     with repo.connect() as conn:
         with conn.cursor() as cur:
@@ -362,8 +367,8 @@ def repair(session: Session, here: int, asked: dict[str, dt.datetime], catch_up:
             session.count["read again"] += 1
 
 
-def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, Bar]]], books: Callable[[], Mapping[str, Any]], catch_up: Callable[[Sequence[str]], None], save: Callable[[set[str]], None], clock: Callable[[], dt.datetime], sleep: Callable[[float], None]) -> bool:
-    """Trade until everything is left after 15:10 (True) or until the run has to make room for the next one (False). NoTrading when the provider stays away."""
+def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, Bar]]], books: Callable[[], Mapping[str, Any]], catch_up: Callable[[Sequence[str]], None], save: Callable[[set[str]], None], clock: Callable[[], dt.datetime], sleep: Callable[[float], None], desk: Any = None) -> bool:
+    """`desk`: PREREG39's account, asked after the trades of this one. Trade until everything is left after 15:10 (True) or until the run has to make room for the next one (False). NoTrading when the provider stays away."""
     begun, failed = clock(), 0
     asked: dict[str, dt.datetime] = {}
     unsaved: set[str] = set()
@@ -396,7 +401,9 @@ def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, 
             continue
         unsaved |= session.begin(here, answer["quotes"]) | session.leave(here, answer["quotes"])
         session.look(here)
-        if unsaved or here % pm.FIVE == 0:          # the page sees that it runs, also when nothing happens
+        if desk is not None:
+            desk.minute(here, session.bars, answer["quotes"])
+        if unsaved or here % pm.FIVE == 0 or (desk is not None and desk.unsaved()):          # the page sees that it runs, also when nothing happens
             try:
                 save(unsaved)
                 unsaved = set()
@@ -404,7 +411,7 @@ def run(session: Session, *, minutes: Callable[[int], Mapping[str, Mapping[int, 
                 log.warning("the trades were not written (%s)", type(exc).__name__)
                 session.count["unsaved"] += 1
         repair(session, here, asked, catch_up, clock)
-        if here >= OUT and not session.open_at_the_end() and not unsaved:
+        if here >= OUT and not session.open_at_the_end() and not unsaved and not (desk is not None and desk.is_open()):
             return True
 
 
@@ -425,7 +432,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not (url and token):
         log.error("DATABASE_URL and UPSTOX_ANALYTICS_TOKEN are required")
         return 2
+    import careful_model
     import fundamental_load as fl
+    import nse_industry
     import requests
 
     def clock() -> dt.datetime:
@@ -458,8 +467,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             stored = {m: t for m, t in conn.execute(LIVE_SQL, (day,)).fetchall()}
         keys = past.stock_keys(repo, day)
         late = minute_of(clock()) > LAST_SIGNAL          # nothing is entered any more: only what is open has to be left, and soon
-        yesterday = {} if late else single(lambda key: pm.last_session(fetch_daily_candles(requests, token, key, 30, today=day), day), keys)
+
+        def before(key: str) -> tuple[pm.Yesterday, float | None]:
+            """Yesterday's prices, and the stock's usual day for PREREG39, from one request."""
+            daily = fetch_daily_candles(requests, token, key, 30, today=day)
+            return pm.last_session(daily, day), careful_model.usual_day(daily, day)
+        known = {} if late else single(before, keys)
+        yesterday = {s: x[0] for s, x in known.items()}
         session = Session(day, keys, yesterday, stored)
+        desk = careful_model.Desk(day, {s: x[1] for s, x in known.items()}, {s: x[0][0] for s, x in known.items()}, {s: m["industry"] for s, m in nse_industry.members().items()}, stored.get(careful_model.MODEL))
 
         def catch_up(stocks: Sequence[str], tries: int = 1) -> None:
             """Every finished minute of the day so far of these stocks."""
@@ -472,13 +488,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         def save(models: set[str]) -> None:
             """The trades first, then the quarter hours for the pages."""
             keep(repo, session, sorted(models))
+            desk.store(repo)
             if (quarter := minute_of(clock()) // day_minutes.QUARTER) > shared[0]:
                 shared[0] = quarter
                 day_minutes.store(repo, day, session.bars, quarter * day_minutes.QUARTER)
-        over = run(session, minutes=lambda before: last_minutes(token, keys, day, before), books=lambda: iv.fetch(token, keys), catch_up=catch_up, save=save, clock=clock, sleep=time.sleep)
+        over = run(session, minutes=lambda before: last_minutes(token, keys, day, before), books=lambda: iv.fetch(token, keys), catch_up=catch_up, save=save, clock=clock, sleep=time.sleep, desk=desk)
+        desk.store(repo)
         if not over:
             log.info("making room for the next run")
             return 0
+        log.info("careful model: %s", desk.close(repo, clock(), followed(session, len(keys))))          # first: once the day below is stored no later run comes here again
         log.info("%s, %s", close_day(repo, session, clock(), len(keys)), json.dumps(dict(session.count), sort_keys=True))
     except NoTrading as exc:
         log.error("broke off: %s", exc)

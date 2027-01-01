@@ -161,3 +161,33 @@ def optimise(returns, method: str = "min_variance", *, cap: float = DEFAULT_CAP,
     share = w * (cov @ w) / variance if variance > 0 else np.full(n, 1.0 / n)
     return {**out, "status": "OK", "weights": dict(zip(names, map(float, w))), "volatility_daily": variance ** 0.5, "shrinkage": shrink,
             "risk_contribution": dict(zip(names, map(float, share))), "cap_binding": bool(np.any(w >= cap - 1e-6))}
+
+
+def frontier(returns, *, cap: float, held=None, points: int = 15) -> dict:
+    """The efficient frontier of the past: for `points` levels of yearly return, the mix with the smallest yearly volatility. {"status", "line": [(volatility %, return %)], "stocks": {name: (volatility %, return %)}, "held": the same of the amounts `held` (one per column), or None}. All points use the same shrunk covariance.
+    The returns are simply those of this history, the noisiest guess there is about the next year: for a picture of what was, not for choosing weights."""
+    x = np.asarray(returns, dtype=float)
+    names = list(getattr(returns, "columns", range(x.shape[-1] if x.ndim else 0)))
+    if x.ndim != 2 or x.shape[1] < 2 or not np.isfinite(x).all() or x.shape[1] * cap < 1.0 - 1e-9 or len(set(names)) != len(names) or (held is not None and not float(np.sum(held)) > 0):
+        return {"status": "BAD_INPUT"}
+    if len(x) < MIN_DAYS:
+        return {"status": "INSUFFICIENT_HISTORY"}
+    n = x.shape[1]
+    cov, _ = shrunk_covariance(x)
+    mean, scaled = x.mean(axis=0), cov / (np.trace(cov) / n)
+    low = _solve(lambda v: v @ scaled @ v, n, cap)
+    if low is None:
+        return {"status": "SOLVER_FAILED"}
+    best, room = np.zeros(n), 1.0          # the highest return the cap allows: fill the best stocks first
+    for k in np.argsort(-mean):
+        best[k] = min(cap, room)
+        room -= best[k]
+    unit = float(np.abs(mean).max()) or 1.0
+    place = lambda w: (float(np.sqrt(w @ cov @ w * 252.0) * 100.0), float(w @ mean * 252.0 * 100.0))          # noqa: E731
+    line = [place(low)]
+    for target in np.linspace(float(low @ mean), float(best @ mean), points)[1:-1]:
+        found = minimize(lambda v: v @ scaled @ v, low, method="SLSQP", bounds=[(0.0, cap)] * n, options={"maxiter": 500, "ftol": 1e-12},
+                         constraints=[{"type": "eq", "fun": lambda w: w.sum() - 1.0}, {"type": "eq", "fun": lambda w, t=target: float(w @ mean - t) / unit}])
+        if found.success:
+            line.append(place(found.x))
+    return {"status": "OK", "line": [*line, place(best)], "stocks": {names[k]: place(np.eye(n)[k]) for k in range(n)}, "held": None if held is None else place(np.asarray(held, dtype=float) / float(np.sum(held)))}

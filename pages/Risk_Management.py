@@ -387,6 +387,7 @@ def _extras(closes: dict, rets: pd.DataFrame, held: dict, horizon: int, max_loss
             st.dataframe(weights.round(1), width="stretch")
             st.caption("Yearly volatility: " + "; ".join(f"{k} {v:.1f}%" for k, v in vols.items()) + f". No stock above {lab.weight_cap(rets.shape[1]):.0%}. Weights that only steady the ride; they say nothing about return, except 'With your view', which leans on the opinion you typed."
                        + (" " + "; ".join(notes) + "." if notes else ""))
+            risk_tabs.frontier(rets, held)
 
 
 def _journal() -> tuple:

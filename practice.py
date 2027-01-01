@@ -7,6 +7,7 @@ Failure model (written before the code):
 - A result without costs looks better than it is: every figure is after taxes, charges and broker (`trade_cost`), as if left now.
 - A contract that ends while the trade is open: a future ends at the last close of what is behind it, an option at what it is then worth. Until that close is known the trade says "ended, waiting for the closing price".
 - Few trades say nothing: under ENOUGH ended trades the page says that luck decides.
+- A stop or a target on the wrong side of the price would end the trade at once: it is refused, and nothing is begun.
 - Pretend money beyond the owner's real capital: it is said, because then the practice is no practice for his account.
 """
 from __future__ import annotations
@@ -85,6 +86,14 @@ def summary(trades: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "win": sum(won) / len(won) if won else None, "loss": sum(lost) / len(lost) if lost else None}
 
 
+def plan(price: float, buying: bool, stop: float, target: float) -> dict[str, float | None]:
+    """{"stop", "target"} as stored, None for an empty field (0). ValueError in plain words when one is on the wrong side of the price."""
+    for level, name, below in ((stop, "stop", buying), (target, "target", not buying)):
+        if level and (level >= price if below else level <= price):
+            raise ValueError(f"Your {name} of ₹{level:,.2f} must be {'below' if below else 'above'} the price you get now, ₹{price:,.2f}")
+    return {"stop": round(stop, 4) or None, "target": round(target, 4) or None}
+
+
 def rupees(amount: float) -> str:
     """+₹1,250 or -₹48."""
     return f"{'-' if round(amount) < 0 else '+'}₹{abs(round(amount)):,}"
@@ -107,7 +116,7 @@ def told(st: Any, *keys: str) -> None:
             getattr(st, kind)(words)
 
 
-def offer(st: Any, *, choices: Mapping[str, Mapping[str, Any]], fetch: Any, book: Any, owner: Any, now: dt.datetime, open_now: bool, capital: float, key: str, expanded: bool = False) -> None:
+def offer(st: Any, *, choices: Mapping[str, Mapping[str, Any]], fetch: Any, book: Any, owner: Any, now: dt.datetime, open_now: bool, capital: float, key: str, expanded: bool = False, risk_pct: float = 0.0) -> None:
     """A box to begin one. `choices`: {name on the page: the trade's fields, with "lot"}; `fetch`: {name: key} -> `intraday_view.fetch` answer; `owner`: gives the owner's id."""
     told(st, key)
     with st.expander("Practise with pretend money", expanded=expanded):
@@ -115,13 +124,23 @@ def offer(st: Any, *, choices: Mapping[str, Mapping[str, Any]], fetch: Any, book
         if not choices:
             st.info("Nothing can be chosen here now.")
             return
-        name = st.selectbox("What", list(choices), key=f"{key}_what")
+
+        def forget() -> None:
+            """A stop belongs to one trade: not to the next, and not to another share."""
+            for field in ("stop", "target"):
+                st.session_state.pop(f"{key}_{field}", None)
+
+        name = st.selectbox("What", list(choices), key=f"{key}_what", on_change=forget)
         one = choices[name]
         side = st.radio("I think it will", ["rise (buy)", "fall (sell first)"], horizontal=True, key=f"{key}_side") if one["kind"] == "future" else "rise (buy)"
         lots = int(st.number_input("Lots" if one["lot"] > 1 else "Shares", min_value=1, max_value=100_000, value=1, step=1, key=f"{key}_lots"))
         units, buying = lots * one["lot"], side.startswith("rise")
         if one["lot"] > 1:
             st.caption(f"{lots} x {one['lot']} = {units} units.")
+        a, b = st.columns(2)
+        stop = float(a.number_input("My stop: I leave with a loss at (₹)", min_value=0.0, value=0.0, step=1.0, key=f"{key}_stop", help="The price of what you trade (for an option its own price), not of the stock behind it. 0: none."))
+        target = float(b.number_input("My target: I leave with a gain at (₹)", min_value=0.0, value=0.0, step=1.0, key=f"{key}_target", help="0: none."))
+        st.caption("Write the stop before you begin: it cannot be changed later, and the page My practice trades tells you whether you kept to it. Nothing is sold by itself.")
         if not open_now:
             st.info(CLOSED)
             return
@@ -132,17 +151,24 @@ def offer(st: Any, *, choices: Mapping[str, Mapping[str, Any]], fetch: Any, book
             if "error" in answer:
                 raise ValueError(f"The price could not be read ({answer['error']})")
             price, enough = fill(answer["quotes"].get(name, {}), units, buying)
+            price = round(price, 4)
+            meant = plan(price, buying, stop, target)
         except ValueError as exc:
             st.warning(f"{exc}.")
             return
         fields = {k: one.get(k) for k in ("kind", "label", "instrument_key", "behind_key", "expiry", "strike", "is_call")}
         try:
-            book.begin_practice(owner(), **fields, bought_first=buying, units=units, entry=round(price, 4))
+            book.begin_practice(owner(), **fields, bought_first=buying, units=units, entry=price, **meant)
         except Exception as exc:
             st.error(f"It could not be kept ({type(exc).__name__}).")
             return
         said = [("success", f"{'Bought' if buying else 'Sold'} {units} {one['label']} at ₹{price:,.2f} with pretend money." + ("" if enough else " The visible orders were fewer than that: a real order would get a worse price."))]
         if one["kind"] != "future" and price * units > capital > 0:
             said.append(("warning", f"That is ₹{price * units:,.0f}, more than your real ₹{capital:,.0f}: with your own account you could not do it."))
+        if meant["stop"]:
+            loss = -result({**fields, "bought_first": buying, "units": units, "entry": price, "entered_at": now}, meant["stop"], now.astimezone(IST).date())["after"]
+            limit = capital * risk_pct / 100.0
+            said.append(("warning" if 0 < limit < loss else "info", f"If your stop is reached you lose about ₹{loss:,.0f} with the costs" + (f", more than your limit of ₹{limit:,.0f} a trade." if 0 < limit < loss else ".")))
+        forget()
         st.session_state[f"{key}_said"] = said          # shown after the page is drawn anew: the list of open trades was read before this one was begun
         st.rerun()

@@ -20,6 +20,7 @@ import pandas as pd  # noqa: E402
 
 import ai_view  # noqa: E402
 import app_menu  # noqa: E402
+import business_drivers  # noqa: E402
 import equity_positions as journal  # noqa: E402
 import exchange_view as xv  # noqa: E402
 import fo_positioning as fop  # noqa: E402
@@ -524,7 +525,7 @@ def _show_against(symbol: str, before: list) -> None:
 
 def _show_company(symbol: str) -> None:
     """Everything stored about one stock on one page. Each part that cannot be read says so and stops no other."""
-    st.markdown("  ·  ".join(f"[{words}](#{anchor})" for words, anchor in (("How far it moves", "range"), ("Good and bad", "good-and-bad"), ("Figures", "figures"), ("What the price assumes", "assumes"), ("Price", "price"), ("Similar companies", "similar"), ("Quarters", "quarters"),
+    st.markdown("  ·  ".join(f"[{words}](#{anchor})" for words, anchor in (("How far it moves", "range"), ("Good and bad", "good-and-bad"), ("Figures", "figures"), ("What the price assumes", "assumes"), ("Price", "price"), ("What moves this business", "business"), ("Similar companies", "similar"), ("Quarters", "quarters"),
                                                                      ("Owners", "owners"), ("Deals", "deals"), ("News", "news"), ("Years", "years"))))
     day, key = dt.datetime.now(IST).date(), "NSE_EQ|" + page_stocks.members(url).get(symbol, {}).get("isin", "")
     bars, bench, no_price = _company_bars(symbol)
@@ -610,6 +611,10 @@ def _show_company(symbol: str) -> None:
         st.caption("Without dividends. Blank: the price history does not reach that far back (a new share, or a new share code after a split)." + ("" if bench is not None else " NIFTY could not be read."))
     else:
         st.caption(no_price or "No usable daily prices.")
+
+    st.subheader("What moves this business", anchor="business")
+    if not business_drivers.show(st, members.get(symbol, {}).get("industry")):
+        st.caption("The industry of this company is not known.")
 
     st.subheader("Similar companies", anchor="similar")
     alike = pd.DataFrame() if screen_of_quarters is None else oc.similar(symbol, group, figures, screen_of_quarters)

@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy.stats import binomtest, chi2, t as student
+from scipy.stats import binomtest, chi2, norm, t as student
 
 import option_strategy as strategy
 import volatility_models as garch
@@ -328,3 +328,13 @@ def how_long(sessions: float) -> str:
 def yearly(daily_pct: float) -> float:
     """A daily volatility as a yearly one."""
     return daily_pct * math.sqrt(TRADING_DAYS)
+
+
+def against_normal(book: pd.Series) -> dict[str, Any] | None:
+    """Every day of the book beside the day a normal curve would have in that place (the Q-Q plot). {"points": table of both in %, "worst": %, "worst_normal": %, "beyond": days worse than 3 usual days, "beyond_normal": how many the curve expects}; None for under 120 days or no movement."""
+    day = np.sort(book.to_numpy(dtype=float)) * 100.0
+    if len(day) < 120 or not np.isfinite(day).all() or (spread := float(day.std(ddof=1))) <= 1e-9:
+        return None
+    middle = float(day.mean())
+    normal = middle + spread * norm.ppf((np.arange(1, len(day) + 1) - 0.5) / len(day))
+    return {"points": pd.DataFrame({"normal curve %": normal, "real %": day}), "worst": float(day[0]), "worst_normal": float(normal[0]), "beyond": int((day < middle - 3 * spread).sum()), "beyond_normal": float(norm.cdf(-3) * len(day))}

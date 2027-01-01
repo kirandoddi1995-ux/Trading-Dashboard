@@ -171,6 +171,7 @@ def options(monkeypatch):
         st.cache_data.clear()
         market = {"NIFTY": {"spot": 25_000.0, "iv": 12.0, "day": TODAY}} if market is None else market
         monkeypatch.setattr(risk_tabs, "_market", lambda repo, today: market)
+        monkeypatch.setattr(risk_tabs.guard, "blocked", lambda at: False)          # the clock of the day of the test must not decide
         monkeypatch.setattr(risk_tabs.live, "fetch", lambda token, keys: {"error": "OFF"} if live is None else {"quotes": {n: {"last_price": live} for n in keys}})
         monkeypatch.setattr(risk_tabs, "TRADES", list(trades), raising=False)
 

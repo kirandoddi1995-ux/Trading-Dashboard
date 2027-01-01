@@ -12,6 +12,8 @@ import streamlit as st
 
 import hedge_prices
 import intraday_view as live
+import page_charts
+import portfolio_opt
 import risk_lab as lab
 import risk_more as more
 import scan_guard as guard
@@ -330,6 +332,35 @@ def _models(book: pd.Series) -> tuple[dict[str, float] | None, pd.DataFrame | st
     return more.tomorrow(book), checked
 
 
+def _extremes(book: pd.Series) -> None:
+    """Are the extreme days of these shares worse than the usual formulas believe? (Q-Q plot)"""
+    st.subheader("Are bad days worse than the formulas think?")
+    if (found := more.against_normal(book)) is None:
+        st.info("Not shown: at least 120 common days with movement are needed.")
+        return
+    st.markdown(f"The worst day was **{found['worst']:.1f}%**. A normal curve, which many formulas use, would have put it near {found['worst_normal']:.1f}%. Falls of more than three usual days came **{found['beyond']}** times; the curve expects {found['beyond_normal']:.1f}.")
+    page_charts.against_line(st, found["points"])
+    st.caption("Each point is one day (a Q-Q plot). On the dashed line the day is as the normal curve expects. Points below the line at the left end are crashes worse than it expects; points above it at the right end are larger jumps up.")
+
+
+def frontier(rets: pd.DataFrame, held: Mapping[str, float]) -> None:
+    """The efficient frontier of the past beside the owner's mix."""
+    cap = lab.weight_cap(rets.shape[1])
+    found = _frontier(rets, cap, tuple(float(held[s]) for s in rets.columns))
+    st.markdown("**The efficient frontier of the past**")
+    if found["status"] != "OK":
+        st.info(f"Not shown: {found['status'].replace('_', ' ').lower()}.")
+        return
+    page_charts.frontier(st, found["line"], {"Your mix": found["held"], **found["stocks"]}, "Your mix")
+    st.caption(f"The line: for each return the calmest mix of these shares, none above {cap:.0%}. Further left is calmer, further up earned more. It is drawn afterwards, with the returns these days happened to bring: the best mix of the past is rarely the best of the next year, so do not copy weights from it.")
+
+
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=20)
+def _frontier(rets: pd.DataFrame, cap: float, amounts: tuple[float, ...]) -> dict[str, Any]:
+    """`portfolio_opt.frontier`, kept an hour."""
+    return portfolio_opt.frontier(rets, cap=cap, held=amounts)
+
+
 def model_and_check(rets: pd.DataFrame, held: Mapping[str, float]) -> None:
     """Under the portfolio's VaR: what the volatility model expects for tomorrow, and how often past days were worse than such a figure."""
     total = float(sum(held.values()))
@@ -344,6 +375,7 @@ def model_and_check(rets: pd.DataFrame, held: Mapping[str, float]) -> None:
         b.metric("Its long-run level", f"{ahead['usual_pct']:.2f}%", "wilder now" if ahead["vol_pct"] > ahead["usual_pct"] * 1.1 else "calmer now" if ahead["vol_pct"] < ahead["usual_pct"] * 0.9 else "about as usual", delta_color="off", delta_arrow="off")
         c.metric("VaR 95 / 99 for tomorrow", f"{ahead['var95_pct']:.2f}% / {ahead['var99_pct']:.2f}%", f"₹{total * ahead['var95_pct'] / 100:,.0f} / ₹{total * ahead['var99_pct'] / 100:,.0f}", delta_color="off", delta_arrow="off")
         st.caption("A GARCH(1,1) model: wild days are followed by wild days. It says how much the shares may move, never which way." + ("" if ahead["checked"] else " Its own checks did not pass for these shares: take it with care."))
+    _extremes(lab.book_returns(rets, held))
     st.subheader("Was the VaR figure right in the past?")
     if isinstance(checked, str):
         st.info(f"Not checked: {checked}.")

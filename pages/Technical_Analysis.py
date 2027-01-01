@@ -21,7 +21,9 @@ import app_menu  # noqa: E402
 import corporate_actions_view as cav  # noqa: E402
 import candle_relay  # noqa: E402
 import nse_industry  # noqa: E402
+import one_company as oc  # noqa: E402
 import opening_range as orb  # noqa: E402
+import page_charts  # noqa: E402
 import page_stocks  # noqa: E402
 import price_picture  # noqa: E402
 import research_labels as rl  # noqa: E402
@@ -97,6 +99,15 @@ st.caption("Conventional indicator readings on daily bars. Descriptive only: no 
 members = page_stocks.members(_secret("DATABASE_URL"))
 token = _secret("UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN")
 now = dt.datetime.now(IST)
+def _corrected(symbol: str, found: pd.DataFrame) -> tuple:
+    """(the bars without the steps of splits and bonuses the provider missed, the stored corporate actions, the missed ones) of one stock; a failed read raises."""
+    url = _secret("DATABASE_URL")
+    told, listed = _actions(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
+    stored = [r for r in told if r["isin"] in (members[symbol]["isin"], nse_industry.members().get(symbol, {}).get("isin"))]          # a split may be stored under the old code
+    actions, missed = cav.review(cav.combine(stored, [r for r in listed if r["symbol"] == symbol]), found, today)
+    return cav.correct(found, missed, today), actions, missed
+
+
 today = now.date().isoformat()
 if not token:
     st.warning("The Upstox token is not configured on the server: prices are unavailable.")
@@ -130,23 +141,21 @@ if choice != INDEX_LABEL:
 if len(bars) < tv.MIN_BARS:
     st.info(f"Only {len(bars)} daily bars are available (at least {tv.MIN_BARS} are needed).")
     st.stop()
-actions, actions_note = pd.DataFrame(), "Not applicable to an index."
+actions, actions_note, unsure = pd.DataFrame(), "Not applicable to an index.", []          # unsure: this stock when its splits could not be checked
 if choice != INDEX_LABEL:
     actions_note = "No corporate action is stored for this stock inside its price history."
     url = _secret("DATABASE_URL")
     if not url.startswith(("postgresql://", "postgres://")):
         actions_note = "The database is not configured on this server, so stored corporate actions cannot be checked."
+        unsure = [choice]
     else:
         try:
-            told, listed = _actions(url, hashlib.sha256(url.encode("utf-8")).hexdigest()[:16])
-            stored = [r for r in told if r["isin"] in (members[choice]["isin"], nse_industry.members()[choice]["isin"])]          # a split may be stored under the old code
-            actions, missed = cav.review(cav.combine(stored, [r for r in listed if r["symbol"] == choice]), bars, today)
-            bars = cav.correct(bars, missed, today)
+            bars, actions, missed = _corrected(choice, bars)
             if missed:
                 st.warning("The price history had missed " + ", ".join(f"{a['purpose']} ({a['ex_date']})" for a in missed) + ": earlier prices are corrected on this page.")
         except Exception as exc:     # an extra check: its failure must not take the page down
             LOGGER.exception("corporate action check failed")
-            actions, actions_note = pd.DataFrame(), f"Stored corporate actions could not be checked ({type(exc).__name__}). See the server log."
+            actions, actions_note, unsure = pd.DataFrame(), f"Stored corporate actions could not be checked ({type(exc).__name__}). See the server log.", [f"{choice} ({type(exc).__name__})"]
 last_day = pd.Timestamp(bars.index[-1]).date()
 if (dt.date.fromisoformat(today) - last_day).days > STALE_DAYS:
     st.warning(f"The last bar is from {last_day}: the stock may be suspended, so every reading below is stale.")
@@ -157,7 +166,7 @@ left.metric("Last close", f"{bars['Close'].iloc[-1]:,.2f}", f"{change:+.2f}%")
 mid.metric("Bar date", str(last_day))
 right.metric("Daily bars read", f"{len(bars):,}")
 
-chart, read, level, frames, extras, opening_tab, volume_tab, regime_tab, actions_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Opening range", "Volume by price", "Calm or stress", "Corporate actions"])
+chart, read, level, frames, extras, opening_tab, volume_tab, regime_tab, actions_tab, compare_tab = st.tabs(["Chart", "Readings", "Levels", "Timeframes", "Patterns and setup", "Opening range", "Volume by price", "Calm or stress", "Corporate actions", "Compare"])
 with chart:
     span = st.radio("One candle is", ["a day", "a week"], horizontal=True)
     try:
@@ -334,3 +343,37 @@ with actions_tab:
         st.dataframe(actions.round(4), hide_index=True, width="stretch")
         st.caption("Stored bonus, split, dividend and rights records. A bonus or split counts as missed only when the ex-date price sits where an uncorrected history would put it. "
                    "Price factor multiplies the prices before the ex-date. Dividends are never adjusted into prices.")
+with compare_tab:
+    st.write("Up to five on one chart, all starting at 100 on the same day: what ₹100 in each became, without dividends.")
+    beside = st.multiselect("Compare with", [s for s in [INDEX_LABEL, *names] if s != choice], max_selections=4, format_func=lambda s: names.get(s, s), key="chart_beside")
+    span = st.segmented_control("Since", list(oc.SPANS), default="1 year", key="chart_beside_span") or "1 year"
+    if beside:
+        closes, unread, unchecked = {choice: oc.usable_bars(bars)[0]["Close"]}, [], list(unsure)
+        for other in beside:
+            try:
+                found = page_stocks.bars(NIFTY_KEY if other == INDEX_LABEL else "NSE_EQ|" + members[other]["isin"], today, token, _secret("DATABASE_URL"))
+            except guard.ScanWindowOpen:
+                unread.append(f"{other} (the live scan runs)")
+                continue
+            except Exception as exc:
+                unread.append(f"{other} ({guard.reason(exc)})")
+                continue
+            if other != INDEX_LABEL:
+                try:
+                    found = _corrected(other, found)[0]
+                except Exception as exc:          # an extra check, as for the stock of this page
+                    unchecked.append(f"{other} ({type(exc).__name__})")
+            closes[other] = oc.usable_bars(found)[0]["Close"]
+        if unchecked:
+            st.caption("Splits could not be checked for " + ", ".join(unchecked) + ".")
+        if unread:
+            st.warning("Not read: " + "; ".join(unread) + ".")
+        side, short = oc.compared(closes, oc.SPANS[span])
+        if len(side) < 2:
+            st.info("These have no two days in common.")
+        else:
+            page_charts.line(st, side, "100 = first day shown", decimals=1)
+            st.dataframe(oc.compared_table(side), hide_index=True, width="stretch", column_config={"change %": st.column_config.NumberColumn(format="%+.1f"), "deepest fall %": st.column_config.NumberColumn(format="%.1f"), "ups and downs in a year %": st.column_config.NumberColumn(format="%.0f")})
+            if short:
+                st.caption(f"The chart begins on {side.index[0]:%d %b %Y}: {', '.join(short)} has no comparable price before.")
+            st.caption("Who was ahead in the past need not stay ahead: no rule here that buys the strongest has passed a test.")
