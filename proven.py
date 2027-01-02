@@ -70,7 +70,8 @@ TESTED = (
 def finds(looks: int, strict: float, unit: str) -> str:
     """What a test of `looks` results can find, 4 times in 5, when luck may fool it in `strict` of all cases on that side: the share of results an idea must win, with gains as large as losses."""
     bell = statistics.NormalDist()
-    return f"an idea that wins on about {100 * bell.cdf((bell.inv_cdf(1 - strict) + bell.inv_cdf(0.8)) / looks ** 0.5):.0f} of 100 {unit}"
+    size = (bell.inv_cdf(1 - strict) + bell.inv_cdf(0.8)) / looks ** 0.5          # the average over the swing
+    return f"an idea that wins on about {50 + 50 * size / (1 + size * size) ** 0.5:.0f} of 100 {unit}"
 
 
 COUNTING = (          # the idea, when it is judged, and how large an effect must be for the test to see it
@@ -107,5 +108,5 @@ def show(st) -> None:
     st.caption("A description of the same old years, no test. Starts a month apart share almost all of their days, so 100 of them are not 100 proofs. The lines over 2007 to 2025 are before tax, the others after fees and tax.")
     st.write("**Being counted on new days**")
     st.table(pd.DataFrame(COUNTING, columns=["idea", "when it is judged", "what it can find"]).set_index("idea"))
-    st.caption("'What it can find': an effect of that size is found 4 times in 5; a smaller one is missed more often. So 'not shown' at the end will mean 'not large', never 'nothing there'.")
+    st.caption("'What it can find': an effect of that size is found 4 times in 5; a smaller one is missed more often. The shares hold when gains are as large as losses. So 'not shown' at the end will mean 'not large', never 'nothing there'.")
     st.caption(f"As of {UPDATED}. An idea is judged only on the days fixed beforehand, after costs, and is not changed and tried again on the same years: that would only find luck. Figures are before income tax unless the row says otherwise; the tax takes about a fifth (20.8%) of a gain on shares held up to 12 months; for same day, futures and options it is one's own slab.")

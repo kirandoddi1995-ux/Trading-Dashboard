@@ -74,15 +74,15 @@ def _answers(st: Any, rule: Mapping[str, Any], trades: Sequence[Mapping[str, Any
         left, right = st.columns([4, 1], vertical_alignment="center")
         left.markdown(f"**{t['label']}**, begun {t['entered_at'].astimezone(practice.IST):%d %b, %H:%M}" + ("" if t["left_at"] is None else f", ended {practice.rupees(review.after(t))} after costs"))
         choices = ([OPEN] if stored == OPEN else []) + list(ANSWERS)
-        said = right.selectbox(f"Did I keep to my rule? {t['label']}", choices, index=choices.index(stored), key=f"rule_{rule['rule_id']}_{t['trade_id']}_{stored}", label_visibility="collapsed")
+        said = right.selectbox(f"Did I keep to my rule? {t['label']}", choices, index=choices.index(stored), key=f"rule_{rule['rule_id']}_{t['trade_id']}_{stored}_{st.session_state.get('rule_try', 0)}", label_visibility="collapsed")
         if said != stored:
             try:
                 keep(rule["rule_id"], t["trade_id"], ANSWERS[said])
             except Exception as exc:
                 LOGGER.warning("an answer was not stored (%s)", type(exc).__name__)
-                right.error(f"Not stored ({type(exc).__name__}).")
-            else:
-                st.rerun()
+                st.session_state["rule_problem"] = f"The answer for {t['label']} was not stored ({type(exc).__name__}). Choose it again."
+                st.session_state["rule_try"] = st.session_state.get("rule_try", 0) + 1          # a new box: the old one would go on showing what was not stored
+            st.rerun()
 
 
 def show(st: Any, book: Any, owner: Callable[[], str], trades: Sequence[Mapping[str, Any]], now: dt.datetime) -> None:
@@ -90,6 +90,8 @@ def show(st: Any, book: Any, owner: Callable[[], str], trades: Sequence[Mapping[
     st.subheader("My own rule for two weeks")
     if done := st.session_state.pop("rule_done", None):
         st.success(done)
+    if problem := st.session_state.pop("rule_problem", None):
+        st.error(problem)
     try:
         rules = book.own_rules(owner())
     except Exception as exc:

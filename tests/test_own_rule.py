@@ -48,7 +48,7 @@ class Rules(Book):
     """The store with rules."""
     rules: list = []
     said: list = []
-    broken = False
+    broken = full = False
 
     def own_rules(self, owner):
         """The rules, or a failure."""
@@ -71,6 +71,8 @@ class Rules(Book):
 
     def answer_rule(self, owner, rule_id, trade_id, kept):
         """Keep the answer."""
+        if Rules.full:
+            raise OSError("postgres://secret")
         Rules.said.append((rule_id, trade_id, kept))
         for r in Rules.rules:
             if r["rule_id"] == rule_id:
@@ -109,6 +111,18 @@ def test_a_rule_is_begun_answered_put_right_and_ended(with_rules):
     assert Rules.said[-1] == ("r1", "a", None)
     button(app, "End this rule now").click().run()
     assert not app.exception and Rules.said[-1] == ("end", "r1") and any(b.label == "Begin the two weeks" for b in app.button) and any("Ended." in s.value for s in app.success)
+
+
+def test_an_answer_that_was_not_stored_is_not_shown_as_stored(with_rules, monkeypatch):
+    """The box goes back to what is stored, and the words name the trade; the next try counts."""
+    app = with_rules([one("a", 1)], [rule(3)])
+    monkeypatch.setattr(Rules, "full", True)
+    box = lambda a: next(s for s in a.selectbox if "Did I keep" in s.label)          # noqa: E731
+    box(app).set_value("kept").run()
+    assert not app.exception and box(app).value == own.OPEN and Rules.said == [] and any("AAA was not stored (OSError)" in e.value and "secret" not in e.value for e in app.error)
+    monkeypatch.setattr(Rules, "full", False)
+    box(app).set_value("kept").run()
+    assert Rules.said == [("r1", "a", True)] and box(app).value == "kept" and not app.error
 
 
 def test_unread_rules_do_not_take_the_page_down(with_rules):

@@ -25,7 +25,7 @@ def test_it_says_no_direction_passed_only_while_that_is_so():
 
 
 def test_what_a_test_can_find():
-    """By the bell curve: 100 results at 2.5% find 61 wins of 100; more results find less, a stricter test needs more; each counted test says it."""
-    assert proven.finds(100, 0.025, "days") == "an idea that wins on about 61 of 100 days"
+    """Plus or minus one, by hand: with 63.5 wins of 100 the average is 0.27 and the swing 0.963, over 100 results 2.8 standard errors, as 1.96 + 0.84 asks; more results find less, a stricter test needs more; each counted test says it."""
+    assert proven.finds(100, 0.025, "days") == "an idea that wins on about 63 of 100 days"
     share = lambda looks, strict: int(proven.finds(looks, strict, "x").split("about ")[1].split()[0])          # noqa: E731
     assert share(400, 0.025) < share(100, 0.025) < share(100, 0.0002) and all(len(row) == 3 and row[2] for row in proven.COUNTING)
