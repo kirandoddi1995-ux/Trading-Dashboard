@@ -3,6 +3,8 @@
 A row is added when its verdict is in, never before; no figure here is read by any score, list or gate."""
 from __future__ import annotations
 
+import statistics
+
 import pandas as pd
 
 UPDATED = "2 January 2027"
@@ -64,20 +66,37 @@ TESTED = (
     ("Which companies did the chart tests on this page not see?", "the list of NIFTY 500 members on each date; seven chart rules counted again with all members that have prices", "Many: they used today's list, which held only 256 of the 500 members of 2016 and 396 of 2024. The average stock made 17% a year with the others included, not the 25% given in those rows. None of the seven rules turned from No to Yes: the verdicts stay, their yearly figures are too high."),
     ("Buy the whole NIFTY (its fund) when it dips in a rising market: two-day RSI under 10, three falls in a row, or a close near the day's low", "January 2002 to February 2025, 524 trades", "No. A trade lost 0.05% after costs. Random days of the same rise did better in 88 of 100 tries. It won 58 trades in 100, but the losses were larger. In the USA the same rule earned about 0.25% a trade."),
 )
-COUNTING = (
-    ("A stock that the closing auction pushed down by 1.5% or more: does it come back at the next open?", "every night from 31 December 2026; after 40 nights with such a stock, at the latest on 30 June 2027"),
-    ("Ten large stocks that may fall in the next session, on the start page: do they fall more often than other large ones?", "every trading day from 28 December 2026; one look between 26 and 30 June 2027"),
-    ("The scanner's stocks, held 15 sessions", "first look on 2 January 2027; the verdict comes later"),
-    ("The swing and futures lists of every evening", "after 125 list days, and once more after 250"),
-    ("The ten o'clock list", "a first look after 125 list days that judges nothing; the verdict after 250"),
-    ("The day-trading models and the reasons, on new days", "from 28 December 2026, 125 sessions"),
-    ("The same models trading with pretend money while the market is open, and one account that changes its own weights", "every trading day from 29 December 2026; after 120 days, at the latest on 30 June 2027"),
-    ("The careful model: a confirmed break with six guards against large losses, with pretend money", "every trading day from 5 January 2027; one look on 30 June 2027"),
-    ("What the order book says at 09:20", "every trading day from 29 December 2026; after 120 days, at the latest on 30 June 2027"),
-    ("Two monthly lists of 50 stocks", "first list on 31 December 2026; the verdict after 48 months"),
-    ("The momentum list, beside the Nifty 200", "monthly from January 2027, 36 months"),
-    ("The ranges on new days", "every trading morning from 28 December 2026; the share that was right stands on each company's page"),
-    ("An AI that reads the companies' filings every morning", "after 100 mornings from January 2027, at the latest on 30 June 2027"),
+
+def finds(looks: int, strict: float, unit: str) -> str:
+    """What a test of `looks` results can find, 4 times in 5, when luck may fool it in `strict` of all cases on that side: the share of results an idea must win, with gains as large as losses."""
+    bell = statistics.NormalDist()
+    size = (bell.inv_cdf(1 - strict) + bell.inv_cdf(0.8)) / looks ** 0.5          # the average over the swing
+    return f"an idea that wins on about {50 + 50 * size / (1 + size * size) ** 0.5:.0f} of 100 {unit}"
+
+
+COUNTING = (          # the idea, when it is judged, and how large an effect must be for the test to see it
+    ("A stock that the closing auction pushed down by 1.5% or more: does it come back at the next open?", "every night from 31 December 2026; after 40 nights with such a stock, at the latest on 30 June 2027", finds(40, 0.01, "nights")),
+    ("Ten large stocks that may fall in the next session, on the start page: do they fall more often than other large ones?", "every trading day from 28 December 2026; one look between 26 and 30 June 2027", "a difference of about 5 points (say 58 against 53 falls in 100); that is what it was on old years, so even a true one may be missed"),
+    ("The scanner's stocks, held 15 sessions", "first look taken on 2 January 2027, a description: over 20 days they did as well as NIFTY (-0.06% a trade after costs, 45 of 100 better than NIFTY). First verdict after 60 days, about the end of February", "a lead of about 1.1% a trade after 60 days, 0.5% after 250"),
+    ("The swing and futures lists of every evening", "after 125 list days, and once more after 250", finds(125, 0.005, "days") + "; rather more, because neighbouring days hold the same stocks"),
+    ("The ten o'clock list", "a first look after 125 list days that judges nothing; the verdict after 250", finds(250, 0.005, "days")),
+    ("The day-trading models and the reasons, on new days", "from 28 December 2026, 125 sessions", finds(125, 0.005, "days")),
+    ("The same models trading with pretend money while the market is open, and one account that changes its own weights", "every trading day from 29 December 2026; after 120 days, at the latest on 30 June 2027", finds(120, 0.000195, "days")),
+    ("The careful model: a confirmed break with six guards against large losses, with pretend money", "every trading day from 5 January 2027; one look on 30 June 2027", finds(25, 0.05 / 2 ** 19, "weeks") + ": hardly anything in the world is that steady, so a pass is not to be expected"),
+    ("What the order book says at 09:20", "every trading day from 29 December 2026; after 120 days, at the latest on 30 June 2027", finds(120, 0.00039, "days")),
+    ("Two monthly lists of 50 stocks", "first list on 31 December 2026; the verdict after 48 months", "a lead of about 1.3% a month for the first, 0.8% for the second"),
+    ("The momentum list, beside the Nifty 200", "monthly from January 2027, 36 months", "nothing by itself: it is described, without a verdict"),
+    ("The ranges on new days", "every trading morning from 28 December 2026; the share that was right stands on each company's page", "small faults too: about 500 stocks are counted each morning"),
+    ("An AI that reads the companies' filings every morning", "after 100 mornings from January 2027, at the latest on 30 June 2027", finds(100, 0.005, "mornings")),
+)
+# look_back.py on main (rules in DESCRIPTIONS_BREAKOUTS_AND_STARTS_2027-01-02.md): of all starting months, how many of 100 gave back less than was put in after 3, 6, 12 and 36 months, and the worst year
+STARTS: tuple[tuple[str | float, ...], ...] = (
+    ("The 20 strongest stocks with Rs 50,000, Upstox's fees, 2014 to 2025", 42, 46, 36, 19, "-41%"),
+    ("The same at a broker without delivery brokerage", 32, 35, 31, 4, "-31%"),
+    ("NIFTY fund with Rs 50,000, the same months", 35, 28, 21, 1, "-26%"),
+    ("NIFTY fund, 2007 to 2025", 36, 32, 21, 2, "-55%"),
+    ("The mix 48% shares, 20% gold, 32% safe, 2007 to 2025", 26, 18, 7, 0, "-19%"),
+    ("The same shares, the rest safe, no gold, 2007 to 2025", 30, 20, 10, 0, "-22%"),
 )
 
 
@@ -87,6 +106,11 @@ def show(st) -> None:
     st.warning(ANSWER)
     st.write("**Tested on the past, with rules fixed beforehand**")
     st.table(pd.DataFrame(TESTED, columns=["idea", "tested on", "did it work?"])[["idea", "did it work?", "tested on"]].set_index("idea"))
+    st.write("**If you had begun in another month**: of 100 starting months, how many had given back less than was put in")
+    st.table(pd.DataFrame(STARTS, columns=["what was held", "after 3 months", "6 months", "12 months", "3 years", "worst 12 months"]).set_index("what was held"))
+    st.caption("A description of the same old years, no test. Starts a month apart share almost all of their days, so 100 of them are not 100 proofs. The first three lines are after fees and tax, those over 2007 to 2025 before tax. Companies that vanished are missing in the prices, so the strongest stocks look better than they were. "
+               "Begun in any month and held 3 years, they ended behind the fund in 48 of 100 cases at Upstox, in 31 of 100 without delivery brokerage.")
     st.write("**Being counted on new days**")
-    st.table(pd.DataFrame(COUNTING, columns=["idea", "when it is judged"]).set_index("idea"))
+    st.table(pd.DataFrame(COUNTING, columns=["idea", "when it is judged", "what it can find"]).set_index("idea"))
+    st.caption("'What it can find': an effect of that size is found 4 times in 5; a smaller one is missed more often. The shares hold when gains are as large as losses. So 'not shown' at the end will mean 'not large', never 'nothing there'.")
     st.caption(f"As of {UPDATED}. An idea is judged only on the days fixed beforehand, after costs, and is not changed and tried again on the same years: that would only find luck. Figures are before income tax unless the row says otherwise; the tax takes about a fifth (20.8%) of a gain on shares held up to 12 months; for same day, futures and options it is one's own slab.")

@@ -15,7 +15,9 @@ import trade_cost as costs
 
 ROOT = Path(__file__).resolve().parents[1]
 WED = dt.date(2027, 1, 6)
-FOUND = {"day": 0.0, "week": 0.0, "unpriced": [], "no_price": [], "typed_today": True}
+NOW = dt.datetime(2027, 1, 6, 11, 0, tzinfo=ll.IST)
+MINE = {"sb_investment_capital": 50_000.0, "sb_max_day_loss_pct": 3.0, "sb_max_week_loss_pct": 6.0, "sb_max_month_loss_pct": 10.0, "sb_max_risk_pct": 1.0, "sb_pause_after_two": True}
+FOUND = {"day": 0.0, "week": 0.0, "month": 0.0, "unpriced": [], "no_price": [], "typed_today": True}
 
 
 def at(day, hour=11):
@@ -33,12 +35,13 @@ def test_each_window_counts_a_trade_once():
     monday, last_week = WED - dt.timedelta(days=2), WED - dt.timedelta(days=6)
     ended = [row(leave=90, begun=last_week, ended=WED), row(leave=95, begun=monday, ended=monday), row(leave=1, begun=last_week, ended=last_week)]
     held = [row("BBB", begun=last_week), row("CCC", entry=50, begun=WED)]
-    prices = {"BBB": {"last": 97.0, "day": 99.0, "week": 104.0}, "CCC": {"last": 48.0, "day": 40.0, "week": 30.0}}
+    prices = {"BBB": {"last": 97.0, "day": 99.0, "week": 104.0, "month": 107.0}, "CCC": {"last": 48.0, "day": 40.0, "week": 30.0, "month": 20.0}}
     found = ll.figures(ended, held, {monday: Decimal("-300"), WED: Decimal("200"), last_week: Decimal("-9999")}, prices, WED)
     paid = lambda kind, leave: (p := costs.round_trip(kind, 100.0, leave, 10, 0.0))["all"] - p["slippage"]
     first, second = -100 - paid(ll.DELIVERY, 90.0), -50 - paid(ll.SAME_DAY, 95.0)
     assert found["parts"]["day"] == {"ended": pytest.approx(first), "open": pytest.approx(-20 - 20), "typed": 200.0}
     assert found["parts"]["week"] == {"ended": pytest.approx(first + second), "open": pytest.approx(-70 - 20), "typed": -100.0}
+    assert found["parts"]["month"]["open"] == pytest.approx(-100 - 20) and found["month"] == pytest.approx(first + second - 120 - 100)
     assert found["day"] == pytest.approx(first - 40 + 200) and found["typed_today"] and not found["unpriced"] and not found["no_price"]
 
 
@@ -47,9 +50,9 @@ def test_what_is_missing_is_named_and_an_evening_trade_is_todays():
     late = {**row(leave=None, ended=WED), "closed_at": dt.datetime(2027, 1, 6, 18, 0, tzinfo=dt.timezone.utc)}
     found = ll.figures([late], [row("BBB")], {}, {}, WED)
     assert found["unpriced"] == ["AAA"] and found["no_price"] == ["BBB"] and found["day"] == 0.0
-    assert not ll.figures([], [], {WED: Decimal(0)}, {}, WED)["typed_today"] and "Today ₹0," in ll.words(ll.state(FOUND, 50_000.0, 3.0, 6.0, 1.0))[1]          # a figure taken back is none
+    assert not ll.figures([], [], {WED: Decimal(0)}, {}, WED)["typed_today"] and "Today ₹0," in ll.words(ll.state(FOUND, MINE, NOW))[1]          # a figure taken back is none
     said = ll.gaps(found)
-    kind, text = ll.words(ll.state(found, 50_000.0, 3.0, 6.0, 1.0))
+    kind, text = ll.words(ll.state(found, MINE, NOW))
     assert kind == "warning" and "Not all is known" in text and "AAA, BBB" in text and "You may trade" not in text
     assert "AAA" in said and "BBB" in said and "No result of other trades" in said and ll.gaps(FOUND) == ""
 
@@ -58,15 +61,43 @@ def test_what_is_missing_is_named_and_an_evening_trade_is_todays():
                                                  (0, -3000, "error", "Stop for this week"), (-1600, -3100, "error", "Stop for this week"), (100, -2800, "warning", "₹200 are left"), (5000, 5000, "success", "₹6,500 are left")])
 def test_the_limits_of_fifty_thousand(day, week, kind, holds):
     """3% is ₹1,500 a day, 6% is ₹3,000 a week, one trade risks ₹500."""
-    now = ll.state({**FOUND, "day": day, "week": week}, 50_000.0, 3.0, 6.0, 1.0)
+    now = ll.state({**FOUND, "day": day, "week": week, "month": week}, MINE, NOW)
     assert ll.words(now)[0] == kind and holds in ll.words(now)[1]
+
+
+def test_the_month_and_which_stop_ends_last():
+    """10% is ₹5,000 a month. On the last day of a month in the middle of a week the week's stop is the longer one."""
+    month = {**FOUND, "month": -5000.0}
+    kind, text = ll.words(ll.state(month, MINE, NOW))
+    assert kind == "error" and "Stop for this month" in text and "until 1 February" in text and "₹5,000" in text
+    assert "You may trade" in ll.words(ll.state({**FOUND, "month": -4000.0 + 1000}, MINE, NOW))[1] and "Close to your limit" in ll.words(ll.state({**FOUND, "month": -4000.0}, MINE, NOW))[1]
+    wednesday = dt.datetime(2027, 3, 31, 11, tzinfo=ll.IST)          # the month ends on Wednesday, the week on Sunday
+    both = ll.state({**FOUND, "week": -5000.0, "month": -5000.0}, MINE, wednesday)
+    assert both["stop"] == ["month", "week"] and "until Monday" in ll.words(both)[1]
+    assert ll.over(dt.date(2026, 12, 31)) == {"day": dt.date(2027, 1, 1), "week": dt.date(2027, 1, 4), "month": dt.date(2027, 1, 1)}
+
+
+def test_two_losses_in_a_row_mean_a_day_off():
+    """The last two by the time they ended; a gain, a trade without a price or a day gone by ends it; it can be switched off; a stop says more."""
+    hour = lambda n: NOW - dt.timedelta(hours=n)          # noqa: E731
+    assert ll.second_loss([(hour(1), -5.0), (hour(3), -1.0), (hour(9), 50.0)]) == hour(1)
+    for none in ([], [(hour(1), -5.0)], [(hour(1), -5.0), (hour(2), 0.0)], [(hour(1), -5.0), (hour(2), None)], [(hour(1), 3.0), (hour(2), -5.0), (hour(3), -5.0)]):
+        assert ll.second_loss(none) is None
+    found = ll.figures([row(leave=99, begun=WED - dt.timedelta(days=9), ended=WED - dt.timedelta(days=1)), row(leave=98, begun=WED - dt.timedelta(days=9), ended=WED)], [], {}, {}, WED)
+    now = ll.state(found, MINE, NOW + dt.timedelta(hours=2))
+    kind, text = ll.words(now)
+    assert found["second_loss"] == at(WED) and kind == "error" and "Pause until Thu 7 Jan, 11:00" in text and "Settings" in text
+    assert ll.state(found, MINE, NOW + dt.timedelta(hours=24))["pause"] is None and ll.state(found, {**MINE, "sb_pause_after_two": False}, NOW)["pause"] is None
+    both = ll.words(ll.state({**found, "day": -2000.0}, MINE, NOW + dt.timedelta(hours=1)))[1]
+    assert "Stop for today" in both and "until Thu 7 Jan, 11:00, because" in both and "both losses" in both          # the pause outlasts the day
+    assert "until Monday." in ll.words(ll.state({**found, "week": -4000.0}, MINE, NOW))[1]
 
 
 def test_no_money_means_no_limit_and_says_so():
     """Zero or an unusable figure is refused in words."""
     for money in (0.0, float("nan"), -5.0):
         with pytest.raises(ValueError, match="Enter your money"):
-            ll.state(FOUND, money, 3.0, 6.0, 1.0)
+            ll.state(FOUND, {"sb_investment_capital": money}, NOW)
 
 
 def test_prices_come_from_the_closes_before_each_window():
@@ -137,10 +168,10 @@ def test_practice_trades_follow_the_same_rule():
             """Keep it."""
             self.said.append(text)
     where = Where()
-    ll.practice_line(where, [trade], WED, choices)
+    ll.practice_line(where, [trade], NOW, choices)
     assert len(where.said) == 1 and "Pretend money" in where.said[0] and "Stop for today" in where.said[0]
-    ll.practice_line(where, [{**trade, "left_at": None, "leave": None}], WED, choices)
-    ll.practice_line(where, [trade], WED + dt.timedelta(days=7), choices)
+    ll.practice_line(where, [{**trade, "left_at": None, "leave": None}], NOW, choices)
+    ll.practice_line(where, [trade], NOW + dt.timedelta(days=7), choices)
     assert len(where.said) == 1
 
 
@@ -200,7 +231,7 @@ def test_the_tab_says_stop_and_keeps_a_typed_loss(tab):
     go, kept = tab
     found = ll.figures([], [], {WED: Decimal("-1600")}, {}, WED)
     out = go(found)
-    assert not out.exception and "Stop for today" in out.error[0].value and [m.value for m in out.metric] == ["-₹1,600", "-₹1,600", "0"]
+    assert not out.exception and "Stop for today" in out.error[0].value and [m.value for m in out.metric] == ["-₹1,600", "-₹1,600", "-₹1,600", "0"]
     out.number_input(key="limit_amount").set_value(700.0)
     out.button[0].click().run()
     assert not out.exception and kept == [("me", WED, -700.0)] and "loss of ₹700" in out.success[0].value

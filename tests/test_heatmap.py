@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+import breakouts
 import day_lists
 import fo_positioning as fop
 import heatmap as hm
@@ -69,7 +70,7 @@ class Clock(dt.datetime):
         return cls.at.astimezone(tz) if tz else cls.at.replace(tzinfo=None)
 
 
-def run(monkeypatch, *, at=None, quotes=None, expiry_before="2027-01-25", lists=(), error=None, token="t", state=None, auth=True):
+def run(monkeypatch, *, at=None, quotes=None, expiry_before="2027-01-25", lists=(), counts=(), error=None, token="t", state=None, auth=True):
     """The page with invented rows; no request leaves."""
     import streamlit as st
     from streamlit.testing.v1 import AppTest
@@ -94,7 +95,7 @@ def run(monkeypatch, *, at=None, quotes=None, expiry_before="2027-01-25", lists=
     detail = lambda s: {"future_expiry": "2027-01-25", "buildup": "short build-up" if s == "TCS" else "long build-up"}          # noqa: E731
     chain = [(s, dt.date(2026, 12, 29), detail(s), expiry_before) for s in (*STOCKS, "NIFTY", "NIFTYFPI")]
     FakeRepo.rows, FakeRepo.fail, FakeRepo.filings, FakeRepo.latest = [], None, [], []
-    FakeRepo.extra = {fop.CHAIN_SQL: (("symbol", "trade_date", "detail", "expiry_before"), chain), iv.STOCKS_SQL: (("symbol",), [(r[0],) for r in chain]), day_lists.READ_SQL: (("list_date", "members", "universe"), list(lists))}
+    FakeRepo.extra = {fop.CHAIN_SQL: (("symbol", "trade_date", "detail", "expiry_before"), chain), iv.STOCKS_SQL: (("symbol",), [(r[0],) for r in chain]), day_lists.READ_SQL: (("list_date", "members", "universe"), list(lists)), breakouts.READ_SQL: (("list_date", "members"), list(counts))}
     monkeypatch.setattr(production_repository, "ProductionRepository", FakeRepo)
     for name in ("DATABASE_URL", "UPSTOX_ANALYTICS_TOKEN", "UPSTOX_TOKEN"):
         monkeypatch.delenv(name, raising=False)
@@ -183,3 +184,22 @@ def test_the_newest_list_before_the_open_has_nothing_to_compare(monkeypatch):
     out = run(monkeypatch, at=dt.datetime(2026, 12, 30, 8, 0, tzinfo=IST), lists=[(DAY2, NAMED, [498])])
     assert not out.exception and "did it hold?" not in out.dataframe[0].value and "Nothing has been traded since" in words(out)
     assert "No list is stored yet" in words(run(monkeypatch))
+
+
+def test_did_breakouts_work(monkeypatch):
+    """Forty sessions: 60 of 100 against 50 for the average stock lately, 20 of 100 before; the sentence compares, the table has both stretches; few or none or an unread count is said."""
+    day = lambda k: dt.date(2026, 12, 29) - dt.timedelta(days=k)          # noqa: E731
+    counts = [(day(k), [{"n": 20, "won": 12 if k < 20 else 4, "all": 400, "all_won": 200}]) for k in range(40)]
+    out = run(monkeypatch, counts=counts)
+    table = next(d.value for d in out.dataframe if "worked, of 100" in d.value)
+    assert not out.exception and "**60 of 100** breakouts" in words(out) and "more often than just any stock" in words(out) and table["worked, of 100"].tolist()[:2] == [60.0, 20.0] and table["average stock, of 100"].tolist()[:2] == [50.0, 50.0]
+    few = run(monkeypatch, counts=counts[:1])
+    assert "Only 20 breakouts have been judged" in words(few) and not few.exception
+    assert "No count is stored yet" in words(run(monkeypatch)) and "it is old" in words(run(monkeypatch, counts=[(day(20), counts[0][1])]))
+
+
+def test_a_small_lead_is_called_chance():
+    """52 against 50 of 100 in 200 cases is nothing; 35 is less often."""
+    import breakouts_view as view
+    found = {"n": 200, "sessions": 20, "worked": 52.0, "average": 50.0}
+    assert "about as often as" in view.words(found) and "less often than" in view.words(found | {"worked": 35.0}) and 7.0 < view.chance(50.0, 200) < 7.2

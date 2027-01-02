@@ -332,3 +332,40 @@ class PositionRepository:
             with conn.cursor() as cur:
                 cur.execute('INSERT INTO equity_operations.day_results(owner_id,day,amount) VALUES (%s,%s,%s) '
                             'ON CONFLICT (owner_id,day) DO UPDATE SET amount=excluded.amount,saved_at=clock_timestamp()', (owner, day, -size if amount < 0 else size))
+
+    def own_rules(self, owner):
+        """The rules the owner has set himself, the newest first, each with its "answers": {trade_id: True, False or None for "did not apply"}."""
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('SELECT rule_id,words,begun_at,ended_at FROM equity_operations.own_rules WHERE owner_id=%s ORDER BY begun_at DESC LIMIT 100', (owner,))
+                rules = [dict(zip(('rule_id', 'words', 'begun_at', 'ended_at'), row, strict=True)) | {'answers': {}} for row in cur.fetchall()]
+                cur.execute('SELECT rule_id,trade_id,kept FROM equity_operations.own_rule_answers WHERE owner_id=%s', (owner,))
+                given = cur.fetchall()
+        known = {rule['rule_id']: rule['answers'] for rule in rules}
+        for rule_id, trade_id, kept in given:
+            if rule_id in known:
+                known[rule_id][trade_id] = kept
+        return rules
+
+    def begin_rule(self, owner, words):
+        """Set one in the owner's own words; its time begins now."""
+        words = ' '.join(str(words or '').split())
+        if not 5 <= len(words) <= 200:
+            raise PositionError('Write the rule in 5 to 200 characters')
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('INSERT INTO equity_operations.own_rules(owner_id,words) VALUES (%s,%s)', (owner, words))
+
+    def end_rule(self, owner, rule_id):
+        """End one before its time; False when it has ended already."""
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('UPDATE equity_operations.own_rules SET ended_at=clock_timestamp() WHERE owner_id=%s AND rule_id=%s AND ended_at IS NULL', (owner, str(rule_id)))
+                return cur.rowcount > 0
+
+    def answer_rule(self, owner, rule_id, trade_id, kept):
+        """Store whether a practice trade kept to it (None: it did not apply), in place of an earlier answer."""
+        with self._connection(owner) as conn:
+            with conn.cursor() as cur:
+                cur.execute('INSERT INTO equity_operations.own_rule_answers(owner_id,rule_id,trade_id,kept) VALUES (%s,%s,%s,%s) '
+                            'ON CONFLICT (rule_id,trade_id) DO UPDATE SET kept=excluded.kept,answered_at=clock_timestamp()', (owner, str(rule_id), str(trade_id), kept))

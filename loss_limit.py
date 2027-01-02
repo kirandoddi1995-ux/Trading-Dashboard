@@ -1,4 +1,4 @@
-"""Stop for today: the owner's own losses of the day and of the week against the limits in his settings.
+"""Stop for today: the owner's own losses of the day, the week and the month against the limits in his settings, and a day's pause after two losses in a row.
 
 Failure model (written before the code):
 - A loss counted twice: each window counts a trade once, as ended (its whole result) or as open (its move inside the window), never both.
@@ -7,6 +7,8 @@ Failure model (written before the code):
 - Trades the journal does not know (futures, options, another broker): the owner types the day's figure. It says when nothing was typed.
 - Unread data is not "you may go on": the reader raises and the page says that nothing is known.
 - No money in the settings: no limit can be worked out, and that is said.
+- Two limits reached at once: the one that ends last is named, which near the end of a month is the week's.
+- "Two losses in a row" from a trade without a price: not known, so no pause is claimed; the missing price is said anyway. Typed figures are days, not trades: they are not in the count.
 - Read as a lock: the app sends no orders and cannot hold one back at the broker; every text says so.
 """
 from __future__ import annotations
@@ -28,11 +30,18 @@ LOGGER = logging.getLogger("loss_limit")
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 DELIVERY, SAME_DAY = tuple(costs.KINDS)[:2]
 NEAR = 2 / 3          # from this share of a limit on the page warns
+PAUSE = dt.timedelta(days=1)
+NAMED = {"day": "today", "week": "this week", "month": "this month"}
 
 
 def windows(today: dt.date) -> dict[str, dt.date]:
     """The first day of each window."""
-    return {"day": today, "week": today - dt.timedelta(days=today.weekday())}
+    return {"day": today, "week": today - dt.timedelta(days=today.weekday()), "month": today.replace(day=1)}
+
+
+def over(today: dt.date) -> dict[str, dt.date]:
+    """The first day after each window."""
+    return {"day": today + dt.timedelta(days=1), "week": windows(today)["week"] + dt.timedelta(days=7), "month": (today.replace(day=1) + dt.timedelta(days=32)).replace(day=1)}
 
 
 def _day(moment: dt.datetime) -> dt.date:
@@ -50,34 +59,44 @@ def ended_result(row: Mapping[str, Any]) -> float | None:
     return (leave - entry) * units - (parts["all"] - parts["slippage"])          # the prices he got hold the slippage already
 
 
+def second_loss(done: Iterable[tuple[dt.datetime, float | None]]) -> dt.datetime | None:
+    """When the second of two losses in a row was taken, if the last two ended trades were losses. `done`: (when it ended, its result after costs or None)."""
+    last = sorted(done, key=lambda x: x[0])[-2:]
+    return last[-1][0] if len(last) == 2 and all(made is not None and made < 0 for _, made in last) else None
+
+
 def figures(ended: Iterable[Mapping[str, Any]], held: Iterable[Mapping[str, Any]], typed: Mapping[dt.date, Any], prices: Mapping[str, Mapping[str, float]], today: dt.date) -> dict[str, Any]:
-    """{"day", "week": rupees won or lost; "parts": where they come from; "unpriced", "no_price": names that are missing; "typed_today": whether a figure was typed}.
-    `prices`: {symbol: {"last", "day", "week"}}, the last price and the closes before each window."""
+    """{"day", "week", "month": rupees won or lost; "parts": where they come from; "unpriced", "no_price": names that are missing; "typed_today": whether a figure was typed; "second_loss"}.
+    `prices`: {symbol: {"last", "day", "week", "month"}}, the last price and the closes before each window."""
     ended, starts = list(ended), windows(today)
     known, lacking = [], []
     for r in held:          # a new listing has no close before the window: none is needed when it was bought inside it
         usable = r["ticker"] in prices and all(_day(r["recorded_at"]) >= begun or name in prices[r["ticker"]] for name, begun in starts.items())
         (known if usable else lacking).append(r)
-    out: dict[str, Any] = {"parts": {}, "typed_today": bool(typed.get(today)), "unpriced": sorted({r["ticker"] for r in ended if _day(r["closed_at"]) >= starts["week"] and r["exit_price"] is None}),
-                           "no_price": sorted({r["ticker"] for r in lacking})}
+    out: dict[str, Any] = {"parts": {}, "typed_today": bool(typed.get(today)), "unpriced": sorted({r["ticker"] for r in ended if _day(r["closed_at"]) >= min(starts.values()) and r["exit_price"] is None}),
+                           "no_price": sorted({r["ticker"] for r in lacking}), "second_loss": second_loss((r["closed_at"], ended_result(r)) for r in ended)}
     for name, begun in starts.items():
-        over = sum(result for r in ended if _day(r["closed_at"]) >= begun and (result := ended_result(r)) is not None)
+        gone = sum(result for r in ended if _day(r["closed_at"]) >= begun and (result := ended_result(r)) is not None)
         still = sum((prices[r["ticker"]]["last"] - (float(r["entry_price"]) if _day(r["recorded_at"]) >= begun else prices[r["ticker"]][name])) * int(r["quantity"]) for r in known)
         other = sum(float(v) for d, v in typed.items() if begun <= d <= today)
-        out["parts"][name], out[name] = {"ended": over, "open": still, "typed": other}, over + still + other
+        out["parts"][name], out[name] = {"ended": gone, "open": still, "typed": other}, gone + still + other
     return out
 
 
-def state(found: Mapping[str, Any], capital: float, day_pct: float, week_pct: float, risk_pct: float) -> dict[str, Any]:
-    """The figures against the limits: {"stop": the windows whose limit is reached, "near": those close to it, "limits", "left": rupees until the first limit, "trades_left": whole trades at the usual risk that fit into it}."""
+def state(found: Mapping[str, Any], choices: Mapping[str, Any], now: dt.datetime) -> dict[str, Any]:
+    """The figures against the limits in `choices` (the usual ones where it has none): {"stop": the windows whose limit is reached, the one that ends last at the end, "near": those close to it, "limits", "until": the first day after each window,
+    "left": rupees until the first limit, "trades_left": whole trades at the usual risk that fit into it, "pause": the end of the pause after two losses, or None}."""
+    mine = {k: usual for k, (usual, _, _) in my_settings.CHOICES.items()} | dict(choices)
+    capital, until = float(mine["sb_investment_capital"]), over(_day(now))
     if not (math.isfinite(capital) and capital > 0):
         raise ValueError("Enter your money in Settings first: the limits are a share of it")
-    limits = {"day": capital * day_pct / 100.0, "week": capital * week_pct / 100.0}
+    limits = {name: capital * float(mine[f"sb_max_{name}_loss_pct"]) / 100.0 for name in until}
     left = {name: limits[name] + found[name] for name in limits}
-    risk = capital * risk_pct / 100.0
+    risk = capital * float(mine["sb_max_risk_pct"]) / 100.0
+    pause = found["second_loss"] + PAUSE if mine["sb_pause_after_two"] and found.get("second_loss") else None
     first = max(min(left.values()), 0.0)
-    return {**found, "capital": capital, "limits": limits, "left": first, "stop": [n for n in limits if left[n] <= 1e-9], "near": [n for n in limits if left[n] > 1e-9 and -found[n] >= NEAR * limits[n]],
-            "trades_left": int(first / risk + 1e-9), "risk": risk}
+    return {**found, "capital": capital, "limits": limits, "left": first, "stop": sorted((n for n in limits if left[n] <= 1e-9), key=until.__getitem__), "near": [n for n in limits if left[n] > 1e-9 and -found[n] >= NEAR * limits[n]],
+            "trades_left": int(first / risk + 1e-9), "risk": risk, "until": until, "pause": pause if pause and pause > now else None}
 
 
 def _rupees(amount: float) -> str:
@@ -87,12 +106,17 @@ def _rupees(amount: float) -> str:
 
 def words(now: Mapping[str, Any]) -> tuple[str, str]:
     """(error, warning or success; the sentence)."""
-    named = {"day": "today", "week": "this week"}
+    own = "Getting out of open trades is always allowed. The app cannot hold back an order at your broker: this is your own rule."
+    until = f"{now['pause'].astimezone(IST):%a %-d %b, %H:%M}" if now["pause"] else ""
     if now["stop"]:
-        when = now["stop"][-1]          # the week's stop is the longer one
-        return "error", (f"**Stop for {'this week' if when == 'week' else 'today'}.** You have lost ₹{-now[when]:,.0f} {named[when]}, and your limit is ₹{now['limits'][when]:,.0f}. No new trade until {'Monday' if when == 'week' else 'the next trading day'}. "
-                         "Getting out of open trades is always allowed. The app cannot hold back an order at your broker: this is your own rule.")
-    text = f"Today {_rupees(now['day'])}, this week {_rupees(now['week'])}. "
+        when = now["stop"][-1]
+        then = {"day": "the next trading day", "week": "Monday", "month": f"{now['until']['month']:%-d %B}"}[when]
+        if until and _day(now["pause"]) >= now["until"][when]:          # the pause outlasts the stop
+            then = f"{until}, because your last two trades were both losses as well"
+        return "error", f"**Stop for {NAMED[when]}.** You have lost ₹{-now[when]:,.0f} {NAMED[when]}, and your limit is ₹{now['limits'][when]:,.0f}. No new trade until {then}. {own}"
+    if now["pause"]:
+        return "error", f"**Pause until {until}.** Your last two trades both ended with a loss. After two in a row you take a day off before the next one. {own} You can switch the pause off in Settings."
+    text = f"Today {_rupees(now['day'])}, this week {_rupees(now['week'])}, this month {_rupees(now['month'])}. "
     more = f"₹{now['left']:,.0f} are left until your limit: {now['trades_left']} more losing {'trade' if now['trades_left'] == 1 else 'trades'} at ₹{now['risk']:,.0f} each."
     if unknown := [*now["unpriced"], *now["no_price"]]:
         return "warning", f"**Not all is known.** Without {', '.join(unknown)}: {text}{more} Look at {'it' if len(unknown) == 1 else 'them'} yourself before the next trade."
@@ -114,14 +138,14 @@ def gaps(now: Mapping[str, Any]) -> str:
 def practice_figures(trades: Sequence[Mapping[str, Any]], today: dt.date) -> dict[str, Any]:
     """The same figures for the ended practice trades; open ones are not in them."""
     import practice
-    done = [(_day(t["left_at"]), practice.result(t, float(t["leave"]), _day(t["left_at"]))["after"]) for t in trades if t["left_at"] is not None]
-    return {name: sum(after for day, after in done if day >= begun) for name, begun in windows(today).items()} | {"unpriced": [], "no_price": [], "typed_today": True}
+    done = [(t["left_at"], practice.result(t, float(t["leave"]), _day(t["left_at"]))["after"]) for t in trades if t["left_at"] is not None]
+    return {name: sum(after for at, after in done if _day(at) >= begun) for name, begun in windows(today).items()} | {"unpriced": [], "no_price": [], "typed_today": True, "second_loss": second_loss(done)}
 
 
-def practice_line(where: Any, trades: Sequence[Mapping[str, Any]], today: dt.date, choices: Mapping[str, Any]) -> None:
+def practice_line(where: Any, trades: Sequence[Mapping[str, Any]], now: dt.datetime, choices: Mapping[str, Any]) -> None:
     """The same rule for the pretend money: only when a limit is near or reached."""
     try:
-        kind, text = words(state(practice_figures(trades, today), float(choices["sb_investment_capital"]), float(choices["sb_max_day_loss_pct"]), float(choices["sb_max_week_loss_pct"]), float(choices["sb_max_risk_pct"])))
+        kind, text = words(state(practice_figures(trades, _day(now)), choices, now))
     except ValueError:
         return
     if kind != "success":
@@ -129,7 +153,7 @@ def practice_line(where: Any, trades: Sequence[Mapping[str, Any]], today: dt.dat
 
 
 def prices_of(keys: Mapping[str, str], today: dt.date, bars: Callable[[str], Any], quotes: Callable[[Mapping[str, str]], Mapping[str, Any]], begun_trading: bool) -> dict[str, dict[str, float]]:
-    """{symbol: {"last", "day", "week"}} for {symbol: instrument key}; what cannot be read is missing. `begun_trading`: today's trading has begun, so without a quote yesterday's close is not the price now."""
+    """{symbol: {"last", "day", "week", "month"}} for {symbol: instrument key}; what cannot be read is missing. `begun_trading`: today's trading has begun, so without a quote yesterday's close is not the price now."""
     out: dict[str, dict[str, float]] = {}
     found = quotes(keys) if keys else {}
     for symbol, key in keys.items():
@@ -166,9 +190,9 @@ def _read(today_iso: str, identity: str, _url: str, _token: str) -> dict[str, An
     import page_stocks
     import scan_guard as guard
     today, book, owner = dt.date.fromisoformat(today_iso), _book(_url), _owner()
-    held, ended, typed = book.list_open(owner), book.list_closed(owner), book.day_results(owner, windows(today)["week"])
-    over = {r["position_id"] for r in ended}
-    held = [r for r in held if r["position_id"] not in over]          # ended in another tab between the two readings
+    held, ended, typed = book.list_open(owner), book.list_closed(owner), book.day_results(owner, min(windows(today).values()))
+    gone = {r["position_id"] for r in ended}
+    held = [r for r in held if r["position_id"] not in gone]          # ended in another tab between the two readings
     keys: dict[str, str] = {}
     if held and _token:
         members = page_stocks.members(_url)
@@ -195,7 +219,7 @@ def current(url: str, token: str, now: dt.datetime, choices: Mapping[str, Any]) 
     if not url.startswith(("postgresql://", "postgres://")):
         raise ValueError("The database is not configured on this server, so your trades are not known")
     found = _read(now.astimezone(IST).date().isoformat(), hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], url, token)
-    return state(found, float(choices["sb_investment_capital"]), float(choices["sb_max_day_loss_pct"]), float(choices["sb_max_week_loss_pct"]), float(choices["sb_max_risk_pct"]))
+    return state(found, choices, now)
 
 
 def line(where: Any, url: str, token: str, now: dt.datetime, choices: Mapping[str, Any] | None = None, *, quiet: bool = False) -> dict[str, Any] | None:
@@ -217,21 +241,21 @@ def line(where: Any, url: str, token: str, now: dt.datetime, choices: Mapping[st
 def show(url: str, token: str, now: dt.datetime, choices: Mapping[str, Any]) -> None:
     """The whole tab: the state, where it comes from, and the field for trades the journal does not know."""
     today = now.astimezone(IST).date()
-    st.write("Your own rule against the worst days: when the limit is reached, no new trade. It counts the shares you recorded under My positions, and what you type here for futures, options or another broker.")
+    st.write("Your own rule against the worst days: when a limit is reached, no new trade, and a day's pause after two losses in a row. It counts the shares you recorded under My positions, and what you type here for futures, options or another broker.")
     if said := st.session_state.pop("limit_said", None):
         st.success(said)
     found = line(st, url, token, now, choices)
     if found:
-        a, b, c = st.columns(3)
-        a.metric("Today", _rupees(found["day"]), f"limit ₹{found['limits']['day']:,.0f} ({choices['sb_max_day_loss_pct']:g}%)", delta_color="off", delta_arrow="off")
-        b.metric("This week", _rupees(found["week"]), f"limit ₹{found['limits']['week']:,.0f} ({choices['sb_max_week_loss_pct']:g}%)", delta_color="off", delta_arrow="off")
-        c.metric("Losing trades still allowed", found["trades_left"], f"₹{found['risk']:,.0f} each", delta_color="off", delta_arrow="off")
-        st.dataframe([{"window": {"day": "today", "week": "this week"}[n], "ended, after costs ₹": round(p["ended"]), "open, move so far ₹": round(p["open"]), "typed ₹": round(p["typed"])} for n, p in found["parts"].items()], hide_index=True, width="stretch")
+        *each, last = st.columns(4)
+        for place, (name, said) in zip(each, NAMED.items(), strict=True):
+            place.metric(said.capitalize(), _rupees(found[name]), f"limit ₹{found['limits'][name]:,.0f} ({100 * found['limits'][name] / found['capital']:g}%)", delta_color="off", delta_arrow="off")
+        last.metric("Losing trades still allowed", found["trades_left"], f"₹{found['risk']:,.0f} each", delta_color="off", delta_arrow="off")
+        st.dataframe([{"window": NAMED[n], "ended, after costs ₹": round(p["ended"]), "open, move so far ₹": round(p["open"]), "typed ₹": round(p["typed"])} for n, p in found["parts"].items()], hide_index=True, width="stretch")
         if missing := gaps(found):
             st.caption(missing)
     with st.form("limit_form"):
         x, y, z = st.columns(3)
-        day = x.date_input("Day", value=today, min_value=today - dt.timedelta(days=7), max_value=today, key="limit_day")
+        day = x.date_input("Day", value=today, min_value=min(windows(today).values()), max_value=today, key="limit_day")
         way = y.radio("My other trades that day ended with a", ["loss", "gain"], horizontal=True, key="limit_way")
         amount = z.number_input("of ₹ (after costs)", min_value=0.0, max_value=1e9, value=0.0, step=100.0, key="limit_amount", help="All other trades of that day together. A new figure takes the place of the earlier one; 0 takes it back.")
         if st.form_submit_button("Keep this figure"):
@@ -245,5 +269,5 @@ def show(url: str, token: str, now: dt.datetime, choices: Mapping[str, Any]) -> 
                 forget()
                 st.session_state["limit_said"] = f"Kept for {day:%d %b}: {way} of ₹{amount:,.0f}."
                 st.rerun()
-    st.caption("The limits stand in Settings (page Options, futures, screener). Day: trades you ended today, and how open ones moved today. Week: the same since Monday. Taxes and charges of open trades are not in it yet. "
-               "3% a day and 6% a week are common conventions, not tested rules. The app sends no orders, so it cannot stop one: keeping the limit is up to you.")
+    st.caption("The limits stand in Settings (page Options, futures, screener). Day: trades you ended today, and how open ones moved today. Week and month: the same since Monday and since the 1st. The pause counts trades under My positions, not the figures typed here. Taxes and charges of open trades are not in it yet. "
+               "3% a day, 6% a week, 10% a month and the pause are starting values from common practice, not tested rules. The app sends no orders, so it cannot stop one: keeping the limit is up to you.")

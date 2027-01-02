@@ -9,12 +9,15 @@ Failure model (written before the code):
 - A trade begun while another was still open is not "after a loss": only a loss already taken, at most SOON before, counts, and never the trade itself.
 - The line that cost the most is picked from many lines, so luck alone would always find one: it needs FEW_LINE trades, a loss, and it is not the whole list, nor "every other trade", which is no habit; the page says that luck may have made it.
 - The size is judged by today's settings, since the settings of that day are not stored: the page says so.
+- The number of trades needed is worked out from the trades there are: with few of them it is rough itself, so none is given under FEW_LINE.
 - An option bought without a stop can lose all it cost: that is the planned loss then, not unknown.
 """
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
+import statistics
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
@@ -125,6 +128,25 @@ def run(ended: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return {"longest": longest, "now": now, "usual": risk_more.usual_streak(lose, len(results)) if 0 < lose < 1 else None, "fall": top - total, "deepest": deepest}
 
 
+def trades_needed(results: Sequence[float]) -> int | None:
+    """How many trades it takes until an average like this one can be told from luck (4 times in 5, at the usual 5% chance of a mistake), if it and the swings stay as they are. None without a swing or an average."""
+    if len(results) < 2:
+        return None
+    mean, swing = sum(results) / len(results), statistics.stdev(results)
+    return math.ceil(((1.96 + 0.84) * swing / mean) ** 2) if mean and swing else None
+
+
+def needed_words(results: Sequence[float]) -> str:
+    """The same as a sentence; "" when nothing can be said."""
+    if len(results) < FEW_LINE or not (need := trades_needed(results)):
+        return ""
+    made, have = sum(results) / len(results), len(results)
+    text = f"**Skill or luck?** Your trades made {practice.rupees(made)} each on average and swing by about ₹{statistics.stdev(results):,.0f}. "
+    if need > 5000:
+        return text + "That average is so close to nothing that thousands of trades would not settle it."
+    return text + (f"It takes about {need:,} trades like these before such an average can be told from luck; you have {have:,}." if have < need else f"About {need:,} trades are enough to tell such an average from luck, and you have {have:,}: it is probably not luck alone. That says nothing about the next one.")
+
+
 def plan_kept(trade: Mapping[str, Any], limit: float) -> list[str]:
     """What was not as planned in an ended trade, or [KEPT]. `limit`: the rupees one trade may lose, 0 when not known."""
     found, planned = [NO_STOP] if trade.get("stop") is None else [], planned_loss(trade)
@@ -186,6 +208,8 @@ def show(st: Any, trades: Sequence[Mapping[str, Any]], capital: float, risk_pct:
     c.metric("Below my own top now", f"₹{row['fall']:,.0f}", f"deepest ₹{row['deepest']:,.0f}", delta_color="off", delta_arrow="off")
     found = groups(ended)
     if said := costliest(found):
+        st.markdown(said)
+    if said := needed_words([after(t) for t in ended]):
         st.markdown(said)
     way = st.pills("Look by", list(found), default=next(iter(found)), key="review_way") or next(iter(found))
     number = st.column_config.NumberColumn
