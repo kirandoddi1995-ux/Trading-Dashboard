@@ -29,10 +29,15 @@ def words(now: Mapping[str, Any]) -> str:
     """The last POOL sessions as a sentence or two."""
     if now["worked"] is None:
         return f"Only {now['n']} breakouts have been judged so far; from {bo.ENOUGH} on a share is shown."
-    lead = now["worked"] - now["average"]
-    than = "about as often as" if abs(lead) <= chance(now["average"], now["n"]) else "more often than" if lead > 0 else "less often than"
+    lead = round(now["worked"]) - round(now["average"])
+    if not lead:
+        said = "Breakouts worked as often as just any stock."
+    elif abs(now["worked"] - now["average"]) <= chance(now["average"], now["n"]):
+        said = f"That is {abs(lead)} {'more' if lead > 0 else 'fewer'}, but with {now['n']} breakouts luck alone can make such a gap: it shows nothing."
+    else:
+        said = f"So breakouts worked {'more' if lead > 0 else 'less'} often than just any stock."
     return (f"**{now['worked']:.0f} of 100** breakouts were up after costs five sessions after the purchase ({now['n']} breakouts, {now['sessions']} sessions). The average stock bought on the same mornings: **{now['average']:.0f} of 100**. "
-            f"So breakouts worked {than} just any stock.")
+            f"{said}")
 
 
 def show(st: Any, rows: Sequence[tuple[dt.date, Mapping[str, int]]], session: dt.date) -> None:

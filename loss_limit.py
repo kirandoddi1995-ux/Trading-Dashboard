@@ -249,7 +249,7 @@ def show(url: str, token: str, now: dt.datetime, choices: Mapping[str, Any]) -> 
         *each, last = st.columns(4)
         for place, (name, said) in zip(each, NAMED.items(), strict=True):
             place.metric(said.capitalize(), _rupees(found[name]), f"limit ₹{found['limits'][name]:,.0f} ({100 * found['limits'][name] / found['capital']:g}%)", delta_color="off", delta_arrow="off")
-        last.metric("Losing trades still allowed", found["trades_left"], f"₹{found['risk']:,.0f} each", delta_color="off", delta_arrow="off")
+        last.metric("Losses left", found["trades_left"], f"₹{found['risk']:,.0f} each", delta_color="off", delta_arrow="off")
         st.dataframe([{"window": NAMED[n], "ended, after costs ₹": round(p["ended"]), "open, move so far ₹": round(p["open"]), "typed ₹": round(p["typed"])} for n, p in found["parts"].items()], hide_index=True, width="stretch")
         if missing := gaps(found):
             st.caption(missing)
