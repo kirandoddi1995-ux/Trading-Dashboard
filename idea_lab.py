@@ -198,8 +198,8 @@ def bought(panel: Panel, idea: Mapping[str, Any]) -> Array:
     return out
 
 
-def months(panel: Panel, orders: Array, hold: int, span: tuple[str, str], *, late: int = 0, cost: float = COST, known: int | None = None) -> tuple[pd.Series, float]:
-    """(the monthly lead over the average member after cost, in %, for the months of `span`; how many stocks were held on average). `late`: bought that many sessions later. `known`: nothing that ends at the opening price of this session or later is counted."""
+def months(panel: Panel, orders: Array, hold: int, span: tuple[str, str], *, late: int = 0, cost: float = COST, known: int | None = None) -> tuple[pd.Series, float, int]:
+    """(the monthly lead over the average member after cost, in %, for the months of `span`; how many stocks were held on average, how many purchases were made in them). `late`: bought that many sessions later. `known`: nothing that ends at the opening price of this session or later is counted."""
     held = orders
     if late:          # the later opening price must be one that can be had
         held = np.vstack([np.zeros((late, orders.shape[1]), dtype=bool), orders[:-late]]) & panel.can
@@ -209,13 +209,14 @@ def months(panel: Panel, orders: Array, hold: int, span: tuple[str, str], *, lat
     keep[-2:] = False
     part = 1.0 / np.maximum(keep.sum(axis=1), LEAST_HELD)
     before = np.vstack([np.zeros((1, keep.shape[1]), dtype=bool), keep[:-1]])
-    paid = cost * ((keep & ~before).sum(axis=1) * part + (before & ~keep).sum(axis=1) * np.r_[0.0, part[:-1]])
+    new = (keep & ~before).sum(axis=1)
+    paid = cost * (new * part + (before & ~keep).sum(axis=1) * np.r_[0.0, part[:-1]])
     over = np.where(keep, panel.step - panel.average[:, None], 0.0).sum(axis=1) * part - paid
     if known is not None:
         over[max(known - 2, 0):] = 0.0          # an evening's gain ends two openings later
     line = pd.Series(np.r_[0.0, over[:-1]], index=panel.month).groupby(level=0).sum().loc[span[0]:span[1]] * 100.0          # what an evening decides is earned from the next session on
     here = (panel.month >= pd.Period(span[0])) & (panel.month <= pd.Period(span[1]))
-    return line, float(keep[here].sum(axis=1).mean())
+    return line, float(keep[here].sum(axis=1).mean()), int(new[here].sum())
 
 
 def strength(line: pd.Series) -> float:
@@ -233,10 +234,10 @@ def search(panel: Panel, ideas: Sequence[Mapping[str, Any]]) -> tuple[Mapping[st
     for idea in ideas:
         orders = bought(panel, idea)
         orders = np.where(np.arange(len(orders))[:, None] < end, orders, False)
-        if (many := int(orders[here].sum())) < LEAST_BUYS:
+        if orders[here].sum() < LEAST_BUYS:          # fewer orders than that cannot give enough purchases
             continue
-        line, held = months(panel, orders, idea["hold"], SEARCH, known=end)
-        if held < LEAST_MEAN:
+        line, held, many = months(panel, orders, idea["hold"], SEARCH, known=end)
+        if held < LEAST_MEAN or many < LEAST_BUYS:          # an order for a stock that is held already buys nothing
             continue
         enough += 1
         if (found := strength(line)) > seen["strength"]:
@@ -247,13 +248,13 @@ def search(panel: Panel, ideas: Sequence[Mapping[str, Any]]) -> tuple[Mapping[st
 def judge(panel: Panel, idea: Mapping[str, Any]) -> dict[str, Any]:
     """The registered look at the night's one idea."""
     orders, hold = bought(panel, idea), idea["hold"]
-    line, held = months(panel, orders, hold, JUDGE)
+    line, held, many = months(panel, orders, hold, JUDGE)
     x, half = line.to_numpy(), len(line) // 2
     low = rl.interval(x, BLOCKS, SEED, POINTS)[0]
     halves = [float(x[:half].mean()), float(x[half:].mean())]
     double, later = (float(months(panel, orders, hold, JUDGE, **how)[0].mean()) for how in ({"cost": 2 * COST}, {"late": 1}))
     passed = low > 0 and min(halves) > 0 and double > 0 and later > 0
-    return {"status": "PASSED" if passed else "NOT SHOWN", "lead": float(x.mean()), "lowest": low, "halves": halves, "twice the cost": double, "one session later": later, "held": held, "months": len(x), "months ahead": int((x > 0).sum())}
+    return {"status": "PASSED" if passed else "NOT SHOWN", "lead": float(x.mean()), "lowest": low, "halves": halves, "twice the cost": double, "one session later": later, "held": held, "buys": many, "months": len(x), "months ahead": int((x > 0).sum())}
 
 
 def night(panel: Panel, day: dt.date, many: int = IDEAS) -> dict[str, Any]:

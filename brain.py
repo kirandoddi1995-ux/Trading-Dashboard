@@ -100,6 +100,12 @@ def prices(rows: Sequence[tuple[str, float, float]]) -> Found:
     return ({"prices:two sources": f"The last close of {len(away)} of {len(both)} stocks differs by {AWAY:.0%} or more between the exchange's file and the price provider: {plain(', '.join(away[:10]), 200)}."} if len(away) > FEW_AWAY else {}), lambda item: item.startswith("prices:")
 
 
+def asked(conn: Any, sql: str) -> list[Any]:
+    """The rows of a check's question, in a step of its own: a refused one must not take the other checks and the writing down with it."""
+    with conn.transaction():
+        return list(conn.execute(sql).fetchall())
+
+
 def room(used: int) -> Found:
     """How full the free database is."""
     return ({"room:database": f"The database holds {used / 1e6:.0f} of {ROOM / 1e6:.0f} MB."} if used >= FULL * ROOM else {}), lambda item: item.startswith("room:")
@@ -170,7 +176,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 conn.commit()
                 return 0
             checks: dict[str, Callable[[], Found]] = {"jobs": lambda: runs(github(ask_github, now)), "data": lambda: rows_missing(url, now), "pages": lambda: seen_pages(json.loads(args.health.read_text(encoding="utf-8"))),
-                                                      "prices": lambda: prices(conn.execute(PRICES_SQL).fetchall()), "room": lambda: room(int(conn.execute(SIZE_SQL).fetchone()[0]))}
+                                                      "prices": lambda: prices(asked(conn, PRICES_SQL)), "room": lambda: room(int(asked(conn, SIZE_SQL)[0][0]))}
             seen, over, said = health(checks, [r[0] for r in conn.execute(OPEN_SQL).fetchall()])
             for item, text in seen.items():
                 conn.execute(SEE_SQL, (item, "fault", text))

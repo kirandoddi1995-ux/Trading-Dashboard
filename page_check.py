@@ -27,7 +27,7 @@ log = logging.getLogger("page_check")
 LIMIT, MARK = 240, "PAGE_CHECK "
 CLOSED = ("nseindia.com", "nseindia.in", "niftyindices.com", "amfiindia.com", "bseindia.com")
 WRITES = ("ReadOnlySqlTransaction",)
-UNREACHED = re.compile(r"\((?:gaierror|URLError|OSError|\w*Connection\w*)\)")
+UNREACHED = re.compile(r"\((?:gaierror|URLError|ConnectionError|NewConnectionError|MaxRetryError|NameResolutionError)\)")
 FAULT = re.compile(r"could not be|cannot be (?:read|reached)|\(\w*(?:Error|Exception|Timeout|Unavailable)\w*\)")
 
 

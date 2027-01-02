@@ -104,6 +104,11 @@ class Base:
         """Nothing to close."""
         return False
 
+    def transaction(self):
+        """A step of its own."""
+        Base.told.append(("step", ()))
+        return self
+
     def commit(self):
         """Kept."""
         Base.told.append("commit")
@@ -148,6 +153,7 @@ def test_the_night(base, tmp_path, monkeypatch, capsys, caplog):
     base.answers, base.told = {brain.OPEN_SQL: [("data:old",), ("run:y.yml",)], brain.SIZE_SQL: [(1,)], brain.PRICES_SQL: [("A", 1.0, 1.0)] * 120}, []
     assert brain.main(["--health", str(pages)]) == 0
     seen = {p[0]: p[1] for s, p in (t for t in base.told if t != "commit") if s == brain.SEE_SQL}
+    assert base.told.count(("step", ())) == 2          # prices and room, each in a step of its own
     assert seen == {"run:x.yml": "fault", "page:app.py": "fault"} and (brain.OVER_SQL, (["data:old"],)) in base.told and base.told[-1] == "commit"
     idea = tmp_path / "idea.json"
     idea.write_text(json.dumps({"night": "2027-01-05", "status": "PASSED", "words": "w", "judged": {"lead": 1.0}}))
@@ -167,13 +173,13 @@ def test_pages_are_opened_read_only_and_closed_sites_are_not_asked(tmp_path, mon
     write("app.py", "import brain\nst.write(brain.MINE)\nassert st.secrets['APP_ENV'] == 'development'")
     write("pages/Bad.py", "raise KeyError('a price of 5')")
     write("pages/Said.py", "st.error('Your stop is reached.')\nst.warning('The list could not be read (OSError).')")
-    write("pages/Site.py", "import socket\ntry:\n    socket.getaddrinfo('www.nseindia.com', 443)\nexcept OSError as e:\n    st.error(f'It could not be read ({type(e).__name__}).')\nst.warning('The list could not be read (KeyError).')")
+    write("pages/Site.py", "import socket\ntry:\n    socket.getaddrinfo('www.nseindia.com', 443)\nexcept OSError as e:\n    st.error(f'It could not be read ({type(e).__name__}).')\nst.warning('The list could not be read (OSError).')")
     write("pages/Write.py", "class ReadOnlySqlTransaction(Exception): pass\nst.error('It could not be kept (ReadOnlySqlTransaction).')\nraise ReadOnlySqlTransaction()")
     out = tmp_path / "pages.json"
     assert pc.main(["--app", str(app), "--out", str(out)]) == 0
     found = json.loads(out.read_text())
     assert found["app.py"] == {"raised": [], "said": [], "closed": 0} and found["pages/Bad.py"]["raised"] == ["KeyError"] and found["pages/Said.py"]["said"] == ["The list could not be read (OSError)."]
-    assert found["pages/Site.py"] == {"raised": [], "said": ["The list could not be read (KeyError)."], "closed": 1} and found["pages/Write.py"] == {"raised": [], "said": [], "closed": 0}
+    assert found["pages/Site.py"] == {"raised": [], "said": ["The list could not be read (OSError)."], "closed": 1} and found["pages/Write.py"] == {"raised": [], "said": [], "closed": 0}
 
 
 def test_one_page_here(tmp_path, monkeypatch):

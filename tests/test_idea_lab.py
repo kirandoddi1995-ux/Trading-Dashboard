@@ -94,7 +94,9 @@ def test_the_account_by_loops(monkeypatch):
     panel = lab.Panel(made, sm.settle(made, pd.DataFrame(True, index=made.index[:1], columns=made.f["C"].columns)))
     orders = lab.bought(panel, {"kind": "rule", "of": [("volume", number("volume", "volume at least 2 times the usual"))], "hold": 5})
     span = (str(panel.month[0]), str(panel.month[-1]))
-    line, held = lab.months(panel, orders, 5, span)
+    line, held, buys = lab.months(panel, orders, 5, span)
+    days = [[any(orders[max(0, d - 4):d + 1, s]) and not panel.gone[d, s] and d < len(orders) - 2 for s in range(25)] for d in range(len(orders))]
+    assert buys == sum(days[d][s] and not (d and days[d - 1][s]) for d in range(len(orders)) for s in range(25)) < orders.sum()
     hand = pd.Series(by_loops(panel, orders, 5, lab.COST), index=panel.month).groupby(level=0).sum() * 100
     assert np.allclose(line, hand) and held > 1 and orders[:, 1].any()
     later = np.vstack([np.zeros((1, 25), dtype=bool), orders[:-1]]) & panel.can
@@ -127,7 +129,7 @@ def test_noise_has_a_best_idea_too_and_it_does_not_pass(short_years):
 
 def test_the_search_never_sees_the_judging_years(short_years):
     """With every price of the judging years changed the same idea is chosen; and only one idea is judged."""
-    first, second = market(names=40, sessions=1400)[1], market(names=40, sessions=1400, seed=9)[1]
+    first, second = market(names=80, sessions=1400, pays=0.009)[1], market(names=80, sessions=1400, seed=9)[1]
     turn = pd.Timestamp("2015-07-01")
     joined = {}
     for s, b in first.items():
@@ -136,8 +138,16 @@ def test_the_search_never_sees_the_judging_years(short_years):
     got = []
     for bars in (first, joined):
         made = cl.Market(bars)
-        got.append(lab.search(lab.Panel(made, sm.settle(made, pd.DataFrame(True, index=made.index[:1], columns=made.f["C"].columns))), lab.draw(NIGHT, 80)))
+        got.append(lab.search(lab.Panel(made, sm.settle(made, pd.DataFrame(True, index=made.index[:1], columns=made.f["C"].columns))), lab.draw(NIGHT, 300)))
     assert got[0][0] == got[1][0] is not None and got[0][1]["strength"] == pytest.approx(got[1][1]["strength"])
+
+
+def test_orders_for_what_is_held_already_are_no_purchases(short_years, monkeypatch):
+    """A rule that always holds orders every stock every day and buys each once: not enough to be looked at."""
+    panel = market(names=40, sessions=1400)[0]
+    always = {"kind": "rule", "of": [("size", 0)], "hold": 60}
+    monkeypatch.setattr(panel, "holds", lambda say, where: np.ones(panel.can.shape, dtype=bool))
+    assert lab.search(panel, [always]) == (None, {"strength": -np.inf, "enough": 0}) and lab.bought(panel, always).sum() > 10_000
 
 
 def test_a_night_is_drawn_by_its_date():
