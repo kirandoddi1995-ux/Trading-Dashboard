@@ -64,6 +64,8 @@ def usual(found: pd.DataFrame) -> dict[str, Any]:
     """What was usual: over all windows of POOL sessions the tenth, middle and ninetieth share that worked and its lead over the average stock, and both shares over everything."""
     rows = found[list(COUNTS)].to_dict("records")
     each = [p for k in range(POOL, len(rows) + 1) if (p := pooled(rows[k - POOL:k]))["worked"] is not None]
+    if not each:
+        raise RuntimeError("too few breakouts in every window")
     cut = lambda x: [round(float(v), 1) for v in np.percentile(x, (10, 50, 90))]          # noqa: E731
     whole = pooled(rows)
     return {"windows": len(each), "without enough": max(len(rows) - POOL + 1, 0) - len(each), "worked": cut([p["worked"] for p in each]), "lead": cut([p["worked"] - p["average"] for p in each]), "behind": round(100.0 * float(np.mean([p["worked"] < p["average"] for p in each])), 1),
