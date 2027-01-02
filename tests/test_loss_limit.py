@@ -88,7 +88,9 @@ def test_two_losses_in_a_row_mean_a_day_off():
     kind, text = ll.words(now)
     assert found["second_loss"] == at(WED) and kind == "error" and "Pause until Thu 7 Jan, 11:00" in text and "Settings" in text
     assert ll.state(found, MINE, NOW + dt.timedelta(hours=24))["pause"] is None and ll.state(found, {**MINE, "sb_pause_after_two": False}, NOW)["pause"] is None
-    assert "Stop for today" in ll.words(ll.state({**found, "day": -2000.0}, MINE, NOW))[1]
+    both = ll.words(ll.state({**found, "day": -2000.0}, MINE, NOW + dt.timedelta(hours=1)))[1]
+    assert "Stop for today" in both and "until Thu 7 Jan, 11:00, because" in both and "both losses" in both          # the pause outlasts the day
+    assert "until Monday." in ll.words(ll.state({**found, "week": -4000.0}, MINE, NOW))[1]
 
 
 def test_no_money_means_no_limit_and_says_so():

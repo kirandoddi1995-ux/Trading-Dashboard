@@ -107,12 +107,15 @@ def _rupees(amount: float) -> str:
 def words(now: Mapping[str, Any]) -> tuple[str, str]:
     """(error, warning or success; the sentence)."""
     own = "Getting out of open trades is always allowed. The app cannot hold back an order at your broker: this is your own rule."
+    until = f"{now['pause'].astimezone(IST):%a %-d %b, %H:%M}" if now["pause"] else ""
     if now["stop"]:
         when = now["stop"][-1]
         then = {"day": "the next trading day", "week": "Monday", "month": f"{now['until']['month']:%-d %B}"}[when]
+        if until and _day(now["pause"]) >= now["until"][when]:          # the pause outlasts the stop
+            then = f"{until}, because your last two trades were both losses as well"
         return "error", f"**Stop for {NAMED[when]}.** You have lost ₹{-now[when]:,.0f} {NAMED[when]}, and your limit is ₹{now['limits'][when]:,.0f}. No new trade until {then}. {own}"
     if now["pause"]:
-        return "error", f"**Pause until {now['pause'].astimezone(IST):%a %-d %b, %H:%M}.** Your last two trades both ended with a loss. After two in a row you take a day off before the next one. {own} You can switch the pause off in Settings."
+        return "error", f"**Pause until {until}.** Your last two trades both ended with a loss. After two in a row you take a day off before the next one. {own} You can switch the pause off in Settings."
     text = f"Today {_rupees(now['day'])}, this week {_rupees(now['week'])}, this month {_rupees(now['month'])}. "
     more = f"₹{now['left']:,.0f} are left until your limit: {now['trades_left']} more losing {'trade' if now['trades_left'] == 1 else 'trades'} at ₹{now['risk']:,.0f} each."
     if unknown := [*now["unpriced"], *now["no_price"]]:
@@ -252,7 +255,7 @@ def show(url: str, token: str, now: dt.datetime, choices: Mapping[str, Any]) -> 
             st.caption(missing)
     with st.form("limit_form"):
         x, y, z = st.columns(3)
-        day = x.date_input("Day", value=today, min_value=min(today - dt.timedelta(days=7), windows(today)["month"]), max_value=today, key="limit_day")
+        day = x.date_input("Day", value=today, min_value=min(windows(today).values()), max_value=today, key="limit_day")
         way = y.radio("My other trades that day ended with a", ["loss", "gain"], horizontal=True, key="limit_way")
         amount = z.number_input("of ₹ (after costs)", min_value=0.0, max_value=1e9, value=0.0, step=100.0, key="limit_amount", help="All other trades of that day together. A new figure takes the place of the earlier one; 0 takes it back.")
         if st.form_submit_button("Keep this figure"):

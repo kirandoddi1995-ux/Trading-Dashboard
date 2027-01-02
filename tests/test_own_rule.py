@@ -113,6 +113,16 @@ def test_a_rule_is_begun_answered_put_right_and_ended(with_rules):
     assert not app.exception and Rules.said[-1] == ("end", "r1") and any(b.label == "Begin the two weeks" for b in app.button) and any("Ended." in s.value for s in app.success)
 
 
+def test_an_earlier_rule_is_put_right_after_its_last_answer(with_rules):
+    """Its answers stay changeable when none is open; a rule without trades is not offered; the button to end a rule belongs to that rule."""
+    app = with_rules([one("a", 20)], [rule(3), rule(25, {"a": True}, name="old"), rule(60, name="empty")])
+    assert not app.exception and [b.key for b in app.button if b.key and b.key.startswith("rule_end")] == ["rule_end_r1"]
+    picked, box = next(s for s in app.selectbox if s.key == "rule_earlier"), next(s for s in app.selectbox if "Did I keep" in s.label)
+    assert len(picked.options) == 1 and "0 not answered" in picked.options[0] and box.value == "kept"
+    box.set_value("not kept").run()
+    assert not app.exception and Rules.said == [("old", "a", False)]
+
+
 def test_an_answer_that_was_not_stored_is_not_shown_as_stored(with_rules, monkeypatch):
     """The box goes back to what is stored, and the words name the trade; the next try counts."""
     app = with_rules([one("a", 1)], [rule(3)])

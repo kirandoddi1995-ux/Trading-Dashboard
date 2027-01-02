@@ -118,7 +118,7 @@ def show(st: Any, book: Any, owner: Callable[[], str], trades: Sequence[Mapping[
         st.text(f"“{rule['words']}”")
         st.markdown(f"Day {day} of {LENGTH.days}, until {end_of(rule).astimezone(practice.IST):%a %d %b, %H:%M}. {words(count(rule, trades))}")
         _answers(st, rule, trades, lambda *a: book.answer_rule(owner(), *a))
-        if st.button("End this rule now", key="rule_end", help="Its answers stay. Afterwards you can begin another one."):
+        if st.button("End this rule now", key=f"rule_end_{rule['rule_id']}", help="Its answers stay. Afterwards you can begin another one."):
             try:
                 book.end_rule(owner(), rule["rule_id"])
             except Exception as exc:
@@ -135,7 +135,7 @@ def show(st: Any, book: Any, owner: Callable[[], str], trades: Sequence[Mapping[
                 rows.append({"rule": r["words"], "from": r["begun_at"].astimezone(practice.IST).strftime("%d %b %Y"), "to": end_of(r).astimezone(practice.IST).strftime("%d %b %Y"), "trades": found["trades"], "kept": found["kept"], "not kept": found["broken"], "not answered": found["open"],
                              "kept, after costs ₹": round(found["made"][True]), "not kept, after costs ₹": round(found["made"][False])})
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-            for r in earlier:
-                if (found := count(r, trades))["open"]:
-                    st.text(f"Still without an answer: “{r['words']}”")
-                    _answers(st, r, trades, lambda *a: book.answer_rule(owner(), *a))
+            if answerable := [r for r in earlier if trades_of(r, trades)]:
+                waiting = next((n for n, r in enumerate(answerable) if count(r, trades)["open"]), 0)
+                one = answerable[st.selectbox("Answer or put right", range(len(answerable)), index=waiting, format_func=lambda n: f"{answerable[n]['words']} ({count(answerable[n], trades)['open']} not answered)", key="rule_earlier")]
+                _answers(st, one, trades, lambda *a: book.answer_rule(owner(), *a))
