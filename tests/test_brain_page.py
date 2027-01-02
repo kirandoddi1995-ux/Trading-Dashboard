@@ -11,7 +11,7 @@ from tests.test_market_home_page import FAKE_URL
 PAGE = Path(__file__).resolve().parents[1] / "pages" / "Brain.py"
 TODAY = dt.datetime.now(view.IST).date()
 AT = dt.datetime(2027, 1, 3, 20, 30, tzinfo=dt.timezone.utc)
-ITEMS = [("page:app.py", "fault", "The page *app.py* did not open: [KeyError](x).", "open", None, AT, AT, None), ("run:a.yml", "fault", "The job a ended failure.", "mended", "A wrong date; PR 430", AT, AT, AT), ("data:x", "fault", "Not stored: x.", "gone", None, AT, AT, AT)]
+ITEMS = [("page:app.py", "fault", "The page *app.py* did not open: [KeyError](x).", "open", None, AT, AT, None), ("run:a.yml", "fault", "The job a ended failure.", "mended", "A wrong date; PR 430", AT, AT, AT), ("data:x", "fault", "Not stored: x.", "gone", "an older answer", AT, AT, AT)]
 
 
 def nights(day):
@@ -86,6 +86,8 @@ def test_a_night_is_told_in_plain_words(page):
 def test_an_empty_an_old_and_an_unread_book(page):
     """Each says what it is; a failure shows only its kind."""
     assert "first night" in page().info[0].value and "not running" in page(ITEMS[1:], nights(TODAY - dt.timedelta(days=3))).warning[0].value
+    asleep = page(ITEMS, nights(TODAY - dt.timedelta(days=60)))
+    assert "not running" in asleep.warning[0].value and asleep.metric[1].value == "1" and "current_date" not in view.NIGHTS_SQL and "(state = 'open') DESC" in view.ITEMS_SQL
     out = page(fail=OSError("postgres://secret"))
     assert "OSError" in out.error[0].value and "secret" not in out.error[0].value and "not configured" in page(url="").info[0].value
     assert any("Nothing is open." in m.value for m in page(ITEMS[1:], nights(TODAY)).markdown)

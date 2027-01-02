@@ -4,6 +4,7 @@ Failure model (written before the code):
 - A brain that stopped nights ago would look busy for ever: the last night is named, and an old one warns.
 - "Nothing found" after a check that could not be made is no good news: such a check is a line of the list, and the count of checks made stands beside it.
 - A passed idea read as a signal: the words under the table say what a pass is, and that luck passes now and then.
+- An answer given to an earlier time of the same fault stands beside one that went by itself later: it is shown only for what was mended or left.
 - The list's words come partly from errors: they are shown as plain text, never as marked-up text.
 """
 from __future__ import annotations
@@ -16,8 +17,8 @@ import pandas as pd
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 OLD, SHOWN = 2, 14          # nights after which the brain counts as asleep; how many nights of ideas are listed
-ITEMS_SQL = "SELECT item, kind, words, state, answer, first_seen, last_seen, closed_at FROM quant_app.brain_items WHERE state = 'open' OR closed_at > now() - interval '30 days' ORDER BY coalesce(closed_at, last_seen) DESC LIMIT 200"
-NIGHTS_SQL = "SELECT night, part, said FROM quant_app.brain_nights WHERE night > current_date - 30 ORDER BY night DESC, part"
+ITEMS_SQL = "SELECT item, kind, words, state, answer, first_seen, last_seen, closed_at FROM quant_app.brain_items WHERE state = 'open' OR closed_at > now() - interval '30 days' ORDER BY (state = 'open') DESC, coalesce(closed_at, last_seen) DESC LIMIT 500"
+NIGHTS_SQL = "SELECT night, part, said FROM quant_app.brain_nights ORDER BY night DESC, part LIMIT 90"
 SUM_SQL = "SELECT count(*), coalesce(sum((said->>'tested')::int), 0), count(*) FILTER (WHERE said->>'status' = 'PASSED') FROM quant_app.brain_nights WHERE part = 'ideas' AND said ? 'tested'"
 KINDS = {"fault": "fault", "missing": "missing", "idea": "idea"}
 STATES = {"mended": "mended", "gone": "over by itself", "left": "left on purpose"}
@@ -48,7 +49,7 @@ def open_lines(items: Sequence[Mapping[str, Any]]) -> pd.DataFrame:
 
 def done_lines(items: Sequence[Mapping[str, Any]]) -> pd.DataFrame:
     """What was closed lately, the newest first."""
-    return pd.DataFrame([{"what": i["words"], "how it ended": STATES[i["state"]] + (f": {i['answer']}" if i["answer"] else ""), "on": _day(i["closed_at"])} for i in items if i["state"] != "open"])
+    return pd.DataFrame([{"what": i["words"], "how it ended": STATES[i["state"]] + (f": {i['answer']}" if i["answer"] and i["state"] != "gone" else ""), "on": _day(i["closed_at"])} for i in items if i["state"] != "open"])
 
 
 def ideas(nights: Mapping[tuple[dt.date, str], Any]) -> pd.DataFrame:
