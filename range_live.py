@@ -5,7 +5,7 @@ Failure model (written before the code):
 - A late run would know the session: refused from 09:00 of the next day the exchange opens (a holiday between does not cost a day); a stored day is never changed.
 - A split between the forecast and its end would look like a miss: both closes are taken from today's adjusted bars, never from the stored price.
 - A half-read market gives another market figure: under MIN_SHARE of the stocks nothing is stored and the run fails.
-- The same bars give the day's lists (`day_lists.py`, a description) after the ranges are stored: whatever goes wrong there cannot cost a range, but the run says so and fails.
+- The same bars give the day's lists (`day_lists.py`, a description) after the ranges are stored: whatever goes wrong there cannot cost a range, but the run says so and fails. The counts of how breakouts did (`breakouts.py`) come last of all, for the same reason.
 - `stock_facts.py`, one line of daily figures a stock for the pages, comes last and also covers the F&O stocks outside the NIFTY 500. `--facts` stores only the lists and these: they describe finished days, so the clock does not matter, but it is refused around the scans of 10:07 and 14:37, whose share of the provider's requests it would take.
 """
 from __future__ import annotations
@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+import breakouts
 import day_lists
 import month_live as ml
 import ranked_lists as rl
@@ -92,6 +93,19 @@ def store_lists(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, now: d
     return new
 
 
+def store_breakouts(repo: Any, bars: Mapping[str, pd.DataFrame], now: dt.datetime) -> int:
+    """Store how the breakouts judged on each finished session did (`breakouts.py`, a description), for sessions that are not there yet; how many were new."""
+    found, new = breakouts.days(bars, [d.date() for d in rg.frames(bars)["C"].index]), 0
+    with repo.connect() as conn:
+        with conn.cursor() as cur:
+            for day, counted in found.items():
+                cur.execute(rl.INSERT_SQL, (breakouts.LANE, breakouts.VERSION, day, json.dumps([counted]), json.dumps([len(bars)]), now))
+                new += cur.rowcount
+        conn.commit()
+    log.info("breakouts: %s sessions stored, %s known", new, len(found))
+    return new
+
+
 def store_facts(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, now: dt.datetime) -> int:
     """Store the daily figures of the last finished session unless they are there; how many stocks."""
     day = rg.frames(bars)["C"].index[-1].date()
@@ -144,6 +158,7 @@ def main(argv: Sequence[str] = ()) -> int:
         store_lists(repo, bars, len(keys), clock())
         also = more_keys(repo, keys, codes)
         store_facts(repo, {**bars, **rg.read_all(also, load)}, len(keys) + len(also), clock())
+        store_breakouts(repo, bars, clock())          # last: the pages can do without it
     except Exception as exc:          # noqa: BLE001 - a driver's text could carry the address
         log.error("broke off: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
         return 1

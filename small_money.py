@@ -376,7 +376,7 @@ def read(folder: Path) -> None:
     for name, text in texts.items():
         (folder / Path(name).name).write_text(text, encoding="utf-8")
     bars.pop("").loc[:END].to_parquet(folder / "fund.parquet")
-    pd.concat(bars, names=["stock", "day"])[["Open", "Close", "Volume"]].to_parquet(folder / "bars.parquet")
+    pd.concat(bars, names=["stock", "day"])[["Open", "High", "Close", "Volume"]].to_parquet(folder / "bars.parquet")
 
 
 def inputs(folder: Path) -> tuple[dict[str, Frame], Frame, Frame, Index, Frame]:
