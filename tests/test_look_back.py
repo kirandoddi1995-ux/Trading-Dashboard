@@ -77,8 +77,8 @@ def test_pooled_needs_enough_and_weighs_the_average_stock_by_the_breakouts():
 
 
 def live(stocks=12, sessions=200):
-    """Daily bars as the provider gives them, with a time and a zone."""
-    o, h, c = frames(sessions, stocks)
+    """Daily bars as the provider gives them, with a time and a zone, on the days the exchange opens."""
+    o, h, c = (x[[not range_live.setups.closed_day(d.date()) for d in x.index]] for x in frames(sessions, stocks))
     at = c.index.tz_localize("Asia/Kolkata")
     return {s: pd.DataFrame({"Open": o[s], "High": h[s], "Low": c[s] * .99, "Close": c[s], "Volume": 1000.0}).set_axis(at) for s in c}
 
@@ -129,6 +129,10 @@ def test_the_morning_job_stores_only_the_open_days_once():
             return self
     got = bo.read(Conn())
     assert got[0][0] == days[-1] and set(got[0][1]) == set(bo.COUNTS) and bo.pooled([x for _, x in got])["n"] > 0
+    hole = {s: b.drop(b.index[170]) for s, b in bars.items()}          # one whole session is missing at the provider
+    other = Repo()
+    range_live.store_breakouts(other, hole, now)
+    assert {k[2] for k in other.kept} == {d for d in days if d < sessions[170]} and all(other.kept[k] == repo.kept[k] for k in other.kept)
     thin = {s: b if i < 8 else b.iloc[:-1] for i, (s, b) in enumerate(bars.items())}          # the last session of a third of the stocks is not there yet
     assert sessions[-1] not in bo.days(thin, sessions) and sessions[-2] in bo.days(thin, sessions)
 
@@ -148,6 +152,8 @@ def test_every_start_has_its_whole_length_and_the_fund_the_same_days(monkeypatch
     assert three["stocks"]["starts"] == three["fund"]["starts"] > year["stocks"]["starts"] > 3 and three["fund"]["lost %"] == 100.0          # a fund that stands still loses its fees
     for first, end, got in asked:
         assert end <= prices.days[-1] and got["from"] == str(prices.days[prices.days.get_loc(first) + 1].date()) and got["end"] > 0
+    with pytest.raises(RuntimeError, match="no price on the last day"):
+        lb.stocks(prices, ranks, bars.drop(asked[0][1] if asked[0][1] in bars.index else prices.days[prices.days.searchsorted(asked[0][1], side="right") - 1]))
     assert len(asked) == 2 * (three["stocks"]["starts"] + year["stocks"]["starts"])
 
 

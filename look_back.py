@@ -5,7 +5,8 @@
 Failure model (written before the code):
 - A start near the end would be counted with a shorter time: only starts whose whole length lies before the end of the files.
 - Money "on paper" is not money back: everything is sold and the tax paid, as in PREREG42.
-- The fund from another day is another answer: same first and last day as the stocks.
+- The fund from another day is another answer: same first and last day as the stocks; a fund without a price on one of them ends the run.
+- A session missing in the files would make "five sessions later" the sixth: the fund's sessions are in the count too, blank, so that its windows fall out.
 - Starts a month apart are nearly the same months: the share is a description, and it is said beside it.
 """
 from __future__ import annotations
@@ -49,6 +50,9 @@ def stocks(prices: sm.Prices, ranks: Mapping[int, np.ndarray], bars: pd.DataFram
                 end = buy + pd.DateOffset(months=months)
                 if end > prices.days[-1]:
                     break
+                last = prices.days[prices.days.searchsorted(end, side="right") - 1]
+                if last not in bars.index:
+                    raise RuntimeError("the fund has no price on the last day of a start")
                 got = sm.play(prices, ranks, broker, first=prices.days[review], end=end)
                 mine.append(got["end"] / sm.MONEY)
                 fund.append(sm.fund(bars, got["from"], broker, end=end)["end"] / sm.MONEY)
@@ -75,7 +79,9 @@ def usual_breakouts(folder: Path, index: sm.Index) -> dict[str, Any]:
     """`breakouts.usual` on the members of each date."""
     bars = {s: b.droplevel("stock").loc[:sm.END] for s, b in pd.read_parquet(folder / "bars.parquet").groupby(level="stock")}
     f = rg.frames(bars)
-    high = pd.DataFrame({s: b["High"].astype(float) for s, b in sorted(bars.items())}).reindex(f["C"].index)
+    sessions = f["C"].index.union(pd.read_parquet(folder / "fund.parquet").index)
+    f = {k: w.reindex(sessions) for k, w in f.items()}
+    high = pd.DataFrame({s: b["High"].astype(float) for s, b in sorted(bars.items())}).reindex(sessions)
     good = f["O"].notna() & f["C"].notna() & (high > 0)
     close = f["C"].where(good)
     days = close.index[close.index >= sm.START]

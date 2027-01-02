@@ -95,7 +95,9 @@ def store_lists(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, now: d
 
 def store_breakouts(repo: Any, bars: Mapping[str, pd.DataFrame], now: dt.datetime) -> int:
     """Store how the breakouts judged on each finished session did (`breakouts.py`, a description), for sessions that are not there yet; how many were new."""
-    found, new = breakouts.days(bars, [d.date() for d in rg.frames(bars)["C"].index]), 0
+    sessions = [d.date() for d in rg.frames(bars)["C"].index]
+    due = {d for n in range((sessions[-1] - sessions[0]).days) if not setups.closed_day(d := sessions[0] + dt.timedelta(days=n))}          # a session the provider left out stays in the count, blank, and takes its windows with it
+    found, new = breakouts.days(bars, sorted(due | set(sessions))), 0
     with repo.connect() as conn:
         with conn.cursor() as cur:
             for day, counted in found.items():
