@@ -23,3 +23,6 @@ The page shows every case with its end and the running count, because Kiran want
 
 ## Honest expectation
 Two results seasons fall into the time: perhaps 600 to 900 cases and 120 to 180 fallen ones. Results days swing widely, so B passes only when the fallen ones gain well above 1% more than the average; a true effect of 1% would most likely end as NOT SHOWN. A has the better chance of finding something.
+
+## Faults mended
+None yet. (A morning without any case is stored too, with one empty member, so that a missed morning can be told from a quiet one.)

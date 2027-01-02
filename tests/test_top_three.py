@@ -197,6 +197,7 @@ class Conn:
         """A question or a row."""
         self.rows = self.stored if sql == three.ROWS_SQL else next((self.found[n] for n, q in three.SQL.items() if q == sql), [])
         if sql == three.INSERT_SQL:
+            assert json.loads(params[3])          # ranked_lists_members_check: never without a member
             self.kept.append(params)
         return self
 
@@ -262,8 +263,9 @@ def test_the_last_calls_end_in_july(monkeypatch):
     assert three.store(base, cut(312), {}, lambda: True, now, 30, days[:313]) == "NOT ITS TIME"
     assert three.store(base, cut(313), {}, lambda: True, now, 30, days[:314]) == "STORED"
     members, book = json.loads(base.kept[0][3]), json.loads(base.kept[0][4])[0]
-    assert members == [] and book["calls"] == [] and {d["day"] for d in book["done"]} == {days[308].isoformat()} and book["weights"] == stored[-1][2]["weights"]
+    assert members == [{}] and book["calls"] == [] and {d["day"] for d in book["done"]} == {days[308].isoformat()} and book["weights"] == stored[-1][2]["weights"]
     base.stored.append((days[313], members, [book]))
+    assert three.rows(base)[-1][1] == []
     assert three.store(base, cut(316), {}, lambda: True, now, 30, days[:317]) == "STORED" and [o[0] for o in json.loads(base.kept[1][4])[0]["order"]] == [d.isoformat() for d in days[309:312]]
 
 

@@ -127,6 +127,7 @@ class Conn:
         """A question or a row."""
         self.asked.append((sql, params))
         if sql == rr.INSERT_SQL:
+            assert json.loads(params[3])          # ranked_lists_members_check: never without a member
             self.kept.append(params)
         return self
 
@@ -150,6 +151,8 @@ def test_what_is_stored_and_what_is_refused():
     book = json.loads(book)[0]
     assert (lane, version, day, at) == ("models", "prereg46-v1", dt.date(2027, 3, 31), NOW) and [c["s"] for c in json.loads(members)] == ["S01"] and book["over"] == [days[310].isoformat()] and book["done"][0]["s"] == "S03" and book["results"] == "2027-04-02"
     assert next(p for q, p in base.asked if q == rr.CALENDAR_SQL) == (dt.date(2027, 3, 31), dt.date(2027, 4, 1))
+    quiet = Conn({"S01": ["2027-04-05"]})
+    assert go(quiet) == "STORED" and json.loads(quiet.kept[0][3]) == [{}] and json.loads(quiet.kept[0][4])[0]["over"] == []
     base.rowcount = 0
     assert go() == "ALREADY STORED" and go(early=False) == "TOO LATE" and len(base.kept) == 2
     said = go(early=False, dry=True)
@@ -170,8 +173,9 @@ def test_the_last_cases_end_in_july(monkeypatch):
     monkeypatch.setattr(rr, "END", days[311])
     base = Conn(None, [(days[311], [case()], [{"over": [], "done": []}])])
     go = lambda n: rr.store(base, cut(f, n), lambda: True, NOW, 30, days[:n + 1], (days[n + 1], days[n + 2]))          # noqa: E731
-    assert go(313) == "NOT ITS TIME" and go(314) == "STORED" and json.loads(base.kept[0][3]) == [] and json.loads(base.kept[0][4])[0]["over"] == [days[311].isoformat()]
-    base.stored.append((days[314], [], json.loads(base.kept[0][4])))
+    assert go(313) == "NOT ITS TIME" and go(314) == "STORED" and json.loads(base.kept[0][3]) == [{}] and json.loads(base.kept[0][4])[0]["over"] == [days[311].isoformat()]
+    base.stored.append((days[314], json.loads(base.kept[0][3]), json.loads(base.kept[0][4])))
+    assert rr.rows(base)[1][1] == []
     assert go(315) == "NOT ITS TIME"
 
 
@@ -190,9 +194,10 @@ def books(n=30, each=12, back=3.0, seed=1):
 def test_the_verdict_waits_and_follows_the_rules():
     """Before the last day a count; then passed, not shown or too few."""
     good = books()
-    assert rr.verdict(good, rr.END - dt.timedelta(days=1), rl.interval) | {"fell": 0} == {"cases": 360, "fell": 0, "days": 30, "order": "COUNTING", "calls": "COUNTING"}
+    fell = sum(c["side"] == 1 and c["lead"] is not None for b in good for c in b["done"])
+    assert rr.verdict(good, rr.END - dt.timedelta(days=1), rl.interval) == {"cases": 360, "fell": fell, "days": 30, "order": "COUNTING", "calls": "COUNTING"}
     said = rr.verdict(good, rr.END, rl.interval)
-    assert said["order"] == said["calls"] == "PASSED" and said["fell"] >= rr.CALLS
+    assert said["order"] == said["calls"] == "PASSED" and said["fell"] == fell >= rr.CALLS
     nothing, wrong = rr.verdict(books(back=0.0), rr.END, rl.interval), rr.verdict(books(back=-3.0), rr.END, rl.interval)
     assert nothing["order"] == nothing["calls"] == wrong["order"] == wrong["calls"] == "NOT SHOWN"
     few = rr.verdict(books(n=24, each=15), rr.END, rl.interval)
