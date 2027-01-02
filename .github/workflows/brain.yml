@@ -1,0 +1,109 @@
+name: The brain (nightly checks and ideas)
+
+# Every night after the archive (sent on time by Supabase Cron at 01:45 IST, weekends too; GitHub's own schedule comes hours late):
+# 1. checks: does every page of the live app open with real data (page_check.py, read-only), did every job end well, are all rows there, do two sources give the same prices, is there room -> lines on quant_app.brain_items (brain.py).
+# 2. ideas: 5,000 ideas on old years (PREREG44_IDEA_TESTER_2027-01-02.md, idea_lab.py), once a night; prices are read from Upstox in a step with keys, the step that counts has none.
+# The builder (Claude, a scheduled task at 04:11 IST) reads the list afterwards. No order, no signal; the log gets counts, page names and the words of the one judged idea, never a price or a stock.
+on:
+  workflow_run:
+    workflows: ["Verified Drive archive (nightly restore-proven retention when enabled)"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: brain
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    if: ${{ github.ref == 'refs/heads/main' && github.event.workflow_run.event != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          ref: release
+          path: live
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install the live app's packages by themselves
+        run: |
+          python -m venv "$RUNNER_TEMP/live"
+          cd live && "$RUNNER_TEMP/live/bin/python" -m pip install --quiet -r requirements.txt
+      - name: Open every page
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: '"$RUNNER_TEMP/live/bin/python" page_check.py --app live --out "$RUNNER_TEMP/pages.json"'
+      - name: Install the database driver
+        if: ${{ !cancelled() }}
+        run: python -m pip install --quiet -c constraints.txt "psycopg[binary]" requests
+      - name: Write the faults down
+        if: ${{ !cancelled() }}          # without the pages' answer the other checks still count, and the missing one is a line
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python brain.py --health "$RUNNER_TEMP/pages.json"
+      - name: Phone alert when this run fails (no-op until the Telegram secrets exist)
+        if: failure() || cancelled()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+        run: python3 run_failure_alert.py --label brain-checks
+  ideas:
+    if: ${{ github.ref == 'refs/heads/main' && github.event.workflow_run.event != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Is tonight still to be done?
+        id: tonight
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          night=$(python brain.py --tonight)
+          echo "night=$night" >> "$GITHUB_OUTPUT"
+      - name: Read the list and the prices
+        if: ${{ steps.tonight.outputs.night != '' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python small_money.py --read --folder "$RUNNER_TEMP/members"
+      - name: Search and judge
+        if: ${{ steps.tonight.outputs.night != '' }}
+        env:
+          NIGHT: ${{ steps.tonight.outputs.night }}
+        run: python idea_lab.py --folder "$RUNNER_TEMP/members" --night "$NIGHT" --out "$RUNNER_TEMP/idea.json"
+      - name: Keep what was found
+        if: ${{ steps.tonight.outputs.night != '' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python brain.py --ideas "$RUNNER_TEMP/idea.json"
+      - name: Phone alert when this run fails (no-op until the Telegram secrets exist)
+        if: failure() || cancelled()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+        run: python3 run_failure_alert.py --label brain-ideas
