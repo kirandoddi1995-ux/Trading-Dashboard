@@ -61,7 +61,7 @@ def test_the_list_is_the_one_the_programs_count():
     assert by[top_three.VERSION].first == top_three.BEGIN and by[top_three.VERSION].last == top_three.END and by[top_three.VERSION].runs == top_three.HOLD
     assert by[results_rebound.VERSION].first == results_rebound.BEGIN and by[results_rebound.VERSION].last == results_rebound.END and (by[results_rebound.VERSION].runs, by[results_rebound.VERSION].least) == (results_rebound.HOLD, results_rebound.DAYS)
     assert by[live_paper.VERSION].first == live_paper.START and by[careful_model.VERSION].first == careful_model.START and by[paper_models.VERSION].first == paper_models.START
-    assert len({(c.lane, c.version) for c in sn.COUNTS}) == len(sn.COUNTS) and all(c.look or c.last for c in sn.COUNTS) and "members" not in sn.SQL and sn.SQL.startswith("SELECT ")
+    assert len({(c.lane, c.version) for c in sn.COUNTS}) == len(sn.COUNTS) and all(c.look or c.last for c in sn.COUNTS) and sn.SQL.startswith("SELECT lane, version, list_date, universe->0->>'counts' FROM ") and "members->0 <> '{}'" in sn.SQL
 
 
 def test_every_count_has_a_line_even_without_a_day():

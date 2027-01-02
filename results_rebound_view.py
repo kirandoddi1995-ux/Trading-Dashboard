@@ -85,8 +85,9 @@ def show(st: Any, stored: Sequence[tuple[dt.date, Any, Any]], today: dt.date, na
     if coming:
         st.dataframe(lines(coming, names), hide_index=True, width="stretch")
         st.caption("Only large stocks (NIFTY 500) with enough trade. \"Fell\" and \"rose\" mean clearly more than this stock's usual three days.")
-        chosen = st.selectbox("Open a company", sorted({c["s"] for c in coming}), index=None, placeholder="Choose a stock", key="results_open")
-        if chosen:
+        which, button = st.columns([3, 1], vertical_alignment="bottom")
+        chosen = which.selectbox("Look at one company", sorted({c["s"] for c in coming}), index=None, placeholder="Choose a stock", key="results_stock")
+        if button.button("Company", icon=":material/domain:", disabled=chosen is None, width="stretch", key="results_open"):
             open_stock(chosen)
     else:
         st.write("No large company has results two trading days from the last list. The busy weeks are mid-January to mid-February and mid-April to end of May.")

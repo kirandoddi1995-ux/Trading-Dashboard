@@ -2,6 +2,7 @@
 
 Failure model (written before the code):
 - A figure computed from a running result would be a look before its time: the query reads dates and the day's "counts" mark, nothing else.
+- A quiet day without any case looks like progress: a row whose only member is empty is not read.
 - A day that did not count (read late, half followed) looks like progress: where the program marks its days, only marked ones are counted.
 - A day whose outcome is still open is not finished: each count says how many sessions its cases run, and those last days are left out.
 - A date promised as sure: it is the earliest one, if no morning is missed; a count that can no longer reach its least number says so.
@@ -48,7 +49,7 @@ COUNTS = (
     Count("Evening futures list", 5, "futures", "prereg5-v1", dt.date(2026, 12, 22), 125, 125, None, 5),
     Count("Ten o'clock list", 6, "intraday", "prereg6-v1", dt.date(2026, 12, 24), 250, 250, None),
 )
-SQL = "SELECT lane, version, list_date, universe->0->>'counts' FROM quant_app.ranked_lists WHERE lane || ' ' || version = ANY(%s) ORDER BY list_date"
+SQL = "SELECT lane, version, list_date, universe->0->>'counts' FROM quant_app.ranked_lists WHERE lane || ' ' || version = ANY(%s) AND members->0 <> '{}'::jsonb ORDER BY list_date"
 
 
 def read(conn: Any) -> list[tuple]:

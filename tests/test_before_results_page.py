@@ -68,7 +68,7 @@ def page(monkeypatch):
 
             def execute(self, sql, params=None):
                 """The rows of this question."""
-                self.rows = [(d, m, [b]) for d, m, b in rows] if sql == rr.ROWS_SQL and params == ("models", "prereg46-v1") else []
+                self.rows = [(d, m or [{}], [b]) for d, m, b in rows] if sql == rr.ROWS_SQL and params == ("models", "prereg46-v1") else []
                 return self
 
             def fetchall(self):
@@ -100,12 +100,15 @@ def test_what_waits_and_what_came_back(page):
 
 
 def test_a_company_can_be_opened(page, monkeypatch):
-    """The choice goes to the company's page."""
+    """Only the button goes to the company's page."""
     import app_menu
     gone = []
     monkeypatch.setattr(app_menu, "go", lambda st, page, **k: gone.append((page, k["company_stock"])))
     app = page([(ago(1), [case("TCS", -1.5, 1)], book())])
-    app.selectbox(key="results_open").select("TCS").run()
+    assert app.button(key="results_open").disabled
+    app.selectbox(key="results_stock").select("TCS").run()
+    assert gone == []          # choosing alone opens nothing, or the page could not be come back to
+    app.button(key="results_open").click().run()
     assert gone == [(app_menu.COMPANIES, "TCS")]
 
 

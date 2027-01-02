@@ -10,6 +10,7 @@ Failure model (written before the code):
 - A stock that stopped trading has no end: the case is closed without a figure, never dropped.
 - A session the provider left out would shift every end: `sessions` is the exchange's own calendar; what is missing in it stays blank, and with one of the last four blank no stock has a whole past: the run says so and stores nothing.
 - Cases of the last days of June end in July: they are followed to their end, the verdict does not read them.
+- The table takes no row without a member: a day without a case is kept as one empty member and read as none.
 - One busy day holds many cases, a quiet one a single case: every case counts the same, and the chance is drawn over whole days.
 """
 from __future__ import annotations
@@ -111,7 +112,7 @@ def ended(f: Mapping[str, Frame], stored: Sequence[tuple[dt.date, Sequence[Mappi
 
 def rows(conn: Any) -> list[tuple[dt.date, Any, Any]]:
     """[(day, cases, book)] of all stored days, the oldest first."""
-    return [(day, _held(members), _held(book)[0]) for day, members, book in conn.execute(ROWS_SQL, (LANE, VERSION)).fetchall()]
+    return [(day, [m for m in _held(members) if m], _held(book)[0]) for day, members, book in conn.execute(ROWS_SQL, (LANE, VERSION)).fetchall()]
 
 
 def store(repo: Any, f: Mapping[str, Frame], in_time: Callable[[], bool], now: dt.datetime, least: int, sessions: Sequence[dt.date], ahead: tuple[dt.date, dt.date], dry: bool = False) -> str:
@@ -136,7 +137,7 @@ def store(repo: Any, f: Mapping[str, Frame], in_time: Callable[[], bool], now: d
         if not in_time():
             return "TOO LATE"
         with conn.cursor() as cur:
-            cur.execute(INSERT_SQL, (LANE, VERSION, day, json.dumps(found), json.dumps([{"over": over, "done": done, "results": ahead[1].isoformat()}]), now))
+            cur.execute(INSERT_SQL, (LANE, VERSION, day, json.dumps(found or [{}]), json.dumps([{"over": over, "done": done, "results": ahead[1].isoformat()}]), now))
             new = cur.rowcount
         conn.commit()
     return "STORED" if new else "ALREADY STORED"
