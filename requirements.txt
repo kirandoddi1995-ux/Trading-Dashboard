@@ -1,5 +1,5 @@
 # Release security backport candidate; platform acceptance is recorded separately.
-# deploy-restart 2027-01-02 (#417): strongest stocks with 50,000 rupees, a fixed mix, and the companies the chart tests missed
+# deploy-restart 2027-01-02 (#419): did breakouts work, starting months, a month limit and a pause, one own rule, what each live test can find
 -c constraints.txt
 streamlit==1.66.1
 # Match Streamlit Cloud's Arrow workaround; CI and archives use the same version.
