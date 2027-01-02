@@ -10,7 +10,7 @@ Failure model (written before the code):
 - A group of facts that could not be read must not pass for "no news": an empty answer of a daily kind, or no delivery of the day itself, ends the run.
 - A results meeting that was moved stands in older readings of the calendar: for each date the newest reading up to that date speaks.
 - A session the provider left out would shift every end: `sessions` is the exchange's own calendar; what is missing in it stays blank.
-- Calls of the last days of June end in July: until they are over, rows without calls keep only their ends. The verdict does not read those.
+- Calls of the last days of June end in July: until they are over, rows without calls keep only their ends. The verdict does not read those. The table takes no row without a member: such a row holds one empty member and is read as none.
 """
 from __future__ import annotations
 
@@ -233,7 +233,7 @@ def make(f: Mapping[str, Frame], found: Mapping[str, Sequence[tuple]], stored: S
 
 def rows(conn: Any) -> list[tuple[dt.date, Any, Any]]:
     """[(day, members, book)] of all stored days, the oldest first."""
-    return [(day, _held(members), _held(book)[0]) for day, members, book in conn.execute(ROWS_SQL, (LANE, VERSION)).fetchall()]
+    return [(day, [m for m in _held(members) if m], _held(book)[0]) for day, members, book in conn.execute(ROWS_SQL, (LANE, VERSION)).fetchall()]
 
 
 def store(repo: Any, f: Mapping[str, Frame], ranges: Mapping[str, tuple[float, float]], in_time: Callable[[], bool], now: dt.datetime, least: int, sessions: Sequence[dt.date], dry: bool = False) -> str:
@@ -258,7 +258,7 @@ def store(repo: Any, f: Mapping[str, Frame], ranges: Mapping[str, tuple[float, f
         if not in_time():
             return "TOO LATE"
         with conn.cursor() as cur:
-            cur.execute(INSERT_SQL, (LANE, VERSION, day, json.dumps(members), json.dumps([book]), now))
+            cur.execute(INSERT_SQL, (LANE, VERSION, day, json.dumps(members or [{}]), json.dumps([book]), now))
             new = cur.rowcount
         conn.commit()
     return "STORED" if new else "ALREADY STORED"

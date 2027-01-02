@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 import brain_view as view
+import still_needed
 from tests.test_market_home_page import FAKE_URL
 
 PAGE = Path(__file__).resolve().parents[1] / "pages" / "Brain.py"
@@ -32,7 +33,7 @@ def page(monkeypatch):
         st.cache_data.clear()
 
         class Repo:
-            """Answers the three questions."""
+            """Answers the four questions."""
 
             def __init__(self, *a, **k):
                 """Nothing to open."""
@@ -52,9 +53,9 @@ def page(monkeypatch):
                 """Nothing to close."""
                 return False
 
-            def execute(self, sql):
+            def execute(self, sql, params=None):
                 """The rows of this question."""
-                self.rows = {view.ITEMS_SQL: list(items), view.NIGHTS_SQL: list(book), view.SUM_SQL: [(len(book), 10_000, 0)]}.get(sql, [])
+                self.rows = {view.ITEMS_SQL: list(items), view.NIGHTS_SQL: list(book), view.SUM_SQL: [(len(book), 10_000, 0)], still_needed.SQL: [("models", "prereg45-v1", dt.date(2027, 1, 1), None)]}.get(sql, [])
                 return self
 
             def fetchall(self):
@@ -77,7 +78,8 @@ def test_a_night_is_told_in_plain_words(page):
     """One check of two made, one line open without marked-up text, what was done, the idea judged and a night without one."""
     app = page(ITEMS, nights(TODAY))
     assert not app.exception and [m.value for m in app.metric] == ["1 of 2", "1", "10,000", "0"]
-    waiting, tested, over = (t.value for t in app.table)
+    waiting, tested, counts, over = (t.value for t in app.table)
+    assert len(counts) == len(still_needed.COUNTS) and counts.index[0] == "Top 3" and not any("[" in str(v) for v in counts.to_numpy().ravel())
     assert waiting.index.tolist() == ["The page app.py did not open: (KeyError)(x)."] and waiting["since"].tolist() == ["04 Jan"]
     assert tested["in other years"].tolist() == ["not shown", ""] and tested["a month there"].tolist() == ["-0.12%", ""] and "none was good enough" in tested.iloc[1, 0]
     assert over["how it ended"].tolist() == ["mended: A wrong date; PR 430", "over by itself"] and [t.value for t in app.text] == ["• Mended the job a (PR 430)", "One page waits."] and not app.warning
