@@ -122,7 +122,7 @@ def test_the_calls():
     t.loc["H", ["owners_buy", "profit", "grows", "order"]] = 1
     t.loc["H", "trade"] = 4e7
     calls = three.choose(t, w, set())
-    assert [(c["s"], c["side"]) for c in calls] == [("B", -1), ("G", 1), ("F", 1)] and calls[0]["why"] == [["trouble", -0.03], ["profit", -0.02]] and calls[1]["chance"] == 52.0
+    assert [(c["s"], c["side"]) for c in calls] == [("B", -1), ("G", 1), ("F", 1)] and calls[0]["why"] == [["trouble", -0.03, 1.0], ["profit", -0.02, -1.0]] and calls[1]["chance"] == 52.0
     assert [c["s"] for c in three.choose(t, w, {"B", "G"})] == ["F", "A"]
 
 

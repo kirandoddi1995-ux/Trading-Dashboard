@@ -158,7 +158,7 @@ def chance(score: float) -> float:
 
 
 def choose(table: Frame, weights: pd.Series, taken: set[str]) -> list[dict[str, Any]]:
-    """The day's calls: {"s", "side" 1 or -1, "score", "chance", "why": [[reason, its part]]}, the strongest first."""
+    """The day's calls: {"s", "side" 1 or -1, "score", "chance", "why": [[reason, its part, its value]]}, the strongest first."""
     parts = table[list(REASONS)] * weights
     score, out = parts.sum(axis=1), []
     for stock in score.abs().sort_values(ascending=False, kind="stable").index:
@@ -168,7 +168,7 @@ def choose(table: Frame, weights: pd.Series, taken: set[str]) -> list[dict[str, 
         why = [[n, round(float(v), 4)] for n, v in (parts.loc[stock] * side).sort_values(ascending=False).items() if v >= 0.001]
         if stock in taken or table.at[stock, "trade"] < LEAST_TRADE or len(why) < 2 or all(n in PRICE_ONLY for n, _ in why):
             continue
-        out.append({"s": stock, "side": side, "score": round(float(score[stock]), 4), "chance": round(chance(score[stock]), 1), "why": [[n, v * side] for n, v in why]})
+        out.append({"s": stock, "side": side, "score": round(float(score[stock]), 4), "chance": round(chance(score[stock]), 1), "why": [[n, v * side, round(float(table.at[stock, n]), 3)] for n, v in why]})
     return out
 
 
