@@ -199,7 +199,7 @@ def test_did_breakouts_work(monkeypatch):
 
 
 def test_a_small_lead_is_called_chance():
-    """52 against 50 of 100 in 200 cases is nothing; 35 is less often."""
+    """52 against 50 of 100 in 200 cases is nothing, and it says so with the number; 35 is less often; the same is the same."""
     import breakouts_view as view
     found = {"n": 200, "sessions": 20, "worked": 52.0, "average": 50.0}
-    assert "about as often as" in view.words(found) and "less often than" in view.words(found | {"worked": 35.0}) and 7.0 < view.chance(50.0, 200) < 7.2
+    assert "That is 2 more, but with 200 breakouts luck" in view.words(found) and "That is 3 fewer" in view.words(found | {"worked": 47.0}) and "as often as just any stock" in view.words(found | {"worked": 50.2}) and "less often than" in view.words(found | {"worked": 35.0}) and 7.0 < view.chance(50.0, 200) < 7.2
