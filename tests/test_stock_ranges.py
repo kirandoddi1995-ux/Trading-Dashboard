@@ -172,7 +172,7 @@ def test_only_the_figures_at_any_hour(monkeypatch):
 
 
 def test_the_three_come_after_the_ranges_and_cost_nothing_else(monkeypatch):
-    """A morning: ranges, the three, then the rest, even when the three break off (the run is red then); `--three` counts only."""
+    """A morning: ranges, the three, then the rest, even when the three or the results break off (the run is red then); `--three` counts only."""
     import fundamental_load
     import momentum_paper
     done = []
@@ -186,13 +186,27 @@ def test_the_three_come_after_the_ranges_and_cost_nothing_else(monkeypatch):
     monkeypatch.setattr(live, "more_keys", lambda *a: {})
     for name in ("run", "store_lists", "store_facts", "store_breakouts"):
         monkeypatch.setattr(live, name, lambda *a, name=name: done.append(name))
-    monkeypatch.setattr(live, "store_three", lambda *a, dry=False: done.append(("three", dry)) or "STORED")
-    assert live.main() == 0 and done == ["run", ("three", False), "store_lists", "store_facts", "store_breakouts"]
+    for name in ("three", "rebound"):
+        monkeypatch.setattr(live, "store_" + name, lambda *a, dry=False, name=name: done.append((name, dry)) or "STORED")
+    assert live.main() == 0 and done == ["run", ("three", False), ("rebound", False), "store_lists", "store_facts", "store_breakouts"]
     done.clear()
-    assert live.main(["--three"]) == 0 and done == [("three", True)]
-    monkeypatch.setattr(live, "store_three", lambda *a, **k: [][0])
-    done.clear()
-    assert live.main() == 1 and done == ["run", "store_lists", "store_facts", "store_breakouts"]
+    assert live.main(["--three"]) == 0 and done == [("three", True), ("rebound", True)]
+    for broken, left in (("store_three", ("rebound", False)), ("store_rebound", ("three", False))):
+        done.clear()
+        with monkeypatch.context() as m:
+            m.setattr(live, broken, lambda *a, **k: [][0])
+            assert live.main() == 1 and done == ["run", left, "store_lists", "store_facts", "store_breakouts"]
+
+
+def test_the_results_get_the_next_two_sessions(monkeypatch):
+    """The two sessions after the last one, in order, and the same clock and smallest number as the three."""
+    seen = {}
+    monkeypatch.setattr(live.results_rebound, "store", lambda repo, f, in_time, now, least, days, ahead, dry: seen.update(days=days, ahead=ahead, early=in_time(), least=least, dry=dry) or "STORED")
+    close = closes()
+    day = close.index[-1].date()
+    assert live.store_rebound(None, bars(close), 30, lambda: dt.datetime.combine(day, dt.time(20), tzinfo=live.rl.ed.IST)) == "STORED"
+    first = live.ml.next_session(day)
+    assert seen["ahead"] == (first, live.ml.next_session(first)) and day < first < seen["ahead"][1] and seen["days"][-1] == day and (seen["early"], seen["least"], seen["dry"]) == (True, 25, False)
 
 
 def test_the_three_get_the_week_s_range(monkeypatch):
