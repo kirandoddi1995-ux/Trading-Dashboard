@@ -1,6 +1,7 @@
 """Two descriptions on old years, rules in DESCRIPTIONS_BREAKOUTS_AND_STARTS_2027-01-02.md: what was usual for breakouts, and what came back from the strongest stocks, the NIFTY fund and a fixed mix when begun in any other month. Research only: no key, no order, no verdict; prints shares and sums of pretend money, never a price or a name.
 
-`python look_back.py --folder members`: the folder that `small_money.py --read` has filled.
+`python look_back.py --folder members`: breakouts and the strongest stocks, from the folder that `small_money.py --read` has filled.
+`mixes` is called by hand, as PREREG43 itself: its gold and bank rate files may not lie in the repository, so the run on GitHub cannot have them. Its figures stand in the rules file.
 Failure model (written before the code):
 - A start near the end would be counted with a shorter time: only starts whose whole length lies before the end of the files.
 - Money "on paper" is not money back: everything is sold and the tax paid, as in PREREG42.

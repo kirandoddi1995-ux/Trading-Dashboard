@@ -20,3 +20,15 @@ Written on 2 January 2027, before any figure of either was seen. Both describe y
 - Told for each length: of how many starts less came back than went in, the worst, the middle one, and for the stocks how often they were behind the fund.
 - Starts one month apart share almost all of their months: 130 starts are not 130 proofs.
 - Companies that vanished are missing in the prices (see PREREG42), so the stocks look better than they were.
+
+## Figures of the mix (taken 2 January 2027, 10:38 IST, after the rules above; prices 19 March 2007 to 28 February 2025)
+Less came back than went in, in % of all starts, and the worst one:
+
+| held | mix | same shares, rest safe | shares alone (NIFTYBEES) |
+|---|---|---|---|
+| 3 months (212 starts) | 26%, -18% | 30%, -18% | 36%, -39% |
+| 6 months (209) | 18%, -20% | 20%, -20% | 32%, -46% |
+| 12 months (203) | 7%, -19% | 10%, -22% | 21%, -55% |
+| 36 months (179) | 0%, +13% | 0%, +8% | 2%, -8% |
+
+The figures of the stocks and of the breakouts come from the run `back` of `small-money.yml`.

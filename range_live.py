@@ -6,7 +6,7 @@ Failure model (written before the code):
 - A split between the forecast and its end would look like a miss: both closes are taken from today's adjusted bars, never from the stored price.
 - A half-read market gives another market figure: under MIN_SHARE of the stocks nothing is stored and the run fails.
 - The same bars give the day's lists (`day_lists.py`, a description) after the ranges are stored: whatever goes wrong there cannot cost a range, but the run says so and fails. The counts of how breakouts did (`breakouts.py`) come last of all, for the same reason.
-- `stock_facts.py`, one line of daily figures a stock for the pages, comes last and also covers the F&O stocks outside the NIFTY 500. `--facts` stores only the lists and these: they describe finished days, so the clock does not matter, but it is refused around the scans of 10:07 and 14:37, whose share of the provider's requests it would take.
+- `stock_facts.py`, one line of daily figures a stock for the pages, comes after the lists and also covers the F&O stocks outside the NIFTY 500. `--facts` stores the lists, these and the breakout counts, never a range: they describe finished days, so the clock does not matter, but it is refused around the scans of 10:07 and 14:37, whose share of the provider's requests it would take.
 """
 from __future__ import annotations
 
