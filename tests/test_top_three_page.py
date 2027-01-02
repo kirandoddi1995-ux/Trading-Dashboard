@@ -89,7 +89,8 @@ def test_two_calls_and_what_came_before(page):
     assert "- profit higher than a year before" in said and "- profit lower than a year before" in said and "- trouble reported to the exchange" in said and "trial" in said
     assert [(m.label, m.value) for m in app.metric] == [("Chance", "52 in 100"), ("Chance", "52 in 100"), ("Calls that are over", "2"), ("Went the way it said", "50 in 100"), ("Beat the average stock", "100 in 100")]
     lines = app.dataframe[0].value
-    assert list(lines["right?"]) == ["yes", "yes", ""] and list(lines["the stock"]) == ["+2.0%", "+1.0%", "no price"] and "**Still running:** SBIN (up" in said and "luck alone gives 0 to 100" in said.replace("gives 0 to 100", "gives 0 to 100")
+    assert list(lines["right?"]) == ["yes", "yes", ""] and list(lines["the stock"]) == ["+2.0%", "+1.0%", "no price"] and "**Still running:** SBIN (up" in said and "luck alone gives 0 to 100" in said
+    assert [b.label for b in app.button if str(b.key).startswith("three_")] == ["Open INFY", "Open TCS"]
     assert len(app.dataframe[1].value) == len(three.REASONS)
 
 
@@ -131,6 +132,11 @@ def test_the_verdict_is_told_only_after_the_last_day():
         st = Said()
         view.show(st, [(dt.date(2027, 6, 28), book())], today, {}, None, lambda *a: (0.0, 0.0))
         assert any(words in w for w in st.words) and any("Judged once" in w for w in st.words) is (today < three.END)
+        assert any("A trial" in w for w in st.words) is (today <= three.END)
+    st = Said()
+    view.show(st, [(dt.date(2027, 1, 4), book([UP]))], dt.date(2027, 1, 5), {}, lambda stock: None, None)
+    first = [next(n for n, w in enumerate(st.words) if words in w) for words in ("A trial", "INFY", "May go up")]
+    assert first == sorted(first)
 
 
 def test_the_program_is_the_one_that_makes_them():

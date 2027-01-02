@@ -230,9 +230,9 @@ def title_of(page: str) -> str:
 def _page_for(text: str) -> str:
     """The page whose name (counted three times) and description share most words with the question; the start page when none does."""
     words = lambda some: {w.rstrip("s") for w in re.findall(r"[a-z]{3,}", some.casefold())} - EMPTY
-    if re.search(r"\btop (?:3|three)\b", text, re.IGNORECASE):          # "today" and "stocks" stand in many names
+    if re.search(r"\btop (?:3|three)\b(?! (?:gainer|loser|mover))", text, re.IGNORECASE):          # "today" and "stocks" stand in many names
         return "pages/Top_Three.py"
-    asked = words(re.sub(r"\btop (?=gainer|loser|mover)", "", text.casefold()))          # "top" alone is the page Top 3
+    asked = words(re.sub(r"\btop (?:\w+ )?(?=gainer|loser|mover)", "", text.casefold()))          # "top" alone is the page Top 3
     return max(PAGES, key=lambda p: 3 * len(asked & words(title_of(p))) + len(asked & words(PAGES[p])))
 
 

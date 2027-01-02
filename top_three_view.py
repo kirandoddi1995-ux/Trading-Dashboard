@@ -82,7 +82,7 @@ def _card(st: Any, call: Mapping[str, Any], names: Mapping[str, str], open_stock
             st.markdown(f"Last close ₹{call['p']:,.2f}")
         for line in why(call):
             st.markdown("- " + line)
-        if st.button("Open its page", key=f"three_{call['s']}", width="stretch"):
+        if st.button(f"Open {call['s']}", key=f"three_{call['s']}", width="stretch"):
             open_stock(call["s"])
 
 
@@ -96,14 +96,15 @@ def show(st: Any, books: Sequence[tuple[dt.date, Mapping[str, Any]]], today: dt.
         st.info("The trial ended on 30 June 2027. No new calls are made.")
     elif (today - day).days > OLD:
         st.warning(f"The newest calls are from the close of {day:%d %B}: the morning job did not run.")
-    st.subheader(f"After the close of {day:%A %d %B}")
-    if book["calls"]:
-        for place, call in zip(st.columns(three.CALLS), book["calls"]):
-            with place:
-                _card(st, call, names, open_stock)
-    else:
-        st.info("None today: no stock had two reasons that agree and were strong enough together.")
-    st.caption("A trial, not proven. Each morning about 500 stocks are weighed by company facts: what their promoters bought, profits, orders, trouble, results, big deals, delivery and strength. It starts almost at a coin toss and learns from every finished day.")
+    if today <= three.END:
+        st.caption("A trial, not proven. Each morning about 500 stocks are weighed by company facts: what their promoters bought, profits, orders, trouble, results, big deals, delivery and strength. It starts almost at a coin toss and learns from every finished day.")
+        st.subheader(f"After the close of {day:%A %d %B}")
+        if book["calls"]:
+            for place, call in zip(st.columns(three.CALLS), book["calls"], strict=False):          # three places, often fewer calls
+                with place:
+                    _card(st, call, names, open_stock)
+        else:
+            st.info("None today: no stock had two reasons that agree and were strong enough together.")
     done = ended(books)
     found = score(done)
     st.subheader("Was it right?")
@@ -118,7 +119,7 @@ def show(st: Any, books: Sequence[tuple[dt.date, Mapping[str, Any]]], today: dt.
         st.write("No call is over yet: each runs for five sessions.")
     if still := running(books):
         st.markdown("**Still running:** " + ", ".join(f"{c['s']} ({_way(c['side'])}, {d:%d %b})" for d, c in still))
-    said = three.verdict([b for _, b in books], today, interval)
+    said = three.verdict([b for d, b in books if d <= three.END], today, interval)
     if said["calls"] == "COUNTING":
         st.caption(f"Judged once, on 30 June 2027. Days counted so far: {said['days']}.")
     else:
