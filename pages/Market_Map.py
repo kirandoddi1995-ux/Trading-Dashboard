@@ -1,4 +1,4 @@
-"""Heatmap and lists: every F&O stock coloured by its move, and the day's lists of the NIFTY 500 (new highs and lows, breaks, gaps, much trading, RSI), each with "did it hold?".
+"""Heatmap and lists: every F&O stock coloured by its move, and the day's lists of the NIFTY 500 (new highs and lows, breaks, gaps, much trading, RSI), each with "did it hold?", and how the breakouts of the last weeks did.
 Research display only: no orders, no Buy label, nothing here is a validated signal.
 
 Security: Streamlit runs each page as its own script, so this page signs the user in itself, with the app's own gate, before reading anything.
@@ -18,6 +18,8 @@ import os  # noqa: E402
 
 import app_menu  # noqa: E402
 import board_view  # noqa: E402
+import breakouts  # noqa: E402
+import breakouts_view  # noqa: E402
 import day_lists  # noqa: E402
 import fo_positioning as fop  # noqa: E402
 import heatmap as hm  # noqa: E402
@@ -75,6 +77,15 @@ def _lists(_repo: ProductionRepository, identity: str) -> list:
         return day_lists.read(conn)
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _breakouts(_repo: ProductionRepository, identity: str) -> list:
+    """How the breakouts judged on the last sessions did, kept 15 minutes."""
+    _repo.ensure_schema()
+    with _repo.connect() as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        return breakouts.read(conn)
+
+
 @st.cache_data(ttl=600, show_spinner=False, max_entries=6)
 def _quotes(keys: tuple, slot: str, _token_value: str) -> dict:
     """One full-quote read of these stocks for every viewer in this `slot` of the clock (failures too); it counts in the pages' share around a scan."""
@@ -118,7 +129,7 @@ chosen = opened.selectbox("Look at one stock", sorted(members), index=None, plac
 if look.button("Open", disabled=chosen is None, width="stretch"):
     app_menu.go(st, app_menu.COMPANIES, company_stock=chosen, fundamentals_tab="One company")
 
-map_tab, lists_tab = st.tabs(["Heatmap", "Lists of the day"])
+map_tab, lists_tab, breakouts_tab = st.tabs(["Heatmap", "Lists of the day", "Did breakouts work?"])
 
 
 @st.fragment(run_every=60)
@@ -212,3 +223,11 @@ with map_tab:
     _map()
 with lists_tab:
     _show_lists()
+with breakouts_tab:
+    try:
+        judged = _breakouts(_repository(url), identity)
+    except Exception as exc:
+        LOGGER.exception("breakout counts not read")
+        st.error(f"The stored counts could not be read ({type(exc).__name__}). See the server log.")
+    else:
+        breakouts_view.show(st, judged, board_view.session_day(dt.datetime.now(IST)))

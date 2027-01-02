@@ -329,7 +329,7 @@ def _proven(_desk: Desk, _stock: str | None, _: Mapping[str, Any]) -> Card:
 
 def _counting(_desk: Desk, _stock: str | None, _: Mapping[str, Any]) -> Card:
     """What is still open."""
-    return Card("Still being counted", ["No result is worked out before its day."], pd.DataFrame(proven.COUNTING, columns=["idea", "when it is judged"]))
+    return Card("Still being counted", ["No result is worked out before its day."], pd.DataFrame(proven.COUNTING, columns=["idea", "when it is judged", "what it can find"]))
 
 
 def _market(desk: Desk, _stock: str | None, _: Mapping[str, Any]) -> Card:

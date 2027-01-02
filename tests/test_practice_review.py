@@ -107,3 +107,20 @@ def test_the_page_keeps_the_plan_and_shows_the_review(page):
 
 def test_the_store_knows_the_plan():
     assert journal.PRACTICE[-2:] == ("stop", "target")
+
+
+def test_how_many_trades_tell_skill_from_luck():
+    """(2.8 x swing / average) squared, by hand; nothing for a few trades, an average of nothing or no swing."""
+    import statistics
+    results = [100.0, -50.0, 80.0, -40.0, 60.0]
+    need = rev.trades_needed(results)
+    assert need == -int(-(2.8 * statistics.stdev(results) / 30.0) ** 2 // 1) and need == rev.trades_needed([-r for r in results])
+    assert rev.trades_needed([5.0]) is None and rev.trades_needed([5.0, 5.0]) is None and rev.trades_needed([5.0, -5.0]) is None
+    assert rev.needed_words(results[:4]) == "" and f"about {need} trades" in rev.needed_words(results) and "you have 5" in rev.needed_words(results)
+    assert "probably not luck alone" in rev.needed_words(results * 20) and "thousands of trades" in rev.needed_words([100.0, -99.9] * 5)
+
+
+def test_the_page_says_how_many_trades_are_needed(page):
+    """It stands above the groups once five trades have ended."""
+    app = page([done(x) for x in (10, -5, 8, -4, 6)])
+    assert not app.exception and any("Skill or luck?" in m.value for m in app.markdown)

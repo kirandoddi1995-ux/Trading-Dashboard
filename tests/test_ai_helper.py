@@ -413,7 +413,7 @@ def test_the_smaller_cards(monkeypatch):
     assert "strength 4 of 5" in make("ai") and "large order" in make("ai") and "has no view" in make("ai", "TCS") and "it filed nothing" in make("ai", "WIPRO")
     assert "1 with a clear view" in make("today") and "INFY: better" in make("today") and "look at again: INFY" in make("today")
     assert "Two forecasts have passed" in make("proven") and "Mutual funds" in make("page", page="pages/Mutual_Fund_Analytics.py")
-    assert cards.make({"card": "counting"}, at).table.shape[1] == 2
+    assert cards.make({"card": "counting"}, at).table.shape[1] == 3
     assert "Nothing on the exchange's lists" in words(cards.make({"card": "careful", "stock": "INFY"}, desk(monkeypatch, reasons=([], []))))
 
 

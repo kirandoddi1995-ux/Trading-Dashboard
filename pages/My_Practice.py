@@ -19,6 +19,7 @@ import fundamentals_view as fv  # noqa: E402
 import intraday_view as live  # noqa: E402
 import loss_limit  # noqa: E402
 import my_settings  # noqa: E402
+import own_rule  # noqa: E402
 import page_stocks  # noqa: E402
 import practice  # noqa: E402
 import practice_review as review  # noqa: E402
@@ -92,7 +93,7 @@ st.markdown(practice.in_words(practice.summary(trades)))
 mine = {k: usual for k, (usual, _, _) in my_settings.CHOICES.items()} | my_settings.usable(stored)
 risk_pct = float(mine["sb_max_risk_pct"])
 if capital > 0:
-    loss_limit.practice_line(st, trades, now.date(), mine)
+    loss_limit.practice_line(st, trades, now, mine)
 session = fv.in_nse_session(now)
 doors = st.container(horizontal=True)
 for words, view in (("Practise with futures", "Futures & Derivatives"), ("Practise with options", "Options & Derivatives Chain")):
@@ -147,6 +148,7 @@ else:
                 LOGGER.exception("practice trade not ended")
                 st.error(f"It could not be ended ({type(exc).__name__}). See the server log.")
 
+own_rule.show(st, book, _owner, trades, now)
 review.show(st, trades, capital, risk_pct)
 if over := [t for t in trades if t["left_at"] is not None]:
     st.subheader("Ended")

@@ -2680,6 +2680,8 @@ if primary_section == "Settings":
     max_sector_exposure_pct = _money.slider("Most money in one sector (%)", 5.0, 100.0, step=5.0, key="sb_max_sector_pct")
     _money.slider("Stop for the day when I have lost (%)", 0.5, 20.0, step=0.5, key="sb_max_day_loss_pct", help="Of the money for trading. The app then says 'stop for today' on Home and in the risk calculators. It cannot hold back an order at your broker.")
     _money.slider("Stop for the week when I have lost (%)", 0.5, 40.0, step=0.5, key="sb_max_week_loss_pct")
+    _money.slider("Stop for the month when I have lost (%)", 0.5, 60.0, step=0.5, key="sb_max_month_loss_pct")
+    _money.toggle("Pause a day after two losses in a row", key="sb_pause_after_two", help="For 24 hours after the second one the app says 'pause'. It counts the trades under My positions, and by themselves the practice trades.")
     _ideas.markdown("**Ideas and refresh**")
     options_no_trade_threshold = _ideas.slider(
         "Options: how far apart up and down must be", 5, 50, step=5, key="sb_options_notrade_threshold",
