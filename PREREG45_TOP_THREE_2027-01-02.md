@@ -43,3 +43,6 @@ The page shows every call with its end and the running count from the first day,
 
 ## Honest expectation
 The traces these reasons left on old years were worth 0.3 to 0.4% a month, and A can find a daily correlation of about 0.02 or more in six months. Three calls a day will swing widely: after 60 calls luck alone gives anything from 37 to 63 right in 100.
+
+## Faults mended
+- 3 January 2027, before the second stored day: the rows of July, which hold only ends, had no member, and the table refuses such a row; the ends of June's last calls would have been lost. They now hold one empty member. No rule and no stored day changed.

@@ -6,7 +6,7 @@ Failure model (written before the code):
 - A split between the forecast and its end would look like a miss: both closes are taken from today's adjusted bars, never from the stored price.
 - A half-read market gives another market figure: under MIN_SHARE of the stocks nothing is stored and the run fails.
 - The same bars give the day's lists (`day_lists.py`, a description) after the ranges are stored: whatever goes wrong there cannot cost a range, but the run says so and fails. The counts of how breakouts did (`breakouts.py`) come last of all, for the same reason.
-- The day's up to three stocks (`top_three.py`, PREREG45) come from the same bars right after the ranges: what goes wrong there is said and fails the run, and everything after it is still made. `--three` only counts what they would rest on and stores nothing.
+- The day's up to three stocks (`top_three.py`, PREREG45) come from the same bars right after the ranges: what goes wrong there is said and fails the run, and everything after it is still made. `--three` only counts what they would rest on and stores nothing. The stocks that have results two sessions later (`results_rebound.py`, PREREG46) follow in the same way.
 - `stock_facts.py`, one line of daily figures a stock for the pages, comes after the lists and also covers the F&O stocks outside the NIFTY 500. `--facts` stores the lists, these and the breakout counts, never a range: they describe finished days, so the clock does not matter, but it is refused around the scans of 10:07 and 14:37, whose share of the provider's requests it would take.
 """
 from __future__ import annotations
@@ -27,6 +27,7 @@ import day_lists
 import month_live as ml
 import ranked_lists as rl
 import reason_guesses as rg
+import results_rebound
 import stock_facts
 import stock_ranges as sr
 import swing_setups as setups
@@ -85,15 +86,29 @@ def run(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, clock: Callabl
     return "STORED" if new else "ALREADY STORED"
 
 
+def held_days(bars: Mapping[str, pd.DataFrame]) -> tuple[dict[str, pd.DataFrame], list[dt.date]]:
+    """(the frames by date, every session the exchange held up to the last one)."""
+    f = {k: v.set_axis(pd.DatetimeIndex([d.date() for d in v.index])) for k, v in rg.frames(bars).items()}
+    held = [d.date() for d in f["C"].index]
+    due = {d for n in range((held[-1] - held[0]).days) if not setups.closed_day(d := held[0] + dt.timedelta(days=n))}          # a session the provider left out still counts
+    return f, sorted(due | set(held))
+
+
 def store_three(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, clock: Callable[[], dt.datetime], dry: bool = False) -> str:
     """The day's up to three stocks (PREREG45, `top_three.py`)."""
-    f = {k: v.set_axis(pd.DatetimeIndex([d.date() for d in v.index])) for k, v in rg.frames(bars).items()}
+    f, sessions = held_days(bars)
     close = f["C"]
-    held = [d.date() for d in close.index]
-    due = {d for n in range((held[-1] - held[0]).days) if not setups.closed_day(d := held[0] + dt.timedelta(days=n))}          # a session the provider left out still counts
-    day, size = close.index[-1].date(), expected(close)
+    day, size = sessions[-1], expected(close)
     week = {s: sr.ends(float(close[s].iloc[-1]), size.loc[s].to_dict())[top_three.HOLD] for s in size.index}
-    return top_three.store(repo, f, week, lambda: in_time(day, clock()), clock(), int(MIN_SHARE * 0.9 * wanted), sorted(due | set(held)), dry)
+    return top_three.store(repo, f, week, lambda: in_time(day, clock()), clock(), int(MIN_SHARE * 0.9 * wanted), sessions, dry)
+
+
+def store_rebound(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, clock: Callable[[], dt.datetime], dry: bool = False) -> str:
+    """The stocks with results two sessions after the last one (PREREG46, `results_rebound.py`)."""
+    f, sessions = held_days(bars)
+    day = sessions[-1]
+    first = ml.next_session(day)
+    return results_rebound.store(repo, f, lambda: in_time(day, clock()), clock(), int(MIN_SHARE * 0.9 * wanted), sessions, (first, ml.next_session(first)), dry)
 
 
 def store_lists(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, now: dt.datetime) -> int:
@@ -175,14 +190,16 @@ def main(argv: Sequence[str] = ()) -> int:
         bars = rg.read_all(keys, load)
         if dry:
             log.info("the day's three: %s", store_three(repo, bars, len(keys), clock, dry=True))
+            log.info("results soon: %s", store_rebound(repo, bars, len(keys), clock, dry=True))
             return 0
         if not only:
             log.info("%s", run(repo, bars, len(keys), clock))
-            try:
-                log.info("the day's three: %s", store_three(repo, bars, len(keys), clock))
-            except Exception as exc:          # noqa: BLE001 - the lists after it must still be made
-                failed = True
-                log.error("the day's three broke off: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
+            for name, step in (("the day's three", store_three), ("results soon", store_rebound)):
+                try:
+                    log.info("%s: %s", name, step(repo, bars, len(keys), clock))
+                except Exception as exc:          # noqa: BLE001 - what comes after it must still be made
+                    failed = True
+                    log.error("%s broke off: %s", name, exc if type(exc) is RuntimeError else type(exc).__name__)
         store_lists(repo, bars, len(keys), clock())
         also = more_keys(repo, keys, codes)
         store_facts(repo, {**bars, **rg.read_all(also, load)}, len(keys) + len(also), clock())
