@@ -4,7 +4,7 @@
 Failure model (written before the code):
 - A check that changes something: every database connection is read-only here, whatever the page asks for; a refused write is no fault. No order can be sent, and no secret of Telegram or an AI is given.
 - A page that hangs holds up the night: each has LIMIT seconds of its own.
-- The exchange's and the funds' own sites are not asked by a machine: their names do not resolve here. What a page then says about a connection that failed is not counted; anything else it says is.
+- The exchange's and the funds' own sites are not asked by a machine: their names do not resolve here. What a page then says about a connection that failed is not counted, unless a connection to any other site failed as well: then all its words count. Limit: a connection that came about and broke later is not seen as failed.
 - The log is public: it gets page names and kinds of errors. The pages' own words go only into the file.
 - This file lies in another branch, where modules of the same name are older or newer: its own folder is taken off the path first.
 - A page that is renamed or added is found in the app's own menu, never in a list kept here.
@@ -31,9 +31,9 @@ UNREACHED = re.compile(r"\((?:gaierror|URLError|ConnectionError|NewConnectionErr
 FAULT = re.compile(r"could not be|cannot be (?:read|reached)|\(\w*(?:Error|Exception|Timeout|Unavailable)\w*\)")
 
 
-def shut(asked: list[str]) -> None:
-    """Names of the CLOSED sites do not resolve any more; `asked` keeps which were tried."""
-    real = socket.getaddrinfo
+def shut(asked: list[str], failed: list[str]) -> None:
+    """Names of the CLOSED sites do not resolve any more; `asked` keeps which were tried, `failed` which connections to any other site did not come about."""
+    real, reach = socket.getaddrinfo, socket.socket.connect
 
     def look(host: Any, *args: Any, **how: Any) -> Any:
         """The real answer, or none."""
@@ -41,8 +41,24 @@ def shut(asked: list[str]) -> None:
         if any(name == site or name.endswith("." + site) for site in CLOSED):
             asked.append(name)
             raise socket.gaierror("not asked by the nightly check")
-        return real(host, *args, **how)
+        try:
+            return real(host, *args, **how)
+        except OSError:
+            failed.append(name)
+            raise
+
+    def connect(self: socket.socket, address: Any) -> None:
+        """The real connection; IPv6 is left out, because a machine without it goes on with IPv4."""
+        try:
+            reach(self, address)
+        except BlockingIOError:          # under way, not failed
+            raise
+        except OSError:
+            if self.family == socket.AF_INET:
+                failed.append(str(address))
+            raise
     socket.getaddrinfo = look
+    socket.socket.connect = connect  # type: ignore[method-assign]
 
 
 def read_only() -> None:
@@ -64,14 +80,15 @@ def one(page: str) -> dict[str, Any]:
     sys.path[:] = [str(Path.cwd()), *(p for p in sys.path if p not in ("", here))]          # the app's own modules, never those that lie beside this file
     from streamlit.testing.v1 import AppTest
     asked: list[str] = []
-    shut(asked)
+    failed: list[str] = []
+    shut(asked, failed)
     read_only()
     app = AppTest.from_file(str(Path(page).resolve()), default_timeout=LIMIT - 30)
     app.secrets["APP_ENV"], app.secrets["APP_AUTH_MODE"] = "development", "disabled"
     app.secrets["positions"] = {"owner_key": "the nightly check, nobody's positions"}
     app.run()
     raised = [str(x.proto.type).rsplit(".", 1)[-1] for x in app.exception]
-    said = [str(x.value)[:300] for kind in ("error", "warning") for x in getattr(app, kind) if FAULT.search(str(x.value)) and not (asked and UNREACHED.search(str(x.value)))]
+    said = [str(x.value)[:300] for kind in ("error", "warning") for x in getattr(app, kind) if FAULT.search(str(x.value)) and not (asked and not failed and UNREACHED.search(str(x.value)))]
     return {"raised": [k for k in raised if k not in WRITES], "said": [w for w in said if not any(k in w for k in WRITES)], "closed": len(asked)}
 
 

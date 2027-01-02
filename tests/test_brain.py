@@ -167,18 +167,20 @@ def test_pages_are_opened_read_only_and_closed_sites_are_not_asked(tmp_path, mon
     app = tmp_path / "live"
     (app / "pages").mkdir(parents=True)
     write = lambda name, text: (app / name).write_text("import streamlit as st\n" + text)          # noqa: E731
-    names = ["app.py", "pages/Bad.py", "pages/Said.py", "pages/Site.py", "pages/Write.py"]
+    names = ["app.py", "pages/Bad.py", "pages/Both.py", "pages/Said.py", "pages/Site.py", "pages/Write.py"]
     (app / "app_menu.py").write_text(f"GROUPS = (('', tuple((n, n, n) for n in {names})),)\n")
     (app / "brain.py").write_text("MINE = 'live'\n")
     write("app.py", "import brain\nst.write(brain.MINE)\nassert st.secrets['APP_ENV'] == 'development'")
     write("pages/Bad.py", "raise KeyError('a price of 5')")
     write("pages/Said.py", "st.error('Your stop is reached.')\nst.warning('The list could not be read (OSError).')")
+    write("pages/Both.py", "import socket\ntry:\n    socket.getaddrinfo('www.nseindia.com', 443)\nexcept OSError as e:\n    st.error(f'It could not be read ({type(e).__name__}).')\ntry:\n    socket.create_connection(('127.0.0.1', 1), 5)\nexcept OSError:\n    st.warning('Prices could not be read (ConnectionError).')")
     write("pages/Site.py", "import socket\ntry:\n    socket.getaddrinfo('www.nseindia.com', 443)\nexcept OSError as e:\n    st.error(f'It could not be read ({type(e).__name__}).')\nst.warning('The list could not be read (OSError).')")
     write("pages/Write.py", "class ReadOnlySqlTransaction(Exception): pass\nst.error('It could not be kept (ReadOnlySqlTransaction).')\nraise ReadOnlySqlTransaction()")
     out = tmp_path / "pages.json"
     assert pc.main(["--app", str(app), "--out", str(out)]) == 0
     found = json.loads(out.read_text())
     assert found["app.py"] == {"raised": [], "said": [], "closed": 0} and found["pages/Bad.py"]["raised"] == ["KeyError"] and found["pages/Said.py"]["said"] == ["The list could not be read (OSError)."]
+    assert found["pages/Both.py"]["said"] == ["It could not be read (gaierror).", "Prices could not be read (ConnectionError)."] and found["pages/Both.py"]["closed"] == 1          # another site failed too: nothing is excused
     assert found["pages/Site.py"] == {"raised": [], "said": ["The list could not be read (OSError)."], "closed": 1} and found["pages/Write.py"] == {"raised": [], "said": [], "closed": 0}
 
 
@@ -191,6 +193,7 @@ def test_one_page_here(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(socket, "getaddrinfo", socket.getaddrinfo)
+    monkeypatch.setattr(socket.socket, "connect", socket.socket.connect)
     monkeypatch.setattr(psycopg, "connect", psycopg.connect)
     assert pc.one("Page.py") == {"raised": ["ZeroDivisionError"], "said": ["It could not be read (KeyError)."], "closed": 0} and sys.path[0] == str(tmp_path) and str(ROOT) not in sys.path
 
@@ -205,13 +208,34 @@ def test_connections_are_made_read_only(monkeypatch):
     monkeypatch.setattr(psycopg, "connect", lambda *a, **k: Conn())
     pc.read_only()
     assert psycopg.connect("x").read_only is True
-    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a: host)
-    asked = []
-    pc.shut(asked)
+    def names(host, *args):
+        """Every name but one."""
+        if host == "gone.example":
+            raise socket.gaierror("no such name")
+        return host
+
+    def reach(sock, address):
+        """The outcome its address asks for."""
+        if address:
+            raise address[0]
+    monkeypatch.setattr(socket, "getaddrinfo", names)
+    monkeypatch.setattr(socket.socket, "connect", reach)
+    asked, failed = [], []
+    pc.shut(asked, failed)
     assert socket.getaddrinfo("api.upstox.com", 443) == "api.upstox.com" and socket.getaddrinfo("notnseindia.com", 1) == "notnseindia.com"
     with pytest.raises(OSError):
         socket.getaddrinfo("nsearchives.nseindia.com", 443)
-    assert asked == ["nsearchives.nseindia.com"]
+    assert asked == ["nsearchives.nseindia.com"] and failed == []
+    with pytest.raises(OSError):
+        socket.getaddrinfo("gone.example", 443)
+    for family, address in ((socket.AF_INET, None), (socket.AF_INET, (BlockingIOError(),)), (socket.AF_INET6, (OSError("no IPv6"),)), (socket.AF_INET, (ConnectionRefusedError(),))):
+        sock = type("Sock", (), {"family": family})()          # this machine may have no IPv6
+        if address:
+            with pytest.raises(OSError):
+                socket.socket.connect(sock, address)
+        else:
+            socket.socket.connect(sock, address)
+    assert failed == ["gone.example", str((ConnectionRefusedError(),))]
 
 
 @pytest.mark.skipif(not os.environ.get("EQUITY_TEST_PGLITE_MODULE") or not shutil.which("node"), reason="needs PGlite")
