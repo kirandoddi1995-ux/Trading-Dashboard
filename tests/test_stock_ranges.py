@@ -171,6 +171,42 @@ def test_only_the_figures_at_any_hour(monkeypatch):
     assert live.main(["--facts"]) == 1 and len(done) == 3 and moments[2] - moments[0] == dt.timedelta(minutes=live.TAKES)
 
 
+def test_the_three_come_after_the_ranges_and_cost_nothing_else(monkeypatch):
+    """A morning: ranges, the three, then the rest, even when the three break off (the run is red then); `--three` counts only."""
+    import fundamental_load
+    import momentum_paper
+    done = []
+    monkeypatch.setenv("DATABASE_URL", "postgres://x")
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "t")
+    monkeypatch.setattr(fundamental_load, "Db", lambda url: "repo")
+    monkeypatch.setattr(momentum_paper, "upstox_loader", lambda *a, **k: "load")
+    monkeypatch.setattr(live, "in_time", lambda day, now: True)
+    monkeypatch.setattr(live.setups, "in_scan_window", lambda at: False)
+    monkeypatch.setattr(live.rg, "read_all", lambda keys, load: {})
+    monkeypatch.setattr(live, "more_keys", lambda *a: {})
+    for name in ("run", "store_lists", "store_facts", "store_breakouts"):
+        monkeypatch.setattr(live, name, lambda *a, name=name: done.append(name))
+    monkeypatch.setattr(live, "store_three", lambda *a, dry=False: done.append(("three", dry)) or "STORED")
+    assert live.main() == 0 and done == ["run", ("three", False), "store_lists", "store_facts", "store_breakouts"]
+    done.clear()
+    assert live.main(["--three"]) == 0 and done == [("three", True)]
+    monkeypatch.setattr(live, "store_three", lambda *a, **k: [][0])
+    done.clear()
+    assert live.main() == 1 and done == ["run", "store_lists", "store_facts", "store_breakouts"]
+
+
+def test_the_three_get_the_week_s_range(monkeypatch):
+    """The five-session ends of the stored ranges, the last session's clock and the smallest number of stocks."""
+    seen = {}
+    monkeypatch.setattr(live.top_three, "store", lambda repo, f, week, in_time, now, least, dry: seen.update(week=week, day=f["C"].index[-1], early=in_time(), least=least, dry=dry) or "STORED")
+    close = closes()
+    now = dt.datetime.combine(close.index[-1].date(), dt.time(20), tzinfo=live.rl.ed.IST)
+    assert live.store_three(None, bars(close), 30, lambda: now) == "STORED" and seen["early"] is True and seen["least"] == 25 and seen["dry"] is False
+    name = close.columns[0]
+    size = live.expected(live.rg.frames(bars(close))["C"]).loc[name].to_dict()
+    assert seen["week"][name] == sr.ends(float(close[name].iloc[-1]), size)[5]
+
+
 def test_the_command_and_its_job(monkeypatch):
     """Without secrets it says so; the morning job runs it last; the rules name what is live."""
     monkeypatch.delenv("DATABASE_URL", raising=False)

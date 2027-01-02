@@ -15,6 +15,7 @@ import paper_models
 import ranked_lists
 import reason_guesses
 import stock_ranges
+import top_three
 import weak_live
 
 WORKFLOW = (Path(__file__).resolve().parents[1] / ".github/workflows/run-watchdog.yml").read_text(encoding="utf-8")
@@ -128,9 +129,18 @@ def test_the_exit_code_is_red_only_when_the_alert_was_not_delivered(monkeypatch,
 def test_the_watched_lists_are_the_ones_the_programs_store():
     """A new version of a list must change this file too, or it alerts every day (or watches nothing)."""
     assert dw.EVENING.keys() == {("swing", ranked_lists.VERSION), ("sectors", ranked_lists.VERSION), (paper_models.LANE, paper_models.VERSION), (reason_guesses.LANE, reason_guesses.VERSION),
-                                 (stock_ranges.LANE, stock_ranges.VERSION), (weak_live.LANE, weak_live.VERSION), (live_paper.LANE, live_paper.VERSION)}
+                                 (stock_ranges.LANE, stock_ranges.VERSION), (weak_live.LANE, weak_live.VERSION), (live_paper.LANE, live_paper.VERSION), (top_three.LANE, top_three.VERSION)}
     assert dw.BEFORE_OPEN.keys() == {(ai_news.LANE, ai_news.VERSION)}
     assert dw.MORNING.keys() == {(intraday_list.LANE, intraday_list.VERSION), (book_open.LANE, book_open.VERSION)}
+
+
+def test_a_count_that_is_over_is_not_missed():
+    """The day's three end with June; the other lists go on."""
+    key = (top_three.LANE, top_three.VERSION)
+    assert dw.UNTIL == {key: top_three.END}
+    for last, said in ((top_three.END, True), (top_three.END + dt.timedelta(days=1), False)):
+        found = {"facts": [], "short_sale": [(1,)], "lists": [], "alerts": [(1,)], "snapshots": [(99,)], "weekly": [(None,)]}
+        assert (dw.EVENING[key] in dw.missing(found, last, last, False, NOW)) is said and "ranges" in dw.missing(found, last, last, False, NOW)
 
 
 def test_the_questions_only_read_and_name_every_value():

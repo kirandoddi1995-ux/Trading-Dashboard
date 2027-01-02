@@ -3,7 +3,7 @@ name: Paper models (PREREG8, unproven)
 # paper_models.py: thirteen simple intraday models and a coin, paper-traded on the day's one-minute prices of the F&O stocks -> one row a session in quant_app.ranked_lists (lane 'models', insert-only). No order, no advice; the log gets no price.
 # Starts when the exchange files' job ends (that one is started on time by Supabase Cron at 19:13 and 21:17 IST; the 07:17 run finds no finished session). A second start finds the stored row and stops. No GitHub `schedule`: it starts runs here 1-8 h late.
 # The same run stores PREREG9's guesses (reason_guesses.py): the 07:17 start has yesterday's daily bars and is before the open; the evening starts stop at once, too late for it.
-# Last, PREREG17 live (range_live.py): the ranges of the NIFTY 500 for 1, 5 and 20 sessions, also only at the 07:17 start; from the same bars the lists of the last days (day_lists.py, a description) and one line of daily figures a stock for the pages (stock_facts.py). and how breakouts did (breakouts.py). `facts` = only what describes finished days, at any hour but not around the scans of 10:07 and 14:37.
+# Last, PREREG17 live (range_live.py): the ranges of the NIFTY 500 for 1, 5 and 20 sessions, also only at the 07:17 start; from the same bars the lists of the last days (day_lists.py, a description) and one line of daily figures a stock for the pages (stock_facts.py). and how breakouts did (breakouts.py). Between them PREREG45 (top_three.py): the day's up to three stocks, only at the 07:17 start; `three` = count what they would rest on, nothing is stored. `facts` = only what describes finished days, at any hour but not around the scans of 10:07 and 14:37.
 # `study` = the first look on 2024 and 2025, ONCE (about two hours, one request a second; not while a live scan runs). `confirm` = 2026, only after a CANDIDATE.
 # `quiet-study` = PREREG10 (quiet_gap.py), the last intraday test: NSE's announcements and two years of minutes, ONCE, about two hours.
 # The look is one JSON line in the log (counts and averages, no price). It is committed by hand, unchanged and whatever it says, as paper_models_look.json, which the Paper trading page reads.
@@ -18,7 +18,7 @@ on:
         required: true
         default: day
         type: choice
-        options: [day, facts, study, confirm, reasons-study, reasons-confirm, quiet-study, quiet-confirm]
+        options: [day, facts, three, study, confirm, reasons-study, reasons-confirm, quiet-study, quiet-confirm]
       reasons:
         description: reasons-confirm only - the reasons that were RIGHT, comma-separated
         required: false
@@ -62,6 +62,7 @@ jobs:
           case "$MODE" in
             day) a=0; python paper_models.py || a=$?; python reason_guesses.py || a=$?; python range_live.py || a=$?; exit $a ;;
             facts) python range_live.py --facts ;;
+            three) python range_live.py --three ;;
             reasons-study) python reason_guesses.py --study ;;
             reasons-confirm) python reason_guesses.py --confirm "${REASONS:?name the reasons}" ;;
             quiet-study) python quiet_gap.py ;;

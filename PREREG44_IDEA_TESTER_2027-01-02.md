@@ -28,6 +28,9 @@ Luck passes about one night in 1,000, so until the end of June 2027 (about 180 n
 ## After a pass
 Nothing is shown as a signal. The idea goes on the brain's list, its own rules for a count on new days with pretend money are written before the first day, and only that count can show anything.
 
+## Change of 2 January 2027, 21:00 IST, before the second night (version prereg44-v2)
+Reason: Kiran asked for ideas around company news, not a judging result (one night was judged, NOT SHOWN). Old news files are not held, so news is seen by its trace in prices: a move, less the average member's, of at least 2, 3 or 4 times the stock's usual day on at least twice the usual volume, today or in the last 3 days, up or down (a new family, "news"). And a new holding time, 2 sessions, because such moves are said to go on for one or two days. Everything else stays: years, counts, cost, levels, one judged idea a night. The night of 2 January keeps its result under v1.
+
 ## What may not happen
 The families, settings, counts, cost, years and levels above are not changed because of a judging result. A change for another reason (a fault) is written here with its date; nights already judged stay as they are. An idea judged once is not judged again in a slightly different form by hand. The search for signals ends on 30 June 2027, as agreed; the program stops by itself then.
 
