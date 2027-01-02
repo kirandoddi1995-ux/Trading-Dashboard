@@ -63,6 +63,7 @@ PAGES = {
     "pages/Momentum_List.py": "the thirty strongest large stocks by NSE's published method, with a pretend portfolio", "pages/Risk_Management.py": "how many shares, how much one can lose, one planned trade played 10,000 times on past days, stop for today (loss limit of the day, week and month, a day's pause after two losses in a row), losing streaks, open risk, portfolio risk, protecting shares with NIFTY futures or puts, exit rules, option strategies with margin, all options together, and a check of one's own backtest",
     "pages/Price_Alerts.py": "alerts: a message on the phone (Telegram) when a stock reaches a level the owner types in",
     "pages/ETF_IPO_Currency.py": "exchange traded funds, new issues and currencies", "pages/Mutual_Fund_Analytics.py": "mutual funds: return, risk, overlap", "pages/Index_Analytics.py": "the indices",
+    "pages/Top_Three.py": "up to three stocks a day that may do better or worse than the market in five sessions, with the reasons, and whether earlier calls were right (a trial, not proven)",
     "pages/Brain.py": "the brain that works every night: what its checks of the app found, what is still to be done, what was mended, and the thousands of ideas it tested",
     "pages/My_Practice.py": "my own practice trades with pretend money at real prices: shares, futures and options, and what they earned after costs, by stock, weekday and hour, how long held and after a loss, the longest losing run, whether the written stop was kept, how many trades it takes to tell skill from luck, and one own rule kept or not for two weeks",
     "pages/Replay_A_Day.py": "a past day once more, step by step, with what came later hidden: one stock by the minute, or the whole market in quarter hours",
@@ -210,7 +211,7 @@ ROUTES = (
     (r"\bban(?:ned)?\b", ("ban",)), (r"brokerage|\bcharges?\b|\bstt\b|\bfees?\b|\bcosts?\b", ("cost",)), (r"deliver(?:y|ed)\b(?! trade)|\bvolumes?\b|how much .*traded", ("busy",)),
     (r"holidays?|(?:is|when|what time).*\bmarket\b.*\b(?:open|close|shut)|\bexpiry\b|\bexpires?\b|when .*\bresults?\b|results? (?:date|day)|which .*results?\b|earnings (?:date|calendar)", ("dates",)),
     (r"\bwhy\b.*\b(?:fall|falls|falling|fell|rise|rises|rising|rose|up|down|drop\w*|jump\w*|crash\w*|gain\w*)\b", ("news", "ai", "price")), (r"\bai\b.*\b(?:say|says|said|think|guess|view)|news reader", ("ai",)),
-    (r"\bswing\b|momentum|\bgainers?\b|\blosers?\b|calculator|\bcapital\b|settings?\b|option chain|\bgreeks?\b|\bfutures\b|practice trade|can i lose|\bfiis?\b|\bdiis?\b", ("page",)),
+    (r"\btop (?:3|three)\b|\bswing\b|momentum|\bgainers?\b|\blosers?\b|calculator|\bcapital\b|settings?\b|option chain|\bgreeks?\b|\bfutures\b|practice trade|can i lose|\bfiis?\b|\bdiis?\b", ("page",)),
     (r"\bmarkets?\b|\bnifty\b|bank ?nifty|\bsensex\b|\bvix\b|\bindex\b|\bindices\b", ("market",)),
     (r"how many|position size|\bsize\b|quantity|at risk|ready to lose", ("size",)), (r"\bstop\b.*\btarget\b|\btarget\b.*\bstop\b|check (?:my|this) (?:trade|plan)|my plan", ("check",)),
     (r"\blists?\b|picked|chosen|scanner", ("lists",)), (r"how far|\brange\b|\bmoves?\b|volatil", ("range",)), (r"\bnews\b|filed|filing|announce|happened", ("news", "ai")), (r"promoter|owner|insider", ("owners",)),
@@ -229,7 +230,9 @@ def title_of(page: str) -> str:
 def _page_for(text: str) -> str:
     """The page whose name (counted three times) and description share most words with the question; the start page when none does."""
     words = lambda some: {w.rstrip("s") for w in re.findall(r"[a-z]{3,}", some.casefold())} - EMPTY
-    asked = words(text)
+    if re.search(r"\btop (?:3|three)\b(?! (?:gainer|loser|mover))", text, re.IGNORECASE):          # "today" and "stocks" stand in many names
+        return "pages/Top_Three.py"
+    asked = words(re.sub(r"\btop (?:\w+ )?(?=gainer|loser|mover)", "", text.casefold()))          # "top" alone is the page Top 3
     return max(PAGES, key=lambda p: 3 * len(asked & words(title_of(p))) + len(asked & words(PAGES[p])))
 
 
