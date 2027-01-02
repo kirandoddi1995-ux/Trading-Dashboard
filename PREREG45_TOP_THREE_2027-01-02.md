@@ -30,6 +30,8 @@ After each finished day the lead of ALL stored stocks is known (about 500). Weig
 ## The calls
 Every stock has a score (weights times reasons). A call needs: a score of at least 0.03 either way; at least two reasons that point that way, one of them a company fact (not only jump, delivery, strength); usual trade of at least Rs 5 crore a day; no earlier call of it still open. The up to three strongest are called, up or down. Often there is none. The chance shown is the normal curve at the score: at the start about 51 to 53 in 100, because nothing is proven.
 
+Calls of the last days of June are followed to their end in July; no new ones are made and the verdict of 30 June does not change.
+
 A stored day is never changed. A morning that was missed is not filled in.
 
 ## Judging: once, on 30 June 2027, on days whose five sessions are over

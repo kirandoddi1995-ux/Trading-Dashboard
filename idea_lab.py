@@ -105,7 +105,8 @@ class Panel:
     @cached_property
     def shock(self) -> Frame:
         """The day's move less the average member's, in its usual sizes of the 60 days before, where volume was at least twice the usual; 0 on any other day. What news looks like in prices."""
-        own = pd.DataFrame(self.made(1).to_numpy(), index=self.c.index, columns=self.c.columns)
+        step = self.made(1)
+        own = step.where((step + 1.0 >= rl.JUMP[0]) & (step + 1.0 <= rl.JUMP[1]))          # a split not put right is no news
         own = own.sub(own.where(self.inside).mean(axis=1), axis=0)
         usual = own.shift().rolling(60, min_periods=60).std()
         return (own / usual.where(usual > 0)).where(self.busy >= 2.0, 0.0).fillna(0.0)

@@ -87,11 +87,13 @@ def run(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, clock: Callabl
 
 def store_three(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, clock: Callable[[], dt.datetime], dry: bool = False) -> str:
     """The day's up to three stocks (PREREG45, `top_three.py`)."""
-    f = rg.frames(bars)
+    f = {k: v.set_axis(pd.DatetimeIndex([d.date() for d in v.index])) for k, v in rg.frames(bars).items()}
     close = f["C"]
+    held = [d.date() for d in close.index]
+    due = {d for n in range((held[-1] - held[0]).days) if not setups.closed_day(d := held[0] + dt.timedelta(days=n))}          # a session the provider left out still counts
     day, size = close.index[-1].date(), expected(close)
     week = {s: sr.ends(float(close[s].iloc[-1]), size.loc[s].to_dict())[top_three.HOLD] for s in size.index}
-    return top_three.store(repo, f, week, lambda: in_time(day, clock()), clock(), int(MIN_SHARE * 0.9 * wanted), dry)
+    return top_three.store(repo, f, week, lambda: in_time(day, clock()), clock(), int(MIN_SHARE * 0.9 * wanted), sorted(due | set(held)), dry)
 
 
 def store_lists(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, now: dt.datetime) -> int:

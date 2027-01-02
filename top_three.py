@@ -7,7 +7,10 @@ Failure model (written before the code):
 - The same disclosure is told again days later: a promoter's trade counts from the day it was first told.
 - A stock that stopped trading has no outcome: its call is closed without a result and counted as such, never dropped.
 - Two rows of one filing (v2, v3) or another basis would make a profit jump: both quarters are of one basis, one row each.
-- A group of facts that could not be read must not pass for "no news": an empty answer of a daily kind ends the run.
+- A group of facts that could not be read must not pass for "no news": an empty answer of a daily kind, or no delivery of the day itself, ends the run.
+- A results meeting that was moved stands in older readings of the calendar: for each date the newest reading up to that date speaks.
+- A session the provider left out would shift every end: `sessions` is the exchange's own calendar; what is missing in it stays blank.
+- Calls of the last days of June end in July: until they are over, rows without calls keep only their ends. The verdict does not read those.
 """
 from __future__ import annotations
 
@@ -47,13 +50,14 @@ SQL = {
     "notices": "SELECT symbol, detail->>'what', trade_date FROM quant_app.exchange_daily_facts WHERE kind = 'notice' AND trade_date > %(fortnight)s",
     "deals": "SELECT symbol, sum(CASE WHEN detail->>'side' = 'BUY' THEN qty ELSE -qty END) FROM quant_app.exchange_daily_facts WHERE kind IN ('bulk_deal', 'block_deal') AND trade_date > %(week)s GROUP BY symbol",
     "delivery": "SELECT trade_date, symbol, value FROM quant_app.exchange_daily_facts WHERE kind = 'delivery' AND trade_date > %(two_months)s",
-    "meetings": "SELECT detail FROM quant_app.exchange_daily_facts WHERE kind = 'results_date' AND trade_date > %(week)s",
+    "meetings": "SELECT trade_date, detail FROM quant_app.exchange_daily_facts WHERE kind = 'results_date' AND trade_date > %(week)s ORDER BY observed_at",
     "profits": "SELECT symbol, basis, period_end, (lines->>'net_profit')::float8, available_at::date FROM quant_app.fundamental_filings WHERE period_type = 'quarterly' AND statement = 'profit-loss' AND lines->>'net_profit' IS NOT NULL ORDER BY source"}
 NEEDED = ("owners", "notices", "delivery", "meetings", "profits")          # a week without a single big deal is possible, without these never
 ROWS_SQL = "SELECT list_date, members, universe FROM quant_app.ranked_lists WHERE lane = %s AND version = %s ORDER BY list_date"
 PAGE_SQL = "SELECT list_date, universe FROM quant_app.ranked_lists WHERE lane = %s AND version = %s ORDER BY list_date"
 INSERT_SQL = """INSERT INTO quant_app.ranked_lists (lane, version, list_date, members, universe, observed_at)
 VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s) ON CONFLICT (lane, version, list_date) DO NOTHING"""
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 Frame = pd.DataFrame
 
 
@@ -68,14 +72,25 @@ def facts(conn: Any, day: dt.date) -> dict[str, list[tuple]]:
     found = {name: list(conn.execute(sql, back).fetchall()) for name, sql in SQL.items()}
     if empty := [n for n in NEEDED if not found[n]]:
         raise RuntimeError("no " + ", ".join(empty) + " stored")
+    if not any(row[0] == day for row in found["delivery"]):
+        raise RuntimeError("no delivery of the day itself stored")
     return found
 
 
-def profit_change(rows: Sequence[tuple], day: dt.date) -> dict[str, float]:
-    """{stock: the newest quarter's profit against the same quarter a year before, -1 to 1}, filed in the 60 days to `day`; consolidated where both quarters are."""
+def met(readings: Sequence[tuple], days: Sequence[dt.date]) -> set[str]:
+    """The stocks with a results meeting on one of `days`, by the newest reading of the calendar up to that date. `readings`: (date, {stock: dates}), the oldest first."""
+    out: set[str] = set()
+    for day in days:
+        until = [_held(calendar) for read, calendar in readings if read <= day]
+        out |= {s for s, dates in until[-1].items() if day.isoformat() in dates} if until else set()
+    return out
+
+
+def profit_change(rows: Sequence[tuple], day: dt.date, until: dt.date) -> dict[str, float]:
+    """{stock: the newest quarter's profit against the same quarter a year before, -1 to 1}, told up to `until`, the morning of the run, and not more than 60 days before `day`; consolidated where both quarters are."""
     held: dict[tuple[str, str], dict[dt.date, tuple[float, dt.date]]] = {}
     for stock, basis, quarter, profit, told in rows:
-        if told <= day + dt.timedelta(days=1):
+        if told <= until:
             held.setdefault((stock, basis), {})[quarter] = (float(profit), told)
     out: dict[str, float] = {}
     for (stock, _), quarters in sorted(held.items(), key=lambda x: x[0][1] == "consolidated"):          # consolidated last, so it stays
@@ -87,7 +102,7 @@ def profit_change(rows: Sequence[tuple], day: dt.date) -> dict[str, float]:
     return out
 
 
-def reasons(f: Mapping[str, Frame], found: Mapping[str, Sequence[tuple]]) -> Frame:
+def reasons(f: Mapping[str, Frame], found: Mapping[str, Sequence[tuple]], until: dt.date) -> Frame:
     """stocks x REASONS, and "swing" (the usual five-session swing of the lead) and "trade" (usual rupees a day), for the last session of the frames O, C, V. Only stocks that traded then and have both."""
     close, volume, day = f["C"], f["V"], f["C"].index[-1].date()
     ratio = close / close.shift()
@@ -98,15 +113,14 @@ def reasons(f: Mapping[str, Frame], found: Mapping[str, Sequence[tuple]]) -> Fra
     of = lambda pairs: pd.Series(dict(pairs), dtype=float).reindex(out.index).fillna(0.0)          # noqa: E731
     owners = of((s, float(v)) for s, v in found["owners"])
     out["owners_buy"], out["owners_sell"] = (owners > 0).astype(float), (owners < 0).astype(float)
-    out["profit"] = of(profit_change(found["profits"], day).items())
+    out["profit"] = of(profit_change(found["profits"], day, until).items())
     week = day - dt.timedelta(days=7)
     for name, said, since in (("order", ORDER, week), ("grows", GROWS, week), ("trouble", TROUBLE, None)):
         out[name] = of((s, 1.0) for s, what, told in found["notices"] if what in said and (since is None or told > since))
     size, heavy = own.iloc[-1] / usual.where(usual > 0), volume.iloc[-1] / volume.shift().rolling(20, min_periods=20).mean().iloc[-1]
     jump = (size / 4.0).clip(-1.0, 1.0).where((size.abs() >= 2.0) & (heavy >= 2.0), 0.0).fillna(0.0)
-    late = {d.date().isoformat() for d in close.index[-2:]}
-    met = pd.Series(out.index.isin([s for (row,) in found["meetings"] for s, days in _held(row).items() if late & set(days)]), index=out.index)
-    out["results_jump"], out["jump"] = jump.where(met, 0.0), jump.where(~met, 0.0)
+    told = pd.Series(out.index.isin(list(met(found["meetings"], [d.date() for d in close.index[-2:]]))), index=out.index)
+    out["results_jump"], out["jump"] = jump.where(told, 0.0), jump.where(~told, 0.0)
     shares = volume.rolling(60, min_periods=40).median().iloc[-1]
     out["big_buyers"] = (of((s, float(q or 0.0)) for s, q in found["deals"]) / shares.where(shares > 0)).clip(-1.0, 1.0).fillna(0.0)
     kept = pd.DataFrame(found["delivery"], columns=["day", "stock", "share"]).astype({"share": float}).pivot_table(index="day", columns="stock", values="share").sort_index()
@@ -116,10 +130,11 @@ def reasons(f: Mapping[str, Frame], found: Mapping[str, Sequence[tuple]]) -> Fra
         out["delivery"] = ((more / 3.0).clip(0.0, 1.0).reindex(out.index) * np.sign(own.iloc[-1])).fillna(0.0)
     held = close.ffill()
     if len(held) > 252:
-        whole = step.iloc[-252:].notna().sum() >= 240          # a year with an unexplained jump or long gaps has no place
+        odd = ((ratio < JUMP[0]) | (ratio > JUMP[1])).iloc[-252:].any()
+        whole = (step.iloc[-252:].notna().sum() >= 240) & ~odd          # a year with an unexplained jump or long gaps has no place
         out["strength"] = ((held.iloc[-21] / held.iloc[-253]).where(whole).rank(pct=True) * 2.0 - 1.0).fillna(0.0)
     out["swing"], out["trade"] = usual * HOLD ** 0.5, (close * volume).rolling(60, min_periods=40).median().iloc[-1]
-    return out[close.iloc[-1].notna() & (out["swing"] > 0) & out["trade"].notna()]
+    return out[close.iloc[-1].notna() & (volume.iloc[-1] > 0) & (out["swing"] > 0) & out["trade"].notna()]
 
 
 def outcome(f: Mapping[str, Frame], day: dt.date, stocks: Sequence[str]) -> Frame | None:
@@ -177,7 +192,7 @@ def ended(f: Mapping[str, Frame], stored: Sequence[tuple[dt.date, Sequence[Mappi
     told = {d for _, _, more in stored for d, *_ in more["order"]}
     days, done, order = [], [], []
     for day, members, more in stored:
-        came = outcome(f, day, [m["s"] for m in members])
+        came = outcome(f, day, [m["s"] for m in members]) if members else None          # a row of July holds only ends
         if came is None:
             continue
         days.append((members, came))
@@ -194,13 +209,18 @@ def ended(f: Mapping[str, Frame], stored: Sequence[tuple[dt.date, Sequence[Mappi
     return days, done, order
 
 
-def make(f: Mapping[str, Frame], found: Mapping[str, Sequence[tuple]], stored: Sequence[tuple[dt.date, Any, Any]], ranges: Mapping[str, tuple[float, float]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """(members, the day's book) for the last session. `ranges`: {stock: (low, high)} of the next five sessions in rupees."""
-    table = reasons(f, found)
-    days, done, order = ended(f, stored)
+def on(f: Mapping[str, Frame], sessions: Sequence[dt.date]) -> dict[str, Frame]:
+    """The frames with a row for every session, blank where the provider left it out."""
+    return {k: v.reindex(pd.DatetimeIndex(sessions)) for k, v in f.items()}
+
+
+def make(f: Mapping[str, Frame], found: Mapping[str, Sequence[tuple]], stored: Sequence[tuple[dt.date, Any, Any]], ranges: Mapping[str, tuple[float, float]], sessions: Sequence[dt.date], until: dt.date) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """(members, the day's book) for the last session. `ranges`: {stock: (low, high)} of the next five sessions in rupees. `sessions`: every session the exchange held, up to the last one of the frames."""
+    table = reasons(f, found, until)
+    days, done, order = ended(on(f, sessions), stored)
     weights = learn(days)
-    over = {d.date() for d in f["C"].index[-HOLD:]}          # a call of these days still runs
-    taken = {c["s"] for day, _, more in stored if day in over for c in more["calls"]}
+    runs = set(sessions[-HOLD:])          # a call of these days still runs
+    taken = {c["s"] for day, _, more in stored if day in runs for c in more["calls"]}
     calls = choose(table, weights, taken)
     for call in calls:
         call["p"] = round(float(f["C"][call["s"]].iloc[-1]), 2)
@@ -216,14 +236,21 @@ def rows(conn: Any) -> list[tuple[dt.date, Any, Any]]:
     return [(day, _held(members), _held(book)[0]) for day, members, book in conn.execute(ROWS_SQL, (LANE, VERSION)).fetchall()]
 
 
-def store(repo: Any, f: Mapping[str, Frame], ranges: Mapping[str, tuple[float, float]], in_time: Callable[[], bool], now: dt.datetime, least: int, dry: bool = False) -> str:
-    """Make and keep the last session's row. STORED, ALREADY STORED, TOO LATE, NOT ITS TIME, or with `dry` what it would hold, in counts only."""
+def store(repo: Any, f: Mapping[str, Frame], ranges: Mapping[str, tuple[float, float]], in_time: Callable[[], bool], now: dt.datetime, least: int, sessions: Sequence[dt.date], dry: bool = False) -> str:
+    """Make and keep the last session's row; after END only the ends of calls that still ran. STORED, ALREADY STORED, TOO LATE, NOT ITS TIME, or with `dry` what it would hold, in counts only."""
     day = f["C"].index[-1].date()
-    if not BEGIN <= day <= END:
+    if day < BEGIN:
         return "NOT ITS TIME"
     with repo.connect() as conn:
-        members, book = make(f, facts(conn, day), [r for r in rows(conn) if r[0] < day], ranges)
-        if len(members) < least:
+        stored = [r for r in rows(conn) if r[0] < day]
+        if day > END:
+            _, done, order = ended(on(f, sessions), stored)
+            if not order:
+                return "NOT ITS TIME"
+            members, book = [], {"calls": [], "weights": stored[-1][2]["weights"], "learned": stored[-1][2]["learned"], "done": done, "order": order}
+        else:
+            members, book = make(f, facts(conn, day), stored, ranges, sessions, now.astimezone(IST).date())
+        if day <= END and len(members) < least:
             raise RuntimeError(f"only {len(members)} stocks, {least} needed")
         if dry:
             have = {n: sum(n in m["f"] for m in members) for n in REASONS}
@@ -238,7 +265,7 @@ def store(repo: Any, f: Mapping[str, Frame], ranges: Mapping[str, tuple[float, f
 
 
 def verdict(books: Sequence[Mapping[str, Any]], today: dt.date, interval: Callable[..., tuple[float, float]]) -> dict[str, Any]:
-    """{"order", "calls"}: COUNTING until END, then PASSED or NOT SHOWN, by the registered rules. `interval`: `ranked_lists.interval`."""
+    """{"order", "calls"}: COUNTING until END, then PASSED or NOT SHOWN, by the registered rules. `books`: of the days up to END only. `interval`: `ranked_lists.interval`."""
     order = [c for b in books for _, c, _ in b["order"] if c is not None]
     by_day: dict[str, list[float]] = {}
     for call in (c for b in books for c in b["done"] if c["lead"] is not None):

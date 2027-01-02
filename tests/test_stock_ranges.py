@@ -198,10 +198,12 @@ def test_the_three_come_after_the_ranges_and_cost_nothing_else(monkeypatch):
 def test_the_three_get_the_week_s_range(monkeypatch):
     """The five-session ends of the stored ranges, the last session's clock and the smallest number of stocks."""
     seen = {}
-    monkeypatch.setattr(live.top_three, "store", lambda repo, f, week, in_time, now, least, dry: seen.update(week=week, day=f["C"].index[-1], early=in_time(), least=least, dry=dry) or "STORED")
+    monkeypatch.setattr(live.top_three, "store", lambda repo, f, week, in_time, now, least, days, dry: seen.update(days=days, week=week, day=f["C"].index[-1], early=in_time(), least=least, dry=dry) or "STORED")
     close = closes()
+    gap = close.index[-4]
+    close = close.drop(gap)
     now = dt.datetime.combine(close.index[-1].date(), dt.time(20), tzinfo=live.rl.ed.IST)
-    assert live.store_three(None, bars(close), 30, lambda: now) == "STORED" and seen["early"] is True and seen["least"] == 25 and seen["dry"] is False
+    assert live.store_three(None, bars(close), 30, lambda: now) == "STORED" and seen["early"] is True and seen["least"] == 25 and gap.date() in seen["days"] and seen["days"][-1] == close.index[-1].date() and seen["dry"] is False
     name = close.columns[0]
     size = live.expected(live.rg.frames(bars(close))["C"]).loc[name].to_dict()
     assert seen["week"][name] == sr.ends(float(close[name].iloc[-1]), size)[5]

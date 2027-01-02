@@ -51,7 +51,8 @@ def test_every_condition_and_measure_speaks_and_knows_nothing_after_its_evening(
         for say, where in all_of:
             a, b = whole.holds(say, where)[:800], short.holds(say, where)
             assert (a == b).all(), say
-            assert 0 < whole.holds(say, where)[300:].mean() < 1 or "at least 4 times its usual" in say, (family, say)          # invented prices are too calm for that one
+            share = whole.holds(say, where)[300:].mean()
+            assert share < 1 and (share > 0 or "at least 4 times its usual" in say), (family, say)          # invented prices are too calm for that one
     for name, of in lab.MEASURES.items():
         a, b = whole.rank(f"measure {name}", of(whole)).to_numpy()[:800], short.rank(f"measure {name}", of(short)).to_numpy()
         assert np.allclose(a, b, equal_nan=True) and np.isfinite(a[300:]).any(), name
@@ -76,6 +77,7 @@ def test_conditions_by_hand(plain):
 def test_a_day_that_looks_like_news(plain):
     """Its size from the 60 days before it, against the members' mean; only on heavy volume; remembered for three days."""
     step = plain.c.pct_change().to_numpy()
+    assert np.nanmin(step) > lab.rl.JUMP[0] - 1 and np.nanmax(step) < lab.rl.JUMP[1] - 1
     own = step - pd.DataFrame(step).where(plain.inside).mean(axis=1).to_numpy()[:, None]
     busy, hits = plain.busy.to_numpy(), 0
     for d in range(400, 700):
