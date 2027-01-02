@@ -310,6 +310,17 @@ def missing(t: Mapping[str, Frame], step: Frame, inside: Frame, seen: pd.Index, 
             "years": {str(y): [round(float(a.mean() * 100), 2), round(float(b.mean() * 100), 2)] for (y, a), (_, b) in zip(every.groupby(every.index.year), some.groupby(some.index.year), strict=True)}}
 
 
+def settle(market: Any, inside: Frame | None) -> Array:
+    """Make a `classics_lab.Market` one of the members of each date (`inside`, by review; None leaves its own 500), and let a stock that stops leave at its last close, without the market's next night. Gives (sessions x stocks) from when on a stock is no longer held."""
+    if inside is not None:
+        market.all = inside.reindex(columns=market.f["C"].columns).reindex(market.index, method="ffill").eq(True).to_numpy()
+    traded = np.isfinite(market.c)
+    lasts = len(traded) - 1 - np.argmax(traded[::-1], axis=0)
+    for s, last in enumerate(lasts):
+        market.moves.level[last + 1:, s] = market.moves.level[last, s] * (1.0 + market.moves.day[last, s])
+    return np.arange(len(traded))[:, None] >= lasts[None, :]
+
+
 def rules_again(t: Mapping[str, Frame], step: Frame, inside: Frame, seen: pd.Index) -> dict[str, Any]:
     """Described only: seven chart rules that need closing prices, on the stocks the tests saw and on all. {rule: [a month against the average stock after cost, trades, a year, the average stock a year] for each}."""
     import classics_lab as cl
@@ -325,13 +336,8 @@ def rules_again(t: Mapping[str, Frame], step: Frame, inside: Frame, seen: pd.Ind
             rows = pd.DataFrame({"Open": level * t["open"][s] / close, "High": level, "Low": level, "Close": level, "Volume": t["value"][s] / level}).dropna()
             bars[s] = rows
         market = cl.Market(bars)
-        if who == "all":          # the members of each date; "seen" stays as the tests chose: the most traded of today's list
-            market.all = inside.reindex(columns=market.f["C"].columns).reindex(market.index, method="ffill").eq(True).to_numpy()
-        traded = np.isfinite(market.c)
-        for s, last in enumerate(len(traded) - 1 - np.argmax(traded[::-1], axis=0)):          # a stock that stops leaves at its last close, without the market's next night
-            market.moves.level[last + 1:, s] = market.moves.level[last, s] * (1.0 + market.moves.day[last, s])
+        gone = settle(market, inside if who == "all" else None)          # "seen" stays as the tests chose: the most traded of today's list
         moved, average = il.returns(market)
-        gone = np.arange(len(market.index))[:, None] >= len(market.index) - 1 - np.argmax(traded[::-1], axis=0)[None, :]          # from a stock's last session on it is no longer held
         held = {name: (sl.KEPT[name][1], sl.held(market, sl.KEPT[name][0], sl.KEPT[name][2])) for name in names}
         held["averages cross"] = (1, il.holdings(market, "averages cross", il.RULES["averages cross"]))
         for name, (side, hold) in held.items():
@@ -376,7 +382,7 @@ def read(folder: Path) -> None:
     for name, text in texts.items():
         (folder / Path(name).name).write_text(text, encoding="utf-8")
     bars.pop("").loc[:END].to_parquet(folder / "fund.parquet")
-    pd.concat(bars, names=["stock", "day"])[["Open", "High", "Close", "Volume"]].to_parquet(folder / "bars.parquet")
+    pd.concat(bars, names=["stock", "day"])[["Open", "High", "Low", "Close", "Volume"]].to_parquet(folder / "bars.parquet")
 
 
 def inputs(folder: Path) -> tuple[dict[str, Frame], Frame, Frame, Index, Frame]:
