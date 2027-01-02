@@ -31,9 +31,10 @@ import classics_lab as cl
 import indicator_lab as il
 import ranked_lists as rl
 import small_money as sm
+from brain import SEARCH_ENDS
 
 log = logging.getLogger("idea_lab")
-VERSION, IDEAS, LAST_NIGHT = "prereg44-v1", 5000, dt.date(2027, 6, 30)
+VERSION, IDEAS = "prereg44-v1", 5000
 SEARCH, JUDGE = ("2014-02", "2019-12"), ("2020-01", "2025-01")
 COST, HOLDS, LEAST_HELD, LEAST_BUYS, LEAST_MEAN = 0.0025, (5, 10, 20, 60), 20, 300, 10
 BLOCKS, SEED, POINTS = (3, 6, 12), 20270144, (0.1, 99.9)
@@ -149,7 +150,7 @@ def conditions() -> dict[str, list[Condition]]:
 
 
 MEASURES: dict[str, Callable[[Panel], Frame]] = {
-    **{f"change over {n} days": (lambda p, n=n: p.made(n)) for n in (5, 20, 63, 126, 252)}, "change over 252 days without the last 20": lambda p: p.made(252) - p.made(20), "RSI(14)": lambda p: p.rsi(14), "RSI(2)": lambda p: p.rsi(2),
+    **{f"change over {n} days": (lambda p, n=n: p.made(n)) for n in (5, 20, 63, 126, 252)}, "change over 252 days without the last 20": lambda p: (1.0 + p.made(252)) / (1.0 + p.made(20)) - 1.0, "RSI(14)": lambda p: p.rsi(14), "RSI(2)": lambda p: p.rsi(2),
     "distance to the one-year high": lambda p: p.c / p.top(252), "distance to the 200-day average": lambda p: p.c / p.mean(200), "distance to the 20-day average": lambda p: p.c / p.mean(20), "volume against the usual": lambda p: p.busy,
     "range of 20 days": lambda p: p.wide(20), "range of 60 days": lambda p: p.wide(60), "rupees traded": lambda p: p.traded, "where the day closed in its range": lambda p: (p.c - p.l) / (p.h - p.l).where(p.h > p.l)}
 
@@ -285,7 +286,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if os.environ.get("DATABASE_URL") or os.environ.get("UPSTOX_ANALYTICS_TOKEN"):
             raise RuntimeError("this step needs no key")
-        if args.night > LAST_NIGHT:
+        if args.night > SEARCH_ENDS:
             found = {"version": VERSION, "night": args.night.isoformat(), "status": "THE SEARCH IS OVER"}
         else:
             found = night(panel_of(args.folder), args.night)

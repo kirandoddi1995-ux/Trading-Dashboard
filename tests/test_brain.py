@@ -134,7 +134,11 @@ def base(monkeypatch):
 
 def test_the_night(base, tmp_path, monkeypatch, capsys, caplog):
     """Whether tonight is still to be done; the faults are written, closed and counted; an idea is kept; a fault of the program says its kind only."""
+    monkeypatch.setattr(brain, "SEARCH_ENDS", dt.date(2999, 1, 1))
     assert brain.main(["--tonight"]) == 0 and len(capsys.readouterr().out.strip()) == 10
+    monkeypatch.setattr(brain, "SEARCH_ENDS", dt.date(2026, 1, 1))
+    assert brain.main(["--tonight"]) == 0 and capsys.readouterr().out.strip() == ""          # the search is over
+    monkeypatch.setattr(brain, "SEARCH_ENDS", dt.date(2999, 1, 1))
     base.answers = {brain.DONE_SQL: [(1,)]}
     assert brain.main(["--tonight"]) == 0 and capsys.readouterr().out.strip() == ""
     pages = tmp_path / "pages.json"
@@ -163,13 +167,13 @@ def test_pages_are_opened_read_only_and_closed_sites_are_not_asked(tmp_path, mon
     write("app.py", "import brain\nst.write(brain.MINE)\nassert st.secrets['APP_ENV'] == 'development'")
     write("pages/Bad.py", "raise KeyError('a price of 5')")
     write("pages/Said.py", "st.error('Your stop is reached.')\nst.warning('The list could not be read (OSError).')")
-    write("pages/Site.py", "import socket\ntry:\n    socket.getaddrinfo('www.nseindia.com', 443)\nexcept OSError as e:\n    st.error(f'It could not be read ({type(e).__name__}).')")
+    write("pages/Site.py", "import socket\ntry:\n    socket.getaddrinfo('www.nseindia.com', 443)\nexcept OSError as e:\n    st.error(f'It could not be read ({type(e).__name__}).')\nst.warning('The list could not be read (KeyError).')")
     write("pages/Write.py", "class ReadOnlySqlTransaction(Exception): pass\nst.error('It could not be kept (ReadOnlySqlTransaction).')\nraise ReadOnlySqlTransaction()")
     out = tmp_path / "pages.json"
     assert pc.main(["--app", str(app), "--out", str(out)]) == 0
     found = json.loads(out.read_text())
     assert found["app.py"] == {"raised": [], "said": [], "closed": 0} and found["pages/Bad.py"]["raised"] == ["KeyError"] and found["pages/Said.py"]["said"] == ["The list could not be read (OSError)."]
-    assert found["pages/Site.py"] == {"raised": [], "said": [], "closed": 1} and found["pages/Write.py"] == {"raised": [], "said": [], "closed": 0}
+    assert found["pages/Site.py"] == {"raised": [], "said": ["The list could not be read (KeyError)."], "closed": 1} and found["pages/Write.py"] == {"raised": [], "said": [], "closed": 0}
 
 
 def test_one_page_here(tmp_path, monkeypatch):
@@ -219,7 +223,7 @@ const {PGlite}=require(process.argv[1]);let input='';process.stdin.on('data',c=>
  await db.exec("RESET ROLE;UPDATE quant_app.brain_items SET state='left',answer='on purpose',closed_at=now();SET ROLE quant_app_runtime");
  await see('run:a.yml','third');const b=await state('run:a.yml');if(b.state!=='left'||!b.closed_at)throw Error('not left');
  await denied(()=>db.exec("UPDATE quant_app.brain_items SET answer='mine'"));await denied(()=>db.exec("UPDATE quant_app.brain_items SET item='run:b'"));await denied(()=>db.exec('DELETE FROM quant_app.brain_items'));
- await denied(()=>see('Run b','words'));await denied(()=>see('run:b','x'));
+ await denied(()=>see('Run b','words'));await denied(()=>db.exec("INSERT INTO quant_app.brain_items(item,kind,words,state,closed_at) VALUES ('run:c','fault','words','left',now())"));await denied(()=>see('run:b','x'));
  const night=s=>db.query(number(q.night),['2027-01-05','ideas',s]);await night('{"a":1}');await night('{"a":2}');
  if((await db.query('SELECT said FROM quant_app.brain_nights')).rows[0].said.a!==1)throw Error('a night was changed');await denied(()=>db.exec("UPDATE quant_app.brain_nights SET part='health'"));await denied(()=>night('[1]'));
  await db.exec('RESET ROLE;SET ROLE anon');await denied(()=>db.exec('SELECT * FROM quant_app.brain_items'));await denied(()=>db.exec('SELECT * FROM quant_app.brain_nights'));

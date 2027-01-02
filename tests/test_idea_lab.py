@@ -68,6 +68,8 @@ def test_conditions_by_hand(plain):
         assert holds("level", "close above every price of the last 20 days")[d] == (c[d] > plain.h.iloc[d - 20:d, s].max())
         assert holds("volume", "volume at least 2 times the usual")[d] == (v[d] >= 2 * v[d - 20:d].mean())
         place = plain.c.iloc[d] / plain.c.iloc[d - 63] - 1
+        early = (plain.c.iloc[d - 20] / plain.c.iloc[d - 252]).to_numpy() - 1
+        assert np.allclose(lab.MEASURES["change over 252 days without the last 20"](plain).iloc[d], early)
         assert holds("strength", "among the strongest 20% of the last 63 days")[d] == (place.rank(pct=True).iloc[s] > 0.8)
 
 
@@ -158,6 +160,7 @@ def test_the_command(tmp_path, monkeypatch, capsys, caplog):
     out = tmp_path / "found.json"
     monkeypatch.setattr(lab, "panel_of", lambda folder: "panel")
     monkeypatch.setattr(lab, "night", lambda panel, day: {"night": day.isoformat(), "status": "NOT SHOWN"})
+    monkeypatch.setattr(lab, "SEARCH_ENDS", dt.date(2027, 6, 30))
     assert lab.main(["--night", "2027-06-30", "--out", str(out)]) == 0 and json.loads(out.read_text())["status"] == "NOT SHOWN" == json.loads(capsys.readouterr().out)["status"]
     assert lab.main(["--night", "2027-07-01", "--out", str(out)]) == 0 and "OVER" in out.read_text()
     monkeypatch.setenv("DATABASE_URL", "x")

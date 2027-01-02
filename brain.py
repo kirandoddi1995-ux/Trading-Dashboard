@@ -37,6 +37,7 @@ DONE_SQL = "SELECT 1 FROM quant_app.brain_nights WHERE night = %s AND part = 'id
 PRICES_SQL = """SELECT f.symbol, (f.detail->>'spot')::float8, m.c FROM quant_app.exchange_daily_facts f JOIN (SELECT list_date, x->>'s' AS s, (x->>'c')::float8 AS c FROM quant_app.ranked_lists, jsonb_array_elements(members) x
 WHERE lane = 'models' AND version = 'stock-facts-v1' AND list_date = (SELECT max(list_date) FROM quant_app.ranked_lists WHERE lane = 'models' AND version = 'stock-facts-v1')) m ON m.s = f.symbol AND m.list_date = f.trade_date WHERE f.kind = 'fo_chain'"""
 SIZE_SQL = "SELECT sum(pg_database_size(datname)) FROM pg_database"
+SEARCH_ENDS = dt.date(2027, 6, 30)          # the agreed end: afterwards no night asks for ideas, so no price is read for them either
 Found = tuple[dict[str, str], Callable[[str], bool]]          # {item: words}, and which items this check can speak about
 
 
@@ -159,7 +160,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         with fl.Db(url).connect() as conn:
             if args.tonight:
-                print("" if conn.execute(DONE_SQL, (_night(now),)).fetchone() else _night(now).isoformat())
+                print("" if _night(now) > SEARCH_ENDS or conn.execute(DONE_SQL, (_night(now),)).fetchone() else _night(now).isoformat())
                 return 0
             if args.ideas:
                 found = json.loads(args.ideas.read_text(encoding="utf-8"))

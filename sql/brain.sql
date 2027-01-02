@@ -22,7 +22,9 @@ CREATE TABLE quant_app.brain_nights (
 ALTER TABLE quant_app.brain_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE quant_app.brain_nights ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON quant_app.brain_items,quant_app.brain_nights FROM PUBLIC,anon,authenticated,service_role,quant_app_runtime;
-GRANT SELECT,INSERT ON quant_app.brain_items,quant_app.brain_nights TO quant_app_runtime;
+GRANT SELECT ON quant_app.brain_items,quant_app.brain_nights TO quant_app_runtime;
+GRANT INSERT (item,kind,words) ON quant_app.brain_items TO quant_app_runtime;
+GRANT INSERT (night,part,said) ON quant_app.brain_nights TO quant_app_runtime;
 GRANT UPDATE (words,state,last_seen,closed_at) ON quant_app.brain_items TO quant_app_runtime;
 CREATE POLICY brain_items_read ON quant_app.brain_items FOR SELECT TO quant_app_runtime USING (true);
 CREATE POLICY brain_items_add ON quant_app.brain_items FOR INSERT TO quant_app_runtime WITH CHECK (true);
