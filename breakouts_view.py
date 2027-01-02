@@ -16,7 +16,7 @@ import pandas as pd
 
 import breakouts as bo
 
-USUAL: dict[str, Any] | None = None          # `breakouts.usual` on the members of each date, February 2014 to February 2025 (look_back.py)
+USUAL: dict[str, Any] = {"breakouts": 10486, "all worked": 40.4, "all average": 42.5, "worked": [26.7, 40.3, 51.2], "behind": 57.0}          # `breakouts.usual` on the members of each date, February 2014 to February 2025 (look_back.py)
 OLD = 7          # days after which the newest count is called old
 
 
@@ -49,12 +49,10 @@ def show(st: Any, rows: Sequence[tuple[dt.date, Mapping[str, int]]], session: dt
     table = [{"when": f"the last {now['sessions']} sessions, to {rows[0][0]:%d %b}", "breakouts": now["n"], "worked, of 100": now["worked"], "average stock, of 100": now["average"]}]
     if len(counted) == 2 * bo.POOL:
         table.append({"when": f"the {bo.POOL} before", "breakouts": before["n"], "worked, of 100": before["worked"], "average stock, of 100": before["average"]})
-    if USUAL:
-        table.append({"when": "usual, 2014 to February 2025", "breakouts": USUAL["breakouts"], "worked, of 100": USUAL["all worked"], "average stock, of 100": USUAL["all average"]})
+    table.append({"when": "usual, 2014 to February 2025", "breakouts": USUAL["breakouts"], "worked, of 100": USUAL["all worked"], "average stock, of 100": USUAL["all average"]})
     share = st.column_config.NumberColumn(format="%.0f")
     st.dataframe(pd.DataFrame(table), hide_index=True, width="stretch", column_config={"breakouts": st.column_config.NumberColumn(format="localized"), "worked, of 100": share, "average stock, of 100": share})
-    if USUAL:
-        low, _, high = USUAL["worked"]
-        st.caption(f"In those years {low:.0f} to {high:.0f} of 100 were usual for {bo.POOL} sessions (8 times in 10), and in {USUAL['behind']:.0f} of 100 such stretches breakouts worked less often than the average stock.")
+    low, _, high = USUAL["worked"]
+    st.caption(f"In those years {low:.0f} to {high:.0f} of 100 were usual for {bo.POOL} sessions (8 times in 10), and in {USUAL['behind']:.0f} of 100 such stretches breakouts worked less often than the average stock.")
     st.caption("The NIFTY 500, breakouts since 1 December 2026. A stock that moved more than 35% in a day is left out. 'Worked' says how often, not how much. It describes the weeks behind us: whether a good stretch goes on was not tested. "
                "Buying new highs was tested and did not beat the average stock: see 'What is proven'.")

@@ -91,6 +91,9 @@ COUNTING = (          # the idea, when it is judged, and how large an effect mus
 )
 # look_back.py on main (rules in DESCRIPTIONS_BREAKOUTS_AND_STARTS_2027-01-02.md): of all starting months, how many of 100 gave back less than was put in after 3, 6, 12 and 36 months, and the worst year
 STARTS: tuple[tuple[str | float, ...], ...] = (
+    ("The 20 strongest stocks with Rs 50,000, Upstox's fees, 2014 to 2025", 42, 46, 36, 19, "-41%"),
+    ("The same at a broker without delivery brokerage", 32, 35, 31, 4, "-31%"),
+    ("NIFTY fund with Rs 50,000, the same months", 35, 28, 21, 1, "-26%"),
     ("NIFTY fund, 2007 to 2025", 36, 32, 21, 2, "-55%"),
     ("The mix 48% shares, 20% gold, 32% safe, 2007 to 2025", 26, 18, 7, 0, "-19%"),
     ("The same shares, the rest safe, no gold, 2007 to 2025", 30, 20, 10, 0, "-22%"),
@@ -105,7 +108,8 @@ def show(st) -> None:
     st.table(pd.DataFrame(TESTED, columns=["idea", "tested on", "did it work?"])[["idea", "did it work?", "tested on"]].set_index("idea"))
     st.write("**If you had begun in another month**: of 100 starting months, how many had given back less than was put in")
     st.table(pd.DataFrame(STARTS, columns=["what was held", "after 3 months", "6 months", "12 months", "3 years", "worst 12 months"]).set_index("what was held"))
-    st.caption("A description of the same old years, no test. Starts a month apart share almost all of their days, so 100 of them are not 100 proofs. The lines over 2007 to 2025 are before tax, the others after fees and tax.")
+    st.caption("A description of the same old years, no test. Starts a month apart share almost all of their days, so 100 of them are not 100 proofs. The first three lines are after fees and tax, those over 2007 to 2025 before tax. Companies that vanished are missing in the prices, so the strongest stocks look better than they were. "
+               "Begun in any month and held 3 years, they ended behind the fund in 48 of 100 cases at Upstox, in 31 of 100 without delivery brokerage.")
     st.write("**Being counted on new days**")
     st.table(pd.DataFrame(COUNTING, columns=["idea", "when it is judged", "what it can find"]).set_index("idea"))
     st.caption("'What it can find': an effect of that size is found 4 times in 5; a smaller one is missed more often. The shares hold when gains are as large as losses. So 'not shown' at the end will mean 'not large', never 'nothing there'.")
