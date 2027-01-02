@@ -3,16 +3,16 @@ name: The strongest stocks with 50,000 rupees, and the missing companies (PREREG
 # small_money.py: the open list of the NIFTY 500's members of each day (CC0), share codes from our database (read only), daily bars from Upstox (about 1,600 requests, a quarter of an hour). Nothing is read from the exchange, nothing is kept after the run.
 # One step has the keys, and it only reads; the step that counts has none.
 # MANUAL ONLY. No writing to the database, no order, no schedule; the log gets counts, means and sums of pretend money, never a price or a name.
-# `check` = the data and how many companies were missing: as often as needed. `study` = the registered look, ONCE.
+# `check` = the data and how many companies were missing: as often as needed. `study` = the registered look, ONCE (taken 2 January 2027). `back` = DESCRIPTIONS_BREAKOUTS_AND_STARTS_2027-01-02.md.
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: check (no result of a rule) or study (the registered look, once)
+        description: check (no result of a rule), study (the registered look, once) or back (two descriptions, look_back.py)
         required: true
         default: check
         type: choice
-        options: [check, study]
+        options: [check, study, back]
 
 permissions:
   contents: read
@@ -45,4 +45,5 @@ jobs:
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
         run: python small_money.py --read --folder "$RUNNER_TEMP/members"
       - name: Check or look
-        run: python small_money.py "--$MODE" --folder "$RUNNER_TEMP/members"
+        run: |
+          if [ "$MODE" = back ]; then python look_back.py --folder "$RUNNER_TEMP/members"; else python small_money.py "--$MODE" --folder "$RUNNER_TEMP/members"; fi

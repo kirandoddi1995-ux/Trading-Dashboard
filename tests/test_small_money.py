@@ -407,7 +407,7 @@ def test_reading(tmp_path, monkeypatch, caplog):
     def bars(keys, load):
         """Every key answers with two days."""
         asked.update(keys)
-        return {k: pd.DataFrame({"Open": 1.0, "Close": 1.0, "Volume": 1.0}, index=pd.DatetimeIndex(["2020-01-01", "2020-01-02"], name="Date")) for k in keys}
+        return {k: pd.DataFrame({"Open": 1.0, "High": 1.0, "Close": 1.0, "Volume": 1.0}, index=pd.DatetimeIndex(["2020-01-01", "2020-01-02"], name="Date")) for k in keys}
     monkeypatch.setattr(fl, "Db", Db)
     monkeypatch.setattr(tm, "read", bars)
     monkeypatch.setattr(sm, "LIST_SUM", hashlib.sha256(table.encode()).hexdigest())
