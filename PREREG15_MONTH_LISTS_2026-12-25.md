@@ -43,3 +43,9 @@ One description added for the 48 months (three known tilts taken out). It cannot
 ## v1.3, 26 December 2026, before the first list and before any result
 One description added for each look: on the first day of every month held, the day's average price (rupees by shares traded, from the exchange's daily file) against the open, for the stocks bought and those sold, large and other stocks apart. It answers whether the first open is a bad moment to trade. A general jump at the open would hurt what is bought and help what is sold, so both are given. Entry stays at the open; if waiting looks better, that is for a later version that starts at zero.
 Not added: leaving stocks for cash in a weak market. PREREG16 tried it on 32 years: not shown.
+
+## First look at `sum13`, taken once on 2 January 2027 (Actions 53264478365, main)
+A first start at 10:46 IST (53253039231) was refused by the exchange's page (403) before any file was read; nothing was seen. The second start gave the answer:
+
+**GOES ON.** After cost +0.25% a month against the average stock, 22 rankings (28 February 2025 to 30 November 2026). By the rule above that only means "not closed": with a spread of about 3.3% a month, 22 months leave luck of 0.7% either way.
+Described: 84% of the money was traded each month. Lead before cost: large stocks +0.98% a month, others +0.72%. In the three worst months of the market (September 2026 -5.2%, February 2026 -5.0%, December 2025 -4.9%) the list led by 0.7, 1.1 and 2.6 points after cost. First open against the day's average price: large stocks bought -0.31% (39 trades) and sold -0.09% (41), others bought +0.17% (398) and sold +0.09% (345), so no clear gain from waiting. No rule is changed by any of it. Both lists of 31 December 2026 were stored on that day at 19:51 IST.
