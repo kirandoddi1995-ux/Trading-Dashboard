@@ -34,9 +34,9 @@ import small_money as sm
 from brain import SEARCH_ENDS
 
 log = logging.getLogger("idea_lab")
-VERSION, IDEAS = "prereg44-v1", 5000
+VERSION, IDEAS = "prereg44-v2", 5000
 SEARCH, JUDGE = ("2014-02", "2019-12"), ("2020-01", "2025-01")
-COST, HOLDS, LEAST_HELD, LEAST_BUYS, LEAST_MEAN = 0.0025, (5, 10, 20, 60), 20, 300, 10
+COST, HOLDS, LEAST_HELD, LEAST_BUYS, LEAST_MEAN = 0.0025, (2, 5, 10, 20, 60), 20, 300, 10
 BLOCKS, SEED, POINTS = (3, 6, 12), 20270144, (0.1, 99.9)
 Array, Frame = np.ndarray, pd.DataFrame
 
@@ -103,6 +103,19 @@ class Panel:
         return self.v / self.v.shift().rolling(20, min_periods=20).mean().where(lambda x: x > 0)
 
     @cached_property
+    def shock(self) -> Frame:
+        """The day's move less the average member's, in its usual sizes of the 60 days before, where volume was at least twice the usual; 0 on any other day. What news looks like in prices."""
+        step = self.made(1)
+        own = step.where((step + 1.0 >= rl.JUMP[0]) & (step + 1.0 <= rl.JUMP[1]))          # a split not put right is no news
+        own = own.sub(own.where(self.inside).mean(axis=1), axis=0)
+        usual = own.shift().rolling(60, min_periods=60).std()
+        return (own / usual.where(usual > 0)).where(self.busy >= 2.0, 0.0).fillna(0.0)
+
+    def shocked(self, size: float, days: int, up: bool) -> Frame:
+        """Whether such a day of at least `size` was among the last `days` sessions."""
+        return self._once(f"shock{size}{days}{up}", lambda: (self.shock if up else -self.shock).rolling(days, min_periods=1).max() >= size)
+
+    @cached_property
     def traded(self) -> Frame:
         """The usual rupees of a day."""
         return (self.c * self.v).rolling(60, min_periods=60).mean()
@@ -142,6 +155,7 @@ def conditions() -> dict[str, list[Condition]]:
                    ("rose 3% or more today", lambda p: p.made(1) >= 0.03), ("fell 3% or more today", lambda p: p.made(1) <= -0.03),
                    ("three rises in a row", lambda p: (p.made(1) > 0) & (p.made(1).shift() > 0) & (p.made(1).shift(2) > 0)), ("three falls in a row", lambda p: (p.made(1) < 0) & (p.made(1).shift() < 0) & (p.made(1).shift(2) < 0))],
         "volume": [*[(f"volume at least {x:g} times the usual", lambda p, x=x: p.busy >= x) for x in (1.5, 2.0, 3.0)], ("volume under 0.6 times the usual", lambda p: p.busy < 0.6)],
+        "news": [(f"{words} at least {size} times its usual on heavy volume {when}", lambda p, size=size, n=n, up=up: p.shocked(size, n, up)) for size in (2, 3, 4) for n, when in ((1, "today"), (3, "in the last 3 days")) for words, up in (("rose", True), ("fell", False))],
         "calm": [("the last 5 days much calmer than the last 20", lambda p: p.wide(5) < 0.7 * p.wide(20)), ("the last 5 days much wilder than the last 20", lambda p: p.wide(5) > 1.3 * p.wide(20)),
                  ("one of the calm third of stocks", lambda p: p.rank("wide60", p.wide(60)) <= 1 / 3), ("one of the wild third of stocks", lambda p: p.rank("wide60", p.wide(60)) > 2 / 3)],
         "size": [("one of the most traded fifth", lambda p: p.rank("traded", p.traded) > 0.8), ("one of the less traded half", lambda p: p.rank("traded", p.traded) <= 0.5)],

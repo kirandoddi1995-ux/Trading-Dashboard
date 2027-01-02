@@ -6,6 +6,7 @@ Failure model (written before the code):
 - A split between the forecast and its end would look like a miss: both closes are taken from today's adjusted bars, never from the stored price.
 - A half-read market gives another market figure: under MIN_SHARE of the stocks nothing is stored and the run fails.
 - The same bars give the day's lists (`day_lists.py`, a description) after the ranges are stored: whatever goes wrong there cannot cost a range, but the run says so and fails. The counts of how breakouts did (`breakouts.py`) come last of all, for the same reason.
+- The day's up to three stocks (`top_three.py`, PREREG45) come from the same bars right after the ranges: what goes wrong there is said and fails the run, and everything after it is still made. `--three` only counts what they would rest on and stores nothing.
 - `stock_facts.py`, one line of daily figures a stock for the pages, comes after the lists and also covers the F&O stocks outside the NIFTY 500. `--facts` stores the lists, these and the breakout counts, never a range: they describe finished days, so the clock does not matter, but it is refused around the scans of 10:07 and 14:37, whose share of the provider's requests it would take.
 """
 from __future__ import annotations
@@ -29,6 +30,7 @@ import reason_guesses as rg
 import stock_facts
 import stock_ranges as sr
 import swing_setups as setups
+import top_three
 
 log = logging.getLogger("range_live")
 MIN_SHARE, HISTORY_DAYS, TAKES = 0.95, 420, 15          # TAKES: minutes one reading of all stocks takes at most
@@ -52,6 +54,13 @@ def counts(conn: Any, close: pd.DataFrame) -> list[tuple[int, int]]:
     return out
 
 
+def expected(close: pd.DataFrame) -> pd.DataFrame:
+    """Each stock's expected move over the horizons, from the closes of those that have the last session."""
+    held = close[close.columns[close.iloc[-1].notna()]].ffill()          # a session without a trade is no move and the next one the whole move, as in the look
+    ratio = held / held.shift()
+    return sr.sizes(np.log(ratio.where((ratio >= rl.JUMP[0]) & (ratio <= rl.JUMP[1]))))
+
+
 def run(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, clock: Callable[[], dt.datetime]) -> str:
     """Store the last closed session's ranges. STORED, ALREADY STORED or TOO LATE; RuntimeError when too few stocks were read."""
     f = rg.frames(bars)
@@ -59,9 +68,7 @@ def run(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, clock: Callabl
     fresh = close.columns[close.iloc[-1].notna()]
     if len(fresh) < MIN_SHARE * wanted:
         raise RuntimeError(f"only {len(fresh)} of {wanted} stocks have the last session")
-    held = close[fresh].ffill()          # a session without a trade is no move and the next one the whole move, as in the look
-    ratio = held / held.shift()
-    sizes = sr.sizes(np.log(ratio.where((ratio >= rl.JUMP[0]) & (ratio <= rl.JUMP[1]))))
+    sizes = expected(close)
     members = [{"s": s, "p": round(float(close[s].iloc[-1]), 2), "e": [round(float(x), 5) for x in row]} for s, row in zip(sizes.index, sizes.to_numpy())]
     if len(members) < MIN_SHARE * len(fresh) * 0.9:          # new listings have no year of prices; a tenth missing means something else is wrong
         raise RuntimeError(f"only {len(members)} of {len(fresh)} stocks have a year of prices")
@@ -76,6 +83,17 @@ def run(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, clock: Callabl
         conn.commit()
     log.info("%s ranges; right of those that ended: %s", len(members), dict(zip(sr.LEARNT, done)))
     return "STORED" if new else "ALREADY STORED"
+
+
+def store_three(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, clock: Callable[[], dt.datetime], dry: bool = False) -> str:
+    """The day's up to three stocks (PREREG45, `top_three.py`)."""
+    f = {k: v.set_axis(pd.DatetimeIndex([d.date() for d in v.index])) for k, v in rg.frames(bars).items()}
+    close = f["C"]
+    held = [d.date() for d in close.index]
+    due = {d for n in range((held[-1] - held[0]).days) if not setups.closed_day(d := held[0] + dt.timedelta(days=n))}          # a session the provider left out still counts
+    day, size = close.index[-1].date(), expected(close)
+    week = {s: sr.ends(float(close[s].iloc[-1]), size.loc[s].to_dict())[top_three.HOLD] for s in size.index}
+    return top_three.store(repo, f, week, lambda: in_time(day, clock()), clock(), int(MIN_SHARE * 0.9 * wanted), sorted(due | set(held)), dry)
 
 
 def store_lists(repo: Any, bars: Mapping[str, pd.DataFrame], wanted: int, now: dt.datetime) -> int:
@@ -131,7 +149,7 @@ def more_keys(repo: Any, keys: Mapping[str, str], codes: Mapping[str, str]) -> d
 
 
 def main(argv: Sequence[str] = ()) -> int:
-    """Needs DATABASE_URL and UPSTOX_ANALYTICS_TOKEN. `--facts`: only what describes finished days."""
+    """Needs DATABASE_URL and UPSTOX_ANALYTICS_TOKEN. `--facts`: only what describes finished days. `--three`: only counts what the day's three stocks would rest on."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     url, token = os.environ.get("DATABASE_URL", ""), os.environ.get("UPSTOX_ANALYTICS_TOKEN", "").strip()
     if not (url and token):
@@ -144,19 +162,27 @@ def main(argv: Sequence[str] = ()) -> int:
     try:
         repo, clock = fl.Db(url), lambda: dt.datetime.now(rl.ed.IST)
         now = clock()
-        only = "--facts" in argv
-        if only and any(setups.in_scan_window(now + dt.timedelta(minutes=m)) for m in (0, TAKES // 2, TAKES)):
+        only, dry, failed = "--facts" in argv, "--three" in argv, False
+        if (only or dry) and any(setups.in_scan_window(now + dt.timedelta(minutes=m)) for m in (0, TAKES // 2, TAKES)):
             log.error("a live scan runs or begins soon: start this again after it")
             return 1
-        if not only and not in_time(now.date() - dt.timedelta(days=1), now):
+        if not (only or dry) and not in_time(now.date() - dt.timedelta(days=1), now):
             log.info("TOO LATE")          # the provider's daily bars end before today
             return 0
         codes = share_codes.read(repo, now.date())
         keys = {s: "NSE_EQ|" + m["isin"] for s, m in share_codes.current(nse_industry.members(), codes).items()}
         load = upstox_loader(token, today=now.date(), days=HISTORY_DAYS)
         bars = rg.read_all(keys, load)
+        if dry:
+            log.info("the day's three: %s", store_three(repo, bars, len(keys), clock, dry=True))
+            return 0
         if not only:
             log.info("%s", run(repo, bars, len(keys), clock))
+            try:
+                log.info("the day's three: %s", store_three(repo, bars, len(keys), clock))
+            except Exception as exc:          # noqa: BLE001 - the lists after it must still be made
+                failed = True
+                log.error("the day's three broke off: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
         store_lists(repo, bars, len(keys), clock())
         also = more_keys(repo, keys, codes)
         store_facts(repo, {**bars, **rg.read_all(also, load)}, len(keys) + len(also), clock())
@@ -164,7 +190,7 @@ def main(argv: Sequence[str] = ()) -> int:
     except Exception as exc:          # noqa: BLE001 - a driver's text could carry the address
         log.error("broke off: %s", exc if type(exc) is RuntimeError else type(exc).__name__)
         return 1
-    return 0
+    return int(failed)
 
 
 if __name__ == "__main__":
